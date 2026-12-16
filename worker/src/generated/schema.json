@@ -15389,6 +15389,10 @@
             "minLength": 1
           }
         },
+        "sourceRunId": {
+          "type": "string",
+          "description": "Original run identity recorded in the imported archive."
+        },
         "runId": {
           "type": "string"
         },
@@ -15407,6 +15411,7 @@
         "cases",
         "mocks",
         "runId",
+        "sourceRunId",
         "caseIds",
         "sceneId"
       ],
@@ -15674,6 +15679,10 @@
         },
         "repeat": {
           "type": "integer"
+        },
+        "sourceRunId": {
+          "type": "string",
+          "description": "Original archive identity for a run imported under a new local ID."
         },
         "rerunOf": {
           "type": "string"
@@ -19197,6 +19206,14 @@
             "type": "string",
             "description": "Original run ID."
           },
+          "deviceMap": {
+            "type": "object",
+            "description": "Map selected original device IDs to distinct local devices of the same platform and kind. Unmapped IDs are kept.",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
           "mode": {
             "type": "string",
             "enum": [
@@ -19359,7 +19376,7 @@
       "workspace": "required",
       "cli": "run import",
       "mcp": "vilox_run",
-      "description": "Import a reproduction zip into the workspace.",
+      "description": "Restore an archived run under a new local run ID without executing the imported case. Use run.rerun explicitly to reproduce it.",
       "mcpPolicy": "run",
       "result": {
         "$ref": "#/$defs/ReproImportResult"

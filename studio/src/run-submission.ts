@@ -95,6 +95,7 @@ export interface RunGet {
 
 export type RunExport = ReproExportResult;
 export type RunImport = ReproImportResult;
+export type RunDeviceMap = Record<string, string>;
 
 export const rpc = call as unknown as <T>(
   method: string,
@@ -139,6 +140,17 @@ export function runCaseIds(run: RunPlan | RunSummary) {
 
 export function runDeviceIds(run: RunPlan | RunSummary) {
   return (run.devices ?? []).filter((value, index, all) => !!value && all.indexOf(value) === index);
+}
+
+export function rerunDeviceCompatible(
+  source: RunDeviceSnapshot | undefined,
+  device: DeviceLike | undefined,
+) {
+  return Boolean(
+    source?.platform && source.kind
+    && device?.platform === source.platform
+    && device.kind === source.kind,
+  );
 }
 
 export function cellKey(caseId: string, deviceId: string) {
@@ -264,7 +276,12 @@ async function startRun(
 
 export async function rerunRun(
   workspace: string,
-  params: { runId: string; mode?: "current" | "reproduce"; cells?: Array<{ caseId: string; deviceId: string }> },
+  params: {
+    runId: string;
+    mode?: "current" | "reproduce";
+    cells?: Array<{ caseId: string; deviceId: string }>;
+    deviceMap?: RunDeviceMap;
+  },
 ) {
   const value = await rpc<{ runId: string }>("run.rerun", workspace, params);
   if (!value?.runId) throw new Error("重跑未返回 runId");
@@ -285,7 +302,9 @@ export async function exportRun(
 }
 
 export async function importRun(workspace: string, file: string) {
-  return rpc<RunImport>("run.import", workspace, { file });
+  const value = await rpc<RunImport>("run.import", workspace, { file });
+  if (!value?.runId) throw new Error("导入未返回本机 runId");
+  return value;
 }
 
 export function useRunStarter(workspace: string, onStarted?: (runId: string) => void) {

@@ -123,7 +123,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
 
-修复源码后可只复跑失败的格。默认 `reproduce` 使用原运行归档的源码和绑定，`current` 使用当前工作区。
+修复源码后可只复跑失败的格。默认 `reproduce` 使用原运行归档的源码和绑定，`current` 使用当前工作区。跨机复跑可用可选 `deviceMap` 将原设备 ID 显式映射为同平台、同设备类型的本机 ID，`cells` 仍按原设备 ID 选择。
 
 ```sh
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"CASE_ID","deviceId":"DEVICE_ID"}]'
@@ -137,7 +137,7 @@ vilox run export --run-id RUN_ID
 vilox run import --workspace TARGET_WORKSPACE --file path/to/run.vilox.zip
 ```
 
-导入只恢复复现包，不执行用例或设备操作。字段和 MCP 映射见 [CLI 与 MCP](cli-and-mcp.md#运行矩阵与历史)。
+导入将归档恢复到 `runs/<全新本机ID>`，返回本机 `runId` 与来源 `sourceRunId`，再用该 `runId` 复跑。内联资源随包恢复，Git 引用与插件仅保留精确锁，目标须已有可用内容。导入不安装插件，也不启动复跑或执行设备操作。字段和 MCP 映射见 [CLI 与 MCP](cli-and-mcp.md#运行矩阵与历史)。
 
 ## 管理工作区与运行记录
 

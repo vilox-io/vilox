@@ -287,20 +287,30 @@ holds its lease returns `PLUGIN_BUSY`, and removal is refused with
   bindings, and creates a new run with the original repeat count, random seed,
   and ordering choice.
 
-Reproduce mode checks availability and uses the recorded setup. Missing
-plugin packages or unavailable locked resource content must be restored or
-made reachable before the rerun can proceed.
+`run.rerun` accepts an optional `deviceMap` from original device IDs to local
+device IDs. Mapped devices must have the same platform and device kind, and
+the mapping must be explicit. `cells` are selected by original device IDs
+before the mapping is applied.
+
+Reproduce mode checks availability and uses the recorded setup. Plugins must
+be installed with the exact version and package digest, and Git-backed
+resources must resolve the exact locked commit. Missing plugin packages or
+unavailable locked content must be restored or made reachable before the
+rerun can proceed.
 
 `run.export` writes a `.vilox.zip` containing `bundle.json`, `bindings.json`,
-the frozen inputs and snapshot, results, and selected attempt evidence.
-`run.import` validates archive paths and bindings and materializes the files
-under the workspace's `imported/` directory, returning the original `runId`,
-imported case paths, and Mock files. Installed plugin packages and locked
-resource content remain in the engine stores and must be available for
-reproduction. Import ends at materialization. Plugin installation, test
-execution, and proxy changes remain explicit later actions. Imported bundles
-are not registered under `runs/`, so `run.rerun` operates only on a run stored
-under `runs/<runId>/`.
+the frozen inputs and snapshot, inline resource contents, results, and
+selected attempt evidence. Git-backed resources and plugins retain exact
+locks in the archive. Their Git objects and installed packages must be
+available on the target before reproduction.
+
+`run.import` validates archive paths and bindings and restores the archive
+under `runs/<fresh local run ID>`. It returns `runId` for that new local run
+and `sourceRunId` for the run ID recorded in the archive, along with imported
+case paths and Mock files. Inline resources travel with the archive. Import
+does not install plugins or start a rerun. Plugin installation, test
+execution, and proxy changes remain explicit later actions. The returned
+`runId` can be passed to `run.rerun`.
 
 Project transfer uses a separate archive. `workspace.export` and
 `workspace.import` carry portable workspace settings, case files, Mocks, and

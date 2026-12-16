@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "2544d06a8f84996eb58aa86b4cdbd40e36dd2fd92a5156a30bf31cb34f6e985b"
+const SchemaHash = "8375f2f502373dc26c6742f00c43a86b3ff953c45ba31ae381d3003cef9bfeb3"
 const NativeSchemaHash = "370aaf8d048cea119db187945b29c990df95fc15dc24d176c3ce44c0bff677ba"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2182,11 +2182,12 @@ type ReproExportResult struct {
 	Path string `json:"path"`
 }
 type ReproImportResult struct {
-	Cases   []string `json:"cases"`
-	Mocks   []string `json:"mocks"`
-	RunID   string   `json:"runId"`
-	CaseIDs []string `json:"caseIds"`
-	SceneID string   `json:"sceneId"`
+	Cases       []string `json:"cases"`
+	Mocks       []string `json:"mocks"`
+	SourceRunID string   `json:"sourceRunId"`
+	RunID       string   `json:"runId"`
+	CaseIDs     []string `json:"caseIds"`
+	SceneID     string   `json:"sceneId"`
 }
 type RequestBodyArrayMatch = types.RequestBodyArrayMatch
 type RequestBodyMatch = types.RequestBodyMatch
@@ -2227,6 +2228,7 @@ type Run struct {
 	Order              string               `json:"order,omitempty,omitzero"`
 	Seed               *int64               `json:"seed,omitempty,omitzero"`
 	Repeat             int64                `json:"repeat,omitempty,omitzero"`
+	SourceRunID        string               `json:"sourceRunId,omitempty,omitzero"`
 	RerunOf            string               `json:"rerunOf,omitempty,omitzero"`
 	Cases              []RunCase            `json:"cases"`
 	Devices            []string             `json:"devices"`
@@ -2708,7 +2710,7 @@ var Methods = map[string]MethodInfo{
 	"run.rerun":              {"run", true, false, "required", "run rerun", "vilox_run", "run", "Reproduce selected cells or all failed, unstable, interrupted and blocked cells.", "rpc", false},
 	"run.triage":             {"view", false, false, "required", "run triage", "vilox_run", "view", "Summarize a failed run cell and its evidence.", "rpc", false},
 	"run.export":             {"view", false, false, "required", "run export", "vilox_run", "view", "Export a reproduction zip for a run.", "rpc", false},
-	"run.import":             {"run", true, false, "required", "run import", "vilox_run", "run", "Import a reproduction zip into the workspace.", "rpc", false},
+	"run.import":             {"run", true, false, "required", "run import", "vilox_run", "run", "Restore an archived run under a new local run ID without executing the imported case. Use run.rerun explicitly to reproduce it.", "rpc", false},
 	"capture.start":          {"network.manual", true, false, "required", "capture start", "vilox_capture", "network", "Start capture on a device and return its proxy address.", "rpc", false},
 	"capture.stop":           {"network.manual", true, false, "required", "capture stop", "vilox_capture", "network", "Stop capture on a device.", "rpc", false},
 	"capture.flows":          {"network.manual", false, false, "required", "capture flows", "vilox_capture", "network", "List captured flows.", "rpc", false},

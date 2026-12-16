@@ -123,7 +123,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
 
-After fixing the source, rerun only the failed cells. By default, `reproduce` uses the source and bindings archived with the original run. `current` uses the current workspace.
+After fixing the source, rerun only the failed cells. By default, `reproduce` uses the source and bindings archived with the original run. `current` uses the current workspace. For a cross-machine rerun, the optional `deviceMap` explicitly maps original device IDs to local devices of the same platform and device kind. `cells` are selected by original device IDs.
 
 ```sh
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"CASE_ID","deviceId":"DEVICE_ID"}]'
@@ -137,7 +137,7 @@ vilox run export --run-id RUN_ID
 vilox run import --workspace TARGET_WORKSPACE --file path/to/run.vilox.zip
 ```
 
-Import only restores the reproduction bundle. It does not execute cases or perform device operations. For fields and MCP mappings, see [CLI and MCP](cli-and-mcp.md#运行矩阵与历史).
+Import restores the archive under `runs/<fresh-local-ID>` and returns the local `runId` and the archive's `sourceRunId`. Pass that `runId` to `run.rerun`. Inline resources travel with the archive. Git references and plugins retain exact locks only, and the target must already have the locked content and plugin packages available. Import does not install plugins, start a rerun, or perform device operations. For fields and MCP mappings, see [CLI and MCP](cli-and-mcp.md#运行矩阵与历史).
 
 ## Manage workspaces and run history
 

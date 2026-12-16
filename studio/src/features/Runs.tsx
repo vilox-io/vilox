@@ -9,6 +9,7 @@ import {
   Link2,
   MoreHorizontal,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   SquareCode,
@@ -23,8 +24,10 @@ import { uploadEngineFile } from "../engine-upload";
 import { caseApi } from "./cases/api";
 import {
   type CaseSummary,
+  type DeviceLike,
   type RunCell,
   type RunAttachment,
+  type RunDeviceMap,
   type RunFlow,
   type RunGet,
   type RunPlan,
@@ -44,6 +47,7 @@ import {
   isRunActive,
   listCases,
   listRuns,
+  rerunDeviceCompatible,
   rerunRun,
   runDeviceIds,
   runDuration,
@@ -52,6 +56,7 @@ import {
   runPhaseLabel,
   runStartedAt,
 } from "../run-submission";
+import { deviceKindLabel, deviceStatus, deviceSummaryLine, platformLabel } from "../device-display";
 import { iphoneDiagnostic, runReasonLabel } from "../device-state";
 import { downloadEngineFile, fetchEngineFile, fileName, readEngineText } from "../report-download";
 import {
@@ -64,6 +69,7 @@ import {
   Menu,
   PageHeader,
   SegmentedControl,
+  Select,
   Skeleton,
   StatStrip,
   Tabs,
@@ -1239,7 +1245,19 @@ function RunDetail({
 }
 
 export default function RunsPage() {
-  const { workspace, workspaceInfo, online, route, reconnect, subscribeEngineEvents, setPage, navigate } = useStudio();
+  const {
+    workspace,
+    workspaceInfo,
+    online,
+    route,
+    reconnect,
+    subscribeEngineEvents,
+    setPage,
+    navigate,
+    devices,
+    devicesStatus,
+    refreshDevices,
+  } = useStudio();
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const finishedRuns = useMemo(() => runs.filter(run => !isRunActive(run.status)), [runs]);
   const [caseIndex, setCaseIndex] = useState<Map<string, CaseSummary>>(new Map());
@@ -1267,6 +1285,9 @@ export default function RunsPage() {
   const [rerunBusy, setRerunBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
+  const [deviceMapOpen, setDeviceMapOpen] = useState(false);
+  const [deviceMapMode, setDeviceMapMode] = useState<"current" | "reproduce">("reproduce");
+  const [deviceMapDraft, setDeviceMapDraft] = useState<Record<string, string>>({});
   const bundleInput = useRef<HTMLInputElement>(null);
   const [sourcePath, setSourcePath] = useState("");
   const [sourceRunId, setSourceRunId] = useState("");
@@ -1296,6 +1317,8 @@ export default function RunsPage() {
     setSourceMode("execution");
     setSourceText("");
     setSourceError("");
+    setDeviceMapOpen(false);
+    setDeviceMapDraft({});
   }, [workspace]);
 
   useEffect(() => {
@@ -1418,6 +1441,8 @@ export default function RunsPage() {
 
   useEffect(() => {
     setLoaded(null);
+    setDeviceMapOpen(false);
+    setDeviceMapDraft({});
   }, [selectedRunId]);
 
   useEffect(() => {
@@ -1514,6 +1539,95 @@ export default function RunsPage() {
   const active = isRunActive(selectedRun?.status);
   const counts = countCells(matrix.cells);
   const failedCells = matrix.cells.filter(cell => needsRerun(cell.status));
+  const replayImported = Boolean(selectedRun?.sourceRunId) && failedCells.length === 0;
+  const rerunCells = replayImported
+    ? matrix.cells.filter(cell => cell.status === "passed")
+    : failedCells;
+  const rerunDeviceIds = new Set(rerunCells.map(cell => cell.deviceId));
+  const orderedRerunDeviceIds = (selectedRun?.devices ?? []).filter(
+    (id, index, all) => rerunDeviceIds.has(id) && all.indexOf(id) === index,
+  );
+  const rerunSourceDeviceIds = [
+    ...orderedRerunDeviceIds,
+    ...[...rerunDeviceIds].filter(id => !orderedRerunDeviceIds.includes(id)),
+  ];
+  const deviceMapAssignments = rerunSourceDeviceIds.map(sourceId => {
+    const snapshot = deviceList.find(device => device.deviceId === sourceId);
+    const originalLocal = devices.find(device => device.deviceId === sourceId);
+    const originalSelectable = Boolean(originalLocal && deviceStatus(originalLocal).selectable);
+    const targetId = Object.hasOwn(deviceMapDraft, sourceId)
+      ? deviceMapDraft[sourceId]
+      : originalSelectable ? sourceId : "";
+    const optionsById = new Map<string, DeviceLike>();
+    if (originalLocal) optionsById.set(originalLocal.deviceId, originalLocal);
+    for (const device of devices) {
+      if (rerunDeviceCompatible(snapshot, device)) {
+        optionsById.set(device.deviceId, device);
+      }
+    }
+    return {
+      sourceId,
+      snapshot,
+      originalSelectable,
+      targetId,
+      target: devices.find(device => device.deviceId === targetId),
+      options: [...optionsById.values()],
+    };
+  });
+  const unavailableRerunDevices = rerunSourceDeviceIds.flatMap(sourceId => {
+    const local = devices.find(device => device.deviceId === sourceId);
+    if (local && deviceStatus(local).selectable) return [];
+    const status = local ? deviceStatus(local) : undefined;
+    const reason = status ? status.reason || status.label : "本机未连接";
+    return [`${deviceName(sourceId, deviceList)}（${reason}）`];
+  });
+  let deviceMapProblem = "";
+  if (deviceMapOpen) {
+    if (devicesStatus === "loading") {
+      deviceMapProblem = "正在读取本机设备，请稍候。";
+    } else if (devicesStatus === "error") {
+      deviceMapProblem = "读取本机设备失败，请刷新后重试。";
+    } else if (!deviceMapAssignments.length) {
+      deviceMapProblem = "这次运行没有待复跑的格。";
+    } else {
+      const usedTargets = new Map<string, string>();
+      for (const item of deviceMapAssignments) {
+        const sourceName = deviceName(item.sourceId, deviceList);
+        if (!item.targetId) {
+          deviceMapProblem = `请为「${sourceName}」选择一台可用的本机设备。`;
+          break;
+        }
+        if (!item.target) {
+          deviceMapProblem = `「${sourceName}」选中的本机设备已断开，请重新选择。`;
+          break;
+        }
+        if (item.targetId !== item.sourceId && !rerunDeviceCompatible(item.snapshot, item.target)) {
+          deviceMapProblem = item.snapshot?.platform && item.snapshot.kind
+            ? "只能映射到同平台、同类型的本机设备。"
+            : "原运行未记录设备平台和类型，不能映射到其他设备。";
+          break;
+        }
+        const status = deviceStatus(item.target);
+        if (!status.selectable) {
+          deviceMapProblem = `「${deviceName(item.target.deviceId, devices)}」当前不可用：${status.reason || status.label}。`;
+          break;
+        }
+        const occupiedBy = usedTargets.get(item.targetId);
+        if (occupiedBy) {
+          deviceMapProblem = `「${deviceName(occupiedBy, deviceList)}」和「${sourceName}」不能映射到同一台本机设备。`;
+          break;
+        }
+        usedTargets.set(item.targetId, item.sourceId);
+      }
+    }
+  }
+  const explicitDeviceMap: RunDeviceMap = {};
+  for (const item of deviceMapAssignments) {
+    if (item.targetId && item.targetId !== item.sourceId) {
+      explicitDeviceMap[item.sourceId] = item.targetId;
+    }
+  }
+  const explicitDeviceMapCount = Object.keys(explicitDeviceMap).length;
   const cleanupErrors = selectedRun?.cleanupErrors ?? [];
   const firstEvidenceGap = selectedResult?.cells.find(cell => cell.evidenceIncomplete);
   const statsRun: RunPlan = selectedRun ?? {
@@ -1532,14 +1646,27 @@ export default function RunsPage() {
     setRefreshKey(value => value + 1);
   }
 
-  async function handleRerun(mode: "current" | "reproduce") {
+  async function handleRerun(mode: "current" | "reproduce", deviceMap?: RunDeviceMap) {
     if (!workspace || !selectedRunId || rerunBusy) return;
+    const mapping = deviceMap && Object.keys(deviceMap).length ? deviceMap : undefined;
     setRerunBusy(true);
     try {
-      const result = await rerunRun(workspace, { runId: selectedRunId, mode });
+      const result = await rerunRun(workspace, {
+        runId: selectedRunId,
+        mode,
+        ...(replayImported ? { cells: rerunCells.map(({ caseId, deviceId }) => ({ caseId, deviceId })) } : {}),
+        ...(mapping ? { deviceMap: mapping } : {}),
+      });
       setSelectedRunId(result.runId);
+      setDeviceMapOpen(false);
+      setDeviceMapDraft({});
       bump();
-      toast(mode === "current" ? "已使用当前工作区复跑" : "已使用执行时归档复跑", "ok");
+      const mapped = mapping ? Object.keys(mapping).length : 0;
+      toast(
+        (mode === "current" ? "已使用当前工作区复跑" : "已使用执行时归档复跑")
+          + (mapped ? `，已显式映射 ${mapped} 台设备` : ""),
+        "ok",
+      );
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "复现失败", "err");
     } finally {
@@ -1589,10 +1716,18 @@ export default function RunsPage() {
     try {
       const path = await uploadEngineFile(workspace, file);
       const result = await importRun(workspace, path);
+      setSelectedRunId(result.runId);
+      setSelection(undefined);
+      setDetailHidden(false);
+      setQuery("");
+      navigate("runs", { runId: result.runId });
       bump();
+      const source = result.sourceRunId && result.sourceRunId !== result.runId
+        ? `，来源运行 ${result.sourceRunId}`
+        : "";
       toast(
         `已导入 ${result.cases.length} 个用例、${result.mocks.length} 条 Mock`
-          + (result.runId ? `，来源运行 ${result.runId.slice(0, 8)}` : ""),
+          + `，已打开本机运行 ${result.runId}${source}`,
         "ok",
       );
     } catch (reason) {
@@ -1608,10 +1743,32 @@ export default function RunsPage() {
       ? "先选择一次运行"
       : active
         ? "运行结束后可复现"
-        : !failedCells.length
+        : !rerunCells.length
           ? "这次运行没有待复跑的结果格"
           : "";
   const newRunReason = !workspace ? "先选择工作区" : !online ? "引擎未连接" : "";
+
+  function openDeviceMap(mode: "current" | "reproduce") {
+    if (rerunReason || rerunBusy) return;
+    setDeviceMapMode(mode);
+    setDeviceMapDraft({});
+    setDeviceMapOpen(true);
+  }
+
+  function requestRerun(mode: "current" | "reproduce") {
+    if (rerunReason || rerunBusy) return;
+    if (devicesStatus !== "error" && unavailableRerunDevices.length > 0) {
+      openDeviceMap(mode);
+      return;
+    }
+    void handleRerun(mode);
+  }
+
+  function openDevicesForRerun() {
+    const localTarget = rerunSourceDeviceIds.find(id => devices.some(device => device.deviceId === id));
+    setDeviceMapOpen(false);
+    navigate("devices", localTarget ? { deviceId: localTarget } : {});
+  }
 
   return (
     <div className="s4-runs-page">
@@ -1636,8 +1793,13 @@ export default function RunsPage() {
               trigger={<MoreHorizontal size={16} strokeWidth={1.75} />}
               items={[
                 {
-                  label: "用当前工作区复跑异常格",
-                  onSelect: () => void handleRerun("current"),
+                  label: replayImported ? "用当前工作区复跑导入的用例" : "用当前工作区复跑异常格",
+                  onSelect: () => requestRerun("current"),
+                  disabledReason: rerunBusy ? "正在提交" : rerunReason,
+                },
+                {
+                  label: "选择复跑设备…",
+                  onSelect: () => openDeviceMap("reproduce"),
                   disabledReason: rerunBusy ? "正在提交" : rerunReason,
                 },
                 {
@@ -1693,7 +1855,7 @@ export default function RunsPage() {
                 size="sm"
                 icon={<RotateCcw size={15} strokeWidth={1.75} />}
                 disabledReason={rerunBusy ? "正在提交" : rerunReason || undefined}
-                onClick={() => void handleRerun("reproduce")}
+                onClick={() => requestRerun("reproduce")}
               >
                 {rerunBusy ? "提交中…" : "按原输入复跑"}
               </Button>
@@ -1809,6 +1971,24 @@ export default function RunsPage() {
                   </div>
                   <code className="s4-run-id">{selectedRun.runId.slice(0, 12)}</code>
                 </div>
+                {devicesStatus === "ready" && !active && unavailableRerunDevices.length > 0 && (
+                  <Banner
+                    tone="warn"
+                    className="s4-run-cleanup-warning"
+                    action={
+                      <Button size="sm" variant="secondary" onClick={() => openDeviceMap("reproduce")}>
+                        选择复跑设备
+                      </Button>
+                    }
+                  >
+                    <span className="s4-run-cleanup-copy">
+                      <strong>原运行设备不在本机或当前不可用</strong>
+                      <span>
+                        {unavailableRerunDevices.join("、")}。请显式选择同平台、同类型的本机设备后复跑。
+                      </span>
+                    </span>
+                  </Banner>
+                )}
                 {cleanupErrors.length > 0 && (
                   <Banner tone="warn" className="s4-run-cleanup-warning">
                     <span className="s4-run-cleanup-copy">
@@ -2030,6 +2210,146 @@ export default function RunsPage() {
           <EmptyState title="没有源码" description="这个用例文件没有可显示的源码。" />
         )}
       </Drawer>
+      <Dialog
+        open={deviceMapOpen}
+        onClose={() => {
+          if (!rerunBusy) setDeviceMapOpen(false);
+        }}
+        title="选择复跑设备"
+        footer={
+          <>
+            <Button variant="ghost" disabled={rerunBusy} onClick={() => setDeviceMapOpen(false)}>取消</Button>
+            <Button
+              variant="primary"
+              disabled={rerunBusy}
+              disabledReason={rerunBusy ? "正在提交" : deviceMapProblem || undefined}
+              onClick={() => {
+                if (deviceMapProblem) return;
+                void handleRerun(deviceMapMode, explicitDeviceMap);
+              }}
+            >
+              {rerunBusy
+                ? "提交中…"
+                : `${deviceMapMode === "current" ? "用当前工作区复跑" : "按原输入复跑"}`
+                  + (explicitDeviceMapCount
+                    ? `（映射 ${explicitDeviceMapCount} 台）`
+                    : "")}
+            </Button>
+          </>
+        }
+      >
+        <div className="s4-launcher">
+          <section className="s4-launcher-section">
+            <div className="s4-launcher-heading">
+              <h3>复跑方式</h3>
+              <span>{rerunCells.length} 格待复跑</span>
+            </div>
+            <SegmentedControl
+              ariaLabel="复跑输入来源"
+              items={[
+                { id: "reproduce", label: "按原输入复跑" },
+                { id: "current", label: "用当前工作区复跑" },
+              ]}
+              value={deviceMapMode}
+              onChange={id => setDeviceMapMode(id === "current" ? "current" : "reproduce")}
+            />
+            <p className="s4-muted">
+              {deviceMapMode === "current"
+                ? "使用当前工作区的用例、Mock 与绑定，沿用待复跑格、重复次数和顺序。"
+                : "使用原运行归档的源码、Mock、环境与绑定。"}
+            </p>
+          </section>
+          <section className="s4-launcher-section">
+            <div className="s4-launcher-heading">
+              <h3>原设备 → 本机设备</h3>
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<RefreshCw size={13} strokeWidth={1.75} />}
+                disabled={!online || devicesStatus === "loading"}
+                onClick={() => void refreshDevices()}
+              >
+                {devicesStatus === "loading" ? "刷新中…" : "刷新设备"}
+              </Button>
+            </div>
+            <p className="s4-muted">
+              只允许同平台、同类型的本机设备；未改选时沿用原设备，不会自动猜测映射。
+            </p>
+            {devicesStatus === "loading" && !devices.length ? (
+              <Skeleton lines={3} />
+            ) : (
+              <div className="s4-pick-list">
+                {deviceMapAssignments.map(item => {
+                  const sourceName = deviceName(item.sourceId, deviceList);
+                  const usableOptions = item.options.filter(device => deviceStatus(device).selectable);
+                  const hasVisibleTarget = item.options.some(device => device.deviceId === item.targetId);
+                  return (
+                    <div className="s4-pick-row" key={item.sourceId}>
+                      <span className="s4-pick-copy">
+                        <strong title={item.sourceId}>{sourceName}</strong>
+                        <small>
+                          {item.snapshot?.platform && item.snapshot.kind
+                            ? `${platformLabel(item.snapshot.platform)} · ${deviceKindLabel(item.snapshot.kind)}`
+                            : "原运行未记录平台和类型"}
+                        </small>
+                        {!usableOptions.length && (
+                          <small className="s4-pick-reason">
+                            {item.snapshot?.platform && item.snapshot.kind
+                              ? "没有可用的同平台、同类型本机设备"
+                              : "缺少设备类型，不能安全映射到其他设备"}
+                          </small>
+                        )}
+                      </span>
+                      <Select
+                        aria-label={`${sourceName} 的复跑设备`}
+                        disabled={rerunBusy}
+                        style={{ width: "220px", maxWidth: "52%" }}
+                        value={hasVisibleTarget ? item.targetId : ""}
+                        onChange={event => setDeviceMapDraft(current => ({
+                          ...current,
+                          [item.sourceId]: event.target.value,
+                        }))}
+                      >
+                        {(!item.originalSelectable || (item.targetId && !hasVisibleTarget)) && (
+                          <option value="" disabled>请选择本机设备</option>
+                        )}
+                        {item.options.map(device => {
+                          const status = deviceStatus(device);
+                          const disabled = !status.selectable;
+                          const qualifier = !status.selectable ? status.reason || status.label : "";
+                          return (
+                            <option key={device.deviceId} value={device.deviceId} disabled={disabled}>
+                              {[
+                                device.deviceId === item.sourceId ? "沿用原设备" : "",
+                                deviceName(device.deviceId, devices),
+                                deviceSummaryLine(device),
+                                qualifier,
+                              ].filter(Boolean).join(" · ")}
+                            </option>
+                          );
+                        })}
+                      </Select>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {devicesStatus === "error" && (
+              <p className="s4-inline-error" role="alert">读取本机设备失败，请刷新后重试。</p>
+            )}
+          </section>
+          {deviceMapProblem && (
+            <p className="s4-muted" role="status">
+              <strong>暂不能提交：</strong>{deviceMapProblem}
+            </p>
+          )}
+          <div>
+            <Button size="sm" variant="secondary" disabled={rerunBusy} onClick={openDevicesForRerun}>
+              打开设备页
+            </Button>
+          </div>
+        </div>
+      </Dialog>
       <Dialog
         open={cancelOpen}
         onClose={() => setCancelOpen(false)}

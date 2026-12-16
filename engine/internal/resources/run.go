@@ -450,6 +450,45 @@ func (manager *Manager) CheckoutLocked(
 	}, nil
 }
 
+// PortableInline carries the archived bytes, never the current mount or a
+// remote repository location supplied by an imported archive.
+type PortableInline struct {
+	File string `json:"file"`
+	Body []byte `json:"body"`
+}
+
+func (manager *Manager) ExportInline(b contracts.ResourceBinding) (PortableInline, error) {
+	dir, snapshot, err := manager.loadLockedSnapshot(b)
+	if err != nil {
+		return PortableInline{}, err
+	}
+	if !snapshot.Inline {
+		return PortableInline{}, errors.New("RESOURCE_LOCK_INVALID")
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "content", snapshot.File))
+	if err != nil {
+		return PortableInline{}, err
+	}
+	if inlineRevision(raw) != b.ResolvedRevision {
+		return PortableInline{}, errors.New("RESOURCE_LOCK_CONTENT_MISMATCH")
+	}
+	return PortableInline{File: snapshot.File, Body: raw}, nil
+}
+
+func (manager *Manager) RestoreInline(ctx context.Context, b contracts.ResourceBinding, value PortableInline) error {
+	snapshot := lockedResourceMetadata{
+		Binding: b, Inline: true, File: value.File,
+		Reference: Reference{ID: b.EntryRef.EntryID, DefaultVersionPolicy: VersionFixed},
+	}
+	if err := validateLockedSnapshot(b, snapshot); err != nil {
+		return err
+	}
+	if b.VersionPolicy != VersionFixed || inlineRevision(value.Body) != b.ResolvedRevision {
+		return errors.New("RESOURCE_LOCK_CONTENT_MISMATCH")
+	}
+	return manager.storeLockedSnapshot(ctx, snapshot, value.Body)
+}
+
 func (manager *Manager) HasLocked(ctx context.Context, workspace string, binding contracts.ResourceBinding) bool {
 	if err := ctx.Err(); err != nil {
 		return false

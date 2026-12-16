@@ -117,16 +117,16 @@ vilox run rerun --run-id RUN_ID --mode current
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"cases/example.vilox.ts#TEST_ID","deviceId":"DEVICE_ID"}]'
 ```
 
-`--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、baseline、Mock、场景和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数和执行顺序，应用和环境按当前工作区解析，场景使用当前工作区的活动场景。省略 `cells` 时，复跑所有聚合为 `failed`、`unstable`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。
+`--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、baseline、Mock、场景和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数和执行顺序，应用和环境按当前工作区解析，场景使用当前工作区的活动场景。省略 `cells` 时，复跑所有聚合为 `failed`、`unstable`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。`run.rerun` 接受可选的 `deviceMap`，将原设备 ID 显式映射为同平台、同设备类型的本机设备 ID，`cells` 中的 `deviceId` 按原运行设备 ID 选择。
 
-`run export` 返回 `.vilox.zip` 的本地 `path`，其中包含复现所需的运行计划、冻结输入、绑定和结果证据。省略 `cells` 时导出所有结果格。各次执行的步骤、截图、界面树与附件随包导出。设备日志和流量摘要仅随未通过或缺证的执行导出，流量正文保留在本机。
+`run export` 返回 `.vilox.zip` 的本地 `path`，其中包含复现所需的运行计划、冻结输入、绑定、内联资源内容和结果证据。省略 `cells` 时导出所有结果格。各次执行的步骤、截图、界面树与附件随包导出。设备日志和流量摘要仅随未通过或缺证的执行导出，流量正文保留在本机。
 
 ```sh
 vilox run export --run-id RUN_ID
 vilox run import --file path/to/run.vilox.zip
 ```
 
-导入把包发布到当前工作区的 `imported/`，返回 `runId`、`caseIds` 和 `mocks`，不会执行安装、运行或代理写入。MCP 使用同一个 `vilox_run` 工具，对应 action 为 `get`、`rerun`、`export` 和 `import`，字段与 CLI 相同。
+导入将归档恢复到当前工作区的 `runs/<全新本机ID>/`，返回新的 `runId`、归档来源 `sourceRunId`、`caseIds` 和 `mocks`。内联资源随包恢复。Git 引用和插件仅保留精确锁，目标环境须具备对应提交与已安装插件。导入不安装插件，也不启动复跑，不执行设备操作或代理写入。返回的 `runId` 可直接传给 `run.rerun`。MCP 使用同一个 `vilox_run` 工具，对应 action 为 `get`、`rerun`、`export` 和 `import`，字段与 CLI 相同。
 
 ## 退出码
 

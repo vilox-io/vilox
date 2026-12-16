@@ -83,6 +83,7 @@ type Commit struct {
 // Record is the on-disk run.json.
 type Record struct {
 	Plan
+	SourceRunID        string                      `json:"sourceRunId,omitempty"`
 	RunID              string                      `json:"runId"`
 	Status             string                      `json:"status"`
 	Phase              string                      `json:"phase,omitempty"`
@@ -271,6 +272,40 @@ func Create(workspaceRoot string, plan Plan) (*Run, error) {
 		return nil, err
 	}
 	return run, nil
+}
+
+// Restore writes an imported run inside a private staging directory. The caller
+// publishes the entire directory after restoring its frozen inputs and evidence.
+func Restore(dir string, record Record, result Result) (Record, error) {
+	if err := validatePlan(record.Plan); err != nil {
+		return Record{}, err
+	}
+	if validRunID(record.RunID) != nil || result.RunID != record.RunID || !Terminal(result.Status) ||
+		len(record.Cases) == 0 || len(record.Devices) == 0 || len(result.Running) > 0 {
+		return Record{}, errors.New("RUN_IMPORT_RESULT_INVALID")
+	}
+	for _, row := range result.Cells {
+		if !Terminal(row.Status) || !slotSelected(record.Plan, row.CaseID, row.DeviceID) {
+			return Record{}, errors.New("RUN_CELL_INVALID")
+		}
+	}
+	id, err := newRunID()
+	if err != nil {
+		return Record{}, err
+	}
+	record.SourceRunID, record.RunID = record.RunID, id
+	record.RerunOf = ""
+	record.Status, record.Phase = result.Status, ""
+	record.CleanupErrors, record.EvidenceIncomplete = result.CleanupErrors, result.EvidenceIncomplete
+	record.CreatedAt = nowString()
+	run := &Run{id: id, dir: dir, record: record, cells: result.Cells}
+	if err := run.writeRecord(); err != nil {
+		return Record{}, err
+	}
+	if err := run.writeAttemptsLocked(); err != nil {
+		return Record{}, err
+	}
+	return record, nil
 }
 
 // Open reads an existing run directory.

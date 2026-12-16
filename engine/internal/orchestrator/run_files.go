@@ -830,7 +830,7 @@ func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID strin
 	return errors.New("RUN_NOT_OWNED")
 }
 
-func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef, mode string) (string, error) {
+func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef, mode string, deviceMap map[string]string) (string, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return "", err
@@ -849,6 +849,11 @@ func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string
 	}
 	if len(paths) == 0 || len(devices) == 0 {
 		return "", errors.New("RUN_RERUN_EMPTY")
+	}
+	if len(deviceMap) > 0 {
+		if err := o.remapRunDevices(ctx, plan, devices, selected, deviceMap); err != nil {
+			return "", err
+		}
 	}
 	if mode == "current" {
 		return o.StartFiles(ctx, workspace, RunRequest{
@@ -1136,10 +1141,25 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	if err != nil {
 		return "", err
 	}
-	if _, err = rundir.DecodeBindings(bindingsRaw); err != nil {
+	bindings, err := rundir.DecodeBindings(bindingsRaw)
+	if err != nil {
 		return "", err
 	}
 	files[rundir.BindingsFile] = bindingsRaw
+	inline := map[string]resources.PortableInline{}
+	for _, binding := range bindings.Resources {
+		if !strings.HasPrefix(binding.ResolvedRevision, "sha256:") {
+			continue
+		}
+		if o.Protocol == nil || o.Protocol.Resources == nil {
+			return "", errors.New("RESOURCE_MANAGER_UNAVAILABLE")
+		}
+		value, err := o.Protocol.Resources.ExportInline(binding)
+		if err != nil {
+			return "", err
+		}
+		inline[binding.Input] = value
+	}
 	plan := run.Plan()
 	results, err := filteredResults(run, cells)
 	if err != nil {
@@ -1149,21 +1169,10 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	if err != nil {
 		return "", err
 	}
-	exportedPlan := plan
-	exportedPlan.Cases = selectedCases
-	exportedPlan.Devices = selectedDevices
-	exportedPlan.Cells = selectedCells
-	bundle := map[string]any{
-		"runId": runID, "kind": plan.Kind, "repeat": plan.Repeat, "rerunOf": plan.RerunOf,
-		"cases": exportedPlan.Cases, "devices": exportedPlan.Devices, "cells": exportedPlan.Cells, "appRef": plan.App,
-		"environment": plan.Environment, "scene": plan.Scene, "commits": plan.Commits, "snapshot": plan.Snapshot,
-	}
-	if plan.Order != "" {
-		bundle["order"] = plan.Order
-	}
-	if plan.Seed != nil {
-		bundle["seed"] = *plan.Seed
-	}
+	record := run.Record()
+	record.Cases, record.Devices, record.Cells = selectedCases, selectedDevices, selectedCells
+	record.App.Path = ""
+	bundle := runBundle{Record: record, Inline: inline}
 	raw, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {
 		return "", err
@@ -1187,13 +1196,21 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 			return "", err
 		}
 		files[path.Join(rundir.InputsDir, "snapshot.json")] = snapshotRaw
-		if manifestRaw, err := os.ReadFile(filepath.Join(run.Dir(), rundir.InputsDir, "manifest.json")); err == nil {
-			files[path.Join(rundir.InputsDir, "manifest.json")] = manifestRaw
+		manifest, err := rundir.ReadInputsManifest(run.Dir())
+		if err != nil {
+			return "", err
 		}
+		for i := range manifest.Files {
+			manifest.Files[i].Source = manifest.Files[i].Path
+		}
+		manifestRaw, err := json.Marshal(manifest)
+		if err != nil {
+			return "", err
+		}
+		files[path.Join(rundir.InputsDir, "manifest.json")] = manifestRaw
 	}
-	record := run.Record()
 	result := rundir.Result{
-		RunID: run.ID(), Status: record.Status,
+		RunID: run.ID(), Status: record.Status, StartedAt: record.StartedAt, FinishedAt: record.FinishedAt,
 		CleanupErrors: filterCleanupErrors(record.CleanupErrors, selectedDevices),
 		Cells:         results,
 	}
@@ -1440,104 +1457,4 @@ func writeZip(target string, files map[string][]byte, runDir string, results []r
 		return err
 	}
 	return os.Link(name, target)
-}
-
-// ImportFileRun publishes each validated run package in its own directory under imported/.
-func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive string) (result map[string]any, err error) {
-	w, root, err := o.caseRoot(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	if !filepath.IsAbs(archive) {
-		archive = filepath.Join(w.Root, filepath.FromSlash(archive))
-	}
-	reader, err := zip.OpenReader(archive)
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	if err := root.MkdirAll("imported", 0755); err != nil {
-		return nil, err
-	}
-	name := fmt.Sprintf("run-%016x", rand.Uint64())
-	staging := path.Join("imported", "."+name)
-	destination := path.Join("imported", name)
-	if err := root.Mkdir(staging, 0755); err != nil {
-		return nil, err
-	}
-	defer func() {
-		if err != nil {
-			err = errors.Join(err, root.RemoveAll(staging))
-		}
-	}()
-	staged, err := root.OpenRoot(staging)
-	if err != nil {
-		return nil, err
-	}
-	defer staged.Close()
-	runID := ""
-	cases, mocks := []string{}, []string{}
-	for _, file := range reader.File {
-		clean := path.Clean(file.Name)
-		if clean == "." || !filepath.IsLocal(clean) || strings.Contains(clean, `\`) {
-			return nil, errors.New("RUN_IMPORT_PATH_INVALID")
-		}
-		if file.FileInfo().IsDir() {
-			continue
-		}
-		data, err := readZipFile(file)
-		if err != nil {
-			return nil, err
-		}
-		if err := writeCaseFile(staged, clean, data); err != nil {
-			return nil, err
-		}
-		if file.Name == "bundle.json" {
-			var bundle struct {
-				RunID string `json:"runId"`
-			}
-			if json.Unmarshal(data, &bundle) == nil {
-				runID = bundle.RunID
-			}
-		}
-		relative := path.Join(destination, clean)
-		if strings.HasSuffix(clean, ".vilox.ts") {
-			cases = append(cases, relative)
-		}
-		if strings.HasPrefix(clean, "mocks/") {
-			mocks = append(mocks, relative)
-		}
-	}
-	if runID == "" {
-		runID = time.Now().UTC().Format("20060102-150405")
-	}
-	sort.Strings(cases)
-	sort.Strings(mocks)
-	bindingsRaw, err := staged.ReadFile(rundir.BindingsFile)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("RUN_BINDINGS_NOT_FOUND")
-	}
-	if err != nil {
-		return nil, err
-	}
-	if _, err = rundir.DecodeBindings(bindingsRaw); err != nil {
-		return nil, err
-	}
-	if err = ctx.Err(); err != nil {
-		return nil, err
-	}
-	if err = root.Rename(staging, destination); err != nil {
-		return nil, err
-	}
-	return map[string]any{"cases": cases, "mocks": mocks, "runId": runID, "caseIds": cases, "sceneId": ""}, nil
-}
-
-func readZipFile(file *zip.File) ([]byte, error) {
-	reader, err := file.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer reader.Close()
-	return io.ReadAll(reader)
 }
