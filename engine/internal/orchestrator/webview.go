@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/store"
 	"github.com/vilox-io/vilox/engine/internal/webview"
 )
@@ -189,6 +190,14 @@ func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[stri
 		inspection := o.webOperation(ctx, c, "web.inspect", map[string]any{"contextId": params["contextId"], "selector": params["selector"]})
 		if inspection.Err != nil {
 			assertion.Actual = "DOM inspection unavailable"
+			if webInspectionUnavailable(inspection.Err) {
+				return stepOutcome{
+					Assertion: assertion,
+					Unverified: "ASSERTION_UNVERIFIED: DOM inspection unavailable: " +
+						inspection.Err.Error(),
+					Value: map[string]any{"status": "unverified", "obligationId": id},
+				}
+			}
 			return stepOutcome{Assertion: assertion, Err: inspection.Err}
 		}
 		view, _ := inspection.Value.(contracts.WebInspection)
@@ -199,7 +208,11 @@ func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[stri
 		}
 		if time.Now().After(deadline) {
 			if !fact.known {
-				return stepOutcome{Assertion: assertion, Err: errors.New("ASSERTION_UNVERIFIED: DOM facts unavailable")}
+				return stepOutcome{
+					Assertion:  assertion,
+					Unverified: "ASSERTION_UNVERIFIED: DOM facts unavailable",
+					Value:      map[string]any{"status": "unverified", "obligationId": id},
+				}
 			}
 			return stepOutcome{Assertion: assertion, Err: errors.New("ASSERTION_FAILED: DOM did not satisfy the expectation")}
 		}
@@ -209,6 +222,15 @@ func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[stri
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
+}
+
+func webInspectionUnavailable(err error) bool {
+	switch errs.CodeOf(err) {
+	case "WEBVIEW_DOCUMENT_UNAVAILABLE", "WEBVIEW_RESULT_UNAVAILABLE",
+		"WEBVIEW_FRAME_DOM_UNAVAILABLE", "WEBVIEW_FRAME_PROJECTION_UNAVAILABLE":
+		return true
+	}
+	return false
 }
 
 type webMatchFact struct {

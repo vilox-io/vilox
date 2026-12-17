@@ -1112,18 +1112,44 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 	}
 	failedStep := -1
 	summary := cell.Reason
+	if cell.Status == rundir.StatusUnverified {
+		failedStep = 0
+		if summary == "" {
+			summary = "ASSERTION_UNVERIFIED"
+		}
+	}
 	if summary == "" {
 		summary = "no failed step"
 	}
+	screenshot, tree := "", ""
 	for _, step := range steps {
-		if step.Index != cell.FailedStep || step.Attempt != cell.Attempt {
+		if step.Attempt != cell.Attempt {
 			continue
 		}
-		failedStep = step.Index
-		summary = strings.TrimSpace(step.Action + " " + step.Target)
-		if step.Error != "" {
-			summary += ": " + step.Error
+		if cell.Status == rundir.StatusFailed {
+			if step.Index != cell.FailedStep {
+				continue
+			}
+			failedStep = step.Index
+		} else if cell.Status == rundir.StatusUnverified {
+			if step.Status != rundir.StatusUnverified {
+				continue
+			}
+			failedStep = 0
+		} else {
+			break
 		}
+		detail := strings.TrimSpace(step.Action + " " + step.Target)
+		if step.Error != "" {
+			if detail != "" {
+				detail += ": "
+			}
+			detail += step.Error
+		}
+		if detail != "" {
+			summary = detail
+		}
+		screenshot, tree = step.Screenshot, step.Tree
 		break
 	}
 	relative := func(name string) string {
@@ -1134,6 +1160,30 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 		value, _ := filepath.Rel(run.Dir(), file)
 		return filepath.ToSlash(value)
 	}
+	runFile := func(name string) string {
+		clean := filepath.Clean(filepath.FromSlash(name))
+		if clean == "." || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+			return ""
+		}
+		file := filepath.Join(run.Dir(), clean)
+		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			return ""
+		}
+		value, err := filepath.Rel(run.Dir(), file)
+		if err != nil {
+			return ""
+		}
+		return filepath.ToSlash(value)
+	}
+	screenshot, tree = runFile(screenshot), runFile(tree)
+	if cell.Status == rundir.StatusFailed && failedStep > 0 {
+		if screenshot == "" {
+			screenshot = relative(fmt.Sprintf("step-%03d.jpg", failedStep))
+		}
+		if tree == "" {
+			tree = relative(fmt.Sprintf("tree-%03d.json", failedStep))
+		}
+	}
 	deviceLog := relative("device.log")
 	if deviceLog == "" {
 		deviceLog = relative("device.log.gz")
@@ -1141,8 +1191,8 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 	return map[string]any{
 		"summary": summary, "failedStep": failedStep, "attempt": cell.Attempt,
 		"evidence": map[string]any{
-			"cell": cellID, "screenshot": relative(fmt.Sprintf("step-%03d.jpg", failedStep)),
-			"tree":      relative(fmt.Sprintf("tree-%03d.json", failedStep)),
+			"cell": cellID, "screenshot": screenshot,
+			"tree":      tree,
 			"deviceLog": deviceLog, "deviceLogStatus": relative("device-log-status.json"), "flows": relative("flows.jsonl"),
 		},
 	}, nil

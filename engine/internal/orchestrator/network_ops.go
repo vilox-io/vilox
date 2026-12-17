@@ -358,7 +358,10 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 	result["check"] = map[string]any{"status": "pass", "obligationId": obligationID}
 	if !capturedFlowsComplete(matched) {
 		result["check"] = map[string]any{"status": "unverified", "obligationId": obligationID}
-		return stepOutcome{Assertion: assertion, Value: result, Err: errors.New("ASSERTION_UNVERIFIED: recording window captured incomplete matching request(s)")}
+		return stepOutcome{
+			Assertion: assertion, Value: result,
+			Unverified: "ASSERTION_UNVERIFIED: recording window captured incomplete matching request(s)",
+		}
 	}
 	if len(matched) != times {
 		result["check"] = map[string]any{"status": "fail", "obligationId": obligationID}

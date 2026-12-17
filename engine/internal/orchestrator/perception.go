@@ -305,6 +305,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 	app := getString(params, "app")
 	assertion := outcome.Assertion
 	var observed bool
+	var evaluated bool
 	var lastActual string
 	var readErr error
 	deadline, _ := ctx.Deadline()
@@ -355,6 +356,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 		}
 		observed = true
 		if known {
+			evaluated = true
 			lastActual = actual
 		}
 		if timeout == 0 {
@@ -385,6 +387,17 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 		}
 		outcome.Err = fmt.Errorf("OBSERVATION_WAIT_TIMEOUT: %s", lastActual)
 	default:
+		if !evaluated {
+			outcome.Unverified = "ASSERTION_UNVERIFIED"
+			if assertion.Actual != "" {
+				outcome.Unverified += ": " + assertion.Actual
+			}
+			outcome.Value = map[string]any{"status": "unverified", "obligationId": assertion.ID}
+			return outcome
+		}
+		if lastActual != "" {
+			assertion.Actual = lastActual
+		}
 		message := "element did not satisfy the expectation"
 		if assertion.Actual != "" {
 			message += ": " + assertion.Actual
@@ -491,7 +504,11 @@ func uiAssertionOutcome(assertion *rundir.Assertion, target string, matched, kno
 		return stepOutcome{Target: target, Assertion: assertion, Err: err}
 	}
 	if !known {
-		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("ASSERTION_UNVERIFIED: " + actual)}
+		return stepOutcome{
+			Target: target, Assertion: assertion,
+			Unverified: "ASSERTION_UNVERIFIED: " + actual,
+			Value:      map[string]any{"status": "unverified", "obligationId": assertion.ID},
+		}
 	}
 	if !matched {
 		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("ASSERTION_FAILED: " + actual)}

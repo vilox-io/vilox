@@ -221,7 +221,7 @@ func aggregatePlannedCells(plan Plan, rows []CellResult) []CellResult {
 func rerunOriginalSlots(root rerunArchive) map[CellRef]CellResult {
 	failed := map[CellRef]CellResult{}
 	for _, result := range root.cells {
-		if !NeedsRerun(result.Status) {
+		if result.Status == StatusUnverified || !NeedsRerun(result.Status) {
 			continue
 		}
 		failed[CellRef{
@@ -238,10 +238,12 @@ func resolveRerunOutcome(
 ) *RerunResolution {
 	states := map[CellRef]rerunSlotState{}
 	rootPassed := map[CellRef]bool{}
+	originalUnverified := map[CellRef]bool{}
 	for _, result := range root.cells {
 		cell := CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}
 		states[cell] = rerunArchiveState(root, result)
 		rootPassed[cell] = result.Status == StatusPassed
+		originalUnverified[cell] = result.Status == StatusUnverified
 	}
 
 	attempted := false
@@ -259,7 +261,7 @@ func resolveRerunOutcome(
 				continue
 			}
 			candidate := rerunArchiveState(scope.archive, result)
-			if rerunStateNewer(candidate, current) {
+			if rerunStatePreferred(candidate, current) {
 				states[cell] = candidate
 			}
 		}
@@ -281,8 +283,15 @@ func resolveRerunOutcome(
 			break
 		}
 	}
+	unresolved := false
+	for cell, unverified := range originalUnverified {
+		if unverified && states[cell].result.Status != StatusPassed {
+			unresolved = true
+			break
+		}
+	}
 	status := RerunResolutionFailed
-	if recovered == len(originalFailures) && !regressed {
+	if recovered == len(originalFailures) && !regressed && !unresolved {
 		status = RerunResolutionPassed
 	}
 	return &RerunResolution{
@@ -290,6 +299,16 @@ func resolveRerunOutcome(
 		RecoveredFailures: recovered,
 		Status:            status,
 	}
+}
+
+func rerunStatePreferred(candidate, current rerunSlotState) bool {
+	if current.result.Status == StatusFailed && candidate.result.Status == StatusUnverified {
+		return false
+	}
+	if current.result.Status == StatusUnverified && candidate.result.Status == StatusFailed {
+		return true
+	}
+	return rerunStateNewer(candidate, current)
 }
 
 func rerunRecoveryTrusted(archive rerunArchive, result CellResult) bool {
