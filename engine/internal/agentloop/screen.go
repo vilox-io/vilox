@@ -13,33 +13,37 @@ import (
 // References only address the latest live frame. The durable selector uses
 // semantic properties and the closest named ancestor, never a list index.
 type screenNode struct {
-	Ref          int    `json:"ref"`
-	Parent       int    `json:"parent,omitempty"`
-	ID           string `json:"id,omitempty"`
-	Text         string `json:"text,omitempty"`
-	CaptionClass string `json:"captionClass,omitempty"`
-	LengthUTF16  int    `json:"lengthUTF16,omitempty"`
-	TextTail     string `json:"textTail,omitempty"`
-	Label        string `json:"label,omitempty"`
-	Role         string `json:"role,omitempty"`
-	Enabled      bool   `json:"enabled"`
-	Clickable    bool   `json:"clickable,omitempty"`
-	Editable     bool   `json:"editable,omitempty"`
-	Scrollable   bool   `json:"scrollable,omitempty"`
-	Checked      *bool  `json:"checked,omitempty"`
-	Selected     *bool  `json:"selected,omitempty"`
-	Focused      *bool  `json:"focused,omitempty"`
-	Protected    bool   `json:"protected,omitempty"`
+	Ref                 int    `json:"ref"`
+	Parent              int    `json:"parent,omitempty"`
+	ID                  string `json:"id,omitempty"`
+	Text                string `json:"text,omitempty"`
+	CaptionClass        string `json:"captionClass,omitempty"`
+	LengthUTF16         int    `json:"lengthUTF16,omitempty"`
+	TextTail            string `json:"textTail,omitempty"`
+	Label               string `json:"label,omitempty"`
+	Role                string `json:"role,omitempty"`
+	Enabled             bool   `json:"enabled"`
+	Clickable           bool   `json:"clickable,omitempty"`
+	Editable            bool   `json:"editable,omitempty"`
+	Scrollable          bool   `json:"scrollable,omitempty"`
+	Checked             *bool  `json:"checked,omitempty"`
+	Selected            *bool  `json:"selected,omitempty"`
+	Focused             *bool  `json:"focused,omitempty"`
+	Protected           bool   `json:"protected,omitempty"`
+	InputProtection     string `json:"inputProtection,omitempty"`
+	LocalInputAvailable bool   `json:"localInputAvailable,omitempty"`
+	LocalInputReason    string `json:"localInputReason,omitempty"`
 }
 
 type liveScreen struct {
-	ObservationID  string       `json:"observationId"`
-	DeviceID       string       `json:"deviceId"`
-	AppID          string       `json:"appId"`
-	Nodes          []screenNode `json:"nodes"`
-	Protected      bool         `json:"protected,omitempty"`
-	Truncated      bool         `json:"truncated,omitempty"`
-	ValuesRedacted bool         `json:"valuesRedacted,omitempty"`
+	ObservationID     string                                    `json:"observationId"`
+	DeviceID          string                                    `json:"deviceId"`
+	AppID             string                                    `json:"appId"`
+	Nodes             []screenNode                              `json:"nodes"`
+	LocalInputTargets map[int]contracts.NativeActTargetIdentity `json:"localInputTargets,omitempty"`
+	Protected         bool                                      `json:"protected,omitempty"`
+	Truncated         bool                                      `json:"truncated,omitempty"`
+	ValuesRedacted    bool                                      `json:"valuesRedacted,omitempty"`
 }
 
 // Some native trees cannot identify secure editors. Keep the control
@@ -92,7 +96,11 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 				Parent: parent, ID: node.ID, Enabled: node.Enabled, Clickable: node.Clickable,
 				Editable: node.Editable != nil && *node.Editable, Scrollable: node.Scrollable != nil && *node.Scrollable,
 				Focused: node.Focused, Checked: node.Checked, Selected: node.Selected,
-				Protected: node.InputProtection == "protected",
+				Protected:       node.InputProtection == "protected",
+				InputProtection: node.InputProtection,
+			}
+			if item.InputProtection == "" && item.Editable {
+				item.InputProtection = "unknown"
 			}
 			if node.Role != nil {
 				item.Role = *node.Role
@@ -128,6 +136,14 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 			next := parent
 			if item.Role == "webview" || item.ID != "" || item.Text != "" || item.Label != "" || item.Editable || item.Clickable || item.Scrollable {
 				item.Ref = len(screen.Nodes) + 1
+				if item.Editable {
+					if identity, ok := observedTargetIdentity(node); ok {
+						if screen.LocalInputTargets == nil {
+							screen.LocalInputTargets = make(map[int]contracts.NativeActTargetIdentity)
+						}
+						screen.LocalInputTargets[item.Ref] = identity
+					}
+				}
 				screen.Nodes = append(screen.Nodes, item)
 				next = item.Ref
 			}
@@ -135,6 +151,7 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 		}
 	}
 	visit(roots, 0)
+	screen.annotateLocalInput()
 	return screen
 }
 
@@ -248,6 +265,116 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 	return nil, errors.New("AGENT_NODE_AMBIGUOUS")
 }
 
+func localInputProtection(node screenNode) string {
+	protection := node.InputProtection
+	if protection == "" && node.Protected {
+		protection = "protected"
+	}
+	return protection
+}
+
+func observedTargetIdentity(node contracts.UINode) (contracts.NativeActTargetIdentity, bool) {
+	if strings.TrimSpace(node.ID) == "" || node.Class == "" || node.Editable == nil || len(node.Bounds) != 4 {
+		return contracts.NativeActTargetIdentity{}, false
+	}
+	for _, field := range node.UnavailableFields {
+		switch field {
+		case "id", "class", "bounds", "enabled", "editable":
+			return contracts.NativeActTargetIdentity{}, false
+		}
+	}
+	for _, value := range node.Bounds {
+		if value < 0 || value > 9007199254740991 {
+			return contracts.NativeActTargetIdentity{}, false
+		}
+	}
+	return contracts.NativeActTargetIdentity{
+		ID:       node.ID,
+		Class:    node.Class,
+		Bounds:   append([]int64(nil), node.Bounds...),
+		Enabled:  node.Enabled,
+		Editable: *node.Editable,
+	}, true
+}
+
+// Local input needs a protected or unknown editable control with one stable
+// ID in a complete projection. The projection and dispatch share this check.
+func (s *liveScreen) localInputRefusal(node screenNode) string {
+	if !node.Editable {
+		return "AGENT_LOCAL_INPUT_NOT_EDITABLE"
+	}
+	protection := localInputProtection(node)
+	if protection != "protected" && protection != "unknown" {
+		return "AGENT_LOCAL_INPUT_NOT_PROTECTED"
+	}
+	if !node.Enabled {
+		return "AGENT_NODE_DISABLED"
+	}
+	if strings.TrimSpace(node.ID) == "" || s.Truncated {
+		return "AGENT_LOCAL_INPUT_SELECTOR_UNAVAILABLE"
+	}
+	matches := 0
+	for _, candidate := range s.Nodes {
+		if candidate.ID == node.ID {
+			matches++
+		}
+	}
+	if matches != 1 {
+		return "AGENT_LOCAL_INPUT_SELECTOR_UNAVAILABLE"
+	}
+	if _, ok := s.LocalInputTargets[node.Ref]; !ok {
+		return "AGENT_LOCAL_INPUT_SELECTOR_UNAVAILABLE"
+	}
+	return ""
+}
+
+func (s *liveScreen) annotateLocalInput() {
+	for index := range s.Nodes {
+		node := &s.Nodes[index]
+		if !node.Editable {
+			continue
+		}
+		protection := localInputProtection(*node)
+		if protection != "protected" && protection != "unknown" {
+			continue
+		}
+		if reason := s.localInputRefusal(*node); reason != "" {
+			node.LocalInputReason = reason
+		} else {
+			node.LocalInputAvailable = true
+		}
+	}
+}
+
+// Local input only addresses a protected or unknown editable control by a
+// unique observed ID. It never falls back to text, labels or coordinates.
+func (s *liveScreen) localInputSelector(ref int) (map[string]any, contracts.NativeActTargetIdentity, error) {
+	var identity contracts.NativeActTargetIdentity
+	if s == nil || ref < 1 || ref > len(s.Nodes) {
+		return nil, identity, errors.New("AGENT_NODE_NOT_OBSERVED")
+	}
+	node := s.Nodes[ref-1]
+	if reason := s.localInputRefusal(node); reason != "" {
+		return nil, identity, errors.New(reason)
+	}
+	identity, ok := s.LocalInputTargets[node.Ref]
+	if !ok {
+		return nil, identity, errors.New("AGENT_LOCAL_INPUT_SELECTOR_UNAVAILABLE")
+	}
+	return map[string]any{"id": node.ID}, identity, nil
+}
+
+// The model decides from compact screen facts, not the native fingerprints
+// retained only for authorized local input dispatch.
+func (s *liveScreen) modelView() *liveScreen {
+	if s == nil {
+		return nil
+	}
+	view := *s
+	view.LocalInputTargets = nil
+	return &view
+}
+
 // Keep repeated input compact in the tool trace. Both execution and draft
 // generation expand it once, using the native action's character limit.
 func expandRepeatedInput(params map[string]any) error {
@@ -279,6 +406,9 @@ func (session Session) resolveAction(params map[string]any) error {
 	}
 	params["expectedApp"] = screen.AppID
 	action := stringValue(params["action"])
+	if _, supplied := params["targetText"]; supplied && action != "tap" && action != "longPress" {
+		return errors.New("AGENT_TARGET_TEXT_NOT_APPLICABLE")
+	}
 	switch action {
 	case "swipe":
 		return errors.New("AGENT_SCROLL_CONTAINER_REQUIRED")
@@ -291,12 +421,14 @@ func (session Session) resolveAction(params map[string]any) error {
 		if action == "scroll" && !node.Scrollable {
 			return errors.New("AGENT_SCROLL_CONTAINER_REQUIRED")
 		}
+		if action == "type" && node.Editable && node.InputProtection != "public" {
+			return errors.New("AGENT_PROTECTED_INPUT")
+		}
 		if label, supplied := params["targetText"]; supplied {
 			text, ok := label.(string)
 			if !ok || text == "" || (node.Text != text && node.Label != text) {
 				return errors.New("AGENT_NODE_TEXT_MISMATCH")
 			}
-			delete(params, "targetText")
 		}
 		target, err := screen.selector(int(ref))
 		if err != nil {
@@ -307,6 +439,19 @@ func (session Session) resolveAction(params map[string]any) error {
 		delete(params, "y")
 	}
 	return nil
+}
+
+func recoverableActionSelectionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch err.Error() {
+	case "AGENT_LIVE_OBSERVATION_REQUIRED", "AGENT_SCROLL_CONTAINER_REQUIRED", "AGENT_NODE_NOT_OBSERVED",
+		"AGENT_NODE_TEXT_MISMATCH", "AGENT_TARGET_TEXT_NOT_APPLICABLE", "AGENT_NODE_DISABLED",
+		"AGENT_NODE_NEEDS_ANCHOR", "AGENT_NODE_AMBIGUOUS":
+		return true
+	}
+	return false
 }
 
 // Preserve named readbacks for author-selected assertions after the live

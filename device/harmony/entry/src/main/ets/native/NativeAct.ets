@@ -1,7 +1,8 @@
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
 import { NativeActRequest, NativeActResult, NativeActTarget, NativeActTargetInfo, NativeActCandidate,
-  NativeActDiffEntry, NativeExecutionReply, Selector, SelectorDescendant, SelectorIdentity, UINode } from '../protocol/Generated';
+  NativeActDiffEntry, NativeActTargetIdentity, NativeExecutionReply, Selector, SelectorDescendant, SelectorIdentity,
+  UINode } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask } from './ExecutionSession';
 import { LayoutIdentity, LayoutSnapshot, OcclusionAnalysis, OcclusionCapture, analyzeOcclusion, sameLayoutIdentity } from './NativeLayout';
 import { resolveNativeSelector, NativeSelectorUnavailable } from './NativeSelector';
@@ -20,7 +21,7 @@ export interface ActPort {
   waitForChange(token: string | undefined, current: () => void, task: ExecutionTask): Promise<void>;
   readActFrame(app: string, current: () => void, task: ExecutionTask, purpose: LayoutReadPurpose, pixels?: boolean, sampleIndex?: number): Promise<ActFrame>;
   performAct(operation: string, params: Record<string, Object>, frame: ActFrame, task: ExecutionTask,
-    admit: Array<UINode>): Promise<NativeExecutionReply>;
+    admit: Array<UINode>, targetIdentity?: NativeActTargetIdentity): Promise<NativeExecutionReply>;
 }
 export class ActFailure extends Error {
   readonly code: string;
@@ -50,6 +51,28 @@ interface ScrollGeometry {
   captureSeq: string; inputCount: number; regionIdentity: string; rectangles: Map<string, Array<number>>;
 }
 function localSelector(node: UINode): LocalSelector { return { nodeId: node.nodeId }; }
+const nativeTargetIdentityFields: Array<string> = ['id', 'class', 'bounds', 'enabled', 'editable'];
+export function validateNativeTargetIdentity(node: UINode, identity: NativeActTargetIdentity): void {
+  const unavailable: Array<string> = node.unavailableFields === undefined ? [] : node.unavailableFields;
+  for (const field of nativeTargetIdentityFields) {
+    if (unavailable.includes(field)) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+  }
+  if (typeof node.id !== 'string' || typeof node.class !== 'string' ||
+      !Array.isArray(node.bounds) || node.bounds.length !== 4 ||
+      !node.bounds.every((value: number): boolean => Number.isSafeInteger(value) && value >= 0) ||
+      typeof node.enabled !== 'boolean' || typeof node.editable !== 'boolean' ||
+      typeof identity.id !== 'string' || typeof identity.class !== 'string' ||
+      !Array.isArray(identity.bounds) || identity.bounds.length !== 4 ||
+      !identity.bounds.every((value: number): boolean => Number.isSafeInteger(value) && value >= 0) ||
+      typeof identity.enabled !== 'boolean' || typeof identity.editable !== 'boolean') {
+    throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+  }
+  if (node.id !== identity.id || node.class !== identity.class ||
+      node.bounds.some((value: number, index: number): boolean => value !== identity.bounds[index]) ||
+      node.enabled !== identity.enabled || node.editable !== identity.editable) {
+    throw new ActFailure('NATIVE_ACT_TARGET_MISMATCH');
+  }
+}
 export function actNow(): number { return systemDateTime.getUptime(systemDateTime.TimeType.STARTUP, false); }
 // A pointer click commits the moment it lands: there is no in-flight cancel
 // boundary inside the SDK call. Admitting a target whose screen position is
@@ -423,6 +446,7 @@ export class NativeAct {
       const action = request.action;
       if (action.kind === 'type' && action.mode === 'keys') { throw new ActFailure('TEXT_ACTION_UNSUPPORTED'); }
       if (action.kind === 'longPress' && action.durationMs !== undefined && action.durationMs < 1500) { throw new ActFailure('INVALID_REQUEST'); }
+      if (request.targetIdentity !== undefined && request.target === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
       let swipes = 0; let initialFrame: ActFrame | undefined;
       // Pointer stability admission state. Tracks the most recent pointer
       // target that was resolved+actionable on a sample, keyed by the native
@@ -541,6 +565,17 @@ export class NativeAct {
           if (request.target !== undefined || action.kind !== 'key') {
             let resolved = resolvedScroll === undefined ? this.resolve(frame, request.target, result, current) : resolvedScroll;
             result.target = resolved.info;
+            if (request.targetIdentity !== undefined) {
+              if (resolved.node === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+              let identityNode: UINode | undefined = resolved.node;
+              if (frame.layoutBasis === LayoutBasis.WindowLocal) {
+                const screen = frame.screenFrame;
+                if (screen === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+                identityNode = this.sameNode(screen, frame, resolved.node);
+              }
+              if (identityNode === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+              validateNativeTargetIdentity(identityNode, request.targetIdentity);
+            }
             if (action.kind === 'setChecked') {
               if (resolved.node?.checked === undefined || resolved.node.unavailableFields?.includes('checked')) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
               // An already satisfied state needs only a unique readable target.
@@ -739,7 +774,7 @@ export class NativeAct {
         timing?.start('inputTotal'); inputsStarted++;
         const effectsBeforeInput = task.completedEffects;
         let reply: NativeExecutionReply;
-        try { reply = await this.port.performAct(operation, params, frame, task, admit); }
+        try { reply = await this.port.performAct(operation, params, frame, task, admit, request.targetIdentity); }
         catch (error) {
           if (error instanceof NativeTargetChanged && !task.inFlight) {
             if (task.completedEffects !== effectsBeforeInput) { throw new ActFailure('VERIFY_FAILED'); }

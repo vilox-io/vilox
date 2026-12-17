@@ -41,15 +41,17 @@ type RunObservation struct {
 }
 
 type ActRequest struct {
-	ExpectedApp string
-	Action      string
-	Direction   string
-	Selector    any
-	X, Y        *float64
-	Text        string
-	Replace     bool
-	Key         string
-	To          *Point
+	ExpectedApp    string
+	Action         string
+	Direction      string
+	Selector       any
+	X, Y           *float64
+	Text           string
+	Replace        bool
+	Key            string
+	To             *Point
+	Sensitive      bool
+	TargetIdentity any
 }
 
 type Point struct {
@@ -200,6 +202,9 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	params := map[string]any{"app": app, "timeoutMs": int64(30000)}
 	if device.Platform == "ios" {
 		params["followForeground"] = true
+	}
+	if request.Action == "type" && request.Sensitive && request.TargetIdentity != nil {
+		params["targetIdentity"] = request.TargetIdentity
 	}
 	target := map[string]any{}
 	var canonicalSelector any

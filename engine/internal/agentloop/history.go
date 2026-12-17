@@ -332,6 +332,13 @@ func historyMessageProtected(message Message) bool {
 }
 
 func historyCallSummary(method, status string) string {
+	if method == "agent.localInput" {
+		summary := "本机敏感输入（内容不记录）"
+		if status != "" {
+			summary += "· " + status
+		}
+		return summary
+	}
 	summary := "工具调用 " + method
 	if status != "" {
 		summary += " · " + status

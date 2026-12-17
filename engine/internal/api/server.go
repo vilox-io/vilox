@@ -126,7 +126,7 @@ func blocksHandover(method string) bool {
 	switch method {
 	case "device.prepare", "device.act", "capture.start", "case.record.start", "capture.ca", "app.install", "app.uninstall", "run.start", "run.rerun", "run.import", "task.start", "plugin.invoke":
 		return true
-	case "agent.create", "agent.message", "agent.demonstrate", "agent.step", "agent.approve":
+	case "agent.create", "agent.message", "agent.demonstrate", "agent.localInput", "agent.step", "agent.approve":
 		return true
 	}
 	return false

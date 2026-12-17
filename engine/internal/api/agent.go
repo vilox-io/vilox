@@ -118,6 +118,8 @@ func dispatchAgent(ctx context.Context, service *agentloop.Service, r contracts.
 		return service.ListView(ctx, workspace, r.Params)
 	case "agent.demonstrate":
 		return service.Demonstrate(ctx, workspace, r.Params)
+	case "agent.localInput":
+		return service.LocalInput(ctx, workspace, r.Params)
 	case "agent.message":
 		return service.Message(ctx, workspace, r.Params)
 	case "agent.step":

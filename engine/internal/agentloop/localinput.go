@@ -1,0 +1,163 @@
+package agentloop
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/vilox-io/vilox/engine/contracts"
+)
+
+// LocalInput accepts protected input only through the caller's local
+// same-user channel. The value is used for one device action and never enters
+// session state, history or errors.
+func (s *Service) LocalInput(ctx context.Context, workspace string, params map[string]any) (Session, error) {
+	sessionID := stringValue(params["sessionId"])
+	text, ok := params["text"].(string)
+	if !ok {
+		return Session{}, errors.New("AGENT_LOCAL_INPUT_TEXT_REQUIRED")
+	}
+	ctx, finish, err := s.beginTurn(ctx, workspace, sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	defer finish()
+
+	session, revision, err := s.get(ctx, workspace, sessionID)
+	if err != nil {
+		return Session{}, err
+	}
+	session.Revision = revision
+	if err := s.validateApplication(ctx, workspace, session.Target); err != nil {
+		return Session{}, err
+	}
+	// A waiting session may be parked on a high-risk approval. Local input is
+	// a reply to an answer or step-budget pause only; clearing any other
+	// approval here would silently accept it.
+	if session.Status == StatusWaitingUser &&
+		(session.Pending == nil || session.Pending.Kind != "answer" && session.Pending.Kind != "step_budget") {
+		return Session{}, errors.New("AGENT_LOCAL_INPUT_NOT_PAUSED")
+	}
+	if session.Status != StatusWaitingUser && session.Status != StatusObserving {
+		return Session{}, errors.New("AGENT_LOCAL_INPUT_NOT_PAUSED")
+	}
+	if session.Target.DeviceID == "" {
+		return Session{}, errors.New("AGENT_TARGET_DEVICE_REQUIRED")
+	}
+	if session.Screen == nil || session.Screen.DeviceID != session.Target.DeviceID {
+		return Session{}, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
+	}
+	screen := session.Screen
+	if app, ok := session.Target.App.(string); ok && app != "" && app != screen.AppID {
+		return Session{}, errors.New("AGENT_APP_CHANGED")
+	}
+	if screen.AppID == "" {
+		return Session{}, errors.New("AGENT_APP_UNAVAILABLE")
+	}
+	if screen.ObservationID == "" || stringValue(params["observationId"]) != screen.ObservationID {
+		return Session{}, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
+	}
+	ref, ok := contracts.JSONInteger(params["nodeRef"])
+	if !ok || ref < 1 || ref > int64(len(screen.Nodes)) {
+		return Session{}, errors.New("AGENT_NODE_NOT_OBSERVED")
+	}
+	selector, targetIdentity, err := screen.localInputSelector(int(ref))
+	if err != nil {
+		return Session{}, err
+	}
+
+	replace, _ := params["replace"].(bool)
+	actParams := map[string]any{
+		"deviceId":       session.Target.DeviceID,
+		"action":         "type",
+		"selector":       selector,
+		"text":           text,
+		"replace":        replace,
+		"sensitive":      true,
+		"expectedApp":    screen.AppID,
+		"observationId":  screen.ObservationID,
+		"nodeRef":        int(ref),
+		"source":         "localInput",
+		"targetIdentity": targetIdentity,
+	}
+	if slot := strings.TrimSpace(stringValue(params["slot"])); slot != "" {
+		actParams["slot"] = slot
+	}
+
+	session.Pending = nil
+	session.Step = 0
+	session.Error = ""
+	return s.executeTool(ctx, session, "device.act", actParams)
+}
+
+func localInputToolParams(params map[string]any) map[string]any {
+	out := map[string]any{
+		"action":       firstNonEmpty(stringValue(params["action"]), "type"),
+		"replace":      params["replace"] == true,
+		"protected":    true,
+		"valueOmitted": true,
+	}
+	if selector, ok := params["selector"]; ok {
+		out["selector"] = selector
+	}
+	if observationID := stringValue(params["observationId"]); observationID != "" {
+		out["observationId"] = observationID
+	}
+	if nodeRef, ok := contracts.JSONInteger(params["nodeRef"]); ok {
+		out["nodeRef"] = nodeRef
+	}
+	if slot := strings.TrimSpace(stringValue(params["slot"])); slot != "" {
+		out["slot"] = slot
+	}
+	return out
+}
+
+func safeLocalInputError(err error, text string) error {
+	if err == nil {
+		return nil
+	}
+	original := err.Error()
+	// The leading UPPER_SNAKE token is the public error contract. Scrub only
+	// the diagnostic detail so a short secret can never mangle the code.
+	codeEnd := strings.IndexAny(original, ": \n\r\t")
+	if codeEnd < 0 {
+		codeEnd = len(original)
+	}
+	head, detail := original[:codeEnd], original[codeEnd:]
+	isCode := len(head) >= 2 && head[0] >= 'A' && head[0] <= 'Z'
+	if isCode {
+		for _, c := range head[1:] {
+			if (c < 'A' || c > 'Z') && c != '_' && (c < '0' || c > '9') {
+				isCode = false
+				break
+			}
+		}
+	}
+	if !isCode {
+		head, detail = "", original
+	}
+	message := detail
+	if text != "" {
+		quoted := strconv.Quote(text)
+		for _, secret := range []string{
+			text,
+			strings.TrimSuffix(strings.TrimPrefix(quoted, `"`), `"`),
+			url.QueryEscape(text),
+			url.PathEscape(text),
+		} {
+			if secret != "" {
+				message = strings.ReplaceAll(message, secret, redactedValue)
+			}
+		}
+	}
+	message = redactSensitiveText(message)
+	if text != "" {
+		message = strings.ReplaceAll(message, text, redactedValue)
+	}
+	if head+message == original {
+		return err
+	}
+	return errors.New(head + message)
+}

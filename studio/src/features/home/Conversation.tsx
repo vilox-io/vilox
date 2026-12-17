@@ -7,6 +7,7 @@ import {
   CornerDownLeft,
   FileBox,
   FileCheck2,
+  KeyRound,
   ListTree,
   LoaderCircle,
   MessageCircleQuestion,
@@ -21,7 +22,8 @@ import {
   Wrench,
 } from "lucide-react";
 import { formatDuration } from "../../run-submission";
-import { Badge, Button } from "../../ui";
+import { Badge, Button, Input, Switch } from "../../ui";
+import { canDemonstrateNode, canLocalInputNode } from "./session";
 import type {
   HomeConfirmEntry,
   HomeConversationEntry,
@@ -78,6 +80,7 @@ const METHOD_LABEL: Record<string, string> = {
   "device.list": "设备列表",
   "device.observe": "界面观察",
   "device.act": "设备操作",
+  "agent.localInput": "本机敏感输入（内容不记录）",
   "web.observe": "网页观察",
   "web.click": "点击网页元素",
   "web.fill": "填写网页输入",
@@ -465,6 +468,7 @@ function ToolError({ detail, summary }: { detail?: string; summary?: string }) {
 
 function ToolEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRun: (runId: string) => void }) {
   const status = TOOL_STATUS[entry.status];
+  const localInput = entry.method === "agent.localInput";
   const derived = derivedToolTitle(entry.method, parseRecord(entry.params));
   const genericTitle = `调用 ${entry.method}`;
   const title = derived
@@ -495,8 +499,8 @@ function ToolEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRun: (run
         )}
         <TechnicalDetails
           method={entry.method}
-          params={entry.params}
-          result={entry.result}
+          params={localInput ? undefined : entry.params}
+          result={localInput ? undefined : entry.result}
           detail={entry.status !== "error" ? entry.detail : undefined}
           evidence={entry.evidence}
         />
@@ -690,13 +694,6 @@ function ReportEntry({ entry, onOpenRun }: { entry: HomeReportEntry; onOpenRun: 
   );
 }
 
-function canDemonstrateNode(node: HomeScreenNode) {
-  if (!node.enabled || node.protected) return false;
-  if (node.id) return true;
-  if (node.text && !node.editable && !node.text.endsWith("…")) return true;
-  return Boolean(node.label && !node.label.endsWith("…"));
-}
-
 function demonstrationNodeCopy(node: HomeScreenNode) {
   const primary = node.text || node.label || node.id || node.role || `节点 #${node.ref}`;
   const meta = [
@@ -706,64 +703,246 @@ function demonstrationNodeCopy(node: HomeScreenNode) {
   return { primary, meta };
 }
 
+function localInputNodeCopy(node: HomeScreenNode) {
+  const label = node.label?.trim() ?? "";
+  const role = node.role?.trim() ?? "";
+  const id = node.id?.trim() ?? "";
+  const primary = label || id || role || "受保护输入框";
+  const meta = [role, id].filter(value => value && value !== primary).join(" · ");
+  return { primary, meta };
+}
+
+function localInputUnavailableCopy(reason?: string) {
+  if (reason === "AGENT_LOCAL_INPUT_SELECTOR_UNAVAILABLE") {
+    return "受保护输入框缺少唯一可定位的节点 ID，无法安全输入。";
+  }
+  if (reason === "AGENT_NODE_DISABLED") {
+    return "受保护输入框当前不可用。";
+  }
+  return "当前观察中的受保护输入框无法安全定位。";
+}
+
+export interface LocalInputControls {
+  observationId?: string;
+  nodeRef?: number;
+  text: string;
+  replace: boolean;
+  disabledReason?: string;
+  onSelectNode: (observationId: string, nodeRef: number) => void;
+  onTextChange: (text: string) => void;
+  onReplaceChange: (replace: boolean) => void;
+  onSubmit: (entryId: string, observationId: string, nodeRef: number) => void;
+}
+
 function DemonstrationPicker({
+  entryId,
   demonstration,
   disabledReason,
+  localInput,
   onDemonstrate,
 }: {
+  entryId: string;
   demonstration: HomeDemonstration;
   disabledReason?: string;
+  localInput?: LocalInputControls;
   onDemonstrate: (observationId: string, nodeRef: number, action: HomeDemonstrateAction) => void;
 }) {
   const nodes = demonstration.screen.nodes.filter(canDemonstrateNode);
-  if (nodes.length === 0) return null;
+  const localNodes = localInput ? demonstration.screen.nodes.filter(canLocalInputNode) : [];
+  const unavailableLocalNodes = localInput
+    ? demonstration.screen.nodes.filter(node => Boolean(node.localInputReason))
+    : [];
+  const localInputBlockedReason = Boolean(localInput)
+    && demonstration.screen.truncated
+    && Boolean(demonstration.screen.protected || demonstration.screen.valuesRedacted)
+    ? "本次观察已截断，无法唯一定位受保护输入框。请重新观察完整页面后再输入。"
+    : unavailableLocalNodes.length > 0 && localNodes.length === 0
+      ? localInputUnavailableCopy(unavailableLocalNodes[0].localInputReason)
+      : undefined;
+  const partialLocalInputNote = !localInputBlockedReason
+    && localNodes.length > 0
+    && unavailableLocalNodes.length > 0
+    ? "部分受保护输入框缺少唯一可定位的节点 ID，未列入可选目标。"
+    : undefined;
+  const hasLocalInput = Boolean(localInput)
+    && (localNodes.length > 0 || Boolean(localInputBlockedReason));
+  if (nodes.length === 0 && !hasLocalInput) return null;
+  const observationId = demonstration.screen.observationId;
+  const selectedNode = localInput && !localInputBlockedReason
+    ? localNodes.find(node =>
+      localInput.observationId === observationId
+      && localInput.nodeRef === node.ref)
+    : undefined;
+  const selectedCopy = selectedNode ? localInputNodeCopy(selectedNode) : undefined;
   return (
     <details className="home-demonstrate" open>
       <summary>
         <span className="home-demonstrate-summary">
-          <MousePointerClick size={14} strokeWidth={1.75} aria-hidden="true" />
-          <span>手动示范</span>
-          <span className="home-demonstrate-count">{nodes.length} 个节点</span>
+          {nodes.length > 0
+            ? <MousePointerClick size={14} strokeWidth={1.75} aria-hidden="true" />
+            : <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />}
+          <span>{nodes.length > 0 ? "手动示范" : "本机输入"}</span>
+          <span className="home-demonstrate-count">
+            {nodes.length > 0
+              ? `${nodes.length} 个节点`
+              : localNodes.length > 0
+                ? `${localNodes.length} 个节点`
+                : "不可用"}
+          </span>
         </span>
       </summary>
-      <p className="home-demonstrate-note">
-        仅对本次观察有效。点击「点按」或「长按」才会执行，随后自动读回并继续会话。
-      </p>
+      {nodes.length > 0 && (
+        <p className="home-demonstrate-note">
+          仅对本次观察有效。点击「点按」或「长按」才会执行，随后自动读回并继续会话。
+        </p>
+      )}
       {demonstration.screen.truncated && (
         <p className="home-demonstrate-note">本次观察已截断，仅列出已返回的节点。</p>
       )}
-      <div className="home-demonstrate-list" role="group" aria-label="当前观察节点">
-        {nodes.map(node => {
-          const { primary, meta } = demonstrationNodeCopy(node);
-          return (
-            <div className="home-demonstrate-node" key={node.ref}>
-              <div className="home-demonstrate-node-copy">
-                <code className="home-demonstrate-ref">#{node.ref}</code>
-                <div className="home-demonstrate-label">
-                  <strong title={primary}>{primary}</strong>
-                  {meta && <span title={meta}>{meta}</span>}
+      {nodes.length > 0 && (
+        <div className="home-demonstrate-list" role="group" aria-label="当前观察节点">
+          {nodes.map(node => {
+            const { primary, meta } = demonstrationNodeCopy(node);
+            return (
+              <div className="home-demonstrate-node" key={node.ref}>
+                <div className="home-demonstrate-node-copy">
+                  <code className="home-demonstrate-ref">#{node.ref}</code>
+                  <div className="home-demonstrate-label">
+                    <strong title={primary}>{primary}</strong>
+                    {meta && <span title={meta}>{meta}</span>}
+                  </div>
+                </div>
+                <div className="home-demonstrate-actions">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabledReason={disabledReason}
+                    aria-label={`点按节点 #${node.ref} ${primary}`}
+                    onClick={() => onDemonstrate(observationId, node.ref, "tap")}
+                  >点按</Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabledReason={disabledReason}
+                    aria-label={`长按节点 #${node.ref} ${primary}`}
+                    onClick={() => onDemonstrate(observationId, node.ref, "longPress")}
+                  >长按</Button>
                 </div>
               </div>
-              <div className="home-demonstrate-actions">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabledReason={disabledReason}
-                  aria-label={`点按节点 #${node.ref} ${primary}`}
-                  onClick={() => onDemonstrate(demonstration.screen.observationId, node.ref, "tap")}
-                >点按</Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabledReason={disabledReason}
-                  aria-label={`长按节点 #${node.ref} ${primary}`}
-                  onClick={() => onDemonstrate(demonstration.screen.observationId, node.ref, "longPress")}
-                >长按</Button>
-              </div>
+            );
+          })}
+        </div>
+      )}
+      {hasLocalInput && localInput && (
+        <div
+          className={"home-local-input" + (localInputBlockedReason ? " is-unavailable" : "")}
+          aria-disabled={localInputBlockedReason ? "true" : undefined}
+        >
+          {nodes.length > 0 && (
+            <div className="home-local-input-head">
+              <span className="home-local-input-title">
+                <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>本机输入</span>
+              </span>
+              <span className="home-demonstrate-count">
+                {localInputBlockedReason ? "不可用" : `${localNodes.length} 个节点`}
+              </span>
             </div>
-          );
-        })}
-      </div>
+          )}
+          {localInputBlockedReason && (
+            <p className="home-demonstrate-note" role="status">{localInputBlockedReason}</p>
+          )}
+          {!localInputBlockedReason && localNodes.length > 0 && (
+            <>
+              {partialLocalInputNote && (
+                <p className="home-demonstrate-note">{partialLocalInputNote}</p>
+              )}
+              <div
+                className="home-demonstrate-list home-local-input-list"
+                role="group"
+                aria-label="可本机输入的节点"
+              >
+                {localNodes.map(node => {
+                  const { primary, meta } = localInputNodeCopy(node);
+                  const selected = selectedNode?.ref === node.ref;
+                  return (
+                    <div
+                      className={"home-demonstrate-node home-local-input-node" + (selected ? " is-selected" : "")}
+                      key={node.ref}
+                    >
+                      <div className="home-demonstrate-node-copy">
+                        <code className="home-demonstrate-ref">#{node.ref}</code>
+                        <div className="home-demonstrate-label">
+                          <strong title={primary}>{primary}</strong>
+                          {meta && <span title={meta}>{meta}</span>}
+                        </div>
+                      </div>
+                      <div className="home-demonstrate-actions">
+                        <Button
+                          size="sm"
+                          variant={selected ? "primary" : "secondary"}
+                          disabledReason={localInput.disabledReason}
+                          aria-pressed={selected}
+                          onClick={() => localInput.onSelectNode(observationId, node.ref)}
+                        >{selected ? "已选择" : "选择"}</Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {selectedNode && (
+                <form
+                  className="home-local-input-form"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    if (localInput.text.length === 0 || localInput.disabledReason) return;
+                    localInput.onSubmit(entryId, observationId, selectedNode.ref);
+                  }}
+                >
+                  <div className="home-local-input-target">
+                    <KeyRound size={13} strokeWidth={1.75} aria-hidden="true" />
+                    <span className="home-local-input-target-label">输入到</span>
+                    <code className="home-demonstrate-ref">#{selectedNode.ref}</code>
+                    <span className="home-local-input-target-name" title={selectedCopy?.primary}>
+                      {selectedCopy?.primary}
+                    </span>
+                  </div>
+                  <Input
+                    className="home-local-input-field"
+                    size="sm"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label="本机输入内容"
+                    placeholder="输入受保护内容"
+                    value={localInput.text}
+                    disabled={Boolean(localInput.disabledReason)}
+                    onChange={event => localInput.onTextChange(event.target.value)}
+                  />
+                  <div className="home-local-input-actions">
+                    <Switch
+                      checked={localInput.replace}
+                      onChange={localInput.onReplaceChange}
+                      label="替换当前内容"
+                      disabled={Boolean(localInput.disabledReason)}
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      variant="primary"
+                      disabledReason={localInput.disabledReason}
+                      disabled={localInput.text.length === 0}
+                    >提交</Button>
+                  </div>
+                  <p className="home-local-input-note">
+                    内容只在本机发送给设备，不保存、不展示、不进入聊天记录
+                  </p>
+                </form>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </details>
   );
 }
@@ -774,6 +953,8 @@ function ConfirmEntry({
   demonstration,
   demonstrating,
   demoDisabledReason,
+  localInput,
+  localInputSubmitting,
   onChoose,
   onDemonstrate,
 }: {
@@ -782,6 +963,8 @@ function ConfirmEntry({
   demonstration?: HomeDemonstration;
   demonstrating: boolean;
   demoDisabledReason?: string;
+  localInput?: LocalInputControls;
+  localInputSubmitting?: boolean;
   onChoose: (entryId: string, optionId: string) => void;
   onDemonstrate: (
     entryId: string,
@@ -828,20 +1011,27 @@ function ConfirmEntry({
         </p>
       ) : isQuestion ? (
         <>
-          {demonstrating ? (
+          {localInputSubmitting ? (
+            <p className="home-confirm-hint" role="status">
+              <LoaderCircle className="home-tool-spinner" size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>正在发送本机输入并读回界面…</span>
+            </p>
+          ) : demonstrating ? (
             <p className="home-confirm-hint" role="status">
               <LoaderCircle className="home-tool-spinner" size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>正在执行示范并读回界面…</span>
             </p>
           ) : activeDemonstration && (
             <DemonstrationPicker
+              entryId={entry.id}
               demonstration={activeDemonstration}
               disabledReason={demoDisabledReason}
+              localInput={localInput}
               onDemonstrate={(observationId, nodeRef, action) =>
                 onDemonstrate(entry.id, observationId, nodeRef, action)}
             />
           )}
-          {!hasReplyHint && !demonstrating && (
+          {!hasReplyHint && !demonstrating && !localInputSubmitting && (
             <p className="home-confirm-hint">
               <CornerDownLeft size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>在下方输入框回复即可继续当前会话。</span>
@@ -874,6 +1064,8 @@ export function ConversationEntry({
   demonstration,
   demonstrating,
   demoDisabledReason,
+  localInput,
+  localInputSubmitting,
   onConfirm,
   onDemonstrate,
   onOpenRun,
@@ -883,6 +1075,8 @@ export function ConversationEntry({
   demonstration?: HomeDemonstration;
   demonstrating: boolean;
   demoDisabledReason?: string;
+  localInput?: LocalInputControls;
+  localInputSubmitting?: boolean;
   onConfirm: (entryId: string, optionId: string) => void;
   onDemonstrate: (
     entryId: string,
@@ -906,6 +1100,8 @@ export function ConversationEntry({
       demonstration={demonstration}
       demonstrating={demonstrating}
       demoDisabledReason={demoDisabledReason}
+      localInput={localInput}
+      localInputSubmitting={localInputSubmitting}
       onChoose={onConfirm}
       onDemonstrate={onDemonstrate}
     />

@@ -74,6 +74,7 @@ export interface NativeActRequest {
   sequence: string;
   app: string;
   target?: NativeActTarget;
+  targetIdentity?: NativeActTargetIdentity;
   action: NativeActAction;
   timeoutMs: number;
   verify?: NativeActVerify;
@@ -106,6 +107,13 @@ export interface NativeActSupport {
 export interface NativeActTarget {
   selector?: Selector;
   point?: Array<number>;
+}
+export interface NativeActTargetIdentity {
+  id: string;
+  class: string;
+  bounds: Array<number>;
+  enabled: boolean;
+  editable: boolean;
 }
 export interface NativeActTargetInfo {
   bounds: Array<number>;

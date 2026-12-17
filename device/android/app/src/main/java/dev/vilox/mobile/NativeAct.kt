@@ -30,6 +30,52 @@ internal interface ActDriver {
     fun screenshot(current: () -> Unit): ActScreenshot
 }
 
+internal fun nativeIdentityBounds(value: Any?): List<Long>? {
+    val array = value as? JSONArray ?: return null
+    if (array.length() != 4) return null
+    val bounds = ArrayList<Long>(4)
+    for (index in 0 until 4) {
+        val number = array.opt(index) as? Number ?: return null
+        val asDouble = number.toDouble()
+        val asLong = number.toLong()
+        if (!asDouble.isFinite() || asDouble < 0 || asLong < 0 || asLong > 9007199254740991L ||
+            asDouble != asLong.toDouble()) return null
+        bounds.add(asLong)
+    }
+    return bounds
+}
+
+internal fun validateTargetIdentity(
+    id: String?,
+    className: String?,
+    bounds: List<Long>?,
+    enabled: Boolean?,
+    editable: Boolean?,
+    identity: NativeActTargetIdentity,
+) {
+    if (id == null || className == null || bounds == null || bounds.size != 4 || enabled == null || editable == null) {
+        throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+    }
+    if (id != identity.id || className != identity.`class` || bounds != identity.bounds ||
+        enabled != identity.enabled || editable != identity.editable) {
+        throw NativeActAbort("NATIVE_ACT_TARGET_MISMATCH")
+    }
+}
+
+internal fun validateTargetIdentity(node: JSONObject, identity: NativeActTargetIdentity) {
+    if (NativeNodeFacts.unavailable(node, listOf("id", "class", "bounds", "enabled", "editable"))) {
+        throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+    }
+    validateTargetIdentity(
+        id = NativeNodeFacts.value(node, "id") as? String,
+        className = NativeNodeFacts.value(node, "class") as? String,
+        bounds = nativeIdentityBounds(NativeNodeFacts.value(node, "bounds")),
+        enabled = NativeNodeFacts.value(node, "enabled") as? Boolean,
+        editable = NativeNodeFacts.value(node, "editable") as? Boolean,
+        identity = identity,
+    )
+}
+
 /** One deadline and one owned input path. Only observation is retried. */
 internal class NativeAct(private val driver: ActDriver, private val now: () -> Long = SystemClock::uptimeMillis) {
     // A pair of adjacent frames can share integer bounds while a target is
@@ -197,7 +243,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             // the normal ambiguity rejection rather than choosing tree order.
             return matches.singleOrNull()?.let(::enclosing) ?: outermost(frame.nodes)
         }
-        fun target(frame: ActFrame, spec: NativeActTarget, pointer: Boolean, actionable: Boolean = true): ActTarget? {
+        fun target(frame: ActFrame, spec: NativeActTarget, pointer: Boolean, actionable: Boolean = true,
+                   identity: NativeActTargetIdentity? = null): ActTarget? {
             if (spec.point != null) {
                 val point = spec.point[0].toFloat() to spec.point[1].toFloat()
                 val box = if (pointer) try { frame.geometry().at(spec.point[0], spec.point[1]) }
@@ -224,6 +271,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 targetInfo = NativeActTargetInfo(listOf(0, 0, 0, 0), 0)
                 return null
             }
+            if (identity != null) validateTargetIdentity(node, identity)
             if (!actionable || request.action.kind == "setChecked" && knownBoolean(node, "checked") == request.action.checked) {
                 // Ensuring an existing checked state is a read. It needs no
                 // pointer authority or visible/enabled/geometry admission.
@@ -418,7 +466,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
         }
         fun ready(initial: ActFrame, spec: NativeActTarget, pointer: Boolean,
                   to: NativeActTarget? = null, waitForForeground: Boolean = false, stabilize: Boolean = true,
-                  onUnready: () -> Unit = {}): Ready {
+                  identity: NativeActTargetIdentity? = null, onUnready: () -> Unit = {}): Ready {
             var frame = initial
             var stableSince: Long? = null
             // The admission comparison below pairs adjacent samples. When the
@@ -440,7 +488,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     frame = visibility.frame
                     if (visibility.visible) return Ready(frame, null)
                 }
-                val first = target(frame, spec, pointer)
+                val first = target(frame, spec, pointer, identity = identity)
                 if (first != null) {
                     if (request.action.kind == "setChecked" && checked(first) == request.action.checked) return Ready(frame, first)
                     val oldDestination = to?.let { target(frame, it, pointer) }
@@ -475,7 +523,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         frame = nextFrame
                         continue
                     }
-                    val next = target(nextFrame, spec, pointer)
+                    val next = target(nextFrame, spec, pointer, identity = identity)
                     if (next != null && request.action.kind == "setChecked" && checked(next) == request.action.checked) return Ready(nextFrame, next)
                     val newDestination = to?.let { target(nextFrame, it, pointer) }
                     val sameDestination = to == null || oldDestination != null && newDestination != null && equivalent(oldDestination, newDestination)
@@ -540,7 +588,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             } } finally { readinessBaseline = null }
         }
         fun admit(initial: ActFrame, spec: NativeActTarget, pointer: Boolean,
-                  to: NativeActTarget? = null, stabilize: Boolean = true): Ready {
+                  to: NativeActTarget? = null, stabilize: Boolean = true,
+                  identity: NativeActTargetIdentity? = null): Ready {
             var frame = initial
             var resample = false
             var lastRejection: String? = null
@@ -551,7 +600,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     if (resample) frame = sample(pointer, waitForForeground = true)
                     // A later observation of a different readiness failure
                     // supersedes the previous explicit coverage rejection.
-                    resolved = ready(frame, spec, pointer, to, waitForForeground = true, stabilize) { lastRejection = null }
+                    resolved = ready(frame, spec, pointer, to, waitForForeground = true, stabilize,
+                        identity = identity) { lastRejection = null }
                     resolved.target?.let {
                         if (request.action.kind != "setChecked" || checked(it) != request.action.checked)
                             driver.check(it, ::check)
@@ -615,7 +665,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             // handle refresh/release cannot mutate its exported values.
             if (request.capture == "afterTreeDiff") before = frame.nodes
             if (kind == "setChecked") {
-                val currentTarget = target(frame, request.target!!, false)
+                val currentTarget = target(frame, request.target!!, false, identity = request.targetIdentity)
                 pointer = currentTarget == null || checked(currentTarget) != request.action.checked
                 if (pointer) frame = sample(true, waitForForeground = true)
             } else if (kind == "scrollUntil") {
@@ -632,13 +682,16 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             }
             // Resolve selector facts first. Pointer reachability belongs to
             // admission, where a transiently covered target can be reobserved.
-            if (kind != "scrollUntil") inputTarget?.let { target(frame, it, false) }
+            if (kind != "scrollUntil") inputTarget?.let {
+                target(frame, it, false, identity = if (it === request.target) request.targetIdentity else null)
+            }
             resolveMs = now() - resolving
             val waiting = now()
             phase = "wait"; phaseStarted = waiting
             if ((kind != "key" || inputTarget != null) && (kind != "scrollUntil" || scrollNeedsInput)) {
                 val resolved = admit(frame, inputTarget!!, pointer, if (kind == "drag" || kind == "swipe") request.action.to else null,
-                    stabilize = kind != "scrollUntil")
+                    stabilize = kind != "scrollUntil",
+                    identity = if (inputTarget === request.target) request.targetIdentity else null)
                 frame = resolved.frame; chosen = resolved.target; destination = resolved.destination
                 targetInfo = chosen?.info()
             }
@@ -672,9 +725,11 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                             // completed presentation used by ready(). A changed
                             // container still needs a new readiness pair.
                             val previous = chosen
-                            val next = if (previous?.point != null) target(searchFrame, inputTarget!!, true) else null
+                            val next = if (previous?.point != null) target(searchFrame, inputTarget!!, true,
+                                identity = if (inputTarget === request.target) request.targetIdentity else null) else null
                             val resolved = if (previous != null && next != null && equivalent(previous, next) && presented(previous, next))
-                                Ready(searchFrame, next) else ready(searchFrame, inputTarget!!, true, waitForForeground = false, stabilize = false)
+                                Ready(searchFrame, next) else ready(searchFrame, inputTarget!!, true, waitForForeground = false,
+                                    stabilize = false, identity = if (inputTarget === request.target) request.targetIdentity else null)
                             chosen = resolved.target; searchFrame = resolved.frame
                             targetInfo = chosen?.info()
                             continue
@@ -776,7 +831,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     // Ensuring an already-held state needs no input event.
                 } else {
                     if (kind == "setChecked" && chosen!!.point == null) {
-                        chosen = admit(sample(true, waitForForeground = true), request.target!!, true).target
+                        chosen = admit(sample(true, waitForForeground = true), request.target!!, true,
+                            identity = request.targetIdentity).target
                     }
                     val settled = driver.input(request.action, chosen, destination, ::check)
                     recordInput(settled, "input")
@@ -794,7 +850,8 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     check()
                     val checkedMatches = if (kind == "setChecked") {
                         val fresh = sample(false)
-                        val found = target(fresh, request.target!!, false, actionable = false)
+                        val found = target(fresh, request.target!!, false, actionable = false,
+                            identity = request.targetIdentity)
                         val samePath = found?.ref == chosen?.ref
                         val originalIdentity = chosen?.frame?.identities?.get(chosen?.ref)
                         val observedIdentity = fresh.identities[found?.ref]
@@ -967,6 +1024,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
     private fun inputFailure(completion: InputCompletion): String = when (completion.code) {
         "INPUT_GEOMETRY_CHANGED", "INPUT_GEOMETRY_UNAVAILABLE" -> completion.code
         "TARGET_NOT_FOUND", "TARGET_NOT_VISIBLE", "TARGET_NOT_ENABLED", "TARGET_FACT_UNAVAILABLE",
+        "NATIVE_ACT_TARGET_MISMATCH",
         "TARGET_COVERED", "TARGET_NOT_STABLE" -> completion.code
         "TIMEOUT", "CANCELLED", "VERIFY_FAILED", "APP_NOT_FOREGROUND" -> completion.code
         "EXECUTION_SESSION_STOPPING" -> "CANCELLED"

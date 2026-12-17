@@ -5,9 +5,11 @@ import { UiTestBackend, NativePoint, NativeComponentHandle, NativeWindowHandle, 
 import keyCode from '@ohos.multimodalInput.keyCode';
 import util from '@ohos.util';
 import systemDateTime from '@ohos.systemDateTime';
-import { Capability, NativeActRequest, NativeActResult, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard, UINode } from '../protocol/Generated';
-import { NativeAct, ActFrame, ActPort, ActFailure, ActStageTimer, NativeTargetChanged, actNow } from './NativeAct';
-import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure } from './ExecutionSession';
+import { Capability, NativeActRequest, NativeActResult, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard,
+  NativeActTargetIdentity, UINode } from '../protocol/Generated';
+import { NativeAct, ActFrame, ActPort, ActFailure, ActStageTimer, NativeTargetChanged, actNow,
+  validateNativeTargetIdentity } from './NativeAct';
+import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { AbilityLaunch } from './AbilityLaunch';
 import { AbilityIdentity, AbilityLifecycle, AbilityLifecycleDiagnostic } from './AbilityLifecycle';
 import { LayoutCapture, LayoutSnapshot, LayoutIdentity, analyzeOcclusion, parseNativeLayoutRead, sameLayoutIdentity, editorSelectorTree, layoutReadIsTransient } from './NativeLayout';
@@ -38,6 +40,7 @@ export class NativeExecutor implements ActPort {
   private session: ExecutionSession;
   private pendingCapture?: PendingCapture;
   private actFrame?: ActFrame;
+  private actTargetIdentity?: NativeActTargetIdentity;
   private output: (message: string) => void;
   constructor(session: ExecutionSession, driver: UiTestBackend, output: (message: string) => void,
     editor: EditorLayoutReader) {
@@ -222,7 +225,7 @@ export class NativeExecutor implements ActPort {
     }
   }
   async performAct(operation: string, params: Record<string, Object>, frame: ActFrame, task: ExecutionTask,
-    admit: Array<UINode>): Promise<NativeExecutionReply> {
+    admit: Array<UINode>, targetIdentity?: NativeActTargetIdentity): Promise<NativeExecutionReply> {
     const started = actNow(); const timing = new ActStageTimer(); timing.start('prepare');
     let replyStatus: string | undefined; let replyReturned = false; let failedStage: string | undefined;
     params['app'] = frame.app;
@@ -240,6 +243,7 @@ export class NativeExecutor implements ActPort {
     const command: NativeCommand = { protocolVersion: '2.0.0', requestId: task.requestId!, sessionId: this.session.id,
       sequence: task.sequence!, timeoutMs: remainingMs, operation: operation, params: params, targetGuard: guard, observation: observation };
     this.actFrame = frame;
+    this.actTargetIdentity = targetIdentity;
     try {
       // Coordinate inputs consume copied native facts, not a Component handle.
       // Carry those exact captured nodes to the final dispatch guard. Actual
@@ -252,6 +256,7 @@ export class NativeExecutor implements ActPort {
     } finally {
       if (!replyReturned) { failedStage = timing.current(); }
       this.actFrame = undefined;
+      this.actTargetIdentity = undefined;
       try {
         if (!task.inFlight) {
           timing.start('cleanup');
@@ -752,6 +757,46 @@ export class NativeExecutor implements ActPort {
     // Readback admits no further key. Enter/Tab may legitimately blur, disable
     // or move this same target; its identity and value representation remain.
   }
+  private async validateActTargetIdentity(command: NativeCommand, task: ExecutionTask, frame: NodeFrame,
+    timing: ActStageTimer): Promise<void> {
+    const identity = this.actTargetIdentity;
+    if (identity === undefined) { return; }
+    const selector = (command.params as Params).selector;
+    if (selector === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    let retainedIndex = -1;
+    for (let index = 0; index < frame.nodes.length; index++) {
+      if (frame.nodes[index].nodeId === selector.nodeId) {
+        if (retainedIndex !== -1) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+        retainedIndex = index;
+      }
+    }
+    if (retainedIndex < 0 || retainedIndex >= frame.identities.length) {
+      throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+    }
+    const retained = frame.identities[retainedIndex];
+    let layout: LayoutSnapshot;
+    try {
+      layout = await this.layout(frame.app, frame.sequence, frame.width, frame.height,
+        LayoutReadPurpose.Screen, undefined, timing, 'targetIdentity', task.deadline);
+    } catch (error) {
+      if (error instanceof ExecutionStopped || error instanceof ExecutionAdmissionFailure ||
+          error instanceof NativeReadAbandoned) {
+        throw error as Error;
+      }
+      throw new ActFailure('TARGET_FACT_UNAVAILABLE');
+    }
+    this.session.check(task);
+    let match: UINode | undefined = undefined;
+    let matches = 0;
+    for (let index = 0; index < layout.nodes.length; index++) {
+      if (sameLayoutIdentity(retained, layout.identities[index])) {
+        matches++;
+        if (match === undefined) { match = layout.nodes[index]; }
+      }
+    }
+    if (matches !== 1 || match === undefined) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
+    validateNativeTargetIdentity(match, identity);
+  }
   private async dispatchCurrent(command: NativeCommand, task: ExecutionTask, frame: NodeFrame, action: () => Promise<void>,
     coordinateTargets?: Array<CapturedTarget>, input?: DispatchInput): Promise<void> {
     const started = actNow(); const timing = new ActStageTimer();
@@ -811,6 +856,10 @@ export class NativeExecutor implements ActPort {
       if (!window) { throw new NativeTargetChanged('focused native window unavailable before dispatch'); }
       if (frame.width !== size.x || frame.height !== size.y || frame.rotation !== rotation) { throw new NativeTargetChanged('native context changed before dispatch'); }
       contextAdmitted = true;
+      if (this.actTargetIdentity !== undefined) {
+        timing.start('targetIdentity');
+        await this.validateActTargetIdentity(command, task, frame, timing);
+      }
       timing.start('stepAdmission');
       await this.session.step(task, async (): Promise<void> => {
         diagnostic('sdk_call_admitted');

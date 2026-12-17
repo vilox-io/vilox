@@ -77,6 +77,7 @@ typealias NativeActFailure = String
   val `sequence`: String,
   val `app`: String,
   val `target`: NativeActTarget? = null,
+  val `targetIdentity`: NativeActTargetIdentity? = null,
   val `action`: NativeActAction,
   val `timeoutMs`: Long,
   val `verify`: NativeActVerify? = null,
@@ -109,6 +110,13 @@ typealias NativeActFailure = String
 @Serializable data class NativeActTarget(
   val `selector`: Selector? = null,
   val `point`: List<Double>? = null,
+)
+@Serializable data class NativeActTargetIdentity(
+  val `id`: String,
+  val `class`: String,
+  val `bounds`: List<Long>,
+  val `enabled`: Boolean,
+  val `editable`: Boolean,
 )
 @Serializable data class NativeActTargetInfo(
   val `bounds`: List<Long>,

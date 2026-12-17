@@ -5,7 +5,7 @@ import "./model-usage.css";
 
 const ROLE_LABELS: Record<HomeModelCapability, string> = {
   generate: "主模型",
-  decide: "操作模型",
+  decide: "决策模型",
   vision: "视觉模型",
 };
 

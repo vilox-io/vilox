@@ -116,6 +116,25 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 	}
 	actions, assertions := 0, 0
 	steps := make([]recording.Step, 0, len(session.Calls))
+	localInputObservations := make(map[string]int)
+	for _, call := range session.Calls {
+		if call.Method != "agent.localInput" || call.Status != "done" {
+			continue
+		}
+		observationID := stringValue(decode(call.Params)["observationId"])
+		if observationID == "" {
+			return nil, errors.New("AGENT_DRAFT_LOCAL_INPUT_UNRESOLVED")
+		}
+		localInputObservations[observationID]++
+		if localInputObservations[observationID] > 1 {
+			return nil, errors.New("AGENT_DRAFT_LOCAL_INPUT_AMBIGUOUS")
+		}
+	}
+	for observationID := range localInputObservations {
+		if _, ok := localSteps[observationID]; !ok {
+			return nil, errors.New("AGENT_DRAFT_LOCAL_INPUT_UNRESOLVED")
+		}
+	}
 	for index, call := range session.Calls {
 		if call.Status != "done" {
 			continue
@@ -184,10 +203,22 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 				}})
 			}
 			delete(byObservation, call.ID)
-			if name, ok := localSteps[call.ID]; ok {
-				steps = append(steps, recording.Step{Operation: "raw", Source: "await " + name + "(context)"})
-				delete(localSteps, call.ID)
+			if localInputObservations[call.ID] == 0 {
+				if name, ok := localSteps[call.ID]; ok {
+					steps = append(steps, recording.Step{Operation: "raw", Source: "await " + name + "(context)"})
+					delete(localSteps, call.ID)
+				}
 			}
+			continue
+		case "agent.localInput":
+			observationID := stringValue(decode(call.Params)["observationId"])
+			name, ok := localSteps[observationID]
+			if !ok || observationID == "" {
+				return nil, errors.New("AGENT_DRAFT_LOCAL_INPUT_UNRESOLVED")
+			}
+			steps = append(steps, recording.Step{Operation: "raw", Source: "await " + name + "(context)"})
+			delete(localSteps, observationID)
+			actions++
 			continue
 		case "web.click", "web.fill", "web.scroll":
 			web, decodeErr := draftParams(call.Params)

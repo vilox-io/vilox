@@ -940,7 +940,8 @@
         "CAPTURE_FAILED",
         "CANCELLED",
         "TIMEOUT",
-        "TARGET_FACT_UNAVAILABLE"
+        "TARGET_FACT_UNAVAILABLE",
+        "NATIVE_ACT_TARGET_MISMATCH"
       ]
     },
     "NativeActInputDiagnostics": {
@@ -1037,6 +1038,10 @@
         },
         "target": {
           "$ref": "#/$defs/NativeActTarget"
+        },
+        "targetIdentity": {
+          "$ref": "#/$defs/NativeActTargetIdentity",
+          "description": "Exact observed native target required for a protected local input. Omitted for ordinary device actions; when present, the executor rejects a changed target before injection."
         },
         "action": {
           "$ref": "#/$defs/NativeActAction"
@@ -1255,6 +1260,44 @@
           }
         }
       ]
+    },
+    "NativeActTargetIdentity": {
+      "type": "object",
+      "description": "The observed native target that a protected local input is authorized to enter. The executor compares these facts after target resolution and immediately before each input step, so a same-app navigation to another control cannot redirect a sensitive value.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "class": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "editable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "class",
+        "bounds",
+        "enabled",
+        "editable"
+      ],
+      "additionalProperties": false
     },
     "NativeActTargetInfo": {
       "type": "object",

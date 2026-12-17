@@ -3,6 +3,7 @@ package dev.vilox.mobile
 import android.app.UiAutomation
 import android.content.Context
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
 import android.view.InputDevice
@@ -20,6 +21,7 @@ import dev.vilox.mobile.protocol.PROTOCOL_VERSION
 import dev.vilox.mobile.protocol.NativeActAction
 import dev.vilox.mobile.protocol.NativeActRequest
 import dev.vilox.mobile.protocol.NativeActResult
+import dev.vilox.mobile.protocol.NativeActTargetIdentity
 
 internal data class NativeOperationSupport(val status: String, val basis: String)
 
@@ -73,6 +75,26 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
     private val appFocus = AppFocus(ui, userId,
         (context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager).defaultDisplay.displayId,
         Build.VERSION.SDK_INT)
+
+    private fun validateLiveTargetIdentity(node: AccessibilityNodeInfo, source: NativeCapture.ActFrame,
+                                           identity: NativeActTargetIdentity) {
+        val bounds = Rect().also { node.getBoundsInScreen(it) }
+        val clipped = CaptureBounds.clip(bounds.left, bounds.top, bounds.right, bounds.bottom,
+            source.width, source.height, node.isVisibleToUser)
+        validateTargetIdentity(
+            id = node.viewIdResourceName,
+            className = node.className?.toString(),
+            bounds = listOf(clipped.left.toLong(), clipped.top.toLong(), clipped.right.toLong(), clipped.bottom.toLong()),
+            enabled = node.isEnabled,
+            editable = node.isEditable,
+            identity = identity,
+        )
+        val packageName = node.packageName?.toString()
+            ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+        if (packageName != source.app || node.windowId != source.windowId) {
+            throw NativeActAbort("NATIVE_ACT_TARGET_MISMATCH")
+        }
+    }
 
     init {
         require(systemApps.isNotEmpty()) { "system native Apps required" }
@@ -169,15 +191,31 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         override fun check(target: ActTarget, current: () -> Unit) {
             val source = checkNotNull(nativeFrames[target.frame])
             val node = target.ref?.let { source.targets[it] }
+            val identity = activeAct?.targetIdentity
             if (node != null) {
-                if (!node.refresh()) throw NativeActAbort("TARGET_NOT_FOUND")
+                val refreshed = if (identity == null) node.refresh() else try {
+                    node.refresh()
+                } catch (stopped: ExecutionSession.Stopped) { throw stopped }
+                    catch (abandoned: ReadAbandoned) { throw abandoned }
+                    catch (abort: NativeActAbort) { throw abort }
+                    catch (_: Exception) { throw NativeActAbort("TARGET_FACT_UNAVAILABLE") }
+                if (!refreshed) throw NativeActAbort(if (identity == null) "TARGET_NOT_FOUND" else "TARGET_FACT_UNAVAILABLE")
+                if (identity != null) validateLiveTargetIdentity(node, source, identity)
                 if (!node.isVisibleToUser && !(target.textInput && node.isEditable && node.isFocused))
                     throw NativeActAbort("TARGET_NOT_VISIBLE")
                 if (!node.isEnabled) throw NativeActAbort("TARGET_NOT_ENABLED")
                 // The guard compares this target's facts. Descendant input
                 // routing is checked separately against the owned frame below.
-                val live = capture.temporaryTree(node, source.width, source.height, "act", source.targets.values,
-                    descendants = false).getJSONObject(0)
+                val live = if (identity == null) {
+                    capture.temporaryTree(node, source.width, source.height, "act", source.targets.values,
+                        descendants = false).getJSONObject(0)
+                } else try {
+                    capture.temporaryTree(node, source.width, source.height, "act", source.targets.values,
+                        descendants = false).getJSONObject(0)
+                } catch (stopped: ExecutionSession.Stopped) { throw stopped }
+                    catch (abandoned: ReadAbandoned) { throw abandoned }
+                    catch (abort: NativeActAbort) { throw abort }
+                    catch (_: Exception) { throw NativeActAbort("TARGET_FACT_UNAVAILABLE") }
                 val old = target.node!!
                 // An explicit custom scroll region can lack this unused fact.
                 // Implicit regions must resolve {scrollable:true}, and known
@@ -241,24 +279,37 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                     execute
                 }
                 "type" -> {
-                    val node = nativeFrames[target!!.frame]?.targets?.get(target.ref) ?: throw NativeActAbort("TARGET_NOT_FOUND")
+                    val inputFrame = checkNotNull(nativeFrames[target!!.frame])
+                    val targetIdentity = activeAct?.targetIdentity
+                    val node = inputFrame.targets[target.ref]
+                        ?: throw NativeActAbort(if (targetIdentity == null) "TARGET_NOT_FOUND" else "TARGET_FACT_UNAVAILABLE")
                     if (!node.isEditable) throw NativeActAbort("TARGET_NOT_EDITABLE")
                     val initiallyFocused = node.isFocused
                     val editorId = node.viewIdResourceName
                     val editorClass = node.className?.toString()
                     val protectedInput = node.isPassword
-                    val inputFrame = checkNotNull(nativeFrames[target.frame])
                     if (!initiallyFocused && inputFrame.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } &&
                         inputFrame.targets.values.any { it.isEditable && it.isFocused && it.isPassword != protectedInput }) {
                         keyboardSwitchWindow = inputFrame.windowId
                     }
                     val semantics = AccessibilityNodeInfoCompat.wrap(node)
                     val original = TextEdit.exposedValue(node.text?.toString(), true, semantics.isShowingHintText)
-                    fun liveEditor(focused: Boolean, unchangedValue: Boolean): Boolean =
-                        node.refresh() && node.windowId == target.frame.windowId && node.packageName?.toString() == target.frame.app &&
+                    fun liveEditor(focused: Boolean, unchangedValue: Boolean): Boolean {
+                        val refreshed = if (targetIdentity == null) node.refresh() else try {
+                            node.refresh()
+                        } catch (stopped: ExecutionSession.Stopped) { throw stopped }
+                            catch (abandoned: ReadAbandoned) { throw abandoned }
+                            catch (abort: NativeActAbort) { throw abort }
+                            catch (_: Exception) { throw NativeActAbort("TARGET_FACT_UNAVAILABLE") }
+                        if (targetIdentity != null) {
+                            if (!refreshed) throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+                            validateLiveTargetIdentity(node, inputFrame, targetIdentity)
+                        } else if (!refreshed) return false
+                        return node.windowId == target.frame.windowId && node.packageName?.toString() == target.frame.app &&
                             node.viewIdResourceName == editorId && node.className?.toString() == editorClass && node.isPassword == protectedInput &&
                             node.isEditable && node.isEnabled && node.isFocused == focused && (focused || node.isVisibleToUser) &&
                             (!unchangedValue || protectedInput || TextEdit.exposedValue(node.text?.toString(), true, semantics.isShowingHintText) == original)
+                    }
                     val text = if (action.mode == "keys") null else when (action.mode) {
                         "replace" -> try {
                             TextEdit.value(true, original, action.text!!, protectedInput)

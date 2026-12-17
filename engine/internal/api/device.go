@@ -97,6 +97,10 @@ func (s *Server) deviceAct(ctx context.Context, params map[string]any) (any, map
 		Replace:     boolean(params, "replace"),
 		Key:         str(params, "key"),
 	}
+	if request.Action == "type" && boolean(params, "sensitive") {
+		request.Sensitive = true
+		request.TargetIdentity = params["targetIdentity"]
+	}
 	if params["x"] != nil {
 		value := number(params, "x")
 		request.X = &value

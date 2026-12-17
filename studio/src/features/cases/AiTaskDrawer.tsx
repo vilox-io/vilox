@@ -28,6 +28,7 @@ export interface ExplorationObservation {
   observationId: string;
   source: ExplorationObservationSource;
   nodes: ExplorationNode[];
+  localInput?: boolean;
 }
 
 export interface ExplorationSession {
@@ -76,6 +77,18 @@ export function parseExplorationSession(raw: unknown): ExplorationSession | unde
   const value = raw as Record<string, unknown>;
   if (typeof value.id !== "string" || !value.id) return undefined;
   const calls = Array.isArray(value.calls) ? value.calls : [];
+  const localInputObservations = new Set<string>();
+  for (const rawCall of calls) {
+    if (!rawCall || typeof rawCall !== "object") continue;
+    const call = rawCall as Record<string, unknown>;
+    if (call.method !== "agent.localInput" || call.status !== "done") continue;
+    const params = call.params;
+    if (!params || typeof params !== "object" || Array.isArray(params)) continue;
+    const observationId = (params as Record<string, unknown>).observationId;
+    if (typeof observationId === "string" && observationId.trim()) {
+      localInputObservations.add(observationId);
+    }
+  }
   const observations: ExplorationObservation[] = [];
   const observationIds = new Set<string>();
   let hasLaunch = false;
@@ -91,33 +104,49 @@ export function parseExplorationSession(raw: unknown): ExplorationSession | unde
         hasLaunch = true;
       }
     }
-    if (call.method !== "device.observe" && call.method !== "web.observe") continue;
-    if (typeof call.id !== "string" || !call.id.trim() || observationIds.has(call.id)) continue;
-    if (!Array.isArray(call.observed)) continue;
-    const native = call.method === "device.observe";
-    const nodes: ExplorationNode[] = [];
-    for (const rawNode of call.observed) {
-      if (!rawNode || typeof rawNode !== "object") continue;
-      const node = rawNode as Record<string, unknown>;
-      if (!Number.isInteger(node.ref) || typeof node.id !== "string" || !node.id.trim()) continue;
-      const ref = node.ref as number;
-      if (ref < 1 || nodes.some(existing => existing.ref === ref)) continue;
-      const editable = native && node.editable === true;
-      const rawChecked = native ? node.checked : undefined;
-      const checked = typeof rawChecked === "boolean" ? rawChecked : undefined;
-      nodes.push({
-        ref,
-        id: node.id,
-        ...(typeof node.text === "string" && node.text ? { text: node.text } : {}),
-        ...(editable ? { editable: true } : {}),
-        ...(checked !== undefined ? { checked } : {}),
+    if (call.method === "device.observe" || call.method === "web.observe") {
+      if (typeof call.id !== "string" || !call.id.trim() || observationIds.has(call.id)) continue;
+      if (!Array.isArray(call.observed) && !localInputObservations.has(call.id)) continue;
+      const native = call.method === "device.observe";
+      const nodes: ExplorationNode[] = [];
+      const observed = Array.isArray(call.observed) ? call.observed : [];
+      for (const rawNode of observed) {
+        if (!rawNode || typeof rawNode !== "object") continue;
+        const node = rawNode as Record<string, unknown>;
+        if (!Number.isInteger(node.ref) || typeof node.id !== "string" || !node.id.trim()) continue;
+        const ref = node.ref as number;
+        if (ref < 1 || nodes.some(existing => existing.ref === ref)) continue;
+        const editable = native && node.editable === true;
+        const rawChecked = native ? node.checked : undefined;
+        const checked = typeof rawChecked === "boolean" ? rawChecked : undefined;
+        nodes.push({
+          ref,
+          id: node.id,
+          ...(typeof node.text === "string" && node.text ? { text: node.text } : {}),
+          ...(editable ? { editable: true } : {}),
+          ...(checked !== undefined ? { checked } : {}),
+        });
+      }
+      observationIds.add(call.id);
+      observations.push({
+        observationId: call.id,
+        source: call.method === "web.observe" ? "web" : "native",
+        nodes,
+        ...(localInputObservations.has(call.id) ? { localInput: true } : {}),
       });
+      continue;
     }
-    observationIds.add(call.id);
+    if (call.method !== "agent.localInput" || call.status !== "done") continue;
+    const params = call.params;
+    if (!params || typeof params !== "object" || Array.isArray(params)) continue;
+    const observationId = (params as Record<string, unknown>).observationId;
+    if (typeof observationId !== "string" || !observationId.trim() || observationIds.has(observationId)) continue;
+    observationIds.add(observationId);
     observations.push({
-      observationId: call.id,
-      source: call.method === "web.observe" ? "web" : "native",
-      nodes,
+      observationId,
+      source: "native",
+      nodes: [],
+      localInput: true,
     });
   }
   const title = typeof value.title === "string" && value.title.trim()
@@ -337,6 +366,7 @@ export function ExplorationCheckEditor({
   const selectedObservation = checks.observations.find(
     observation => observation.observationId === checks.selectedObservationId,
   );
+  const localInputRequired = selectedObservation?.localInput === true;
   const localStepModule = checks.localStepInputs[checks.selectedObservationId] ?? "";
   const localStepIssue = localStepPathError(localStepModule);
   return (
@@ -350,6 +380,7 @@ export function ExplorationCheckEditor({
           {checks.observations.map((observation, index) => (
             <option key={observation.observationId} value={observation.observationId}>
               第 {index + 1} 次观察 · {observation.source === "web" ? "网页" : "原生"} · {observation.nodes.length} 个可检查节点
+              {observation.localInput ? " · 本机输入" : ""}
               {checks.localStepInputs[observation.observationId]?.trim() && (
                 localStepPathError(checks.localStepInputs[observation.observationId]) ? " · 路径无效" : " · 含本机步骤"
               )}
@@ -457,11 +488,15 @@ export function ExplorationCheckEditor({
           })}
         </div>
       ) : (
-        <p className="case-muted-line">该观察点没有可检查的节点，可切换其他时点或直接预览已记录动作。</p>
+        <p className="case-muted-line">
+          {localInputRequired
+            ? "该观察点对应成功的本机输入，没有可展示的可检查节点；请在下方填写本机步骤模块。"
+            : "该观察点没有可检查的节点，可切换其他时点或直接预览已记录动作。"}
+        </p>
       )}
       <details className="case-raw-plan" key={checks.selectedObservationId}>
         <summary>
-          本机步骤（可选）{localStepIssue ? " · 路径无效" : localStepModule.trim() ? " · 已填写" : ""}
+          本机步骤{localInputRequired ? "（本机输入必需）" : "（可选）"}{localStepIssue ? " · 路径无效" : localStepModule.trim() ? " · 已填写" : ""}
         </summary>
         <div style={{ paddingTop: 8 }}>
           <Field

@@ -5,8 +5,8 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "eb0ad296880e7001fc409302ad2e059c39ff8b9ff5d055fba8c5171d566f617c"
-const NativeSchemaHash = "370aaf8d048cea119db187945b29c990df95fc15dc24d176c3ce44c0bff677ba"
+const SchemaHash = "787a34975a936d67463ba93c70ef5d8dbc0e07ecf34530d198c303c959edc50e"
+const NativeSchemaHash = "77ded31b23351cf3981a439e8243c2bcca6e24701bcab6a5f6b26d2a32379a80"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1545,17 +1545,18 @@ type NativeActInputDiagnostics struct {
 	Effect                 string `json:"effect"`
 }
 type NativeActRequest struct {
-	ProtocolVersion  string          `json:"protocolVersion"`
-	ActionID         string          `json:"actionId"`
-	SessionID        string          `json:"sessionId"`
-	Sequence         string          `json:"sequence"`
-	App              string          `json:"app"`
-	Target           NativeActTarget `json:"target,omitempty,omitzero"`
-	Action           NativeActAction `json:"action"`
-	TimeoutMs        int64           `json:"timeoutMs"`
-	Verify           NativeActVerify `json:"verify,omitempty,omitzero"`
-	Capture          string          `json:"capture,omitempty,omitzero"`
-	FollowForeground bool            `json:"followForeground,omitempty,omitzero"`
+	ProtocolVersion  string                  `json:"protocolVersion"`
+	ActionID         string                  `json:"actionId"`
+	SessionID        string                  `json:"sessionId"`
+	Sequence         string                  `json:"sequence"`
+	App              string                  `json:"app"`
+	Target           NativeActTarget         `json:"target,omitempty,omitzero"`
+	TargetIdentity   NativeActTargetIdentity `json:"targetIdentity,omitempty,omitzero"`
+	Action           NativeActAction         `json:"action"`
+	TimeoutMs        int64                   `json:"timeoutMs"`
+	Verify           NativeActVerify         `json:"verify,omitempty,omitzero"`
+	Capture          string                  `json:"capture,omitempty,omitzero"`
+	FollowForeground bool                    `json:"followForeground,omitempty,omitzero"`
 }
 type NativeActResult struct {
 	ActionID    string               `json:"actionId"`
@@ -1583,6 +1584,13 @@ type NativeActSupport struct {
 type NativeActTarget struct {
 	Selector Selector  `json:"selector,omitempty,omitzero"`
 	Point    []float64 `json:"point,omitempty,omitzero"`
+}
+type NativeActTargetIdentity struct {
+	ID       string  `json:"id"`
+	Class    string  `json:"class"`
+	Bounds   []int64 `json:"bounds"`
+	Enabled  bool    `json:"enabled"`
+	Editable bool    `json:"editable"`
 }
 type NativeActTargetInfo struct {
 	Bounds     []int64   `json:"bounds"`
@@ -2806,6 +2814,7 @@ var Methods = map[string]MethodInfo{
 	"agent.get":              {"view", false, false, "optional", "agent get", "vilox_agent", "view", "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.", "rpc", false},
 	"agent.list":             {"view", false, false, "optional", "agent list", "vilox_agent", "view", "List conversations for one application or across all accessible applications.", "rpc", false},
 	"agent.demonstrate":      {"run", true, false, "optional", "agent demonstrate", "vilox_agent", "run", "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.", "caller", false},
+	"agent.localInput":       {"run", true, false, "optional", "", "", "", "Only for a paused live session; enters protected input locally, records a value-free action fact, observes readback and resumes the loop.", "caller", false},
 	"agent.update":           {"run", true, false, "optional", "agent update", "vilox_agent", "run", "Rename or archive a workspace conversation.", "rpc", false},
 	"agent.history":          {"view", false, false, "optional", "agent history", "vilox_agent", "view", "Search conversation titles, messages and operation summaries for one application or across all accessible applications.", "rpc", false},
 	"agent.message":          {"run", true, false, "optional", "agent message", "vilox_agent", "run", "Append a user message to a task-loop session and advance it.", "caller", false},
@@ -2834,4 +2843,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "055133e4750163fd3ae9ae7de1b3b233dd9b388d2441296d515e4d39ba67bca3", "ios": "c1f29c2669d8075e77af434e94b261c3e5293e838af4f3c40d36f808f176b62e", "harmony": "9f23c062f735129b43d28a3d7469bda2a85b12450cb4bdb9b14ef5b60e769010"}
+var NativeSourceHashes = map[string]string{"android": "0433f22970f44a23556f6056e03826e225534dc3b6fea97fb115d50ca2177c75", "ios": "b5f2f6a889ab5e9192f266e88f0b353a07aefd11b2ff61e0dd23a713aa905a97", "harmony": "0b9d83ae8bd108260437426f1bca1fcd32e06505662e319e5ada8ada336237cf"}

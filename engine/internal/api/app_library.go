@@ -136,7 +136,7 @@ func (s *Server) appLibraryOperation(ctx context.Context, p authz.Principal, r c
 // identifier. The caller cannot choose an unrelated directory for that object.
 func (s *Server) resolveObjectOwner(ctx context.Context, p authz.Principal, r contracts.APIRequest) (string, error) {
 	switch r.Method {
-	case "agent.get", "agent.message", "agent.approve", "agent.cancel", "agent.update", "agent.step", "agent.draft", "agent.demonstrate":
+	case "agent.get", "agent.message", "agent.approve", "agent.cancel", "agent.update", "agent.step", "agent.draft", "agent.demonstrate", "agent.localInput":
 		owner, err := (&agentloop.Service{Store: s.Store}).SessionOwner(ctx, str(r.Params, "sessionId"))
 		if err != nil || owner == "" || !s.workspaceViewAllowed(ctx, p, owner) {
 			return "", errors.New("AGENT_SESSION_NOT_FOUND")

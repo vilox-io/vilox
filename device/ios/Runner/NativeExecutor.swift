@@ -44,6 +44,23 @@ private enum NativeTargetValidation {
     static func scrollSurfaceFields(_ fields: Set<String>) -> Set<String> {
         return fields.union(["id", "class", "package", "bounds", "inputProtection", "enabled", "visible", "editable", "scrollable"])
     }
+    static func validateTargetIdentity(node: [String: Any], against identity: NativeActTargetIdentity) throws {
+        let required: Set<String> = ["id", "class", "bounds", "enabled", "editable"]
+        let unavailable = Set(node["unavailableFields"] as? [String] ?? [])
+        guard unavailable.isDisjoint(with: required),
+              let id = node["id"] as? String,
+              let className = node["class"] as? String,
+              let rawBounds = node["bounds"] as? [Int], rawBounds.count == 4,
+              let enabled = node["enabled"] as? Bool,
+              let editable = node["editable"] as? Bool else {
+            throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+        }
+        let bounds = rawBounds.map(Int64.init)
+        guard id == identity.id, className == identity.`class`, bounds == identity.bounds,
+              enabled == identity.enabled, editable == identity.editable else {
+            throw NativeActFailureError.code("NATIVE_ACT_TARGET_MISMATCH")
+        }
+    }
     static func point(source: [String: Any], live: [String: Any], sourceIdentity: String, liveIdentity: String,
                       sourcePoint: [Double]?, livePoint: [Double]?, viewport: [String: Any], fields: [String]?) throws -> CGPoint {
         guard !sourceIdentity.isEmpty, sourceIdentity == liveIdentity,
@@ -2533,7 +2550,8 @@ extension NativeExecutor {
             }
             return regions.max { ($0[2] - $0[0]) * ($0[3] - $0[1]) < ($1[2] - $1[0]) * ($1[3] - $1[1]) }!
         }
-        private func resolve(_ frame: inout Capture, _ spec: NativeActTarget, requiresInput: Bool = true) throws -> Target {
+        private func resolve(_ frame: inout Capture, _ spec: NativeActTarget, requiresInput: Bool = true,
+                             identity: NativeActTargetIdentity? = nil) throws -> Target {
             let previous = beginMeasurement("target_guard")
             defer { endMeasurement(previous) }
             if let point = spec.point {
@@ -2554,11 +2572,15 @@ extension NativeExecutor {
                 }
                 throw NativeActFailureError.code(found.isEmpty ? "TARGET_NOT_FOUND" : "AMBIGUOUS")
             }
-            return try resolve(&frame, index: found[0], fields: fields(selector), requiresInput: requiresInput)
+            return try resolve(&frame, index: found[0], fields: fields(selector), requiresInput: requiresInput, identity: identity)
         }
         // Both authored selectors and inferred scroll regions admit one
         // occurrence in this exact frame through the same native guards.
-        private func resolve(_ frame: inout Capture, index: Int, fields selectionFields: [String], requiresInput: Bool) throws -> Target {
+        private func resolve(_ frame: inout Capture, index: Int, fields selectionFields: [String], requiresInput: Bool,
+                             identity: NativeActTargetIdentity? = nil) throws -> Target {
+            if let identity {
+                try NativeTargetValidation.validateTargetIdentity(node: frame.nodes[index], against: identity)
+            }
             if requiresInput && ["type", "key"].contains(request.action.kind) {
                 let node = frame.nodes[index]
                 guard let focused = node["focused"] as? Bool,
@@ -2586,7 +2608,17 @@ extension NativeExecutor {
                     _ = try executor.scrollSurfaceFrame(frame, index: index, fields: selectionFields)
                 }
             } else if requiresInput {
-                frame = try executor.actionTarget(frame, index: index, requestId: request.actionId, fields: selectionFields)
+                do {
+                    frame = try executor.actionTarget(frame, index: index, requestId: request.actionId, fields: selectionFields)
+                } catch NativeTargetValidation.Failure.changed {
+                    if identity != nil {
+                        throw NativeActFailureError.code("NATIVE_ACT_TARGET_MISMATCH")
+                    }
+                    throw NativeTargetValidation.Failure.changed
+                }
+            }
+            if let identity {
+                try NativeTargetValidation.validateTargetIdentity(node: frame.nodes[index], against: identity)
             }
             let node = frame.nodes[index]
             result.target = NativeActTargetInfo(bounds: (node["bounds"] as? [Int] ?? [0, 0, 0, 0]).map(Int64.init), matchCount: 1, nodeRef: reference(frame, index))
@@ -2696,11 +2728,47 @@ extension NativeExecutor {
                         point: [Double(point.x) * transform[0], Double(point.y) * transform[3]], node: selected.node)
                 }
                 return prepared
-            } catch NativeTargetValidation.Failure.changed { throw NativeActFailureError.code("TARGET_NOT_STABLE") }
+            } catch NativeTargetValidation.Failure.changed {
+                throw NativeActFailureError.code(request.targetIdentity == nil ? "TARGET_NOT_STABLE" : "NATIVE_ACT_TARGET_MISMATCH")
+            }
             catch let error as NativeActFailureError { throw error }
             catch { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
         }
-        private func inject(_ steps: [Step], frame: Capture) async throws {
+        private func validateTargetIdentity(_ frame: Capture, target: Target?,
+                                            _ identity: NativeActTargetIdentity) throws {
+            guard let target, let index = target.index,
+                  frame.nodes.indices.contains(index), frame.nativeIdentities.indices.contains(index),
+                  let element = frame.targets[index],
+                  let size = frame.viewport["physicalSize"] as? [Int], size.count == 2,
+                  let transform = frame.viewport["transform"] as? [Double], transform.count == 6 else {
+                throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+            }
+            let fields = NativeTargetValidation.keyboardFields([])
+            let value: [AnyHashable: Any]
+            do {
+                value = try executor.readTargetState(element, app: frame.app, fields: fields)
+            } catch NativeTargetValidation.Failure.changed {
+                throw NativeActFailureError.code("NATIVE_ACT_TARGET_MISMATCH")
+            } catch {
+                throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+            }
+            guard let liveIdentity = value["nativeIdentity"] as? String,
+                  let raw = value["node"] as? [String: Any] else {
+                throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+            }
+            guard liveIdentity == frame.nativeIdentities[index] else {
+                throw NativeActFailureError.code("NATIVE_ACT_TARGET_MISMATCH")
+            }
+            let live: [String: Any]
+            do {
+                live = try NativeCaptureTree.project([raw], sequence: frame.sequence, app: frame.app,
+                    width: size[0], height: size[1], scaleX: transform[0], scaleY: transform[3]).nodes[0]
+            } catch {
+                throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
+            }
+            try NativeTargetValidation.validateTargetIdentity(node: live, against: identity)
+        }
+        private func inject(_ steps: [Step], frame: Capture, target: Target?) async throws {
             try check()
             if request.action.kind == "scrollUntil" { scrollInputBatches += 1 }
             let completion: (String, String?, Int, NativeTargetValidation.Failure?) = await withCheckedContinuation { continuation in
@@ -2709,7 +2777,12 @@ extension NativeExecutor {
                 // the record which already completed. Session/deadline checks
                 // still run after every native acknowledgement.
                 executor.perform(steps, task: task, check: { try self.check() },
-                                 beforeDispatch: { try self.executor.validateForeground(frame) },
+                                 beforeDispatch: {
+                                     try self.executor.validateForeground(frame)
+                                     if let identity = self.request.targetIdentity {
+                                         try self.validateTargetIdentity(frame, target: target, identity)
+                                     }
+                                 },
                                  measured: self.recordMeasurement) { status, code, completed, targetFailure in
                     continuation.resume(returning: (status, code, completed, targetFailure))
                 }
@@ -2731,7 +2804,8 @@ extension NativeExecutor {
             }
             guard completion.0 == "completed" else {
                 let code = completion.1 ?? ""
-                if ["TIMEOUT", "CANCELLED", "APP_NOT_FOREGROUND", "TARGET_NOT_STABLE", "TARGET_FACT_UNAVAILABLE"].contains(code) { throw NativeActFailureError.code(code) }
+                if ["TIMEOUT", "CANCELLED", "APP_NOT_FOREGROUND", "TARGET_NOT_STABLE", "TARGET_FACT_UNAVAILABLE",
+                    "NATIVE_ACT_TARGET_MISMATCH"].contains(code) { throw NativeActFailureError.code(code) }
                 if ["NATIVE_EVENT_COMPLETION_FAILED", "NATIVE_EVENT_DISPATCH_FAILED"].contains(code) {
                     throw NativeActFailureError.code(code)
                 }
@@ -2803,7 +2877,7 @@ extension NativeExecutor {
                     let region = try implicitScrollRegion(resolvedFrame, until: until)
                     first = try resolve(&resolvedFrame, index: region, fields: ["class", "scrollable"], requiresInput: false)
                 } else {
-                    first = try actionTarget.map { try resolve(&resolvedFrame, $0, requiresInput: true) }
+                    first = try actionTarget.map { try resolve(&resolvedFrame, $0, requiresInput: true, identity: request.targetIdentity) }
                 }
                 if request.action.kind == "setChecked", let index = first?.index,
                    let checked = resolvedFrame.nodes[index]["checked"] as? Bool,
@@ -2829,7 +2903,7 @@ extension NativeExecutor {
                     let region = try implicitScrollRegion(resolvedNext, until: until)
                     second = try resolve(&resolvedNext, index: region, fields: ["class", "scrollable"], requiresInput: false)
                 } else {
-                    second = try actionTarget.map { try resolve(&resolvedNext, $0, requiresInput: true) }
+                    second = try actionTarget.map { try resolve(&resolvedNext, $0, requiresInput: true, identity: request.targetIdentity) }
                 }
                 if request.action.kind == "setChecked", let index = second?.index,
                    let checked = resolvedNext.nodes[index]["checked"] as? Bool,
@@ -3111,7 +3185,9 @@ extension NativeExecutor {
                     // input admission must resolve the actual hittable target
                     // (the nested Switch part), not reuse a read-only row.
                     try check()
-                    let current = try actionTarget.map { try resolve(&frame, $0, requiresInput: false) }
+                    let current = try actionTarget.map {
+                        try resolve(&frame, $0, requiresInput: false, identity: request.targetIdentity)
+                    }
                     if let index = current?.index, let checked = frame.nodes[index]["checked"] as? Bool,
                        !(frame.nodes[index]["unavailableFields"] as? [String] ?? []).contains("checked"),
                        checked == request.action.checked {
@@ -3185,7 +3261,7 @@ extension NativeExecutor {
                         if nextNoNewFacts >= 2 {
                             throw NativeActFailureError.code("SCROLL_NO_PROGRESS")
                         }
-                        do { try await inject(prepared, frame: frame) }
+                        do { try await inject(prepared, frame: frame, target: target) }
                         catch let failure as NativeTargetValidation.Failure {
                             if case .rejected(let code) = failure,
                                !["TARGET_NOT_FOUND", "TARGET_NOT_VISIBLE", "TARGET_NOT_ENABLED", "TARGET_COVERED", "TARGET_NOT_STABLE"].contains(code) {
@@ -3217,7 +3293,7 @@ extension NativeExecutor {
                 } else {
                     while !prepared.isEmpty {
                         do {
-                            try await inject(prepared, frame: frame)
+                            try await inject(prepared, frame: frame, target: target)
                             break
                         } catch NativeTargetValidation.Failure.changed {
                             // inject propagates this only when the current

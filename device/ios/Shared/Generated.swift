@@ -75,6 +75,7 @@ struct NativeActRequest: Codable {
   var `sequence`: String
   var `app`: String
   var `target`: NativeActTarget?
+  var `targetIdentity`: NativeActTargetIdentity?
   var `action`: NativeActAction
   var `timeoutMs`: Int64
   var `verify`: NativeActVerify?
@@ -107,6 +108,13 @@ struct NativeActSupport: Codable {
 struct NativeActTarget: Codable {
   var `selector`: Selector?
   var `point`: [Double]?
+}
+struct NativeActTargetIdentity: Codable {
+  var `id`: String
+  var `class`: String
+  var `bounds`: [Int64]
+  var `enabled`: Bool
+  var `editable`: Bool
 }
 struct NativeActTargetInfo: Codable {
   var `bounds`: [Int64]

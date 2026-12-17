@@ -64,12 +64,17 @@ interface AgentScreenNode {
   enabled?: boolean;
   editable?: boolean;
   protected?: boolean;
+  inputProtection?: string;
+  localInputAvailable?: boolean;
+  localInputReason?: string;
 }
 
 interface AgentScreen {
   observationId?: string;
   nodes?: AgentScreenNode[];
   truncated?: boolean;
+  protected?: boolean;
+  valuesRedacted?: boolean;
 }
 
 export interface AgentSession {
@@ -226,7 +231,7 @@ function screenSnapshot(raw?: AgentScreen | null): HomeScreenSnapshot | undefine
   const nodes: HomeScreenNode[] = [];
   for (const node of raw.nodes) {
     if (!node || !Number.isInteger(node.ref) || (node.ref as number) < 1) continue;
-    if (node.enabled !== true || node.protected === true) continue;
+    if (node.enabled !== true) continue;
     nodes.push({
       ref: node.ref as number,
       enabled: true,
@@ -235,6 +240,14 @@ function screenSnapshot(raw?: AgentScreen | null): HomeScreenSnapshot | undefine
       ...(typeof node.label === "string" && node.label ? { label: node.label } : {}),
       ...(typeof node.role === "string" && node.role ? { role: node.role } : {}),
       ...(node.editable === true ? { editable: true } : {}),
+      ...(typeof node.inputProtection === "string" && node.inputProtection
+        ? { inputProtection: node.inputProtection }
+        : {}),
+      ...(node.protected === true ? { protected: true } : {}),
+      ...(node.localInputAvailable === true ? { localInputAvailable: true } : {}),
+      ...(typeof node.localInputReason === "string" && node.localInputReason
+        ? { localInputReason: node.localInputReason }
+        : {}),
     });
   }
   if (!nodes.length) return undefined;
@@ -242,6 +255,8 @@ function screenSnapshot(raw?: AgentScreen | null): HomeScreenSnapshot | undefine
     observationId: raw.observationId,
     nodes,
     ...(raw.truncated === true ? { truncated: true } : {}),
+    ...(raw.protected === true ? { protected: true } : {}),
+    ...(raw.valuesRedacted === true ? { valuesRedacted: true } : {}),
   };
 }
 
@@ -296,13 +311,14 @@ function toolEntry(call: AgentToolCall): HomeToolEntry | undefined {
   const evidence = (call.evidence ?? [])
     .map(value => evidenceRef(value))
     .filter((item): item is HomeEvidenceRef => Boolean(item));
-  const params = compactJSON(call.params);
-  const result = compactJSON(call.result);
+  const localInput = call.method === "agent.localInput";
+  const params = localInput ? undefined : compactJSON(call.params);
+  const result = localInput ? undefined : compactJSON(call.result);
   return {
     kind: "tool",
     id: call.id,
     method: call.method,
-    title: `调用 ${call.method}`,
+    title: localInput ? "本机敏感输入（内容不记录）" : `调用 ${call.method}`,
     status: toolStatus(call.status),
     ...(call.error ? { detail: call.error, summary: "工具调用失败" } : {}),
     ...(params ? { params } : {}),
@@ -601,6 +617,34 @@ function entryFingerprint(entry: HomeConversationEntry): string {
           action,
           background: true,
         });
+      } finally {
+        if (state.active) state.notify?.();
+      }
+    },
+
+    async localInput(
+      sessionId: string,
+      observationId: string,
+      nodeRef: number,
+      text: string,
+      replace: boolean,
+      slot?: string,
+    ) {
+      const state = stateFor(sessionId);
+      if (!state.active) return;
+      if (!state.engineId) throw new Error("AGENT_SESSION_ID_MISSING");
+      const params: MethodParams<"agent.localInput"> = {
+        sessionId: state.engineId,
+        observationId,
+        nodeRef,
+        text,
+        replace,
+        background: true,
+      };
+      const normalizedSlot = slot?.trim();
+      if (normalizedSlot) params.slot = normalizedSlot;
+      try {
+        await call("agent.localInput", state.workspaceId, params);
       } finally {
         if (state.active) state.notify?.();
       }

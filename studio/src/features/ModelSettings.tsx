@@ -44,24 +44,24 @@ const CAPABILITIES: Record<
     label: "主模型",
     badge: "主模型",
     tone: "ok",
-    description: "负责对话、任务规划、编写和总结。",
+    description: "负责对话、任务规划、编写与总结。",
     toast: "已设为主模型",
   },
   decide: {
     field: "bindDecide",
-    label: "操作模型",
-    badge: "操作模型",
+    label: "决策模型",
+    badge: "决策模型",
     tone: "info",
-    description: "根据当前页面决定并执行下一步行动。",
-    toast: "已设为操作模型",
-    followToast: "操作模型已跟随主模型",
+    description: "根据当前页面决定下一步行动。",
+    toast: "已设为决策模型",
+    followToast: "决策模型已跟随主模型",
   },
   vision: {
     field: "bindVision",
     label: "视觉模型",
     badge: "视觉模型",
     tone: "muted",
-    description: "负责页面观察及显式视觉检查，需选择支持图像输入的模型。",
+    description: "负责页面观察与显式视觉检查，需选择支持图像输入的模型。",
     toast: "已设为视觉模型",
     followToast: "视觉模型已跟随主模型",
   },
@@ -399,18 +399,18 @@ export function ModelSettings() {
   const assignmentSummary = !mainConnectionId
     ? "尚未设置主模型"
     : followedLabels.length === 2
-      ? "操作模型、视觉模型跟随主模型"
+      ? "决策模型、视觉模型跟随主模型"
       : followedLabels.length === 1
         ? followedLabels[0] + "跟随主模型"
         : "三项均已指定";
 
   return (
-    <section className="settings-section" aria-label="模型">
-      <div className="settings-section-head">
+    <section className="settings-section model-settings-section" aria-label="模型">
+      <div className="settings-section-head model-settings-head">
         <div>
           <h3>模型 · {workspaceInfo?.name}</h3>
           <p className="settings-note">
-            主模型负责对话、任务规划、编写和总结。操作模型执行当前页面行动；视觉模型负责页面观察及显式视觉检查，需选择支持图像输入的模型。操作模型和视觉模型可跟随主模型。
+            主模型负责对话、任务规划、编写与总结。决策模型根据当前页面决定下一步行动。视觉模型负责页面观察与显式视觉检查，需选择支持图像输入的模型。决策模型和视觉模型均可跟随主模型。
           </p>
         </div>
         <div className="settings-actions">
@@ -427,7 +427,7 @@ export function ModelSettings() {
       ) : connections.length === 0 && !creating && !loading ? (
         <EmptyState
           title="还没有模型连接"
-          description="添加一个 OpenAI 兼容或 Claude 服务连接后，即可用于主模型、操作模型和视觉模型。"
+          description="添加一个 OpenAI 兼容或 Claude 服务连接后，即可用于主模型、决策模型和视觉模型。"
           action={<Button variant="primary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={startCreate}>添加连接</Button>}
         />
       ) : (
@@ -446,7 +446,7 @@ export function ModelSettings() {
                   className={assignmentsOpen ? "is-open" : ""}
                   aria-hidden="true"
                 />
-                <span>按用途分配</span>
+                <span className="model-purpose-toggle-label">按用途分配</span>
                 <span className="model-purpose-summary">{assignmentSummary}</span>
               </button>
               {assignmentsOpen && (
@@ -534,21 +534,23 @@ export function ModelSettings() {
                   >
                     <div className="model-connection-card-main">
                       <div className="model-connection-card-title">
-                        <span className="model-connection-model">{modelName(connection)}</span>
-                        {assignedCapabilities.map(capability => (
-                          <Badge
-                            key={capability}
-                            tone={CAPABILITIES[capability].tone}
-                            title={followsMain[capability] ? "跟随主模型" : CAPABILITIES[capability].label}
-                          >
-                            {CAPABILITIES[capability].badge}
-                          </Badge>
-                        ))}
-                        {!inUse && <Badge tone="muted">未分配用途</Badge>}
+                        <span className="model-connection-model" title={modelName(connection)}>{modelName(connection)}</span>
+                        <div className="model-connection-card-badges">
+                          {assignedCapabilities.map(capability => (
+                            <Badge
+                              key={capability}
+                              tone={CAPABILITIES[capability].tone}
+                              title={followsMain[capability] ? "跟随主模型" : CAPABILITIES[capability].label}
+                            >
+                              {CAPABILITIES[capability].badge}
+                            </Badge>
+                          ))}
+                          {!inUse && <Badge tone="muted">未分配用途</Badge>}
+                        </div>
                       </div>
                       <div className="model-connection-card-meta">
                         <span>{connection.provider}</span>
-                        <span className="model-connection-endpoint">{connection.endpoint}</span>
+                        <span className="model-connection-endpoint" title={connection.endpoint}>{connection.endpoint}</span>
                       </div>
                       <div className="model-connection-card-state">
                         {connection.reasoningEffort && <Badge tone="muted">{connection.reasoningEffort}</Badge>}
@@ -573,9 +575,9 @@ export function ModelSettings() {
                         trigger={<MoreHorizontal size={16} strokeWidth={1.75} />}
                         items={[
                           {
-                            label: "设为操作模型",
+                            label: "设为决策模型",
                             onSelect: () => void bind("decide", connection.connectionId),
-                            disabledReason: explicitDecide ? "已是操作模型" : anyBusy ? "正在更新" : undefined,
+                            disabledReason: explicitDecide ? "已是决策模型" : anyBusy ? "正在更新" : undefined,
                           },
                           {
                             label: "设为视觉模型",

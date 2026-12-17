@@ -9,6 +9,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
@@ -449,16 +450,21 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 		details["expectedType"] = mismatch.Type.String()
 		message = "模型响应的字段类型与动作定义不符。"
 	}
-	session.Status = StatusFailed
+	// Invalid model output is a decision error, not a test result. Nothing
+	// was executed, so the session remains resumable; the next user input
+	// starts a fresh decision with the same live facts. Raw provider text is
+	// never stored or echoed.
+	session.Status = StatusWaitingUser
+	session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: session.Error, CreatedAt: store.Now()}
 	if len(session.ModelCalls) > 0 {
 		session.ModelCalls[len(session.ModelCalls)-1]["errorCode"] = session.Error
 	}
 	details["error"] = session.Error
 	s.appendMessage(&session, MessageSystem, message, details)
-	if err := s.put(ctx, &session, "agent.session.failed", details); err != nil {
+	if err := s.put(ctx, &session, "agent.session.waiting_user", details); err != nil {
 		return session, err
 	}
-	return session, errors.New(session.Error)
+	return session, nil
 }
 
 func (s *Service) performTool(ctx context.Context, session Session, reply Action) (Session, error) {
@@ -542,6 +548,9 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 	}
 	if method == "device.act" {
 		if err := session.resolveAction(params); err != nil {
+			if recoverableActionSelectionError(err) {
+				return s.rejectActionAndObserve(ctx, session, method, params, err)
+			}
 			session.Status = StatusWaitingUser
 			session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: err.Error(), CreatedAt: store.Now()}
 			s.appendMessage(&session, MessageAssistant, "当前页面无法唯一确认操作目标，请重新观察或示范。", map[string]any{"reason": err.Error()})
@@ -593,6 +602,59 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 	return s.executeTool(ctx, session, method, params)
 }
 
+// A rejected parameter or selector decision never reached the device. Record
+// the failed action fact, take a fresh observation, and let the model decide
+// again from the new screen without replaying the rejected input.
+func (s *Service) rejectActionAndObserve(ctx context.Context, session Session, method string, params map[string]any, actionErr error) (Session, error) {
+	now := store.Now()
+	call := ToolCall{
+		Turn: session.Turn, ID: store.ID("call"), Method: method,
+		Params: encode(sanitizeResult(rejectedActionTarget(params))),
+		Status: "failed", Error: actionErr.Error(), StartedAt: now, EndedAt: now,
+	}
+	session.Calls = append(session.Calls, call)
+	s.appendMessage(&session, MessageTool, fmt.Sprintf("调用 `%s`。", method), map[string]any{"toolCallId": call.ID, "method": method})
+	s.appendMessage(&session, MessageTool, "工具调用失败。", map[string]any{"toolCallId": call.ID, "method": method, "error": call.Error})
+
+	deviceID := session.Target.DeviceID
+	if deviceID == "" && session.Screen != nil {
+		deviceID = session.Screen.DeviceID
+	}
+	if deviceID == "" {
+		session.Status = StatusFailed
+		session.Error = "AGENT_LIVE_OBSERVATION_REQUIRED"
+		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
+		return session, errors.New(session.Error)
+	}
+	session.Status = StatusToolCall
+	if err := s.put(ctx, &session, "agent.tool.failed", map[string]any{"toolCallId": call.ID, "method": method, "error": call.Error}); err != nil {
+		return session, err
+	}
+	return s.executeTool(ctx, session, "device.observe", map[string]any{"deviceId": deviceID, "tree": true})
+}
+
+func rejectedActionTarget(params map[string]any) map[string]any {
+	target := map[string]any{}
+	action := stringValue(params["action"])
+	if action != "" {
+		target["action"] = action
+	}
+	if ref, ok := contracts.JSONInteger(params["nodeRef"]); ok && ref > 0 {
+		target["nodeRef"] = ref
+	}
+	if action == "tap" || action == "longPress" {
+		if text, ok := params["targetText"].(string); ok && text != "" {
+			target["targetText"] = redactSensitiveText(screenText(text))
+		}
+	}
+	if action == "scroll" {
+		if direction, ok := params["direction"].(string); ok && direction != "" {
+			target["direction"] = direction
+		}
+	}
+	return target
+}
+
 func (s *Service) executeApproved(ctx context.Context, session Session, pending Approval) (Session, error) {
 	if pending.Method == "" {
 		return s.step(ctx, session.WorkspaceID, session.ID)
@@ -638,19 +700,22 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	started := store.Now()
 	var result any
 	var err error
-	refreshDemonstration := false
+	discardedInput := ""
+	localInput := method == "device.act" && stringValue(params["source"]) == "localInput"
+	localInputText := stringValue(params["text"])
 	// A navigation tap can return while the previous native screen is
 	// still visible. Revalidate that decision before opening an inspector.
 	enteringWeb := method == "web.observe" && session.Screen != nil
 	if method == "device.act" || enteringWeb {
 		result, err = s.checkActionScreen(ctx, session)
-		if result != nil || err != nil {
-			refreshDemonstration = params["source"] == "demonstration"
+		if result != nil {
+			switch source := stringValue(params["source"]); source {
+			case "demonstration", "localInput":
+				discardedInput = source
+			}
 			method = "device.observe"
 			params = map[string]any{"deviceId": params["deviceId"], "tree": true, "beforeInput": true}
-			if result != nil {
-				s.appendMessage(&session, MessageSystem, "页面已变化，已取消上一步操作并重新观察。", nil)
-			}
+			s.appendMessage(&session, MessageSystem, "页面已变化，已取消上一步操作并重新观察。", nil)
 		}
 	}
 	changed, saveErr := s.acceptInputs(ctx, &session)
@@ -658,22 +723,66 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		return Session{}, saveErr
 	}
 	if changed {
+		if localInput {
+			// The steering message is already part of the conversation. Record
+			// the interrupted input fact without its value so a foreground
+			// caller does not mistake the stored session for a completed one.
+			interrupted := errors.New("AGENT_LOCAL_INPUT_INTERRUPTED")
+			now := store.Now()
+			call := ToolCall{
+				Turn: session.Turn, ID: store.ID("call"), Method: "agent.localInput",
+				Params: encode(sanitizeResult(localInputToolParams(params))),
+				Status: "failed", Error: interrupted.Error(), StartedAt: now, EndedAt: now,
+			}
+			session.Calls = append(session.Calls, call)
+			session.Error = interrupted.Error()
+			s.appendMessage(&session, MessageTool, "本机敏感输入未执行，内容不记录。", map[string]any{"toolCallId": call.ID, "method": call.Method, "error": call.Error})
+			_ = s.put(ctx, &session, "agent.session.message", map[string]any{"interruptedLocalInput": call.ID})
+			// The accepted steering message left the session in planning.
+			// Without a step here nobody resumes it, and the caller would watch
+			// a permanent busy state. Process the instruction in this turn;
+			// the caller still receives the interrupted error contract.
+			_, _ = s.step(ctx, session.WorkspaceID, session.ID)
+			return session, interrupted
+		}
 		finishReadback()
 		return s.step(ctx, session.WorkspaceID, session.ID)
 	}
 	web := strings.HasPrefix(method, "web.")
-	if web {
+	if web && err == nil {
 		err = s.beginWeb(ctx, &session)
 	}
-	call := ToolCall{Turn: session.Turn, ID: store.ID("call"), Method: method, Params: encode(sanitizeResult(params)), Status: "running", StartedAt: started}
+	callMethod := method
+	callParams := params
+	if localInput && method == "device.act" {
+		callMethod = "agent.localInput"
+		callParams = localInputToolParams(params)
+	} else if localInput {
+		// The screen changed before dispatch. This is a re-observation, not an
+		// input action; leaving the input parameters on it would imply the
+		// value reached the device.
+		callParams = map[string]any{"deviceId": params["deviceId"], "tree": true, "beforeInput": true}
+	}
+	call := ToolCall{Turn: session.Turn, ID: store.ID("call"), Method: callMethod, Params: encode(sanitizeResult(callParams)), Status: "running", StartedAt: started}
 	session.Calls = append(session.Calls, call)
 	session.Status = StatusToolCall
-	s.appendMessage(&session, MessageTool, fmt.Sprintf("调用 `%s`。", method), map[string]any{"toolCallId": call.ID, "method": method})
-	if err := s.put(ctx, &session, "agent.tool.started", map[string]any{"toolCallId": call.ID, "method": method}); err != nil {
+	s.appendMessage(&session, MessageTool, fmt.Sprintf("调用 `%s`。", call.Method), map[string]any{"toolCallId": call.ID, "method": call.Method})
+	if err := s.put(ctx, &session, "agent.tool.started", map[string]any{"toolCallId": call.ID, "method": call.Method}); err != nil {
 		return session, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Session{}, err
+	}
+	dispatchParams := params
+	if method == "device.act" {
+		dispatchParams = cloneMap(params)
+		delete(dispatchParams, "targetText")
+		if localInput {
+			delete(dispatchParams, "source")
+			delete(dispatchParams, "slot")
+			delete(dispatchParams, "observationId")
+			delete(dispatchParams, "nodeRef")
+		}
 	}
 	var launchWatch context.CancelFunc
 	if web && err == nil {
@@ -684,7 +793,7 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			callCtx, launchWatch = context.WithCancel(ctx)
 			defer launchWatch()
 		}
-		result, err = s.callTool(s.recordCalls(callCtx, &session, session.Step, call.ID), session, method, params)
+		result, err = s.callTool(s.recordCalls(callCtx, &session, session.Step, call.ID), session, method, dispatchParams)
 		finishReadback()
 		if err == nil {
 			var verified map[string]any
@@ -696,20 +805,23 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	}
 	call.EndedAt = store.Now()
 	if err != nil {
+		if localInput {
+			err = safeLocalInputError(err, localInputText)
+		}
 		call.Status = "failed"
 		call.Error = err.Error()
 		s.updateCall(&session, call)
-		if occupancyConflict(err) {
+		if !localInput && occupancyConflict(err) {
 			approval := &Approval{ID: store.ID("approval"), Kind: ApprovalOccupancyConflict, Reason: "设备正被其他执行或手动操作占用；需要你确认是否继续等待/改用当前设备。", CreatedAt: store.Now()}
 			session.Pending = approval
 			session.Status = StatusWaitingUser
-			s.appendMessage(&session, MessageTool, "设备占用冲突，等待用户决策。", map[string]any{"toolCallId": call.ID, "method": method, "error": err.Error(), "approval": approval})
+			s.appendMessage(&session, MessageTool, "设备占用冲突，等待用户决策。", map[string]any{"toolCallId": call.ID, "method": call.Method, "error": err.Error(), "approval": approval})
 			_ = s.put(ctx, &session, "agent.session.approval_required", map[string]any{"approval": approval, "toolCallId": call.ID, "error": err.Error()})
 			return session, nil
 		}
 		session.Status = StatusFailed
 		session.Error = err.Error()
-		s.appendMessage(&session, MessageTool, "工具调用失败。", map[string]any{"toolCallId": call.ID, "method": method, "error": err.Error()})
+		s.appendMessage(&session, MessageTool, "工具调用失败。", map[string]any{"toolCallId": call.ID, "method": call.Method, "error": err.Error()})
 		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error, "toolCallId": call.ID})
 		return session, err
 	}
@@ -769,14 +881,23 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	call.Evidence = mergeEvidenceRefs(preservedRefs, evidenceRefs(preserved))
 	session.Status = StatusObserving
 	s.updateCall(&session, call)
-	if refreshDemonstration {
+	if discardedInput != "" {
 		session.Status = StatusWaitingUser
-		session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: "AGENT_SCREEN_CHANGED", CreatedAt: store.Now()}
-		s.appendMessage(&session, MessageAssistant, "页面已变化，请在最新画面上重新选择示范目标。", map[string]any{"approval": session.Pending})
-		return session, s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"reason": session.Pending.Reason})
+		reason := "AGENT_SCREEN_CHANGED"
+		message := "页面已变化，请在最新画面上重新选择示范目标。"
+		if discardedInput == "localInput" {
+			reason = "AGENT_LOCAL_INPUT_SCREEN_CHANGED"
+			message = "页面已变化，已在最新画面上重新观察，请重新选择输入字段。"
+		}
+		session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: reason, CreatedAt: store.Now()}
+		s.appendMessage(&session, MessageAssistant, message, map[string]any{"approval": session.Pending})
+		return session, s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"reason": reason})
 	}
-	s.appendMessage(&session, MessageTool, "工具调用完成。", map[string]any{"toolCallId": call.ID, "method": method, "evidence": call.Evidence})
-	if err = s.put(ctx, &session, "agent.tool.finished", map[string]any{"toolCallId": call.ID, "method": method, "evidence": call.Evidence}); err != nil {
+	s.appendMessage(&session, MessageTool, "工具调用完成。", map[string]any{"toolCallId": call.ID, "method": call.Method, "evidence": call.Evidence})
+	if localInput && method == "device.act" {
+		s.appendMessage(&session, MessageSystem, "本机敏感输入已完成，内容不记录。", map[string]any{"toolCallId": call.ID})
+	}
+	if err = s.put(ctx, &session, "agent.tool.finished", map[string]any{"toolCallId": call.ID, "method": call.Method, "evidence": call.Evidence}); err != nil {
 		return session, err
 	}
 	// Read back the live state before asking the model to decide again.

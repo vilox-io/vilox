@@ -10172,7 +10172,8 @@
         "CAPTURE_FAILED",
         "CANCELLED",
         "TIMEOUT",
-        "TARGET_FACT_UNAVAILABLE"
+        "TARGET_FACT_UNAVAILABLE",
+        "NATIVE_ACT_TARGET_MISMATCH"
       ]
     },
     "NativeActInputDiagnostics": {
@@ -10269,6 +10270,10 @@
         },
         "target": {
           "$ref": "#/$defs/NativeActTarget"
+        },
+        "targetIdentity": {
+          "$ref": "#/$defs/NativeActTargetIdentity",
+          "description": "Exact observed native target required for a protected local input. Omitted for ordinary device actions; when present, the executor rejects a changed target before injection."
         },
         "action": {
           "$ref": "#/$defs/NativeActAction"
@@ -10487,6 +10492,44 @@
           }
         }
       ]
+    },
+    "NativeActTargetIdentity": {
+      "type": "object",
+      "description": "The observed native target that a protected local input is authorized to enter. The executor compares these facts after target resolution and immediately before each input step, so a same-app navigation to another control cannot redirect a sensitive value.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "class": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "editable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "class",
+        "bounds",
+        "enabled",
+        "editable"
+      ],
+      "additionalProperties": false
     },
     "NativeActTargetInfo": {
       "type": "object",
@@ -21500,7 +21543,7 @@
           "mainConnectionId": {
             "type": "string",
             "minLength": 1,
-            "description": "Select the main model for this session only. Unbound operation and vision roles follow it."
+            "description": "Select the main model for this session only. Unbound decision and vision roles follow it."
           },
           "stepBudget": {
             "type": "integer",
@@ -21739,6 +21782,65 @@
       "mcp": "vilox_agent",
       "description": "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.",
       "mcpPolicy": "run",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "agent.localInput": {
+      "lifetime": "caller",
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "background": {
+            "type": "boolean",
+            "description": "Return the persisted session immediately. Use agent.get for progress and agent.cancel to stop this turn."
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Session paused for local protected input."
+          },
+          "observationId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Current observation from this session."
+          },
+          "nodeRef": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Protected editable node chosen on the current screen."
+          },
+          "text": {
+            "type": "string",
+            "description": "Protected input content for this session. Supply it only through the local same-user channel; it is never persisted."
+          },
+          "replace": {
+            "type": "boolean",
+            "default": false,
+            "description": "Replace the current input value instead of appending. Defaults to false."
+          },
+          "slot": {
+            "type": "string",
+            "description": "Optional non-sensitive slot name supplied by the caller to identify the field's business meaning."
+          }
+        },
+        "required": [
+          "sessionId",
+          "observationId",
+          "nodeRef",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "",
+      "mcp": "",
+      "description": "Only for a paused live session; enters protected input locally, records a value-free action fact, observes readback and resumes the loop.",
+      "mcpPolicy": "",
       "result": {
         "type": "object",
         "additionalProperties": true

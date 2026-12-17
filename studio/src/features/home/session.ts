@@ -67,12 +67,29 @@ export interface HomeScreenNode {
   enabled: boolean;
   editable?: boolean;
   protected?: boolean;
+  inputProtection?: string;
+  localInputAvailable?: boolean;
+  localInputReason?: string;
+}
+
+export function canDemonstrateNode(node: HomeScreenNode) {
+  if (!node.enabled || node.protected === true) return false;
+  if (node.editable && node.inputProtection !== "public") return false;
+  if (node.id) return true;
+  if (node.text && !node.editable && !node.text.endsWith("…")) return true;
+  return Boolean(node.label && !node.label.endsWith("…"));
+}
+
+export function canLocalInputNode(node: HomeScreenNode) {
+  return node.localInputAvailable === true;
 }
 
 export interface HomeScreenSnapshot {
   observationId: string;
   nodes: HomeScreenNode[];
   truncated?: boolean;
+  protected?: boolean;
+  valuesRedacted?: boolean;
 }
 
 export interface HomeDemonstration {
@@ -133,6 +150,14 @@ export interface HomeSessionAdapter {
     nodeRef: number,
     action: HomeDemonstrateAction,
   ): Promise<void>;
+  localInput(
+    sessionId: string,
+    observationId: string,
+    nodeRef: number,
+    text: string,
+    replace: boolean,
+    slot?: string,
+  ): Promise<void>;
   cancel(sessionId: string): Promise<void>;
   subscribe(
     sessionId: string,
@@ -172,6 +197,9 @@ export const pendingHomeSessionAdapter: HomeSessionAdapter = {
     throw new HomeSessionUnavailableError();
   },
   async demonstrate() {
+    throw new HomeSessionUnavailableError();
+  },
+  async localInput() {
     throw new HomeSessionUnavailableError();
   },
   async cancel() {

@@ -12,6 +12,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `agent.get` | `vilox agent get` | `vilox_agent` | view | optional | `view` |
 | `agent.history` | `vilox agent history` | `vilox_agent` | view | optional | `view` |
 | `agent.list` | `vilox agent list` | `vilox_agent` | view | optional | `view` |
+| `agent.localInput` | — | — | — | optional | `run` |
 | `agent.message` | `vilox agent message` | `vilox_agent` | run | optional | `run` |
 | `agent.step` | `vilox agent step` | `vilox_agent` | run | optional | `run` |
 | `agent.update` | `vilox agent update` | `vilox_agent` | run | optional | `run` |

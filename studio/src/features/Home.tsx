@@ -17,7 +17,7 @@ import { isRunActive, runNeedsAttention } from "../run-submission";
 import { useStudio } from "../StudioContext";
 import { runStatus, type DeviceView, type RunSummary, type WorkspaceView } from "../studio-state";
 import { Badge, Button, PageHeader, Select } from "../ui";
-import { ConversationEntry, ConversationError } from "./home/Conversation";
+import { ConversationEntry, ConversationError, type LocalInputControls } from "./home/Conversation";
 import { PluginActions } from "./plugins/PluginActions";
 import { DraftReview } from "./home/DraftReview";
 import type { AgentSession } from "./home/agentAdapter";
@@ -26,6 +26,8 @@ import { FirstRun } from "./home/FirstRun";
 import { ModelSwitcher, type ModelSwitcherStatus } from "./home/ModelSwitcher";
 import { ModelUsage } from "./home/ModelUsage";
 import {
+  canDemonstrateNode,
+  canLocalInputNode,
   type HomeConversationEntry,
   type HomeDemonstrateAction,
   type HomeDemonstration,
@@ -213,6 +215,28 @@ function requiresAppTarget(text: string) {
 
 function messageOf(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
+}
+
+function localInputErrorForCode(code?: string) {
+  if (code === "AGENT_LOCAL_INPUT_INTERRUPTED") {
+    return "会话收到新指示，未执行本次输入，请按最新画面重新输入";
+  }
+  if (code === "AGENT_LIVE_OBSERVATION_REQUIRED" || code === "AGENT_LOCAL_INPUT_SCREEN_CHANGED") {
+    return "画面已变化，请在最新画面重新选择输入字段";
+  }
+  return undefined;
+}
+
+function localInputErrorCode(reason: unknown) {
+  if (reason && typeof reason === "object" && "code" in reason) {
+    const code = (reason as { code?: unknown }).code;
+    if (typeof code === "string" && code) return code;
+  }
+  return messageOf(reason);
+}
+
+function localInputErrorMessage(reason: unknown) {
+  return localInputErrorForCode(localInputErrorCode(reason)) ?? messageOf(reason);
 }
 
 function attachmentKey(workspaceId: string, sessionId: string) {
@@ -449,6 +473,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const [confirming, setConfirming] = useState("");
   const [demonstrating, setDemonstrating] = useState("");
   const [demonstration, setDemonstration] = useState<ActiveDemonstration>();
+  const [localInputText, setLocalInputText] = useState("");
+  const [localInputReplace, setLocalInputReplace] = useState(true);
+  const [localInputTarget, setLocalInputTarget] = useState<{ observationId: string; nodeRef: number }>();
+  const [localInputSubmitting, setLocalInputSubmitting] = useState("");
   const [modelCallState, setModelCallState] = useState<{ key: string; calls: HomeModelCall[] }>({
     key: "",
     calls: [],
@@ -461,10 +489,18 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   // Subscription callbacks can outlive the render that started them. Check
   // the committed selection before touching the visible conversation.
   const activeSelection = useRef({ sessionId, workspace: selectedWorkspace, adapter });
+  const localInputPending = useRef<{
+    key: string;
+    pendingId: string;
+    callIds: Set<string>;
+  } | undefined>(undefined);
   const activeUsageKey = selectedWorkspace && sessionId ? attachmentKey(selectedWorkspace, sessionId) : "";
   const modelCalls = activeUsageKey && modelCallState.key === activeUsageKey
     ? modelCallState.calls
     : [];
+  const demonstrationIdentity = demonstration
+    ? `${demonstration.key}\u0000${demonstration.pendingId}\u0000${demonstration.screen.observationId}`
+    : "";
 
   useLayoutEffect(() => {
     activeSelection.current = { sessionId, workspace: selectedWorkspace, adapter };
@@ -485,6 +521,41 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     return active.sessionId === targetSessionId
       && active.workspace === targetWorkspace
       && active.adapter === targetAdapter;
+  }
+
+  function clearLocalInputDraft() {
+    setLocalInputText("");
+    setLocalInputTarget(undefined);
+    setLocalInputReplace(true);
+  }
+
+  function selectLocalInputNode(observationId: string, nodeRef: number) {
+    if (
+      !online
+      || !adapter.available
+      || !selectedWorkspace
+      || !sessionId
+      || sending
+      || confirming
+      || demonstrating
+      || localInputSubmitting
+    ) return;
+    const active = demonstration;
+    const key = attachmentKey(selectedWorkspace, sessionId);
+    if (
+      !active
+      || active.key !== key
+      || active.screen.observationId !== observationId
+      || !Number.isInteger(nodeRef)
+      || nodeRef < 1
+    ) return;
+    const node = active.screen.nodes.find(item => item.ref === nodeRef);
+    if (!node || !canLocalInputNode(node)) return;
+    if (localInputTarget?.observationId === observationId && localInputTarget.nodeRef === nodeRef) return;
+    setLocalInputTarget({ observationId, nodeRef });
+    setLocalInputText("");
+    setLocalInputReplace(true);
+    setError("");
   }
 
   const apps = workspaceApps(workspaceInfo, workspace);
@@ -531,6 +602,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     && Boolean(text.trim())
     && !sending
     && !demonstrating
+    && !localInputSubmitting
     && !pendingStart
     && !pendingAskWaiting
     && !modelBlocker;
@@ -538,6 +610,11 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   useEffect(() => {
     setDemonstration(undefined);
     setDemonstrating("");
+    setLocalInputText("");
+    setLocalInputTarget(undefined);
+    setLocalInputReplace(true);
+    setLocalInputSubmitting("");
+    localInputPending.current = undefined;
     if (pendingStartRef.current && pendingStartRef.current.workspaceId !== selectedWorkspace) {
       const pending = pendingStartRef.current;
       sessionStorage.setItem(`vilox:composer:${pending.workspaceId}:`, pending.text);
@@ -551,6 +628,12 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       setGuideOpen(false);
     }
   }, [selectedWorkspace, sessionId]);
+
+  useEffect(() => {
+    setLocalInputText("");
+    setLocalInputTarget(undefined);
+    setLocalInputReplace(true);
+  }, [demonstrationIdentity]);
 
   useEffect(() => {
     if (route.deviceId) setDeviceId(route.deviceId);
@@ -632,6 +715,43 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       session => {
         if (!isCurrentSelection(id, targetWorkspace, targetAdapter)) return;
         const key = attachmentKey(targetWorkspace, id);
+        const pendingLocalInput = localInputPending.current;
+        if (pendingLocalInput?.key === key) {
+          const stillInitialPause = session.status === "waiting_user"
+            && session.pending?.id === pendingLocalInput.pendingId;
+          if (!stillInitialPause) {
+            const newCalls = (session.calls ?? []).filter(call =>
+              typeof call.id === "string"
+              && call.id !== ""
+              && !pendingLocalInput.callIds.has(call.id));
+            const localCallIndex = newCalls.findIndex(call => call.method === "agent.localInput");
+            const localCall = localCallIndex >= 0 ? newCalls[localCallIndex] : undefined;
+            const readbackCall = localCallIndex >= 0
+              ? newCalls.slice(localCallIndex + 1).find(call => call.method === "device.observe")
+              : undefined;
+            const newPending = session.pending && session.pending.id !== pendingLocalInput.pendingId
+              ? session.pending
+              : undefined;
+            const localFailure = localCall?.status === "failed"
+              ? localCall.error
+              : newPending?.reason && localInputErrorForCode(newPending.reason)
+                ? newPending.reason
+                : undefined;
+            if (typeof localFailure === "string" && localFailure.trim()) {
+              localInputPending.current = undefined;
+              setError(localInputErrorMessage(localFailure));
+            } else if (
+              (localCall?.status === "done" && readbackCall?.status === "done")
+              || newPending
+              || session.status === "waiting_user"
+              || session.status === "done"
+              || session.status === "failed"
+              || session.status === "cancelled"
+            ) {
+              localInputPending.current = undefined;
+            }
+          }
+        }
         setSnapshot(current => current?.key === key && current.session.revision === session.revision
           ? current : { key, session });
       },
@@ -705,6 +825,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       || !value
       || sending
       || demonstrating
+      || localInputSubmitting
       || pendingStart
       || pendingAskWaiting
       || modelBlocker
@@ -772,9 +893,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }
 
   async function sendExisting(value: string) {
-    if (!sessionId || !selectedWorkspace) return;
+    if (!sessionId || !selectedWorkspace || localInputSubmitting) return;
     setSending(true);
     setDemonstration(undefined);
+    clearLocalInputDraft();
     try {
       await adapter.send(sessionId, value);
       if (sessionStorage.getItem(draftKey)?.trim() === value) sessionStorage.removeItem(draftKey);
@@ -979,8 +1101,9 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }
 
   async function choose(entryId: string, optionId: string) {
-    if (!online || !adapter.available || !sessionId || confirming || demonstrating) return;
+    if (!online || !adapter.available || !sessionId || confirming || demonstrating || localInputSubmitting) return;
     setConfirming(entryId);
+    clearLocalInputDraft();
     setError("");
     try {
       await adapter.confirm(sessionId, entryId, optionId);
@@ -1009,6 +1132,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       || sending
       || confirming
       || demonstrating
+      || localInputSubmitting
     ) return;
     const active = demonstration;
     const key = attachmentKey(selectedWorkspace, sessionId);
@@ -1019,7 +1143,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       || active.screen.observationId !== observationId
       || !Number.isInteger(nodeRef)
       || !active.screen.nodes.some(node =>
-        node.ref === nodeRef && node.enabled && !node.protected)
+        node.ref === nodeRef && canDemonstrateNode(node))
       || !isCurrentSelection(sessionId, selectedWorkspace, adapter)
     ) return;
     const targetSessionId = sessionId;
@@ -1027,6 +1151,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     const targetAdapter = adapter;
     setDemonstrating(entryId);
     setDemonstration(undefined);
+    clearLocalInputDraft();
     setError("");
     try {
       await targetAdapter.demonstrate(targetSessionId, observationId, nodeRef, action);
@@ -1049,6 +1174,93 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     }
   }
 
+  async function submitLocalInput(
+    entryId: string,
+    observationId: string,
+    nodeRef: number,
+  ) {
+    if (
+      !online
+      || !adapter.available
+      || !selectedWorkspace
+      || !sessionId
+      || sending
+      || confirming
+      || demonstrating
+      || localInputSubmitting
+    ) return;
+    const active = demonstration;
+    const current = progress;
+    const target = localInputTarget;
+    const key = attachmentKey(selectedWorkspace, sessionId);
+    if (
+      !active
+      || !current
+      || !target
+      || active.key !== key
+      || active.pendingId !== entryId
+      || active.screen.observationId !== observationId
+      || current.id !== sessionId
+      || current.status !== "waiting_user"
+      || current.pending?.id !== entryId
+      || current.screen?.observationId !== observationId
+      || target.observationId !== observationId
+      || target.nodeRef !== nodeRef
+      || !Number.isInteger(nodeRef)
+      || nodeRef < 1
+      || !active.screen.nodes.some(node => node.ref === nodeRef && canLocalInputNode(node))
+      || !isCurrentSelection(sessionId, selectedWorkspace, adapter)
+    ) {
+      clearLocalInputDraft();
+      return;
+    }
+    const value = localInputText;
+    if (value.length === 0) return;
+    const replace = localInputReplace;
+    const targetSessionId = sessionId;
+    const targetWorkspace = selectedWorkspace;
+    const targetAdapter = adapter;
+    const callIds = new Set<string>();
+    for (const call of current.calls ?? []) {
+      if (call.id) callIds.add(call.id);
+    }
+    localInputPending.current = {
+      key,
+      pendingId: entryId,
+      callIds,
+    };
+    clearLocalInputDraft();
+    setDemonstration(undefined);
+    setLocalInputSubmitting(entryId);
+    setError("");
+    try {
+      await targetAdapter.localInput(
+        targetSessionId,
+        observationId,
+        nodeRef,
+        value,
+        replace,
+      );
+      if (
+        activeSelection.current.sessionId === targetSessionId
+        && activeSelection.current.workspace === targetWorkspace
+        && activeSelection.current.adapter === targetAdapter
+      ) {
+        refreshList();
+      }
+    } catch (reason) {
+      localInputPending.current = undefined;
+      if (isCurrentSelection(targetSessionId, targetWorkspace, targetAdapter)) {
+        setError(localInputErrorMessage(reason));
+      }
+    } finally {
+      if (isCurrentSelection(targetSessionId, targetWorkspace, targetAdapter)) {
+        setDemonstration(undefined);
+        setLocalInputSubmitting("");
+      }
+    }
+  }
+
   if (showFirstRun && exampleCase) {
     return (
       <FirstRun
@@ -1067,22 +1279,39 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const activeRuns = allRuns.filter(run => isRunActive(run.status));
   const attention = allRuns.find(runNeedsAttention);
   const activeDemoKey = attachmentKey(selectedWorkspace, sessionId);
-  const demoDisabledReason = !online
+  const conversationDisabledReason = !online
     ? "引擎未连接"
-    : sending
-      ? "正在发送消息"
-      : confirming
-        ? "正在提交确认"
-        : demonstrating
-          ? "正在执行示范"
-          : undefined;
+    : !adapter.available
+      ? "会话执行器尚未接入"
+      : sending
+        ? "正在发送消息"
+        : confirming
+          ? "正在提交确认"
+          : demonstrating
+            ? "正在执行示范"
+            : localInputSubmitting
+              ? "正在提交本机输入"
+              : undefined;
+  const localInputControls: LocalInputControls = {
+    observationId: localInputTarget?.observationId,
+    nodeRef: localInputTarget?.nodeRef,
+    text: localInputText,
+    replace: localInputReplace,
+    disabledReason: conversationDisabledReason,
+    onSelectNode: selectLocalInputNode,
+    onTextChange: value => setLocalInputText(value),
+    onReplaceChange: value => setLocalInputReplace(value),
+    onSubmit: (entryId, observationId, nodeRef) => {
+      void submitLocalInput(entryId, observationId, nodeRef);
+    },
+  };
 
   const currentStatus = progress?.status ?? "";
   const busy = ["input", "planning", "observing", "tool_call"].includes(currentStatus);
   const lastTool = entries.findLast(entry => entry.kind === "tool" && entry.status === "running");
   const activity = lastTool?.kind === "tool" ? lastTool.title : "正在选择下一步";
   async function stop() {
-    if (!sessionId || stopping) return;
+    if (!sessionId || stopping || localInputSubmitting) return;
     setStopping(true);
     try {
       await adapter.cancel(sessionId);
@@ -1105,7 +1334,9 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         confirming={confirming === entry.id}
         demonstration={active}
         demonstrating={demonstrating === entry.id}
-        demoDisabledReason={demoDisabledReason}
+        demoDisabledReason={conversationDisabledReason}
+        localInput={active ? localInputControls : undefined}
+        localInputSubmitting={localInputSubmitting === entry.id}
         onConfirm={choose}
         onDemonstrate={demonstrate}
         onOpenRun={openConversationRun}
@@ -1138,7 +1369,12 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       {busy && (
         <div className="home-turn-progress">
           <span role="status">{activity}</span>
-          <Button size="sm" variant="secondary" disabled={stopping} onClick={() => void stop()}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={stopping || Boolean(localInputSubmitting)}
+            onClick={() => void stop()}
+          >
             {stopping ? "正在停止…" : "停止任务"}
           </Button>
         </div>
@@ -1244,7 +1480,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
               className="home-send"
               aria-label="发送"
               disabled={!canSend}
-              title={modelBlocker || (sending ? "正在发送" : "发送")}
+              title={modelBlocker || (sending ? "正在发送" : localInputSubmitting ? "正在提交本机输入" : "发送")}
               onClick={() => void send()}
             >
               {sending

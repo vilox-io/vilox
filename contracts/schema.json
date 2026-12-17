@@ -18373,7 +18373,7 @@
      "mainConnectionId": {
       "type": "string",
       "minLength": 1,
-      "description": "Select the main model for this session only. Unbound operation and vision roles follow it."
+      "description": "Select the main model for this session only. Unbound decision and vision roles follow it."
      },
      "stepBudget": {
       "type": "integer",
@@ -18533,6 +18533,35 @@
    "mcp": "vilox_agent",
    "description": "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.",
    "mcpPolicy": "run",
+   "result": {"type":"object","additionalProperties":true}
+  },
+  "agent.localInput": {
+   "lifetime": "caller",
+   "scope": "run",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "background": {
+      "type": "boolean",
+      "description": "Return the persisted session immediately. Use agent.get for progress and agent.cancel to stop this turn."
+     },
+     "sessionId": {"type":"string","minLength":1,"description":"Session paused for local protected input."},
+     "observationId": {"type":"string","minLength":1,"description":"Current observation from this session."},
+     "nodeRef": {"type":"integer","minimum":1,"description":"Protected editable node chosen on the current screen."},
+     "text": {"type":"string","description":"Protected input content for this session. Supply it only through the local same-user channel; it is never persisted."},
+     "replace": {"type":"boolean","default":false,"description":"Replace the current input value instead of appending. Defaults to false."},
+     "slot": {"type":"string","description":"Optional non-sensitive slot name supplied by the caller to identify the field's business meaning."}
+    },
+    "required": ["sessionId","observationId","nodeRef","text"],
+    "additionalProperties": false
+   },
+   "workspace": "optional",
+   "cli": "",
+   "mcp": "",
+   "description": "Only for a paused live session; enters protected input locally, records a value-free action fact, observes readback and resumes the loop.",
+   "mcpPolicy": "",
    "result": {"type":"object","additionalProperties":true}
   },
   "agent.update": {
