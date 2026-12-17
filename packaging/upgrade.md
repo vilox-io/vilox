@@ -399,8 +399,8 @@ are:
 | Location | Contents | Safe action |
 | --- | --- | --- |
 | `$HOME/.local/bin/vilox` or `$VILOX_BIN/vilox` | Managed CLI and MCP launcher | Remove the launcher |
-| `$HOME/Library/Application Support/dev.vilox.runtime` | Managed runtime versions, `active.json`, runtime locks, and the capture CA material | Remove only after confirming no installed CLI or Engine uses it |
-| `$HOME/Library/Application Support/dev.vilox.studio` | Workspace registry, sessions, model configuration, and Engine state | Preserve unless you intentionally want to remove local user state |
+| `$HOME/Library/Application Support/dev.vilox.runtime` | Managed runtime versions, `active.json`, and runtime locks | Remove only after confirming no installed CLI or Engine uses it |
+| `$HOME/Library/Application Support/dev.vilox.studio` | Workspace registry, sessions, model configuration, the capture CA material, and Engine state | Preserve unless you intentionally want to remove local user state |
 | User-selected workspace roots | Cases, `runs/`, mocks, exported evidence, and workspace-specific files | Preserve or archive; deleting these removes user data |
 | `$HOME/Library/LaunchAgents/dev.vilox.serve.plist` | Optional login service registration | Remove with `vilox service uninstall` when registered |
 

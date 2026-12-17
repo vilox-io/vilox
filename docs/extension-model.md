@@ -555,7 +555,6 @@ manifest, and build an installable package.
 ```sh
 vilox plugin create hello-world
 cd hello-world
-GOWORK=off go get github.com/vilox-io/vilox@v0.4.0
 GOWORK=off go mod tidy
 GOWORK=off go mod vendor
 vilox plugin check .
@@ -563,8 +562,11 @@ vilox plugin build .
 ```
 
 `vilox plugin create` writes `plugin.json`, `go.mod`, and `main.go` using the
-`v0.4.0` root SDK. For an existing module, use the `go get` command at the
-target release tag before tidying. `vilox plugin check` validates the source
+`v0.4.0` root SDK; the generated `go.mod` already requires
+`github.com/vilox-io/vilox`, so no `go get` step is needed for a fresh
+scaffold. For an existing module, use `GOWORK=off go get
+github.com/vilox-io/vilox@<release-tag>` at the target release tag before
+tidying. `vilox plugin check` validates the source
 manifest without requiring a compiled entrypoint. `vilox plugin build`
 compiles the source into an installable package directory.
 

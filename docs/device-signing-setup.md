@@ -16,7 +16,7 @@ format and the full error-code list. Read this first.
 | Android (physical + emulator) | **Yes** | Android SDK Build Tools and JDK 17. Vilox creates the local signing identity the first time you prepare a device. |
 | iOS Simulator | **Yes** | Nothing. The simulator executor is ad-hoc signed. |
 | iOS physical | No | A development certificate and an exact-App-ID provisioning profile covering the device |
-| HarmonyOS physical | No | DevEco-generated signing material covering the device |
+| HarmonyOS physical | No | Debug signing material covering the device — automated with `vilox device sign-setup`, or generated in DevEco Studio |
 | HarmonyOS emulator | **Yes** | Nothing. Huawei does not require signing for the emulator, so Vilox installs the unsigned executor directly. |
 
 > **A note on the HarmonyOS emulator.** Huawei's own tooling does not require
@@ -31,6 +31,7 @@ Nothing on this page is a Vilox invention. Apple and Huawei impose these
 requirements on every automation tool — Appium, XCTest, and the rest face the
 same account, UDID-registration, and certificate-trust steps. Vilox signs
 the device packages locally when you prepare a device. For HarmonyOS,
+acquire the material automatically with `vilox device sign-setup`, or
 generate the debug signing configuration in DevEco Studio and import it
 from the Vilox device page.
 
@@ -144,6 +145,54 @@ covers the device, re-signs a frozen copy of the Runner, and installs it. The
 ---
 
 ## Part 2 — HarmonyOS physical device
+
+### Automated setup with `vilox device sign-setup`
+
+The CLI can acquire the whole chain in one step. Connect the phone over HDC
+and run:
+
+```sh
+vilox device sign-setup --platform harmony
+```
+
+A browser window opens once for the login to your Huawei account. The session
+is cached in `~/.vilox/harmony-signing/`, so later runs normally need no
+browser at all. Everything after the login is unattended. The command uses
+Huawei's AppGallery Connect APIs to mint a reusable debug keystore and CSR
+with `keytool` (taken from DevEco Studio's bundled runtime or your PATH;
+missing entirely it fails with `HARMONY_AUTOSIGN_KEYTOOL_UNAVAILABLE`),
+ensure the matching debug certificate exists in your account, register the
+device UDIDs, issue a fresh debug profile for the bundle that covers every
+registered device, and download the material. The server-side profile record
+is deleted once the file is downloaded, so the profile will not appear in
+AppGallery Connect afterwards. Vilox signs with the downloaded `.p7b`, which
+is unaffected.
+
+The result is merged into `~/.vilox/device-signing.json` under `harmony`,
+including the keystore password it generated — the file stays `0600`, and the
+merge preserves entries this command does not own, such as the `ios` section
+or profiles for other bundles. Vilox then signs and installs the executor on
+the next `vilox device prepare` with no further interaction.
+
+Useful variations:
+
+- `--udid HEX64` registers devices explicitly, repeatable. Without
+  `--no-discover`, UDIDs of phones connected over HDC are discovered
+  automatically and merged in. With no connected device and no `--udid`, the
+  command stops with `INVALID_REQUEST` before contacting Huawei.
+- `--no-discover` skips the HDC scan, for example when the phone is not
+  plugged into this Mac.
+- `--bundle com.example.myapp` issues the profile for an application under
+  test instead of the executor bundle `dev.vilox.mobile`. It lands in
+  `harmony.profiles` under that bundle name.
+- Re-run the command after connecting a new phone. The profile is re-issued
+  to cover the account's full registered device set, so the new device
+  becomes installable without losing the old ones.
+
+This path does not use DevEco Studio's signing UI and needs no downloaded
+executor project. The Studio import flow below remains for operators who
+already manage their keys in DevEco, and the manual section after it covers
+AppGallery Connect's web UI.
 
 ### First install in Studio
 

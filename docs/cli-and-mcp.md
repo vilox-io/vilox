@@ -193,7 +193,7 @@ vilox mcp
 {"action": "list", "workspaceId": "WORKSPACE_ID", "params": {}}
 ```
 
-`action` 是方法去掉资源前缀后的名字（如 `vilox_case` 的 `record.start`）；同一 MCP 连接会复用最近传入的 `workspaceId`，不用每次重复。每个工具输入 schema 里的 `oneOf` 按 action 给出各自的参数契约。
+`action` 是方法去掉资源前缀后的名字（如 `vilox_case` 的 `record.start`）；`workspaceId` 和 `application` 只对当次调用生效，不会跨调用记忆，每次调用都要重新传入。每个工具输入 schema 里的 `oneOf` 按 action 给出各自的参数契约。
 
 `device.prepare`、`device.act` 和 `case.record.stop` 使用与 CLI 相同的失败判定。操作级失败时，MCP 结果的 `isError` 为 `true`，同时保留原始结果：`content` 的文本块包含原 JSON，JSON 合法时 `structuredContent` 也包含同一个对象（例如 `{"ok":false,"reason":"..."}`）。因此宿主既可按 `isError` 判败，也可读取结构化诊断。普通 RPC 错误仍以 MCP 错误或 `isError:true` 的错误内容返回，失败条件不同但都不会被当作成功。
 

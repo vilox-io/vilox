@@ -78,7 +78,7 @@ If the same `sourceId` already points to a different configuration in the curren
 
 The community repository provides the `json-tools` plugin, the `lab-login-unicode`, `lab-overlay-dialog`, and `lab-dataset-login` case packages, and the `sample-users` resource.
 
-- Under **扩展 → 用例包** in the current workspace, browse case packages from this and other configured sources that match the workspace's logical applications. The package's `app.id` matches the target logical application. For example, the community packages declare `dev.vilox.lab`, which matches the Lab example workspace's application configuration. The install preview expands all relative dependencies.
+- Under **扩展 → 用例包** in the current workspace, browse case packages from this and other configured sources that match the workspace's logical applications. The package's `app.id` matches the target logical application. For example, the community packages declare the logical ID `lab` (their platform package IDs are `dev.vilox.lab`), which matches the Lab example workspace's application configuration. The install preview expands all relative dependencies.
 - `lab-dataset-login` declares a resource dependency on `sample-users`. Installing it produces a plan that includes both the `sample-users` mount and its `sample-users` input binding. You do not need to mount or bind it manually from the Resources tab.
 - Install `json-tools` separately under **扩展 → 插件 → 插件市场** (Extensions → Plugins → Plugin marketplace) in the current workspace.
 - `sample-users` also appears in the current workspace's **扩展 → 资源** (Extensions → Resources) view, where you can mount it into the workspace for that workspace's cases or manual use.
