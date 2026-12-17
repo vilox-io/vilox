@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
@@ -29,6 +30,7 @@ type stepOutcome struct {
 	Assertion       *rundir.Assertion
 	Target          string
 	Err             error
+	Unverified      string
 	Observation     *contracts.Observation
 	RawObservation  *providers.RawObservation
 	// CheckedUIObservation is the validated observation that satisfied a
@@ -40,8 +42,9 @@ type stepOutcome struct {
 }
 
 type attemptFailure struct {
-	code      string
-	explained bool
+	code       string
+	explained  bool
+	unverified bool
 }
 
 // stepIndexedError exposes the durable steps.jsonl index of an operation
@@ -76,6 +79,12 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		if errors.Is(c.execution.Err(), context.Canceled) {
 			status = rundir.StatusCancelled
 		}
+	} else if outcome.Unverified != "" {
+		status = rundir.StatusUnverified
+		message = outcome.Unverified
+		if errors.Is(c.execution.Err(), context.Canceled) {
+			status = rundir.StatusCancelled
+		}
 	}
 	step := rundir.Step{
 		Transfers:      outcome.Transfers,
@@ -92,7 +101,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		AttachmentType: outcome.AttachmentType,
 	}
 	finished := time.Now()
-	if status != rundir.StatusCancelled && (status == rundir.StatusFailed || outcome.Assertion != nil) {
+	if status != rundir.StatusCancelled && (status == rundir.StatusFailed || status == rundir.StatusUnverified || outcome.Assertion != nil) {
 		operationMs := finished.Sub(started).Milliseconds()
 		c.saveStepEvidence(ctx, &step, outcome)
 		finished = time.Now()
@@ -110,6 +119,10 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		c.recordFailure(index, outcome)
 		return stepIndexedError{err: outcome.Err, stepIndex: index}
 	}
+	if status == rundir.StatusUnverified {
+		c.recordUnverified(index, outcome)
+		return nil
+	}
 	c.explainRejectedFailure(outcome.Assertion)
 	return nil
 }
@@ -122,10 +135,26 @@ func (c *cellRun) recordFailure(index int, outcome stepOutcome) {
 	}
 }
 
+func (c *cellRun) recordUnverified(index int, outcome stepOutcome) {
+	code := errs.CodeOf(errors.New(outcome.Unverified))
+	if code == "" {
+		code = "ASSERTION_UNVERIFIED"
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failures[index] = attemptFailure{
+		code:       code,
+		unverified: true,
+	}
+}
+
 func (c *cellRun) failure(index int) (attemptFailure, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	failure, ok := c.failures[index]
+	if !ok || failure.unverified {
+		return attemptFailure{}, false
+	}
 	return failure, ok
 }
 
@@ -136,7 +165,7 @@ func (c *cellRun) explainRejectedFailure(assertion *rundir.Assertion) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	failure, ok := c.failures[assertion.RejectedStep]
-	if !ok {
+	if !ok || failure.unverified {
 		return
 	}
 	failure.explained = true
@@ -144,13 +173,20 @@ func (c *cellRun) explainRejectedFailure(assertion *rundir.Assertion) {
 }
 
 func (c *cellRun) stepVerdict(status, reason string) (string, string, int) {
-	if status != rundir.StatusPassed && status != rundir.StatusFailed {
+	if status != rundir.StatusPassed && status != rundir.StatusFailed && status != rundir.StatusUnverified {
 		return status, reason, 0
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	failedStep := 0
+	unverifiedStep := 0
 	for index, failure := range c.failures {
+		if failure.unverified {
+			if unverifiedStep == 0 || index < unverifiedStep {
+				unverifiedStep = index
+			}
+			continue
+		}
 		// Only a failure the author confirmed through expect.rejection is
 		// explained. Any other operation failure the script caught and dropped
 		// must not pass the cell. Framework probing never enters c.failures.
@@ -161,10 +197,13 @@ func (c *cellRun) stepVerdict(status, reason string) (string, string, int) {
 			failedStep = index
 		}
 	}
-	if status == rundir.StatusPassed && failedStep != 0 {
+	if failedStep != 0 {
 		return rundir.StatusFailed, c.failures[failedStep].code, failedStep
 	}
-	return status, reason, failedStep
+	if (status == rundir.StatusPassed || status == rundir.StatusUnverified) && unverifiedStep != 0 {
+		return rundir.StatusUnverified, c.failures[unverifiedStep].code, 0
+	}
+	return status, reason, 0
 }
 
 // Save both artifacts independently. If a new capture failed, the validated

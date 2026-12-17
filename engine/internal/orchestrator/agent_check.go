@@ -7,6 +7,7 @@ import (
 	"maps"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
@@ -32,18 +33,22 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		var err error
 		refs, goal, observed, err = c.boundReviewReferences(params, expectation)
 		if err != nil {
+			switch errs.CodeOf(err) {
+			case "AGENT_PROTECTED_SCREEN":
+				return unverifiedAgentCheck(assertion, id, "protected input", err.Error())
+			case "AGENT_OBSERVATION_SCREENSHOT_UNAVAILABLE":
+				return unverifiedAgentCheck(assertion, id, "screenshot unavailable", err.Error())
+			}
 			assertion.Actual = err.Error()
 			return stepOutcome{Assertion: assertion, Target: id, Err: err}
 		}
 	} else {
 		observation, _, err := c.observeCombined(ctx)
 		if err != nil {
-			assertion.Actual = "screen unavailable"
-			return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("SCREENSHOT_UNAVAILABLE: " + err.Error())}
+			return unverifiedAgentCheck(assertion, id, "screen unavailable", "SCREENSHOT_UNAVAILABLE: "+err.Error())
 		}
 		if contracts.HasProtectedInput(observation.Tree) {
-			assertion.Actual = "protected input"
-			return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("AGENT_PROTECTED_SCREEN")}
+			return unverifiedAgentCheck(assertion, id, "protected input", "AGENT_PROTECTED_SCREEN")
 		}
 		if observation.ScreenshotRef != "" {
 			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observation.ScreenshotRef})
@@ -53,21 +58,22 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observation.TreeRef})
 		}
 		if len(refs) == 0 {
-			assertion.Actual = "no observation evidence"
-			return stepOutcome{Assertion: assertion, Target: id, Err: errors.New("MODEL_EVIDENCE_EMPTY")}
+			return unverifiedAgentCheck(assertion, id, "no observation evidence", "MODEL_EVIDENCE_EMPTY")
 		}
 		goal = "Evaluate this fixed author expectation against the supplied CURRENT observation: " + expectation
 	}
 	outcome := stepOutcome{Assertion: assertion, Target: id, Observation: &observed}
 	if o.Model == nil {
 		assertion.Actual = "model unavailable"
-		outcome.Err = errors.New("MODEL_GATEWAY_UNAVAILABLE")
+		outcome.Unverified = "MODEL_GATEWAY_UNAVAILABLE"
+		outcome.Value = map[string]any{"status": "unverified", "obligationId": id}
 		return outcome
 	}
 	config, err := o.Model.Start(ctx, c.workspaceID, model.VisionCapability)
 	if err != nil {
 		assertion.Actual = "model unavailable: " + err.Error()
-		outcome.Err = err
+		outcome.Unverified = err.Error()
+		outcome.Value = map[string]any{"status": "unverified", "obligationId": id}
 		return outcome
 	}
 	notify := func() { o.publishRunUpdated(c.workspaceID, c.runID, rundir.StatusRunning, c.cellRef()) }
@@ -99,6 +105,12 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		}
 	}
 	if err != nil {
+		if modelReviewUnavailable(err) {
+			assertion.Actual = "model unavailable: " + err.Error()
+			outcome.Unverified = err.Error()
+			outcome.Value = map[string]any{"status": "unverified", "obligationId": id}
+			return outcome
+		}
 		assertion.Actual = "model review failed: " + err.Error()
 		outcome.Err = err
 		return outcome
@@ -115,9 +127,33 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	case "fail":
 		outcome.Err = errors.New("ASSERTION_FAILED: " + explanation)
 	default:
-		outcome.Err = errors.New("ASSERTION_UNVERIFIED: " + explanation)
+		outcome.Unverified = "ASSERTION_UNVERIFIED: " + explanation
+		outcome.Value = map[string]any{"status": "unverified", "obligationId": id}
 	}
 	return outcome
+}
+
+func unverifiedAgentCheck(assertion *rundir.Assertion, target, actual, reason string) stepOutcome {
+	assertion.Actual = actual
+	return stepOutcome{
+		Assertion:  assertion,
+		Target:     target,
+		Value:      map[string]any{"status": "unverified", "obligationId": assertion.ID},
+		Unverified: reason,
+	}
+}
+
+// modelReviewUnavailable reports whether Review failed before it could produce
+// a judgment. Protocol, response-format and evidence-contract errors stay
+// failures with their exact code.
+func modelReviewUnavailable(err error) bool {
+	switch errs.CodeOf(err) {
+	case "MODEL_REQUEST_FAILED", "MODEL_REQUEST_TIMEOUT", "MODEL_REQUEST_CANCELED",
+		"MODEL_PROVIDER_REJECTED", "MODEL_API_KEY_ENV_EMPTY", "MODEL_GATEWAY_CLOSED",
+		"MODEL_LOCAL_RESOLUTION_FAILED":
+		return true
+	}
+	return false
 }
 
 // boundReviewReferences resolves author-selected observation ids into the

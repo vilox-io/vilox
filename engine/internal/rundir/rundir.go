@@ -28,6 +28,7 @@ const (
 	StatusRunning     = "running"
 	StatusPassed      = "passed"
 	StatusFailed      = "failed"
+	StatusUnverified  = "unverified"
 	StatusSkipped     = "skipped"
 	StatusCancelled   = "cancelled"
 	StatusUnstable    = "unstable"
@@ -832,7 +833,7 @@ func validRunID(id string) error {
 // Terminal reports whether a run or cell status is final.
 func Terminal(status string) bool {
 	switch status {
-	case StatusPassed, StatusFailed, StatusSkipped, StatusCancelled, StatusUnstable, StatusBlocked, StatusInterrupted:
+	case StatusPassed, StatusFailed, StatusUnverified, StatusSkipped, StatusCancelled, StatusUnstable, StatusBlocked, StatusInterrupted:
 		return true
 	}
 	return false
@@ -901,10 +902,12 @@ func Matrix(record Record, rows []CellResult) []CellResult {
 func statusRank(status string) int {
 	switch status {
 	case StatusRunning:
-		return 8
+		return 9
 	case StatusFailed:
-		return 7
+		return 8
 	case StatusUnstable:
+		return 7
+	case StatusUnverified:
 		return 6
 	case StatusInterrupted:
 		return 5
@@ -922,7 +925,7 @@ func statusRank(status string) int {
 
 func NeedsRerun(status string) bool {
 	switch status {
-	case StatusFailed, StatusUnstable, StatusBlocked, StatusInterrupted:
+	case StatusFailed, StatusUnstable, StatusUnverified, StatusBlocked, StatusInterrupted:
 		return true
 	}
 	return false
