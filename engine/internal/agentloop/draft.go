@@ -128,6 +128,9 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 		case "device.observe", "web.observe":
 			if index > 0 && call.Method == "device.observe" && decode(call.Params)["waitForChange"] == true {
 				if layer := disappearedLayer(session.Calls[index-1], call); layer != "" {
+					if selector := confirmedTransition(session.Calls, index, byObservation); selector != nil {
+						steps = append(steps, recording.Step{Operation: "waitVisible", Params: map[string]any{"selector": selector}})
+					}
 					steps = append(steps, recording.Step{Operation: "waitHidden", Params: map[string]any{
 						"selector": map[string]any{"id": layer},
 					}})
@@ -214,6 +217,44 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 		return nil, errors.New("AGENT_DRAFT_NO_ACTIONS")
 	}
 	return steps, nil
+}
+
+// A transient layer can be absent both before it appears and after it closes.
+// Preserve the positive state observed before the tap only if the author also
+// checks that same state on the immediate readback. Keep the check in place.
+func confirmedTransition(calls []ToolCall, index int, checks map[string][]draftCheck) map[string]any {
+	if index+2 >= len(calls) {
+		return nil
+	}
+	action, readback := calls[index+1], calls[index+2]
+	if action.Method != "device.act" || action.Status != "done" || decode(action.Params)["action"] != "tap" ||
+		readback.Method != "device.observe" || readback.Status != "done" {
+		return nil
+	}
+	if len(checks[readback.ID]) == 0 {
+		return nil
+	}
+	before := make(map[string]string)
+	for _, node := range calls[index-1].Observed {
+		before[node.ID] = node.Text
+	}
+	changed := make(map[string]string)
+	for _, node := range calls[index].Observed {
+		if old := before[node.ID]; old != "" && node.Text != old {
+			changed[node.ID] = node.Text
+		}
+	}
+	for _, node := range readback.Observed {
+		if node.Text == "" || changed[node.ID] != node.Text {
+			continue
+		}
+		for _, check := range checks[readback.ID] {
+			if check.NodeRef == node.Ref && check.Condition == "text" && check.Expected == node.Text {
+				return map[string]any{"id": node.ID, "text": node.Text}
+			}
+		}
+	}
+	return nil
 }
 
 // Preserve a recorded wait only when the rest of the named layer set
