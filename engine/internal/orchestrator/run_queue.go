@@ -513,7 +513,16 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		logs = o.StartBatchLogs(ctx, deviceID)
 		defer logs.Close()
 	}
-	for _, item := range batch {
+	// The batch loop is the cell-dispatch boundary: once the run is cancelled
+	// no further cell may start executing, and every undispatched cell settles
+	// as cancelled before the batch teardown defers run.
+	for index, item := range batch {
+		if ctx.Err() != nil {
+			for _, pending := range batch[index:] {
+				o.markQueuedCancelled(pending)
+			}
+			return
+		}
 		item.batchLogs = logs
 		o.executeQueuedCell(ctx, item)
 	}
