@@ -41,6 +41,8 @@ Rules:
 - Final output must cite durable evidence refs when available: runIds, screenshot/tree evidence refs, captured flow ids, case paths, mock names, failure codes.`
 
 const livePrompt = `Explore the target mobile app. Return a single JSON object and end the response immediately.
+On screens with valuesRedacted, editable values are hidden even after successful input. Use public feedback and action history to verify changes. Never request pixels to read these values.
+On follow-up messages, data.afterCallCount gives the number of calls already made when the user responded. Treat a local entry as a new input at that point. Validation messages can persist from the previous submission. After submitting, read the outcome before proceeding. Do not resubmit unchanged data to check the same result.
 When the user specifies an order, match the completed actions to that sequence before each decision. Work on the first unfinished step, even if a later target is already visible. Navigate or scroll to the required scope first. If an irreversible order violation already occurred, report it and stop.
 Choose one:
 {"type":"tool","method":"app.launch","params":{}}
@@ -112,13 +114,24 @@ func loopPrompt(session Session, modelInfo *promptModelInfo) string {
 		Model    *promptModelInfo `json:"model,omitempty"`
 	}{Web: session.Web.modelView(), Screen: session.Screen, Status: session.Status, Target: session.Target, Step: session.Step, Budget: session.StepBudget, Messages: trimMessages(session.Messages), Calls: trimCalls(session.Calls), Pending: session.Pending, Result: session.Result, Model: modelInfo}
 	if session.LiveOnly {
+		// Local entries can happen more than once within a single turn. Link
+		// each reply to the actions retained in this particular prompt.
+		positions := make(map[string]int)
+		view.Calls = liveHistory(view.Calls, positions)
 		view.Messages = nil
+		after := 0
 		for _, message := range session.Messages {
+			if pos := positions[stringValue(message.Data["toolCallId"])]; pos > after {
+				after = pos
+			}
 			if message.Role == MessageUser {
-				view.Messages = append(view.Messages, Message{Role: message.Role, Text: message.Text})
+				input := Message{Role: message.Role, Text: message.Text}
+				if after > 0 {
+					input.Data = map[string]any{"afterCallCount": after}
+				}
+				view.Messages = append(view.Messages, input)
 			}
 		}
-		view.Calls = liveHistory(view.Calls)
 	}
 	raw, _ := json.Marshal(view)
 	whitelist := make([]string, 0, len(toolWhitelist))
@@ -230,7 +243,7 @@ func trimCalls(calls []ToolCall) []ToolCall {
 		var prefix []ToolCall
 		for _, call := range calls[:start] {
 			if call.Method == "device.act" || call.Method == "app.launch" || call.Method == "app.stop" || isWebInput(call.Method) {
-				prefix = append(prefix, ToolCall{Method: call.Method, Status: call.Status, Params: call.Params})
+				prefix = append(prefix, ToolCall{ID: call.ID, Method: call.Method, Status: call.Status, Params: call.Params})
 			}
 		}
 		calls = append(prefix, calls[start:]...)
@@ -264,7 +277,7 @@ func trimCalls(calls []ToolCall) []ToolCall {
 
 // Keep the action order and observed changes. Internal timestamps, artifact
 // IDs and full dispatch receipts stay in the session, outside the decision.
-func liveHistory(calls []ToolCall) []ToolCall {
+func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
 	history := make([]ToolCall, 0, len(calls))
 	for _, call := range calls {
 		entry := ToolCall{Method: call.Method, Status: call.Status, Observed: call.Observed}
@@ -301,6 +314,7 @@ func liveHistory(calls []ToolCall) []ToolCall {
 			}
 		}
 		history = append(history, entry)
+		positions[call.ID] = len(history)
 	}
 	return history
 }

@@ -41,7 +41,7 @@ func (s *Service) describeObservation(ctx context.Context, session Session, resu
 	if session.Screen == nil {
 		return errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
 	}
-	if session.Screen.Protected {
+	if session.Screen.Protected || session.Screen.ValuesRedacted {
 		return errors.New("AGENT_PROTECTED_SCREEN")
 	}
 	for _, ref := range refs {

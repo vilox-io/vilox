@@ -33,12 +33,30 @@ type screenNode struct {
 }
 
 type liveScreen struct {
-	ObservationID string       `json:"observationId"`
-	DeviceID      string       `json:"deviceId"`
-	AppID         string       `json:"appId"`
-	Nodes         []screenNode `json:"nodes"`
-	Protected     bool         `json:"protected,omitempty"`
-	Truncated     bool         `json:"truncated,omitempty"`
+	ObservationID  string       `json:"observationId"`
+	DeviceID       string       `json:"deviceId"`
+	AppID          string       `json:"appId"`
+	Nodes          []screenNode `json:"nodes"`
+	Protected      bool         `json:"protected,omitempty"`
+	Truncated      bool         `json:"truncated,omitempty"`
+	ValuesRedacted bool         `json:"valuesRedacted,omitempty"`
+}
+
+// Some native trees cannot identify secure editors. Keep the control
+// addressable by ID, but keep its value and child captions out of the
+// model projection and the archived observation.
+func redactUnknownEditors(nodes []contracts.UINode) bool {
+	redacted := false
+	for i := range nodes {
+		node := &nodes[i]
+		if node.InputProtection == "unknown" || node.InputProtection == "" && node.Editable != nil && *node.Editable {
+			node.Text, node.Label, node.Hint, node.Placeholder, node.Children = "", nil, nil, nil, nil
+			redacted = true
+		} else if redactUnknownEditors(node.Children) {
+			redacted = true
+		}
+	}
+	return redacted
 }
 
 func compactScreen(call ToolCall, object map[string]any) *liveScreen {
@@ -54,6 +72,11 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 		DeviceID:      stringValue(decode(call.Params)["deviceId"]),
 		AppID:         stringValue(object["appId"]),
 		Protected:     contracts.HasProtectedInput(roots),
+	}
+	if redactUnknownEditors(roots) {
+		screen.ValuesRedacted = true
+		object["tree"] = roots
+		delete(object, "screenshot")
 	}
 	var visit func([]contracts.UINode, int)
 	visit = func(nodes []contracts.UINode, parent int) {
@@ -207,7 +230,9 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 			matches++
 		}
 	}
-	if matches == 2 && hasCaption && idMatches == 1 && !s.Truncated {
+	// A protected field makes a global text match indeterminate even when
+	// the requested control is public. Use its unique ID on such screens.
+	if idMatches == 1 && !s.Truncated && (s.Protected || matches == 2 && hasCaption) {
 		return map[string]any{"id": n.ID}, nil
 	}
 	if matches == 1 && !s.Truncated {
