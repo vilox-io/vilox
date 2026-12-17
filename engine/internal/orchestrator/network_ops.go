@@ -85,22 +85,111 @@ func (o *Orchestrator) networkRecordStop(c *cellRun, params map[string]any) step
 		recording.throughSeq = lastFlowSeq(o.Net.FlowsSince(c.device.DeviceID, recording.afterSeq))
 		recording.stoppedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		recording.state = "complete"
-		matched := o.recordingFlows(c, recording.afterSeq, recording.throughSeq, recording.match)
-		recording.count = int64(len(matched))
-		if !capturedFlowsComplete(matched) {
+		scan := o.scanRecordingFlows(context.Background(), c, recording.afterSeq, recording.throughSeq, recording.match)
+		recording.count = int64(len(scan.verified))
+		if len(scan.unverifiable) != 0 || scan.windowIncomplete {
 			recording.state = "incomplete"
 		}
 	}
 	return stepOutcome{Value: networkRecordingValue(c, recording)}
 }
 
-func capturedFlowsComplete(flows []netplane.FlowSummary) bool {
+type networkFlowScan struct {
+	verified     []netplane.FlowSummary
+	unverifiable []netplane.FlowSummary
+	// windowIncomplete records evidence loss in the capture range itself,
+	// distinct from one flow's Incomplete or Truncated state. The current
+	// capture plane exposes that loss when a published flow summary can no
+	// longer be reread as its immutable detail; unknown raw transports are
+	// outside the facts available to this layer.
+	windowIncomplete bool
+}
+
+// scanNetworkFlows classifies summary-matched terminal flows before any
+// assertion counts them. A flow is verified only when every authored match
+// dimension could be evaluated against complete request evidence. Truncated
+// or interrupted captures, and flows whose archived detail cannot be read,
+// remain candidates: they are neither positive evidence nor definite
+// nonmatches, so absence and exact-count assertions must treat them as an
+// evidence gap instead of silently dropping them.
+func scanNetworkFlows(ctx context.Context, flows []netplane.FlowSummary, match map[string]any, detail func(string) (netplane.Flow, error)) networkFlowScan {
+	scan := networkFlowScan{verified: []netplane.FlowSummary{}, unverifiable: []netplane.FlowSummary{}}
 	for _, flow := range flows {
-		if flow.Incomplete || flow.Truncated {
-			return false
+		if !flowMatches(flow, match) {
+			continue
 		}
+		if needsFlowDetail(match) {
+			captured, err := detail(flow.FlowID)
+			if err != nil {
+				scan.windowIncomplete = true
+				scan.unverifiable = append(scan.unverifiable, flow)
+				continue
+			}
+			switch classifyFlowDetail(ctx, captured, match) {
+			case flowDetailNonmatch:
+				continue
+			case flowDetailUncertain:
+				scan.unverifiable = append(scan.unverifiable, flow)
+				continue
+			}
+		}
+		if flow.Incomplete || flow.Truncated {
+			scan.unverifiable = append(scan.unverifiable, flow)
+			continue
+		}
+		scan.verified = append(scan.verified, flow)
 	}
-	return true
+	return scan
+}
+
+func scanWindowFlows(flows []netplane.FlowSummary, after, through int64) []netplane.FlowSummary {
+	window := []netplane.FlowSummary{}
+	for _, flow := range flows {
+		if flow.Seq <= after || flow.Seq > through {
+			continue
+		}
+		window = append(window, flow)
+	}
+	return window
+}
+
+// networkPositiveOutcome implements the live minimum-count assertion. The
+// positive count is established by independently complete matches only; once
+// enough of those exist, extra unverifiable candidates cannot retract that
+// proof. Before the threshold they matter because one of them may be the
+// missing request, so a timeout is unverified rather than a false absence.
+func networkPositiveOutcome(assertion *rundir.Assertion, result map[string]any, scan networkFlowScan, times int) stepOutcome {
+	assertion.Expected = fmt.Sprintf("at least %d matching request(s)", times)
+	assertion.Actual = fmt.Sprintf("%d matching request(s)", len(scan.verified))
+	if len(scan.verified) >= times {
+		result["check"] = networkRequestCheck(assertion, "pass")
+		return stepOutcome{Assertion: assertion, Value: result}
+	}
+	if len(scan.unverifiable) != 0 || scan.windowIncomplete {
+		result["check"] = networkRequestCheck(assertion, "unverified")
+		return stepOutcome{Assertion: assertion, Value: result, Unverified: "ASSERTION_UNVERIFIED: capture window captured incomplete matching request(s)"}
+	}
+	result["check"] = networkRequestCheck(assertion, "fail")
+	return stepOutcome{Assertion: assertion, Value: result, Err: errors.New("ASSERTION_FAILED: matching request did not arrive")}
+}
+
+// networkRecordingOutcome implements exact-count and absence assertions over
+// one closed recording. Unlike a live minimum count, extra unverifiable
+// candidates always change what the exact count could be, including the zero
+// count used for absence, so they must be decided before any pass/fail.
+func networkRecordingOutcome(assertion *rundir.Assertion, result map[string]any, scan networkFlowScan, times int) stepOutcome {
+	assertion.Expected = fmt.Sprintf("exactly %d matching request(s) in recording", times)
+	assertion.Actual = fmt.Sprintf("%d matching request(s)", len(scan.verified))
+	if len(scan.unverifiable) != 0 || scan.windowIncomplete {
+		result["check"] = networkRequestCheck(assertion, "unverified")
+		return stepOutcome{Assertion: assertion, Value: result, Unverified: "ASSERTION_UNVERIFIED: recording window captured incomplete matching request(s)"}
+	}
+	if len(scan.verified) != times {
+		result["check"] = networkRequestCheck(assertion, "fail")
+		return stepOutcome{Assertion: assertion, Value: result, Err: fmt.Errorf("ASSERTION_FAILED: expected exactly %d matching request(s), got %d", times, len(scan.verified))}
+	}
+	result["check"] = networkRequestCheck(assertion, "pass")
+	return stepOutcome{Assertion: assertion, Value: result}
 }
 
 func networkRecordingValue(c *cellRun, recording *networkRecordingState) contracts.NetworkRecording {
@@ -121,21 +210,11 @@ func networkRecordingValue(c *cellRun, recording *networkRecordingState) contrac
 	return value
 }
 
-func (o *Orchestrator) recordingFlows(c *cellRun, after, through int64, match map[string]any) []netplane.FlowSummary {
-	matched := []netplane.FlowSummary{}
-	for _, flow := range o.Net.FlowsSince(c.device.DeviceID, after) {
-		if flow.Seq <= after || flow.Seq > through || !flowMatches(flow, match) {
-			continue
-		}
-		if needsFlowDetail(match) {
-			detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
-			if err != nil || !flowDetailMatches(context.Background(), detail, match) {
-				continue
-			}
-		}
-		matched = append(matched, flow)
-	}
-	return matched
+func (o *Orchestrator) scanRecordingFlows(ctx context.Context, c *cellRun, after, through int64, match map[string]any) networkFlowScan {
+	window := scanWindowFlows(o.Net.FlowsSince(c.device.DeviceID, after), after, through)
+	return scanNetworkFlows(ctx, window, match, func(flowID string) (netplane.Flow, error) {
+		return o.Net.Flow(c.workspaceID, flowID)
+	})
 }
 
 func (o *Orchestrator) networkFlows(c *cellRun, params map[string]any) stepOutcome {
@@ -251,7 +330,7 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
 	if recordingID := getString(params, "recordingId"); recordingID != "" {
-		return o.networkRequestRecording(c, params, recordingID)
+		return o.networkRequestRecording(ctx, c, params, recordingID)
 	}
 	match := object(params, "match")
 	obligationID := getString(params, "obligationId")
@@ -262,22 +341,24 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 	timeout := durationParam(params, 10*time.Second)
 	deadline := time.Now().Add(timeout)
 	seen := map[string]bool{}
-	var matched []netplane.FlowSummary
+	scan := networkFlowScan{verified: []netplane.FlowSummary{}, unverifiable: []netplane.FlowSummary{}}
+	detail := func(flowID string) (netplane.Flow, error) {
+		return o.Net.Flow(c.workspaceID, flowID)
+	}
 	for {
+		fresh := []netplane.FlowSummary{}
 		for _, flow := range o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
-			if seen[flow.FlowID] || !flowMatches(flow, match) {
+			if seen[flow.FlowID] {
 				continue
 			}
-			if needsFlowDetail(match) {
-				detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
-				if err != nil || !flowDetailMatches(ctx, detail, match) {
-					continue
-				}
-			}
 			seen[flow.FlowID] = true
-			matched = append(matched, flow)
+			fresh = append(fresh, flow)
 		}
-		if len(matched) >= times || time.Now().After(deadline) {
+		batch := scanNetworkFlows(ctx, fresh, match, detail)
+		scan.verified = append(scan.verified, batch.verified...)
+		scan.unverifiable = append(scan.unverifiable, batch.unverifiable...)
+		scan.windowIncomplete = scan.windowIncomplete || batch.windowIncomplete
+		if len(scan.verified) >= times || time.Now().After(deadline) {
 			break
 		}
 		select {
@@ -286,28 +367,24 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
-	requests, err := o.capturedRequests(c, matched)
+	requests, err := o.capturedRequests(c, scan.verified)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
 	result := map[string]any{
 		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
 		"requests": requests,
-		"count":    len(matched),
-		"complete": capturedFlowsComplete(matched),
+		"count":    len(scan.verified),
+		"complete": len(scan.unverifiable) == 0 && !scan.windowIncomplete,
 	}
 	if obligationID == "" {
 		return stepOutcome{Value: result}
 	}
-	assertion := &rundir.Assertion{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("at least %d matching request(s)", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
-	var failure error
-	if len(matched) < times {
-		failure = errors.New("ASSERTION_FAILED: matching request did not arrive")
-	}
-	return networkRequestStepOutcome(assertion, result, matched, "ASSERTION_UNVERIFIED: capture window captured incomplete matching request(s)", failure)
+	assertion := &rundir.Assertion{ID: obligationID, Kind: "network"}
+	return networkPositiveOutcome(assertion, result, scan, times)
 }
 
-func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any, recordingID string) stepOutcome {
+func (o *Orchestrator) networkRequestRecording(ctx context.Context, c *cellRun, params map[string]any, recordingID string) stepOutcome {
 	recording := c.recordings[recordingID]
 	if recording == nil {
 		return stepOutcome{Err: errors.New("NETWORK_RECORDING_NOT_FOUND")}
@@ -320,8 +397,8 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 	if value, ok := contracts.JSONInteger(params["times"]); ok {
 		times = int(value)
 	}
-	matched := o.recordingFlows(c, recording.afterSeq, recording.throughSeq, match)
-	requests, err := o.capturedRequests(c, matched)
+	scan := o.scanRecordingFlows(ctx, c, recording.afterSeq, recording.throughSeq, match)
+	requests, err := o.capturedRequests(c, scan.verified)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
@@ -339,8 +416,8 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 	result := map[string]any{
 		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
 		"requests": requests,
-		"count":    len(matched),
-		"complete": capturedFlowsComplete(matched),
+		"count":    len(scan.verified),
+		"complete": len(scan.unverifiable) == 0 && !scan.windowIncomplete,
 		"window": map[string]any{
 			"recordingId":  recording.id,
 			"afterSeq":     recording.afterSeq,
@@ -353,25 +430,8 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 	if obligationID == "" {
 		return stepOutcome{Value: result}
 	}
-	assertion := &rundir.Assertion{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("exactly %d matching request(s) in recording", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
-	var failure error
-	if len(matched) != times {
-		failure = fmt.Errorf("ASSERTION_FAILED: expected exactly %d matching request(s), got %d", times, len(matched))
-	}
-	return networkRequestStepOutcome(assertion, result, matched, "ASSERTION_UNVERIFIED: recording window captured incomplete matching request(s)", failure)
-}
-
-func networkRequestStepOutcome(assertion *rundir.Assertion, result map[string]any, matched []netplane.FlowSummary, unverified string, failure error) stepOutcome {
-	result["check"] = networkRequestCheck(assertion, "pass")
-	if !capturedFlowsComplete(matched) {
-		result["check"] = networkRequestCheck(assertion, "unverified")
-		return stepOutcome{Assertion: assertion, Value: result, Unverified: unverified}
-	}
-	if failure != nil {
-		result["check"] = networkRequestCheck(assertion, "fail")
-		return stepOutcome{Assertion: assertion, Value: result, Err: failure}
-	}
-	return stepOutcome{Assertion: assertion, Value: result}
+	assertion := &rundir.Assertion{ID: obligationID, Kind: "network"}
+	return networkRecordingOutcome(assertion, result, scan, times)
 }
 
 func networkRequestCheck(assertion *rundir.Assertion, status string) contracts.CheckResult {
@@ -466,7 +526,7 @@ func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, a
 		ReadAt:          time.Now().UTC().Format(time.RFC3339Nano),
 		AfterSeq:        maxSeq,
 		Requests:        requests,
-		Complete:        complete && capturedFlowsComplete(terminal),
+		Complete:        complete,
 		PendingFlowIDs:  []string{},
 		ResolvedFlowIDs: flowIDs(terminal),
 	}, nil
@@ -1079,7 +1139,42 @@ func needsFlowDetail(match map[string]any) bool {
 	return match["query"] != nil || match["headers"] != nil || match["body"] != nil
 }
 
+type flowDetailCertainty int
+
+const (
+	flowDetailNonmatch flowDetailCertainty = iota
+	flowDetailMatch
+	flowDetailUncertain
+)
+
+// classifyFlowDetail preserves definite negative evidence while keeping
+// unreadable body evidence distinct. Query and header fields are complete
+// request-head facts even when a response body was later truncated, so their
+// mismatch still excludes the flow. A body shape can only decide on complete,
+// decodable request bytes; truncation, interruption, decode failure or a body
+// matcher error leaves the flow as a possible match rather than absent
+// evidence.
+func classifyFlowDetail(ctx context.Context, flow netplane.Flow, match map[string]any) flowDetailCertainty {
+	if !flowHeadMatches(flow, match) {
+		return flowDetailNonmatch
+	}
+	if body, ok := match["body"].(map[string]any); ok {
+		matched, uncertain, err := requestBodyMatchEvidence(ctx, flow, body, match)
+		if err != nil || uncertain {
+			return flowDetailUncertain
+		}
+		if !matched {
+			return flowDetailNonmatch
+		}
+	}
+	return flowDetailMatch
+}
+
 func flowDetailMatches(ctx context.Context, flow netplane.Flow, match map[string]any) bool {
+	return classifyFlowDetail(ctx, flow, match) == flowDetailMatch
+}
+
+func flowHeadMatches(flow netplane.Flow, match map[string]any) bool {
 	parsed, err := url.Parse(flow.URL)
 	if err != nil {
 		return false
@@ -1108,55 +1203,64 @@ func flowDetailMatches(ctx context.Context, flow netplane.Flow, match map[string
 			}
 		}
 	}
-	if body, ok := match["body"].(map[string]any); ok {
-		matched, err := requestBodyMatches(ctx, flow, body, match)
-		if err != nil || !matched {
-			return false
-		}
-	}
 	return true
 }
 
-// requestBodyMatches applies one authored body shape to a captured request.
+// requestBodyMatchEvidence applies one authored body shape to a captured request.
 // Proto shapes reuse the mock plane's exact matcher: the wire bytes are
 // reduced to their unary payload through the same content/frame decoding the
 // proxy applies, then matched with the declared schema. JSON shapes match the
 // decoded capture document as before.
-func requestBodyMatches(ctx context.Context, flow netplane.Flow, shape map[string]any, match map[string]any) (bool, error) {
+func requestBodyMatchEvidence(ctx context.Context, flow netplane.Flow, shape map[string]any, match map[string]any) (bool, bool, error) {
 	if flow.RequestBody == "" {
-		return false, nil
+		return false, flow.Truncated || flow.Incomplete, nil
 	}
 	encoded, err := json.Marshal(shape)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	var spec contracts.RequestBodyMatch
 	if err := json.Unmarshal(encoded, &spec); err != nil {
-		return false, err
+		return false, false, err
+	}
+	if flow.Truncated || flow.Incomplete {
+		return false, true, nil
 	}
 	if spec.MessageType == "" {
 		wire, err := capturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
 		if err != nil {
-			return false, err
+			return false, true, err
 		}
 		payload, err := netplane.DecodeRequestPayload(wire, flow.RequestHeaders["Content-Encoding"], flow.RequestHeaders["Content-Type"], flow.RequestHeaders["Grpc-Encoding"])
 		if err != nil {
-			return false, err
+			return false, true, err
 		}
-		return netplane.MatchBodyShape(ctx, &spec, nil, nil, "", payload)
+		matched, err := netplane.MatchBodyShape(ctx, &spec, nil, nil, "", payload)
+		if err != nil {
+			return false, true, err
+		}
+		return matched, false, nil
 	}
 	if flow.Grpc && flow.RequestDecoded {
-		return decodedRequestBodyMatches(ctx, flow.RequestBody, &spec, match)
+		matched, err := decodedRequestBodyMatches(ctx, flow.RequestBody, &spec, match)
+		if err != nil {
+			return false, true, err
+		}
+		return matched, false, nil
 	}
 	wire, err := capturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
 	if err != nil {
-		return false, err
+		return false, true, err
 	}
 	payload, err := netplane.DecodeRequestPayload(wire, flow.RequestHeaders["Content-Encoding"], flow.RequestHeaders["Content-Type"], flow.RequestHeaders["Grpc-Encoding"])
 	if err != nil {
-		return false, err
+		return false, true, err
 	}
-	return netplane.MatchBodyShape(ctx, &spec, stringMap(match["schemaSources"]), stringList(match["schemaRoots"]), getString(match, "schemaDescriptorBase64"), payload)
+	matched, err := netplane.MatchBodyShape(ctx, &spec, stringMap(match["schemaSources"]), stringList(match["schemaRoots"]), getString(match, "schemaDescriptorBase64"), payload)
+	if err != nil {
+		return false, true, err
+	}
+	return matched, false, nil
 }
 
 // decodedRequestBodyMatches matches a proto shape against a request body the
