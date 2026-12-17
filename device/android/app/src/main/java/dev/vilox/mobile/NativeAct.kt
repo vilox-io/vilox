@@ -603,7 +603,11 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     // This boundary never encloses InputSequence or replays input.
                     val covered = pointer && spec.selector != null && (to == null || to.selector != null) &&
                         code == "TARGET_COVERED"
-                    val changedAtLiveGuard = resolved != null && code == "TARGET_NOT_STABLE"
+                    // An admitted target can read as not visible while the IME window is shown
+                    // and the WebView relayouts its visible area. Reobserve it inside the
+                    // same deadline; a target that disappeared for good exhausts the wait.
+                    val changedAtLiveGuard = resolved != null &&
+                        (code == "TARGET_NOT_STABLE" || code == "TARGET_NOT_VISIBLE")
                     if (!changedAtLiveGuard && !covered) throw error
                     lastRejection = code
                     if (request.action.kind == "scrollUntil") { scrollBaseline = null; noNewObservationRounds = 0 }
