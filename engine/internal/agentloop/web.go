@@ -17,8 +17,10 @@ Return one action object. Examples:
 {"type":"tool","method":"web.observe","params":{}}
 {"type":"tool","method":"web.fill","params":{"nodeRef":3,"text":"example"}}
 {"type":"tool","method":"web.click","params":{"nodeRef":4}}
-{"type":"tool","method":"web.scroll","params":{"nodeRef":6}}
-Use only nodeRef values from the current web observation for these inputs. web.binding.url shows the current document address with query values cleared and local directory paths reduced to the document name. Use its fragment for same-document navigation. The latest web nodes use their own references. On an editable field, matchesLastFill is an exact DOM value comparison against the last web.fill text. Use this and empty to verify the input without a screenshot. Use web.observe history for earlier document addresses, fragments and controls. The controls list reports disabled elements and field state without raw values. When an enabled element is outside the viewport (visible=false), scroll to it, then use the new observation to decide whether to click or fill. Never act on disabled elements. Use web.observe {"rootRef":5} to enter an observed iframe or shadow host. web.observe {} returns to the top document. When several pages exist, supply their exact visible title. Never supply scripts or debugger addresses. Use device.observe to return to native controls. Actions cause a new observation; never repeat an input to check its outcome.`
+{"type":"tool","method":"web.click","params":{"nodeRef":6,"readback":"native"}}
+For a click that returns to the native app, set readback to "native" to inspect the native screen immediately. For in-page actions and document navigation, omit readback to inspect the DOM.
+Choose the exact intended click or fill target even when visible=false. The host first scrolls that target into view and reports web.scroll. Then use the new observation to decide the input. Avoid scrolling intermediate elements.
+Use only nodeRef values from the current web observation for these inputs. web.binding.url shows the current document address with query values cleared and local directory paths reduced to the document name. Use its fragment for same-document navigation. The latest web nodes use their own references. On an editable field, matchesLastFill is an exact DOM value comparison against the last web.fill text. Use this and empty to verify the input without a screenshot. Use web.observe history for earlier document addresses, fragments and controls. The controls list reports disabled elements and field state without raw values. Never act on disabled elements. Use web.observe {"rootRef":5} to enter an observed iframe or shadow host. web.observe {} returns to the top document. When several pages exist, supply their exact visible title. Never supply scripts or debugger addresses. Use device.observe to return to native controls. Actions cause a new observation; never repeat an input to check its outcome.`
 
 func isWebInput(method string) bool {
 	return method == "web.click" || method == "web.fill" || method == "web.scroll"
@@ -80,6 +82,9 @@ func (session Session) webParams(method string, requested map[string]any) (map[s
 	}
 	if !node.Enabled {
 		return nil, errors.New("AGENT_WEB_NODE_NOT_ACTIONABLE")
+	}
+	if method == "web.click" && node.Visible && requested["readback"] == "native" {
+		params["readback"] = "native"
 	}
 	if method == "web.fill" {
 		text, present := requested["text"].(string)

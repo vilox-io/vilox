@@ -781,6 +781,9 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	}
 	// Read back the live state before asking the model to decide again.
 	// Recording the action first keeps a failed observation from replaying it.
+	if method == "web.click" && params["readback"] == "native" {
+		return s.executeTool(ctx, session, "device.observe", map[string]any{"deviceId": session.Target.DeviceID, "tree": true})
+	}
 	if isWebInput(method) {
 		return s.executeTool(ctx, session, "web.observe", map[string]any{"deviceId": session.Target.DeviceID, "rootPath": params["rootPath"]})
 	}
