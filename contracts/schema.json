@@ -8823,6 +8823,147 @@
    },
    "additionalProperties": false
   },
+  "ModelCapabilityStatus": {
+   "type": "string",
+   "enum": [
+    "verified",
+    "unverified",
+    "unavailable"
+   ],
+   "description": "verified means a public synthetic probe observed the requested behavior. unverified means the capability was not proven, including request errors, timeouts, or malformed or incorrect outputs. unavailable means the connection protocol does not support that role."
+  },
+  "ModelProbeRole": {
+   "type": "object",
+   "properties": {
+    "status": {
+     "$ref": "#/$defs/ModelCapabilityStatus"
+    },
+    "message": {
+     "type": "string",
+     "description": "Human-readable explanation when status is not verified; empty when verified."
+    }
+   },
+   "required": [
+    "status",
+    "message"
+   ],
+   "additionalProperties": false
+  },
+  "ModelProbeCheck": {
+   "type": "object",
+   "description": "One public synthetic sample executed through the model gateway for a role. No workspace evidence, device, or private data is used.",
+   "properties": {
+    "role": {
+     "type": "string",
+     "enum": [
+      "generate",
+      "decide",
+      "vision"
+     ]
+    },
+    "capability": {
+     "type": "string",
+     "enum": [
+      "structured_json",
+      "image_input",
+      "image_text",
+      "region_grounding"
+     ],
+     "description": "structured_json checks computed JSON fields and types. image_input identifies two synthetic colored rectangles and their left-to-right colors. image_text reads synthetic digits. region_grounding locates a synthetic green rectangle and verifies its normalized box at or above 0.5 intersection-over-union with the known region."
+    },
+    "status": {
+     "$ref": "#/$defs/ModelCapabilityStatus"
+    },
+    "message": {
+     "type": "string",
+     "description": "Human-readable outcome; empty when verified."
+    },
+    "errorCode": {
+     "type": "string",
+     "description": "Gateway model.call error classification when the probe request failed, or MODEL_PROBE_RESPONSE_MISMATCH when a returned response did not satisfy the synthetic sample."
+    },
+    "httpStatus": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 599,
+     "description": "Provider HTTP status when the gateway classified the call as MODEL_PROVIDER_REJECTED."
+    },
+    "durationMs": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Wall-clock duration from the shared model.call record; zero when the probe was not sent."
+    },
+    "inputTokens": {
+     "type": "integer",
+     "minimum": 0,
+     "x-preserve-presence": true,
+     "description": "Input tokens reported through the shared model.call usage record; omitted when unreported."
+    },
+    "outputTokens": {
+     "type": "integer",
+     "minimum": 0,
+     "x-preserve-presence": true,
+     "description": "Output tokens reported through the shared model.call usage record; omitted when unreported."
+    }
+   },
+   "required": [
+    "role",
+    "capability",
+    "status",
+    "message",
+    "durationMs"
+   ],
+   "additionalProperties": false
+  },
+  "ModelProbeResult": {
+   "type": "object",
+   "description": "Capability report for one existing workspace connection. generate and decide verify structured JSON output through separate synthetic tasks. vision is verified only when image_input, image_text, and region_grounding are all verified; partial vision capability stays unverified. Every check is listed in checks. The probe records model.call usage and never edits settings or bindings.",
+   "properties": {
+    "workspaceId": {
+     "type": "string"
+    },
+    "connectionId": {
+     "type": "string"
+    },
+    "provider": {
+     "type": "string"
+    },
+    "protocol": {
+     "type": "string"
+    },
+    "model": {
+     "type": "string",
+     "description": "Configured model identifier of the probed connection."
+    },
+    "generate": {
+     "$ref": "#/$defs/ModelProbeRole"
+    },
+    "decide": {
+     "$ref": "#/$defs/ModelProbeRole"
+    },
+    "vision": {
+     "$ref": "#/$defs/ModelProbeRole"
+    },
+    "checks": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ModelProbeCheck"
+     }
+    }
+   },
+   "required": [
+    "workspaceId",
+    "connectionId",
+    "provider",
+    "protocol",
+    "model",
+    "generate",
+    "decide",
+    "vision",
+    "checks"
+   ],
+   "additionalProperties": false
+  },
   "ModelSettings": {
    "type": "object",
    "properties": {
@@ -18800,6 +18941,33 @@
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/ModelSettings"
+   }
+  },
+  "model.probe": {
+   "scope": "view",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "connectionId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Existing connection ID in the current workspace to probe."
+     }
+    },
+    "required": [
+     "connectionId"
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "required",
+   "cli": "model probe",
+   "mcp": "vilox_model",
+   "description": "Probe one existing workspace model connection with public synthetic samples. Reports verified, unverified, or unavailable for generate, decide, and vision, including structured JSON, image input, visual text reading, and region grounding. Uses the shared gateway request path and records model.call usage; never edits bindings or settings.",
+   "mcpPolicy": "view",
+   "result": {
+    "$ref": "#/$defs/ModelProbeResult"
    }
   },
   "model.set": {

@@ -151,6 +151,8 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		return s.Orchestrator.Op(ctx, p, ws, str(x, "attemptId"), str(x, "operation"), object(x, "params"))
 	case "model.get":
 		return s.Model.Configuration(ctx, ws)
+	case "model.probe":
+		return s.Model.Probe(ctx, ws, str(x, "connectionId"))
 	case "model.set":
 		return s.Model.Set(ctx, ws, x)
 	default:

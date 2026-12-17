@@ -83,6 +83,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `mock.scene` | `vilox mock scene` | `vilox_mock` | network | required | `network.manual` |
 | `mock.select` | `vilox mock select` | `vilox_mock` | network | required | `network.manual` |
 | `model.get` | `vilox model get` | `vilox_model` | view | required | `view` |
+| `model.probe` | `vilox model probe` | `vilox_model` | view | required | `view` |
 | `model.set` | `vilox model set` | `vilox_model` | view | required | `view` |
 | `plugin.account.bind` | `vilox plugin account bind` | — | — | required | `engine.manage` |
 | `plugin.account.list` | `vilox plugin account list` | — | — | required | `engine.manage` |

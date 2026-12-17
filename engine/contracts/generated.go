@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "a7cc0ec5464fa13349e34abe48377f5e83270001fbf613fcffb4c4ebab49b822"
+const SchemaHash = "0a20aa71979ee12d03c7ec4e8590c1152118eb652f00a6ab1119fbb19e4fbb48"
 const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1467,6 +1467,7 @@ type ModelBindings struct {
 	Decide   string `json:"decide,omitempty,omitzero"`
 	Vision   string `json:"vision,omitempty,omitzero"`
 }
+type ModelCapabilityStatus = string
 type ModelConnection struct {
 	WorkspaceID        string            `json:"workspaceId,omitempty,omitzero"`
 	Provider           string            `json:"provider"`
@@ -1480,6 +1481,32 @@ type ModelConnection struct {
 	ExperimentalImages bool              `json:"experimentalImages,omitempty,omitzero"`
 	ReasoningEffort    string            `json:"reasoningEffort,omitempty,omitzero"`
 	OutputTokenLimit   int64             `json:"outputTokenLimit,omitempty,omitzero"`
+}
+type ModelProbeCheck struct {
+	Role         string                `json:"role"`
+	Capability   string                `json:"capability"`
+	Status       ModelCapabilityStatus `json:"status"`
+	Message      string                `json:"message"`
+	ErrorCode    string                `json:"errorCode,omitempty,omitzero"`
+	HttpStatus   int64                 `json:"httpStatus,omitempty,omitzero"`
+	DurationMs   int64                 `json:"durationMs"`
+	InputTokens  *int64                `json:"inputTokens,omitempty,omitzero"`
+	OutputTokens *int64                `json:"outputTokens,omitempty,omitzero"`
+}
+type ModelProbeResult struct {
+	WorkspaceID  string            `json:"workspaceId"`
+	ConnectionID string            `json:"connectionId"`
+	Provider     string            `json:"provider"`
+	Protocol     string            `json:"protocol"`
+	Model        string            `json:"model"`
+	Generate     ModelProbeRole    `json:"generate"`
+	Decide       ModelProbeRole    `json:"decide"`
+	Vision       ModelProbeRole    `json:"vision"`
+	Checks       []ModelProbeCheck `json:"checks"`
+}
+type ModelProbeRole struct {
+	Status  ModelCapabilityStatus `json:"status"`
+	Message string                `json:"message"`
 }
 type ModelSettings struct {
 	WorkspaceID string            `json:"workspaceId"`
@@ -2821,6 +2848,7 @@ var Methods = map[string]MethodInfo{
 	"agent.approve":          {"run", true, false, "optional", "agent approve", "vilox_agent", "run", "Approve or deny a pending high-risk task-loop operation.", "caller", false},
 	"agent.cancel":           {"run", true, false, "optional", "agent cancel", "vilox_agent", "run", "Cancel a non-terminal Vilox task-loop session.", "rpc", false},
 	"model.get":              {"view", false, false, "required", "model get", "vilox_model", "view", "Read model connections and role assignments for the current workspace.", "rpc", false},
+	"model.probe":            {"view", true, false, "required", "model probe", "vilox_model", "view", "Probe one existing workspace model connection with public synthetic samples. Reports verified, unverified, or unavailable for generate, decide, and vision, including structured JSON, image input, visual text reading, and region grounding. Uses the shared gateway request path and records model.call usage; never edits bindings or settings.", "rpc", false},
 	"model.set":              {"view", true, false, "required", "model set", "vilox_model", "view", "Update the current workspace model configuration. Edit or create connections, switch capability bindings, or remove connections. Without connection-management fields, the flat form edits the generate-bound connection.", "rpc", false},
 	"engine.storageStatus":   {"view", false, false, "optional", "engine storage-status", "vilox_engine", "view", "Read the Engine-local run artifact retention settings, current disk usage, and latest cleanup result.", "rpc", false},
 	"engine.storageSet":      {"view", true, false, "optional", "engine storage-set", "vilox_engine", "view", "Update the Engine-local run artifact retention policy. Omitted fields keep their current values; defaults are 7 days and 10 GiB.", "rpc", false},
