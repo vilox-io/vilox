@@ -287,7 +287,7 @@ func localCommandHelp(output io.Writer, query string) bool {
 		{"update", "vilox update [--runtime DIR]\n  Download, verify, stage and publish a payload locally, then nudge a running Engine to hand over. This is the only CLI command that downloads updates; vilox engine update is a nudge-only RPC.\n"},
 		{"device sign-setup", "vilox device sign-setup --platform harmony [--bundle dev.vilox.mobile] [--udid HEX64 ...] [--no-discover]\n  Acquire HarmonyOS debug signing material automatically: one browser login to the operator's own Huawei developer account, then unattended keystore, certificate, device registration and profile issuance. Writes ~/.vilox/device-signing.json. Runs locally; never contacts the Engine.\n"},
 		{"test", "vilox test ...\n  Alias of vilox run: vilox test start --json '{...}' equals vilox run start --json '{...}'.\n"},
-		{"status", "vilox status [--fix]\n  Check local tools, Engine, devices and the Mac system proxy; --fix installs missing adb, hdc and Xcode Command Line Tools. Prints JSON.\n"},
+		{"status", "vilox status [--fix]\n  Check local tools, Engine, devices and the Mac system proxy; --fix installs missing adb, hdc, the managed Go toolchain and Xcode Command Line Tools. Prints JSON.\n"},
 		{"doctor", "vilox status [--fix]\n  Alias for vilox status.\n"},
 		{"init", "vilox init [dir]\n  Create vilox.config.ts and cases/example.vilox.ts, then register the application.\n"},
 		{"web open", "vilox web open\n  Open the Studio UI in the browser.\n"},
