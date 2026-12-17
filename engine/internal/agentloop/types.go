@@ -75,11 +75,12 @@ type Message struct {
 }
 
 type observedText struct {
-	Ref      int    `json:"ref,omitempty"`
-	ID       string `json:"id"`
-	Text     string `json:"text,omitempty"`
-	Editable bool   `json:"editable,omitempty"`
-	Checked  *bool  `json:"checked,omitempty"`
+	CaptionClass string `json:"captionClass,omitempty"`
+	Ref          int    `json:"ref,omitempty"`
+	ID           string `json:"id"`
+	Text         string `json:"text,omitempty"`
+	Editable     bool   `json:"editable,omitempty"`
+	Checked      *bool  `json:"checked,omitempty"`
 }
 
 type ToolCall struct {

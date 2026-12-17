@@ -13,22 +13,23 @@ import (
 // References only address the latest live frame. The durable selector uses
 // semantic properties and the closest named ancestor, never a list index.
 type screenNode struct {
-	Ref         int    `json:"ref"`
-	Parent      int    `json:"parent,omitempty"`
-	ID          string `json:"id,omitempty"`
-	Text        string `json:"text,omitempty"`
-	LengthUTF16 int    `json:"lengthUTF16,omitempty"`
-	TextTail    string `json:"textTail,omitempty"`
-	Label       string `json:"label,omitempty"`
-	Role        string `json:"role,omitempty"`
-	Enabled     bool   `json:"enabled"`
-	Clickable   bool   `json:"clickable,omitempty"`
-	Editable    bool   `json:"editable,omitempty"`
-	Scrollable  bool   `json:"scrollable,omitempty"`
-	Checked     *bool  `json:"checked,omitempty"`
-	Selected    *bool  `json:"selected,omitempty"`
-	Focused     *bool  `json:"focused,omitempty"`
-	Protected   bool   `json:"protected,omitempty"`
+	Ref          int    `json:"ref"`
+	Parent       int    `json:"parent,omitempty"`
+	ID           string `json:"id,omitempty"`
+	Text         string `json:"text,omitempty"`
+	CaptionClass string `json:"captionClass,omitempty"`
+	LengthUTF16  int    `json:"lengthUTF16,omitempty"`
+	TextTail     string `json:"textTail,omitempty"`
+	Label        string `json:"label,omitempty"`
+	Role         string `json:"role,omitempty"`
+	Enabled      bool   `json:"enabled"`
+	Clickable    bool   `json:"clickable,omitempty"`
+	Editable     bool   `json:"editable,omitempty"`
+	Scrollable   bool   `json:"scrollable,omitempty"`
+	Checked      *bool  `json:"checked,omitempty"`
+	Selected     *bool  `json:"selected,omitempty"`
+	Focused      *bool  `json:"focused,omitempty"`
+	Protected    bool   `json:"protected,omitempty"`
 }
 
 type liveScreen struct {
@@ -82,8 +83,9 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 			// in a separate text child. Keep the caption inside the row scope
 			// without binding the action to a transient container ID.
 			if item.Clickable && !item.Editable && node.Text == "" {
-				if caption := actionCaption(node.Children); caption != "" {
-					node.Text, node.Children = caption, nil
+				if caption := actionCaption(node.Children); caption != nil {
+					item.CaptionClass = caption.Class
+					node.Text, node.Children = caption.Text, nil
 				}
 			}
 			if !item.Protected {
@@ -123,23 +125,31 @@ func includeScreenNode(node contracts.UINode) bool {
 		!node.Clickable && len(node.Children) == 0)
 }
 
-func actionCaption(children []contracts.UINode) string {
-	var caption string
-	for _, child := range children {
+func actionCaption(children []contracts.UINode) *contracts.UINode {
+	var caption *contracts.UINode
+	for i := range children {
+		child := &children[i]
 		if child.Visible != nil && !*child.Visible {
 			continue
 		}
 		if child.Clickable || child.InputProtection == "protected" || child.Editable != nil && *child.Editable ||
 			len(child.Children) > 0 || child.ID != "" || child.Checked != nil || child.Selected != nil && *child.Selected {
-			return ""
+			return nil
 		}
 		if child.Text == "" && (child.Label == nil || *child.Label == "") {
 			continue
 		}
-		if child.Text == "" || caption != "" {
-			return ""
+		if child.Text == "" || caption != nil || child.Class == "" {
+			return nil
 		}
-		caption = child.Text
+		caption = child
+	}
+	if caption != nil {
+		for i := range children {
+			if &children[i] != caption && children[i].Class == caption.Class {
+				return nil
+			}
+		}
 	}
 	return caption
 }
@@ -296,6 +306,7 @@ func (s *liveScreen) observedText() []observedText {
 		entry := observedText{Ref: node.Ref, ID: node.ID, Editable: node.Editable, Checked: node.Checked}
 		if !node.Editable {
 			entry.Text = node.Text
+			entry.CaptionClass = node.CaptionClass
 		}
 		values = append(values, entry)
 	}

@@ -174,8 +174,12 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 					}})
 					continue
 				}
+				selector := map[string]any{"id": target.ID}
+				if check.Condition == "text" {
+					selector = target.textSelector("")
+				}
 				steps = append(steps, recording.Step{Operation: "assert", Params: map[string]any{
-					"selector": map[string]any{"id": target.ID}, "condition": check.Condition,
+					"selector": selector, "condition": check.Condition,
 					"expected": check.Expected, "obligationId": fmt.Sprintf("check%d", assertions),
 				}})
 			}
@@ -219,6 +223,21 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 	return steps, nil
 }
 
+// A caption shown on an action container in the compact view still belongs
+// to its child in the native tree. Only waits include the text predicate.
+func (node observedText) textSelector(text string) map[string]any {
+	predicate := make(map[string]any)
+	if text != "" {
+		predicate["text"] = text
+	}
+	if node.CaptionClass == "" {
+		predicate["id"] = node.ID
+		return predicate
+	}
+	predicate["class"] = node.CaptionClass
+	return map[string]any{"kind": "descendant", "ancestor": map[string]any{"id": node.ID}, "locator": predicate}
+}
+
 // A transient layer can be absent both before it appears and after it closes.
 // Preserve the positive state observed before the tap only if the author also
 // checks that same state on the immediate readback. Keep the check in place.
@@ -250,7 +269,7 @@ func confirmedTransition(calls []ToolCall, index int, checks map[string][]draftC
 		}
 		for _, check := range checks[readback.ID] {
 			if check.NodeRef == node.Ref && check.Condition == "text" && check.Expected == node.Text {
-				return map[string]any{"id": node.ID, "text": node.Text}
+				return node.textSelector(node.Text)
 			}
 		}
 	}
