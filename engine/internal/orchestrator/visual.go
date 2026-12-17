@@ -61,7 +61,7 @@ func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[s
 	if !result.Equal {
 		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("ASSERTION_FAILED: screenshot differs from baseline")}
 	}
-	return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
+	return stepOutcome{Target: target, Assertion: assertion, Value: typedCheckResult(c, id, "visual", "deterministic", "odiff", "pass")}
 }
 
 func baselinePath(root, baseline string) (string, error) {

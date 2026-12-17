@@ -1,7 +1,7 @@
 import { op, type TestContext } from "./index.js";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AuthorOperationRunner } from "./runtime.js";
-import type { ObservationProjection, AttemptAgentCheckParams } from "./generated/protocol.js";
+import type { ObservationProjection, AttemptAgentCheckParams, CheckResult } from "./generated/protocol.js";
 
 export type AgentCheckOptions = Pick<AttemptAgentCheckParams, "observations" | "observationId">;
 export interface AgentWaitOptions {
@@ -24,10 +24,10 @@ export class Agent {
       throw new TypeError("AUTHOR_OPERATION_LIFECYCLE_REQUIRED");
   }
 
-  async check(expectation: string, obligationId: string, options: AgentCheckOptions = {}): Promise<unknown> {
+  async check(expectation: string, obligationId: string, options: AgentCheckOptions = {}): Promise<CheckResult> {
     if (!expectation.trim() || !obligationId.trim()) throw new Error("AGENT_CHECK_REQUIRES_EXPECTATION_AND_OBLIGATION");
     const { observations, observationId } = options;
-    return op("agent.check", { obligationId, expectation, observations, observationId });
+    return op<CheckResult>("agent.check", { obligationId, expectation, observations, observationId });
   }
 
   async waitFor<T = unknown>(predicate: (observation: unknown) => T | false | Promise<T | false>, options: AgentWaitOptions = {}): Promise<T> {

@@ -1,4 +1,4 @@
-import type { AttemptCheckBackendParams } from "./generated/protocol.js";
+import type { AttemptCheckBackendParams, CheckResult } from "./generated/protocol.js";
 import {op,OpError,rejectedStepIndex} from "./operation.js";
 import {runtime} from "./runtime.js";
 import {Locator} from "./locator.js";
@@ -6,10 +6,10 @@ import {WebLocator,webAssertion,type WebLocatorAssertion} from "./webview.js";
 import type {Selector} from "./selector.js";
 import {NetworkRequestExpectation,type NetworkRequestAssertion} from "./network.js";
 export interface ValueAssertion {
-  toEqual: (expected: unknown, obligationId?: string) => Promise<unknown>;
+  toEqual: (expected: unknown, obligationId?: string) => Promise<CheckResult>;
 }
 export interface RejectionAssertion {
-  toHaveCode: (expectedCode: string) => Promise<unknown>;
+  toHaveCode: (expectedCode: string) => Promise<CheckResult>;
 }
 export interface AssertionOptions { timeoutMs?: number; app?: string }
 function assertionTimeout(options: AssertionOptions = {}): number {
@@ -18,17 +18,17 @@ function assertionTimeout(options: AssertionOptions = {}): number {
   return timeout;
 }
 export interface LocatorAssertion extends ValueAssertion {
-  toBeVisible: (options?: AssertionOptions) => Promise<unknown>;
-  toHaveText: (text: string, options?: AssertionOptions) => Promise<unknown>;
-  toBeChecked: (options?: AssertionOptions) => Promise<unknown>;
-  not: { toBeChecked: (options?: AssertionOptions) => Promise<unknown> };
+  toBeVisible: (options?: AssertionOptions) => Promise<CheckResult>;
+  toHaveText: (text: string, options?: AssertionOptions) => Promise<CheckResult>;
+  toBeChecked: (options?: AssertionOptions) => Promise<CheckResult>;
+  not: { toBeChecked: (options?: AssertionOptions) => Promise<CheckResult> };
 }
 export interface UiStateQuery {
   property: "keyboardVisible";
 }
 export interface UiStateAssertionOptions extends AssertionOptions {}
 export interface UiStateAssertion {
-  toEqual: (expected: boolean, options?: UiStateAssertionOptions) => Promise<unknown>;
+  toEqual: (expected: boolean, options?: UiStateAssertionOptions) => Promise<CheckResult>;
 }
 export function expect(value: NetworkRequestExpectation, obligationId?: string): NetworkRequestAssertion;
 export function expect(value: WebLocator, obligationId?: string): WebLocatorAssertion;
@@ -39,23 +39,23 @@ export function expect(value: unknown, obligationId?: string): ValueAssertion | 
   if (value instanceof WebLocator) return webAssertion(value, obligationId ?? "author-ui");
   const result: ValueAssertion = {
     toEqual: (expected: unknown, id = obligationId ?? "author-value") =>
-      op("check.value", { obligationId: id, actual: value, expected }),
+      op<CheckResult>("check.value", { obligationId: id, actual: value, expected }),
   };
   if (!(value instanceof Locator)) return result;
   const id = obligationId ?? value.obligationId;
   const params = { obligationId: id, selector: value.selector };
-  const checked = (expected: boolean, options?: AssertionOptions) => op("check.ui", { ...params, ...options, matcher: "checked", expected, timeoutMs: assertionTimeout(options) });
+  const checked = (expected: boolean, options?: AssertionOptions) => op<CheckResult>("check.ui", { ...params, ...options, matcher: "checked", expected, timeoutMs: assertionTimeout(options) });
   return {
     ...result,
-    toBeVisible: (options?: AssertionOptions) => op("check.ui", { ...params, ...options, matcher: "visible", timeoutMs: assertionTimeout(options) }),
-    toHaveText: (text: string, options?: AssertionOptions) => op("check.ui", { ...params, ...options, matcher: "text", expected: text, timeoutMs: assertionTimeout(options) }),
+    toBeVisible: (options?: AssertionOptions) => op<CheckResult>("check.ui", { ...params, ...options, matcher: "visible", timeoutMs: assertionTimeout(options) }),
+    toHaveText: (text: string, options?: AssertionOptions) => op<CheckResult>("check.ui", { ...params, ...options, matcher: "text", expected: text, timeoutMs: assertionTimeout(options) }),
     toBeChecked: (options?: AssertionOptions) => checked(true, options),
     not: { toBeChecked: (options?: AssertionOptions) => checked(false, options) },
   };
 }
 expect.ui = (id: string, selector: Selector) => ({
   toHaveText: (text: string, options?: AssertionOptions) =>
-    op("check.ui", {
+    op<CheckResult>("check.ui", {
       obligationId: id,
       selector,
       ...options,
@@ -64,24 +64,24 @@ expect.ui = (id: string, selector: Selector) => ({
       timeoutMs: assertionTimeout(options),
     }),
   toBeVisible: (options?: AssertionOptions) =>
-    op("check.ui", { obligationId: id, selector, ...options, matcher: "visible", timeoutMs: assertionTimeout(options) }),
+    op<CheckResult>("check.ui", { obligationId: id, selector, ...options, matcher: "visible", timeoutMs: assertionTimeout(options) }),
 });
 expect.uiState = (id: string, query: UiStateQuery): UiStateAssertion => ({
   toEqual: (expected: boolean, options: UiStateAssertionOptions = {}) =>
-    op("check.ui", { obligationId: id, ...options, matcher: query.property, expected, timeoutMs: assertionTimeout(options) }),
+    op<CheckResult>("check.ui", { obligationId: id, ...options, matcher: query.property, expected, timeoutMs: assertionTimeout(options) }),
 });
 expect.visual = (id: string, baseline: string) => ({
-  toMatch: () => op("check.visual", { obligationId: id, baseline }),
+  toMatch: () => op<CheckResult>("check.visual", { obligationId: id, baseline }),
 });
 expect.backend = (id: string, path: string, options: Pick<AttemptCheckBackendParams, "origin"> = {}) => ({
   toEqual: (expected: unknown) =>
-    op("check.backend", { obligationId: id, path, expected, ...options }),
+    op<CheckResult>("check.backend", { obligationId: id, path, expected, ...options }),
 });
 expect.rejection = (caught: unknown, obligationId?: string): RejectionAssertion => ({
   toHaveCode: (expectedCode: string) => {
     const id = obligationId ?? "author-rejection";
     if (caught === null || caught === undefined) {
-      return op("check.value", { obligationId: id, actual: null, expected: expectedCode });
+      return op<CheckResult>("check.value", { obligationId: id, actual: null, expected: expectedCode });
     }
     if (!(caught instanceof OpError)) return Promise.reject(caught);
     const stepIndex = rejectedStepIndex(caught);
@@ -92,6 +92,6 @@ expect.rejection = (caught: unknown, obligationId?: string): RejectionAssertion 
       expected: expectedCode,
       rejectedStep: stepIndex,
     };
-    return op("check.value", params);
+    return op<CheckResult>("check.value", params);
   },
 });

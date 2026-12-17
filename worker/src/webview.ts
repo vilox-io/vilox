@@ -1,4 +1,5 @@
 import type {
+  CheckResult,
   WebBinding, WebBindRequest, WebElement, WebInspection, WebSelector, WebSelectorStep, WebTarget,
 } from "./generated/protocol.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -155,9 +156,9 @@ export class WebPage {
       return this.input(operation, params);
     });
   }
-  assertion(value: WebSelector, obligationId: string, matcher: OperationParams<"check.web">["matcher"], expected: unknown, negated: boolean, timeoutMs = this.assertionMs): Promise<unknown> {
+  assertion(value: WebSelector, obligationId: string, matcher: OperationParams<"check.web">["matcher"], expected: unknown, negated: boolean, timeoutMs = this.assertionMs): Promise<CheckResult> {
     if (!obligationId) throw new WebOperationError("WEB_OBLIGATION_REQUIRED");
-    return this.read("check.web", { obligationId, contextId: this.binding.contextId, selector: value, matcher, expected, negated, timeoutMs });
+    return this.read<CheckResult>("check.web", { obligationId, contextId: this.binding.contextId, selector: value, matcher, expected, negated, timeoutMs });
   }
 }
 
@@ -244,16 +245,16 @@ export class WebLocator {
 
 export interface WebLocatorAssertion {
   readonly not: WebLocatorAssertion;
-  toBeVisible(options?: { timeoutMs?: number }): Promise<unknown>;
-  toBeHidden(options?: { timeoutMs?: number }): Promise<unknown>;
-  toBeEnabled(options?: { timeoutMs?: number }): Promise<unknown>;
-  toBeDisabled(options?: { timeoutMs?: number }): Promise<unknown>;
-  toBeEditable(options?: { timeoutMs?: number }): Promise<unknown>;
-  toBeChecked(options?: { timeoutMs?: number }): Promise<unknown>;
-  toBeFocused(options?: { timeoutMs?: number }): Promise<unknown>;
-  toHaveText(value: string, options?: { timeoutMs?: number }): Promise<unknown>;
-  toHaveValue(value: string, options?: { timeoutMs?: number }): Promise<unknown>;
-  toHaveCount(value: number, options?: { timeoutMs?: number }): Promise<unknown>;
+  toBeVisible(options?: { timeoutMs?: number }): Promise<CheckResult>;
+  toBeHidden(options?: { timeoutMs?: number }): Promise<CheckResult>;
+  toBeEnabled(options?: { timeoutMs?: number }): Promise<CheckResult>;
+  toBeDisabled(options?: { timeoutMs?: number }): Promise<CheckResult>;
+  toBeEditable(options?: { timeoutMs?: number }): Promise<CheckResult>;
+  toBeChecked(options?: { timeoutMs?: number }): Promise<CheckResult>;
+  toBeFocused(options?: { timeoutMs?: number }): Promise<CheckResult>;
+  toHaveText(value: string, options?: { timeoutMs?: number }): Promise<CheckResult>;
+  toHaveValue(value: string, options?: { timeoutMs?: number }): Promise<CheckResult>;
+  toHaveCount(value: number, options?: { timeoutMs?: number }): Promise<CheckResult>;
 }
 export function webAssertion(locator: WebLocator, obligationId: string, negated = false): WebLocatorAssertion {
   const check = (matcher: OperationParams<"check.web">["matcher"], expected: unknown, options: { timeoutMs?: number } = {}) => {

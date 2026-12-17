@@ -57,7 +57,7 @@ func (o *Orchestrator) checkBackend(ctx context.Context, c *cellRun, params map[
 	if !bytes.Equal(actualJSON, expectedJSON) {
 		return stepOutcome{Assertion: assertion, Target: origin + path, Err: fmt.Errorf("ASSERTION_FAILED: expected %s, got %s", expectedJSON, actualJSON)}
 	}
-	return stepOutcome{Assertion: assertion, Target: origin + path, Value: map[string]any{"status": "pass", "obligationId": id}}
+	return stepOutcome{Assertion: assertion, Target: origin + path, Value: typedCheckResult(c, id, "backend", "deterministic", "http-response", "pass")}
 }
 
 func selectBackendOrigin(origins []string, params map[string]any) (string, *url.URL, error) {

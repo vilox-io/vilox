@@ -35,9 +35,9 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		if err != nil {
 			switch errs.CodeOf(err) {
 			case "AGENT_PROTECTED_SCREEN":
-				return unverifiedAgentCheck(assertion, id, "protected input", err.Error())
+				return unverifiedAgentCheck(c, assertion, id, "protected input", err.Error())
 			case "AGENT_OBSERVATION_SCREENSHOT_UNAVAILABLE":
-				return unverifiedAgentCheck(assertion, id, "screenshot unavailable", err.Error())
+				return unverifiedAgentCheck(c, assertion, id, "screenshot unavailable", err.Error())
 			}
 			assertion.Actual = err.Error()
 			return stepOutcome{Assertion: assertion, Target: id, Err: err}
@@ -45,10 +45,10 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	} else {
 		observation, _, err := c.observeCombined(ctx)
 		if err != nil {
-			return unverifiedAgentCheck(assertion, id, "screen unavailable", "SCREENSHOT_UNAVAILABLE: "+err.Error())
+			return unverifiedAgentCheck(c, assertion, id, "screen unavailable", "SCREENSHOT_UNAVAILABLE: "+err.Error())
 		}
 		if contracts.HasProtectedInput(observation.Tree) {
-			return unverifiedAgentCheck(assertion, id, "protected input", "AGENT_PROTECTED_SCREEN")
+			return unverifiedAgentCheck(c, assertion, id, "protected input", "AGENT_PROTECTED_SCREEN")
 		}
 		if observation.ScreenshotRef != "" {
 			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observation.ScreenshotRef})
@@ -58,7 +58,7 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observation.TreeRef})
 		}
 		if len(refs) == 0 {
-			return unverifiedAgentCheck(assertion, id, "no observation evidence", "MODEL_EVIDENCE_EMPTY")
+			return unverifiedAgentCheck(c, assertion, id, "no observation evidence", "MODEL_EVIDENCE_EMPTY")
 		}
 		goal = "Evaluate this fixed author expectation against the supplied CURRENT observation: " + expectation
 	}
@@ -66,14 +66,14 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	if o.Model == nil {
 		assertion.Actual = "model unavailable"
 		outcome.Unverified = "MODEL_GATEWAY_UNAVAILABLE"
-		outcome.Value = map[string]any{"status": "unverified", "obligationId": id}
+		outcome.Value = typedCheckResult(c, id, "visual", "model_review", "model-review", "unverified")
 		return outcome
 	}
 	config, err := o.Model.Start(ctx, c.workspaceID, model.VisionCapability)
 	if err != nil {
 		assertion.Actual = "model unavailable: " + err.Error()
 		outcome.Unverified = err.Error()
-		outcome.Value = map[string]any{"status": "unverified", "obligationId": id}
+		outcome.Value = typedCheckResult(c, id, "visual", "model_review", "model-review", "unverified")
 		return outcome
 	}
 	notify := func() { o.publishRunUpdated(c.workspaceID, c.runID, rundir.StatusRunning, c.cellRef()) }
@@ -108,7 +108,7 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		if modelReviewUnavailable(err) {
 			assertion.Actual = "model unavailable: " + err.Error()
 			outcome.Unverified = err.Error()
-			outcome.Value = map[string]any{"status": "unverified", "obligationId": id}
+			outcome.Value = typedCheckResult(c, id, "visual", "model_review", "model-review", "unverified")
 			return outcome
 		}
 		assertion.Actual = "model review failed: " + err.Error()
@@ -123,22 +123,22 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	}
 	switch status {
 	case "pass":
-		outcome.Value = map[string]any{"status": "pass", "obligationId": id}
+		outcome.Value = typedCheckResult(c, id, "visual", "model_review", "model-review", "pass")
 	case "fail":
 		outcome.Err = errors.New("ASSERTION_FAILED: " + explanation)
 	default:
 		outcome.Unverified = "ASSERTION_UNVERIFIED: " + explanation
-		outcome.Value = map[string]any{"status": "unverified", "obligationId": id}
+		outcome.Value = typedCheckResult(c, id, "visual", "model_review", "model-review", "unverified")
 	}
 	return outcome
 }
 
-func unverifiedAgentCheck(assertion *rundir.Assertion, target, actual, reason string) stepOutcome {
+func unverifiedAgentCheck(c *cellRun, assertion *rundir.Assertion, target, actual, reason string) stepOutcome {
 	assertion.Actual = actual
 	return stepOutcome{
 		Assertion:  assertion,
 		Target:     target,
-		Value:      map[string]any{"status": "unverified", "obligationId": assertion.ID},
+		Value:      typedCheckResult(c, assertion.ID, "visual", "model_review", "model-review", "unverified"),
 		Unverified: reason,
 	}
 }

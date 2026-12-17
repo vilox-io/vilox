@@ -269,7 +269,7 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 			return stepOutcome{Target: target, Assertion: assertion, Err: err}
 		}
 		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, getString(params, "app"))
-		outcome := uiAssertionOutcome(assertion, target, matched, known, actual, err)
+		outcome := uiAssertionOutcome(c, assertion, target, matched, known, actual, err)
 		if observation.ScreenshotRef != "" && observation.TreeRef != "" {
 			outcome.Observation = &observation
 		} else if err == nil && known && matched {
@@ -339,7 +339,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 			if assertion == nil {
 				outcome.Value = observation
 			} else {
-				outcome.Value = map[string]any{"status": "pass", "obligationId": assertion.ID}
+				outcome.Value = typedCheckResult(c, assertion.ID, "ui", "deterministic", "platform-tree", "pass")
 			}
 			return outcome
 		}
@@ -392,7 +392,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 			if assertion.Actual != "" {
 				outcome.Unverified += ": " + assertion.Actual
 			}
-			outcome.Value = map[string]any{"status": "unverified", "obligationId": assertion.ID}
+			outcome.Value = typedCheckResult(c, assertion.ID, "ui", "deterministic", "platform-tree", "unverified")
 			return outcome
 		}
 		if lastActual != "" {
@@ -496,7 +496,7 @@ func readObservationProperty(observation contracts.Observation, request contract
 	return result, nil
 }
 
-func uiAssertionOutcome(assertion *rundir.Assertion, target string, matched, known bool, actual string, err error) stepOutcome {
+func uiAssertionOutcome(c *cellRun, assertion *rundir.Assertion, target string, matched, known bool, actual string, err error) stepOutcome {
 	if assertion != nil {
 		assertion.Actual = actual
 	}
@@ -507,13 +507,30 @@ func uiAssertionOutcome(assertion *rundir.Assertion, target string, matched, kno
 		return stepOutcome{
 			Target: target, Assertion: assertion,
 			Unverified: "ASSERTION_UNVERIFIED: " + actual,
-			Value:      map[string]any{"status": "unverified", "obligationId": assertion.ID},
+			Value:      typedCheckResult(c, assertion.ID, "ui", "deterministic", "platform-tree", "unverified"),
 		}
 	}
 	if !matched {
 		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("ASSERTION_FAILED: " + actual)}
 	}
-	return stepOutcome{Target: target, Assertion: assertion, Value: map[string]any{"status": "pass"}}
+	return stepOutcome{Target: target, Assertion: assertion, Value: typedCheckResult(c, assertion.ID, "ui", "deterministic", "platform-tree", "pass")}
+}
+
+// typedCheckResult is the single shape assertion operations return to the
+// worker. Its sourceStrength names the evidence layer that actually produced
+// the verdict. afterUnknownInput is not a static property of the check: it
+// records whether an earlier input in this same attempt lost its settlement,
+// because every subsequent fact can be affected by that unknown effect.
+func typedCheckResult(c *cellRun, id, source, method, strength, status string) contracts.CheckResult {
+	return contracts.CheckResult{
+		ObligationID:      id,
+		Required:          true,
+		Source:            source,
+		Method:            method,
+		SourceStrength:    strength,
+		Status:            status,
+		AfterUnknownInput: c.unsettledInput.Load(),
+	}
 }
 
 // Resolve the implicit toBeVisible() expectation once for evaluation and evidence.
@@ -620,7 +637,7 @@ func (c *cellRun) checkValue(params map[string]any) stepOutcome {
 		assertion.Kind = "rejection"
 		assertion.RejectedStep = int(rejectedStep)
 	}
-	return stepOutcome{Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
+	return stepOutcome{Assertion: assertion, Value: typedCheckResult(c, id, "value", "deterministic", "author-value", "pass")}
 }
 
 func durationParam(params map[string]any, fallback time.Duration) time.Duration {

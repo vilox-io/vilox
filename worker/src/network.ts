@@ -112,8 +112,8 @@ export function createNetworkScope() {
   }
   return {
     request: (match: NetworkRequestMatch, obligationId?: string) => new NetworkRequestExpectation(structuredClone(match), obligationId),
-    expectHit: (obligationId: string, options: { rule: string; within?: string }): Promise<unknown> =>
-      ownOperation(() => op("check.network", {
+    expectHit: (obligationId: string, options: { rule: string; within?: string }): Promise<CheckResult> =>
+      ownOperation(() => op<CheckResult>("check.network", {
         obligationId,
         rule: options.rule,
         timeoutMs: duration(options.within ?? `${runtime().context!.timeouts.assertionMs}ms`),

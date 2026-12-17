@@ -195,7 +195,7 @@ func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[stri
 					Assertion: assertion,
 					Unverified: "ASSERTION_UNVERIFIED: DOM inspection unavailable: " +
 						inspection.Err.Error(),
-					Value: map[string]any{"status": "unverified", "obligationId": id},
+					Value: typedCheckResult(c, id, "ui", "deterministic", "dom-tree", "unverified"),
 				}
 			}
 			return stepOutcome{Assertion: assertion, Err: inspection.Err}
@@ -204,14 +204,14 @@ func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[stri
 		fact := webMatch(view, matcher, expected, negated)
 		assertion.Actual = fact.actual
 		if fact.known && fact.matched {
-			return stepOutcome{Assertion: assertion, Value: map[string]any{"status": "pass", "obligationId": id}}
+			return stepOutcome{Assertion: assertion, Value: typedCheckResult(c, id, "ui", "deterministic", "dom-tree", "pass")}
 		}
 		if time.Now().After(deadline) {
 			if !fact.known {
 				return stepOutcome{
 					Assertion:  assertion,
 					Unverified: "ASSERTION_UNVERIFIED: DOM facts unavailable",
-					Value:      map[string]any{"status": "unverified", "obligationId": id},
+					Value:      typedCheckResult(c, id, "ui", "deterministic", "dom-tree", "unverified"),
 				}
 			}
 			return stepOutcome{Assertion: assertion, Err: errors.New("ASSERTION_FAILED: DOM did not satisfy the expectation")}
