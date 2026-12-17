@@ -26,9 +26,23 @@ func isWebInput(method string) bool {
 	return method == "web.click" || method == "web.fill" || method == "web.scroll"
 }
 
+func (s *liveScreen) hasWebBoundary() bool {
+	return s != nil && s.WebViewBoundary
+}
+
+// Web tools are admitted only after the current frame proves a native
+// WebView boundary, or while the host already owns a live WebView binding.
+// A purely native frame must never make the agent open a debugger.
+func (session Session) webToolsAllowed() bool {
+	return session.Web != nil || session.Screen.hasWebBoundary()
+}
+
 func (session Session) webParams(method string, requested map[string]any) (map[string]any, error) {
 	if session.Target.DeviceID == "" || stringValue(session.Target.App) == "" {
 		return nil, errors.New("AGENT_LIVE_TARGET_REQUIRED")
+	}
+	if !session.webToolsAllowed() {
+		return nil, errors.New("AGENT_WEBVIEW_NOT_BOUNDARY")
 	}
 	params := map[string]any{"deviceId": session.Target.DeviceID}
 	if method == "web.observe" && requested["rootRef"] == nil {
@@ -260,6 +274,9 @@ func displayWebURL(value string) string {
 func (s *Service) beginWeb(ctx context.Context, session *Session) error {
 	if session.WebOwner != "" {
 		return nil
+	}
+	if !session.webToolsAllowed() {
+		return errors.New("AGENT_WEBVIEW_NOT_BOUNDARY")
 	}
 	port, err := s.WebPort(ctx, session.WorkspaceID, session.Target.DeviceID, stringValue(session.Target.App))
 	if err != nil {

@@ -332,7 +332,10 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	if !session.LiveOnly {
 		modelInfo = s.promptModelInfo(ctx, workspace, session)
 	}
-	output, err := respond(s.recordCalls(ctx, &session, session.Step+1, ""), workspace, session.ID, instructions+"\n"+webToolPrompt, loopPrompt(session, modelInfo))
+	if session.webToolsAllowed() {
+		instructions += "\n" + webToolPrompt
+	}
+	output, err := respond(s.recordCalls(ctx, &session, session.Step+1, ""), workspace, session.ID, instructions, loopPrompt(session, modelInfo))
 	if ctx.Err() != nil {
 		return Session{}, ctx.Err()
 	}
@@ -551,10 +554,24 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 			if recoverableActionSelectionError(err) {
 				return s.rejectActionAndObserve(ctx, session, method, params, err)
 			}
+			data := map[string]any{"reason": err.Error()}
+			message := "当前页面无法唯一确认操作目标，请重新观察或示范。"
+			if err.Error() == "AGENT_PROTECTED_INPUT" {
+				if nodeRef, ok := contracts.JSONInteger(params["nodeRef"]); ok {
+					for key, value := range session.Screen.localInputPendingData(int(nodeRef)) {
+						data[key] = value
+					}
+				}
+				if data["localInput"] == nil {
+					message = "该输入字段受保护或无法确认保护状态，不能由模型代填。请在当前页面本机输入。"
+				} else {
+					message = "该输入字段受保护或无法确认保护状态，不能由模型代填。请在本机输入该字段。"
+				}
+			}
 			session.Status = StatusWaitingUser
-			session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: err.Error(), CreatedAt: store.Now()}
-			s.appendMessage(&session, MessageAssistant, "当前页面无法唯一确认操作目标，请重新观察或示范。", map[string]any{"reason": err.Error()})
-			return session, s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"reason": err.Error()})
+			session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: err.Error(), Data: data, CreatedAt: store.Now()}
+			s.appendMessage(&session, MessageAssistant, message, data)
+			return session, s.put(ctx, &session, "agent.session.waiting_user", data)
 		}
 	}
 	if session.Target.AppID != "" {

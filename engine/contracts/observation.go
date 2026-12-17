@@ -15,13 +15,17 @@ func ObservationHasPixels(projection ObservationProjection) bool {
 }
 
 // HasProtectedInput checks the full observation before a model receives
-// pixels or text. Some platforms report "unknown" for all editable controls.
+// pixels or text. An editable control without a proven public input policy is
+// protected as well: platforms that cannot identify secure editors often
+// report "unknown" or omit inputProtection.
 func HasProtectedInput(nodes []UINode) bool {
 	for _, node := range nodes {
 		if node.Visible != nil && !*node.Visible {
 			continue
 		}
-		if node.InputProtection == "protected" || HasProtectedInput(node.Children) {
+		editable := node.Editable != nil && *node.Editable
+		unknown := editable && (node.InputProtection == "" || node.InputProtection == "unknown")
+		if node.InputProtection == "protected" || unknown || HasProtectedInput(node.Children) {
 			return true
 		}
 	}

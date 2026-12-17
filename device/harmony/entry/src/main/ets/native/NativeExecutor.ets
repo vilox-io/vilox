@@ -31,6 +31,7 @@ interface DispatchInput {
 }
 interface OperationCompletion { status: string; code: string; }
 interface EditorState { node: UINode; clipboardPoint?: NativePoint; layout: LayoutSnapshot; }
+interface PasteTarget { point: NativePoint; target: CapturedTarget; key: string; }
 export class NativeExecutor implements ActPort {
   private driver: UiTestBackend;
   private editor: EditorLayoutReader;
@@ -957,11 +958,10 @@ export class NativeExecutor implements ActPort {
       }
       const insertToken = await this.driver.changeToken();
       if (usePaste) {
-        const bounds = editor.bounds;
-        if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
-        const point: NativePoint = { x: Math.floor((bounds[0] + bounds[2]) / 2), y: Math.floor((bounds[1] + bounds[3]) / 2) };
+        const paste = await this.pasteTarget(captured, command, task, editor);
+        const point = paste.point;
         await this.dispatchCurrent(command, task, frame, () => this.driver.pasteFocusedText(text, point),
-          undefined, { api: 'Driver.inputText', coordinateSpace: 'focused_editor', points: [[point.x, point.y]] });
+          [paste.target], { api: 'Driver.inputText', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
       } else {
         await this.dispatchCurrent(command, task, frame, () => this.driver.inputFocusedText(text, task.deadline),
           undefined, { api: 'uitest.uiInput.text', coordinateSpace: 'focused_editor' });
@@ -1052,6 +1052,74 @@ export class NativeExecutor implements ActPort {
       }
     }
     return this.editorStateFromLayout(layout, captured, command, 'device_read', started);
+  }
+  // Driver.inputText(point, text, paste) consumes display pixels. The focused
+  // editor inventory is window-local, so it can prove identity but never the
+  // paste point. Read the merged screen twice and require the same target
+  // facts and rectangle before admitting one display point to the normal
+  // pre-dispatch guard. A changed or temporarily omitted target does not
+  // receive the paste; the act loop resamples it like any other transition.
+  private async pasteTarget(captured: CapturedTarget, command: NativeCommand, task: ExecutionTask,
+    editor: UINode): Promise<PasteTarget> {
+    const current = (): void => this.session.check(task);
+    let admitted: PasteTarget | undefined;
+    for (;;) {
+      current();
+      const token = await this.driver.changeToken();
+      let layout: LayoutSnapshot | undefined;
+      try {
+        layout = await this.layout(captured.frame.app, captured.frame.sequence + ':paste', captured.frame.width,
+          captured.frame.height, LayoutReadPurpose.Screen, undefined, undefined, 'pasteTargetLayout', task.deadline);
+        current();
+      } catch (error) {
+        if (!layoutReadIsTransient(error as Object)) { throw error as Error; }
+      }
+      const target = layout === undefined ? undefined : this.pasteTargetInLayout(captured, command, editor, layout);
+      if (target !== undefined && admitted !== undefined && admitted.key === target.key) { return target; }
+      admitted = target;
+      await this.waitForChange(token, current, task);
+    }
+  }
+  private pasteTargetInLayout(captured: CapturedTarget, command: NativeCommand, editor: UINode,
+    layout: LayoutSnapshot): PasteTarget | undefined {
+    const matches: Array<number> = [];
+    for (let index = 0; index < layout.identities.length; index++) {
+      if (sameLayoutIdentity(captured.identity, layout.identities[index])) { matches.push(index); }
+    }
+    if (matches.length !== 1) {
+      this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
+        ' sourceCaptureSeq=' + captured.frame.sequence + ' phase=paste_target' +
+        ' basis=' + layout.basis + ' matchCount=' + String(matches.length));
+      return undefined;
+    }
+    const actual = layout.nodes[matches[0]];
+    const facts = (node: UINode): string => JSON.stringify([node.id, node.text, node.class, node.package,
+      node.inputProtection, node.enabled, node.clickable, node.checked, node.focused, node.label,
+      node.placeholder, node.hint, node.role, node.selected, node.editable, node.scrollable]);
+    const ready = actual.visible === true && actual.focused === true && actual.enabled === true && actual.editable === true &&
+      facts(actual) === facts(editor) && actual.bounds.length === 4 && actual.bounds[0] < actual.bounds[2] && actual.bounds[1] < actual.bounds[3];
+    if (!ready) {
+      this.diagnostic('VILOX_EDITOR_READ session=' + command.sessionId + ' sequence=' + command.sequence +
+        ' sourceCaptureSeq=' + captured.frame.sequence + ' phase=paste_target_state_changed' +
+        ' basis=' + layout.basis + ' visible=' + String(actual.visible) + ' focused=' + String(actual.focused));
+      return undefined;
+    }
+    const point: NativePoint = {
+      x: Math.floor((actual.bounds[0] + actual.bounds[2]) / 2),
+      y: Math.floor((actual.bounds[1] + actual.bounds[3]) / 2)
+    };
+    if (point.x < 0 || point.x >= captured.frame.width || point.y < 0 || point.y >= captured.frame.height) { return undefined; }
+    const frame: NodeFrame = {
+      sequence: captured.frame.sequence + ':paste-target', app: captured.frame.app, sessionId: captured.frame.sessionId,
+      rotation: captured.frame.rotation, width: captured.frame.width, height: captured.frame.height,
+      nodes: layout.nodes, identities: layout.identities, png: new ArrayBuffer(0),
+      layoutPurpose: LayoutReadPurpose.Screen, layoutBasis: layout.basis
+    };
+    return {
+      point: point,
+      target: { frame: frame, node: actual, identity: captured.identity },
+      key: JSON.stringify([actual.bounds, facts(actual), actual.visible])
+    };
   }
   private speed(distance: number, durationMs?: number, defaultDurationMs?: number): number {
     if (durationMs === undefined) {

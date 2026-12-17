@@ -98,10 +98,16 @@ func (s Session) allowedTool(method string) bool {
 	}
 	if !s.LiveOnly {
 		_, ok := toolWhitelist[method]
+		if strings.HasPrefix(method, "web.") {
+			return ok && s.webToolsAllowed()
+		}
 		return ok
 	}
 	switch method {
 	case "device.observe", "device.act", "app.launch", "app.stop", "web.observe", "web.click", "web.fill", "web.scroll":
+		if strings.HasPrefix(method, "web.") && !s.webToolsAllowed() {
+			return false
+		}
 		return true
 	}
 	return false

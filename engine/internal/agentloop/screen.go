@@ -41,6 +41,7 @@ type liveScreen struct {
 	AppID             string                                    `json:"appId"`
 	Nodes             []screenNode                              `json:"nodes"`
 	LocalInputTargets map[int]contracts.NativeActTargetIdentity `json:"localInputTargets,omitempty"`
+	WebViewBoundary   bool                                      `json:"-"`
 	Protected         bool                                      `json:"protected,omitempty"`
 	Truncated         bool                                      `json:"truncated,omitempty"`
 	ValuesRedacted    bool                                      `json:"valuesRedacted,omitempty"`
@@ -72,10 +73,11 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 		return nil
 	}
 	screen := &liveScreen{
-		ObservationID: call.ID,
-		DeviceID:      stringValue(decode(call.Params)["deviceId"]),
-		AppID:         stringValue(object["appId"]),
-		Protected:     contracts.HasProtectedInput(roots),
+		ObservationID:   call.ID,
+		DeviceID:        stringValue(decode(call.Params)["deviceId"]),
+		AppID:           stringValue(object["appId"]),
+		WebViewBoundary: hasWebViewBoundary(roots),
+		Protected:       contracts.HasProtectedInput(roots),
 	}
 	if redactUnknownEditors(roots) {
 		screen.ValuesRedacted = true
@@ -107,7 +109,7 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 			}
 			// Native accessibility trees also contain the embedded document.
 			// Keep its boundary so the decision model can select DOM inspection.
-			if node.TypeName == "webView" || node.Class == "android.webkit.WebView" || node.Class == "Web" || node.Class == "rootWebArea" {
+			if isWebViewNode(node) {
 				item.Role = "webview"
 			}
 			// Some native trees expose an action container with its caption
@@ -153,6 +155,25 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 	visit(roots, 0)
 	screen.annotateLocalInput()
 	return screen
+}
+
+func isWebViewNode(node contracts.UINode) bool {
+	return node.TypeName == "webView" || node.Class == "android.webkit.WebView" || node.Class == "Web" || node.Class == "rootWebArea"
+}
+
+// Decide the page boundary from the complete frame before screen compaction.
+// A visible WebView beyond the first 120 model nodes is still a real boundary;
+// truncating the model view must not turn web tools off.
+func hasWebViewBoundary(nodes []contracts.UINode) bool {
+	for _, node := range nodes {
+		if node.Visible != nil && !*node.Visible {
+			continue
+		}
+		if isWebViewNode(node) || hasWebViewBoundary(node.Children) {
+			return true
+		}
+	}
+	return false
 }
 
 func includeScreenNode(node contracts.UINode) bool {
@@ -356,6 +377,36 @@ func (s *liveScreen) localInputSelector(ref int) (map[string]any, contracts.Nati
 		return nil, identity, errors.New("AGENT_LOCAL_INPUT_SELECTOR_UNAVAILABLE")
 	}
 	return map[string]any{"id": node.ID}, identity, nil
+}
+
+// Protected-input pauses expose only the public node reference and protection
+// class. Native fingerprints stay in the session until the local same-user
+// input path resolves the selected node again.
+func (s *liveScreen) localInputPendingData(ref int) map[string]any {
+	if s == nil || ref < 1 || ref > len(s.Nodes) {
+		return nil
+	}
+	node := s.Nodes[ref-1]
+	if !node.Editable {
+		return nil
+	}
+	protection := localInputProtection(node)
+	if protection != "protected" && protection != "unknown" {
+		return nil
+	}
+	target := map[string]any{
+		"appId":           s.AppID,
+		"deviceId":        s.DeviceID,
+		"observationId":   s.ObservationID,
+		"nodeRef":         node.Ref,
+		"inputProtection": protection,
+	}
+	if reason := s.localInputRefusal(node); reason != "" {
+		target["localInputReason"] = reason
+	} else {
+		target["localInputAvailable"] = true
+	}
+	return map[string]any{"localInput": target}
 }
 
 // The model decides from compact screen facts, not the native fingerprints
