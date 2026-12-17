@@ -73,6 +73,11 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 			if node.Role != nil {
 				item.Role = *node.Role
 			}
+			// Native accessibility trees also contain the embedded document.
+			// Keep its boundary so the decision model can select DOM inspection.
+			if node.TypeName == "webView" || node.Class == "android.webkit.WebView" || node.Class == "Web" || node.Class == "rootWebArea" {
+				item.Role = "webview"
+			}
 			// Some native trees expose an action container with its caption
 			// in a separate text child. Keep the caption inside the row scope
 			// without binding the action to a transient container ID.
@@ -96,7 +101,7 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 				}
 			}
 			next := parent
-			if item.ID != "" || item.Text != "" || item.Label != "" || item.Editable || item.Clickable || item.Scrollable {
+			if item.Role == "webview" || item.ID != "" || item.Text != "" || item.Label != "" || item.Editable || item.Clickable || item.Scrollable {
 				item.Ref = len(screen.Nodes) + 1
 				screen.Nodes = append(screen.Nodes, item)
 				next = item.Ref
