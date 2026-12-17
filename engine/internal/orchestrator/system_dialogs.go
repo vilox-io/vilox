@@ -20,6 +20,10 @@ func systemDialogsAccepted(workspace contracts.Workspace) bool {
 	return !ok || value != "manual"
 }
 
+func acceptsDeclaredDialogs(workspace contracts.Workspace, platform string) bool {
+	return systemDialogsAccepted(workspace) && len(providers.SystemDialogs(platform)) > 0
+}
+
 func systemDialogApp(platform string, observation contracts.Observation) string {
 	if systemDialogPackage(platform, observation.AppContext) {
 		return observation.AppContext
@@ -255,7 +259,7 @@ func (c *cellRun) settleSystemDialog(ctx context.Context, observation contracts.
 }
 
 func (c *cellRun) acceptsDeclaredDialogs() bool {
-	return systemDialogsAccepted(c.workspace) && len(providers.SystemDialogs(c.device.Platform)) > 0
+	return acceptsDeclaredDialogs(c.workspace, c.device.Platform)
 }
 
 // During input, limit shell observations to capture runs. They share the
@@ -264,10 +268,12 @@ func (c *cellRun) watchCaptureWarning() bool {
 	return c.acceptsDeclaredDialogs() && c.o.Net.DeviceProxy(c.device.DeviceID) != ""
 }
 
-func (c *cellRun) answerSystemDialogsDuring(ctx context.Context, onLaunch bool) {
-	shell, shellCapable := c.provider.(interface {
-		AnswerDeclaredSystemDialogs(context.Context, contracts.Device, time.Time) (bool, error)
-	})
+type systemDialogAnswerer interface {
+	AnswerDeclaredSystemDialogs(context.Context, contracts.Device, time.Time) (bool, error)
+}
+
+func answerDeclaredSystemDialogs(ctx context.Context, provider providers.Provider, device contracts.Device, onLaunch bool, logArgs ...any) {
+	shell, shellCapable := provider.(systemDialogAnswerer)
 	if !shellCapable {
 		return
 	}
@@ -282,16 +288,29 @@ func (c *cellRun) answerSystemDialogsDuring(ctx context.Context, onLaunch bool) 
 			case <-time.After(400 * time.Millisecond):
 			}
 		}
-		answered, err := shell.AnswerDeclaredSystemDialogs(ctx, c.device, since)
+		answered, err := shell.AnswerDeclaredSystemDialogs(ctx, device, since)
 		switch {
 		case err != nil && ctx.Err() != nil:
 			return
 		case err != nil:
-			slog.WarnContext(ctx, "system dialog watch read failed",
-				"runId", c.runID, "error", err)
+			slog.WarnContext(ctx, "system dialog watch read failed", append([]any{"error", err}, logArgs...)...)
 		case answered:
-			slog.InfoContext(ctx, "system dialog watch answered a popup",
-				"runId", c.runID)
+			slog.InfoContext(ctx, "system dialog watch answered a popup", logArgs...)
 		}
 	}
+}
+
+func (c *cellRun) answerSystemDialogsDuring(ctx context.Context, onLaunch bool) {
+	answerDeclaredSystemDialogs(ctx, c.provider, c.device, onLaunch, "runId", c.runID)
+}
+
+func (o *Orchestrator) WatchLaunchDialogs(ctx context.Context, workspaceID string, device contracts.Device, provider providers.Provider) {
+	if _, ok := provider.(systemDialogAnswerer); !ok {
+		return
+	}
+	workspace, err := o.Workspace(ctx, workspaceID)
+	if err != nil || !acceptsDeclaredDialogs(workspace, device.Platform) {
+		return
+	}
+	go answerDeclaredSystemDialogs(ctx, provider, device, true, "workspaceId", workspaceID, "deviceId", device.DeviceID)
 }

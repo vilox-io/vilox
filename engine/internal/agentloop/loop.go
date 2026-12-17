@@ -621,6 +621,17 @@ func (s *Service) recordCalls(ctx context.Context, session *Session, step int, t
 }
 
 func (s *Service) executeTool(ctx context.Context, session Session, method string, params map[string]any) (Session, error) {
+	return s.executeToolWithReadback(ctx, session, method, params, nil)
+}
+
+func (s *Service) executeToolWithReadback(ctx context.Context, session Session, method string, params map[string]any, stopReadback func()) (Session, error) {
+	finishReadback := func() {
+		if stopReadback != nil {
+			stopReadback()
+			stopReadback = nil
+		}
+	}
+	defer finishReadback()
 	if s.Call == nil {
 		return Session{}, errors.New("AGENT_DISPATCH_UNAVAILABLE")
 	}
@@ -647,6 +658,7 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 		return Session{}, saveErr
 	}
 	if changed {
+		finishReadback()
 		return s.step(ctx, session.WorkspaceID, session.ID)
 	}
 	web := strings.HasPrefix(method, "web.")
@@ -663,10 +675,17 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 	if err := ctx.Err(); err != nil {
 		return Session{}, err
 	}
+	var launchWatch context.CancelFunc
 	if web && err == nil {
 		result, err = s.webOperation(ctx, &session, method, params, call.ID)
 	} else if err == nil && result == nil {
-		result, err = s.callTool(s.recordCalls(ctx, &session, session.Step, call.ID), session, method, params)
+		callCtx := ctx
+		if method == "app.launch" {
+			callCtx, launchWatch = context.WithCancel(ctx)
+			defer launchWatch()
+		}
+		result, err = s.callTool(s.recordCalls(callCtx, &session, session.Step, call.ID), session, method, params)
+		finishReadback()
 		if err == nil {
 			var verified map[string]any
 			verified, err = s.verifySetting(ctx, session.WorkspaceID, method, params)
@@ -766,7 +785,11 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 		return s.executeTool(ctx, session, "web.observe", map[string]any{"deviceId": session.Target.DeviceID, "rootPath": params["rootPath"]})
 	}
 	if method == "device.act" || method == "app.launch" || (method == "web.observe" && session.Web == nil) {
-		return s.executeTool(ctx, session, "device.observe", map[string]any{"deviceId": params["deviceId"], "tree": true})
+		readback := map[string]any{"deviceId": params["deviceId"], "tree": true}
+		if launchWatch != nil {
+			return s.executeToolWithReadback(ctx, session, "device.observe", readback, launchWatch)
+		}
+		return s.executeTool(ctx, session, "device.observe", readback)
 	}
 	return s.step(ctx, session.WorkspaceID, session.ID)
 }

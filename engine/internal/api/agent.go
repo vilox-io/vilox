@@ -8,8 +8,10 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
+	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
@@ -82,6 +84,11 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 					"tree": observation.Tree, "appId": observation.AppID, "stale": observation.Stale,
 					"source": observation.Source, "capturedAt": observation.CapturedAt,
 				}, nil
+			}
+			if method == "app.launch" {
+				callCtx = authority.WithAppLaunchDialogWatch(callCtx, func(watchCtx context.Context, device contracts.Device, provider providers.Provider) {
+					s.Orchestrator.WatchLaunchDialogs(watchCtx, ws, device, provider)
+				})
 			}
 			return s.dispatch(callCtx, p, contracts.APIRequest{Method: method, WorkspaceID: ws, RequestID: r.RequestID, Params: params})
 		},
