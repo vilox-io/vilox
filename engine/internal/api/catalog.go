@@ -431,15 +431,12 @@ func (sources *CatalogSources) Read(ctx context.Context, sourceID string) (resou
 	return resources.Catalog{}, errors.New("RESOURCE_CATALOG_SOURCE_MISMATCH")
 }
 
-func variantsToContract(variants []extensions.CatalogVariant) []map[string]any {
+func variantsToContract(variants []extensions.CatalogVariant, version string) []map[string]any {
 	out := []map[string]any{}
 	for _, v := range variants {
 		m := map[string]any{"host": v.Host, "path": v.Directory}
-		if v.Digest != "" {
-			m["digest"] = v.Digest
-		}
-		if v.Manifest != "" {
-			m["manifest"] = v.Manifest
+		if version != "" {
+			m["version"] = version
 		}
 		out = append(out, m)
 	}
@@ -557,7 +554,7 @@ func entryToDetail(entry extensions.CatalogEntry) contracts.CatalogEntryDetail {
 		DisplayName:  entry.Name,
 		Version:      entry.Version,
 		Description:  entry.Description,
-		Variants:     variantsToContract(entry.Variants),
+		Variants:     variantsToContract(entry.Variants, entry.Version),
 		Components:   componentsToContract(entry.Components),
 		Dependencies: []map[string]any{},
 		Requires:     requires,
