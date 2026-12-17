@@ -164,13 +164,16 @@ function changesFor(left?: RunCell, right?: RunCell): Change[] {
       add("恢复适用", "info");
       if (right.status === "failed") add("新增失败", "err");
     } else if (right.status === "failed") add("新增失败", "err");
-    else if (right.status === "passed" && needsRerun(left.status)) add("业务恢复", "ok");
+    else if (right.status === "passed" && needsRerun(left.status)) {
+      add(left.status === "unverified" ? "已验证通过" : "业务恢复", "ok");
+    }
+    else if (right.status === "unverified") add("变为无法判定", "warn");
     else add("状态变化", "info");
   } else if (leftNotApplicable !== rightNotApplicable) {
     add(rightNotApplicable ? "变为不适用" : "恢复适用", "info");
   } else if (!leftNotApplicable && !rightNotApplicable
     && (left.reason !== right.reason || left.failedStep !== right.failedStep)) {
-    add("失败原因或步骤变化", "warn");
+    add("原因或步骤变化", "warn");
   } else if (left.attempts !== right.attempts || left.passedAttempts !== right.passedAttempts) {
     add("尝试变化", "info");
   }
@@ -213,6 +216,7 @@ function Summary({ side, detail }: { side: string; detail: RunGet }) {
     <Badge tone="muted">{side}</Badge>
     <RunStatusBadge status={detail.run.status} />
     {applicable > 0 && <span>{counts.passed}/{applicable} 通过</span>}
+    {counts.unverified > 0 && <span>{counts.unverified} 无法判定</span>}
     {notApplicable > 0 && <span>{notApplicable} 不适用</span>}
     {skippedOnly > 0 && <span>{skippedOnly} 跳过</span>}
     {counts.evidenceIncomplete > 0 && <span>{counts.evidenceIncomplete} 格缺证</span>}

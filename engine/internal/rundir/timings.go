@@ -166,6 +166,8 @@ func DeviceStats(devices []string, matrix, cells []CellResult, now time.Time) []
 				row.Passed++
 			case StatusFailed:
 				row.Failed++
+			case StatusUnverified:
+				row.Unverified++
 			case StatusRunning:
 				row.Running++
 			case StatusQueued:

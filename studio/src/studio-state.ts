@@ -62,6 +62,7 @@ const RUN_STATUS: Record<RunStatus, { label: string; tone: BadgeTone }> = {
   running: { label: "运行中", tone: "info" },
   passed: { label: "通过", tone: "ok" },
   failed: { label: "失败", tone: "err" },
+  unverified: { label: "无法判定", tone: "warn" },
   unstable: { label: "不稳定", tone: "warn" },
   interrupted: { label: "已中断", tone: "warn" },
   blocked: { label: "环境阻塞", tone: "warn" },

@@ -23,6 +23,16 @@ MCP 服务 `vilox` 通过 stdio 运行 `vilox mcp`。先从宿主发现当前工
 - `model.get` 读模型设置(连接列表 `connections` 和绑定 `bindings`,API key 永不
   返回,只有 `apiKeySet` 布尔);`model.set` 可更新 `provider`、`baseUrl`、`model`、
   `apiKey`、`apiKeyEnv`、`reasoning`(`none/minimal/low/medium/high/xhigh/max`)。
+- `model.probe` 用当前工作区已保存的连接发公开合成样例,不改设置或绑定。传
+  `connectionId`(CLI `vilox model probe --workspace WORKSPACE_ID --connection-id
+  CONNECTION_ID`;MCP `vilox_model` 的 `probe`,参数
+  `{"connectionId":"CONNECTION_ID"}`)。返回 `generate`、`decide`、`vision` 三个
+  角色的 `status` 和逐项 `checks`;`generate`、`decide` 各验证结构化 JSON,
+  `vision` 验证 `image_input`、`image_text`、`region_grounding`,三项全部 verified
+  才算 vision verified。`verified` 只表示本次合成样例得到预期结果;`unverified`
+  包括请求失败、超时或回答不符;`unavailable` 表示协议不支持该角色。检查项带
+  `durationMs`,并随网关记录带 `errorCode`、`httpStatus`、`inputTokens`、
+  `outputTokens`,探测调用计入 `model.call` 用量。
 - `task.plan` 从文本、外部引用(`issue`,如 `PROJ-123` 或链接)或 MR 起草测试任务,`task.start --task-id` 启动
   (计划引入新用例或新 Mock 规则时要求 `confirm: true`),`task.get/list` 查看。
 - `context.sources` 列出已声明的协议、代码和知识来源;`context.search` 搜索,

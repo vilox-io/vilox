@@ -92,7 +92,7 @@ export class NativeExecutor implements ActPort {
       if (['tap', 'longPress', 'doubleTap', 'swipe', 'gesture', 'drag', 'pinch'].includes(operation)) {
         capability.basis += '; geometry/retained-target guards precede each atomic SDK call; no per-pointer callback, in-flight geometry check or cancellation boundary; completion does not prove business consumption';
       }
-      if (operation === 'key') { capability.supportedKeys = ['Enter', 'Backspace', 'Escape', 'Back', 'Home', 'Tab']; }
+      if (operation === 'key') { capability.supportedKeys = ['Enter', 'Backspace', 'Escape', 'Back', 'Home']; }
       result[operation] = capability;
     }
     result['act'] = { operation: 'act', status: 'available', protocolVersion: '2.0.0', certaintyMode: 'native_rpc',

@@ -1736,6 +1736,7 @@
       "running",
       "passed",
       "failed",
+      "unverified",
       "unstable",
       "blocked",
       "interrupted",
@@ -11777,6 +11778,7 @@
         "running",
         "passed",
         "failed",
+        "unverified",
         "unstable",
         "blocked",
         "interrupted",
@@ -11864,7 +11866,7 @@
     "asOf"
    ],
    "additionalProperties": false,
-   "description": "Raw attempts in result.cells and one aggregate per case and device in matrix. Mixed pass and failure is unstable."
+   "description": "Raw attempts in result.cells and one aggregate per case and device in matrix. Mixed pass and failure is unstable; a failure or unverified attempt takes precedence over a pass."
   },
   "RunPlan": {
    "type": "object",
@@ -14413,6 +14415,7 @@
       "running",
       "passed",
       "failed",
+      "unverified",
       "unstable",
       "blocked",
       "interrupted",
@@ -14489,27 +14492,54 @@
    "properties": {
     "originalFailures": {
      "type": "integer",
-     "minimum": 1
+     "minimum": 0,
+     "description": "Original matrix cells with a real failure-family verdict, excluding unverified cells."
     },
     "recoveredFailures": {
      "type": "integer",
-     "minimum": 0
+     "minimum": 0,
+     "description": "Original failure cells whose effective rerun verdict is now passed."
+    },
+    "originalUnverified": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Original matrix cells whose verdict could not be determined."
+    },
+    "recoveredUnverified": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Originally unverified cells whose effective rerun verdict is now verified and passed."
+    },
+    "unresolvedUnverified": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Originally unverified cells whose effective rerun verdict is still unverified."
+    },
+    "remainingUnverified": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "All cells still unverified in the effective overlaid matrix, including unresolved originals and regressions from other verdicts."
     },
     "status": {
      "type": "string",
      "enum": [
       "passed",
-      "failed"
+      "failed",
+      "unverified"
      ]
     }
    },
    "required": [
     "originalFailures",
     "recoveredFailures",
+    "originalUnverified",
+    "recoveredUnverified",
+    "unresolvedUnverified",
+    "remainingUnverified",
     "status"
    ],
    "additionalProperties": false,
-   "description": "Outcome for the original matrix after overlaying completed, matching rerun results. It leaves the original run status and evidence intact."
+   "description": "Display-only outcome for the original matrix after overlaying completed, matching rerun results. failed wins over unverified, and unverified wins over passed. It leaves the original run status and evidence intact."
   },
   "ReviewTiming": {
    "type": "object",
@@ -14590,7 +14620,7 @@
     "slowestCaseId"
    ],
    "additionalProperties": false,
-   "description": "Nearest-rank percentiles of completed attempt durations excluding model waits. Includes each passed and failed attempt."
+   "description": "Nearest-rank percentiles of completed attempt durations excluding model waits. Includes passed, failed and unverified attempts."
   },
   "RunTimingSummary": {
    "type": "object",
@@ -14654,6 +14684,7 @@
       "running",
       "passed",
       "failed",
+      "unverified",
       "unstable",
       "blocked",
       "interrupted",
@@ -14731,6 +14762,7 @@
       "running",
       "passed",
       "failed",
+      "unverified",
       "unstable",
       "blocked",
       "interrupted",
@@ -15105,6 +15137,11 @@
      "type": "integer",
      "minimum": 0
     },
+    "unverified": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Matrix cells whose verdict is unverified."
+    },
     "running": {
      "type": "integer",
      "minimum": 0
@@ -15172,6 +15209,7 @@
     "finished",
     "passed",
     "failed",
+    "unverified",
     "running",
     "queued",
     "unstable",
@@ -15180,7 +15218,7 @@
     "skipped",
     "cancelled"
    ],
-   "description": "Per-device matrix-cell counts and execution wall clock. Counts use aggregate matrix cells; the interval spans all raw attempts."
+   "description": "Per-device matrix-cell counts and execution wall clock. Counts use aggregate matrix cells; unverified is counted separately and included in finished. The interval spans all raw attempts."
   },
   "DeviceTiming": {
    "type": "object",
@@ -16590,7 +16628,7 @@
      },
      "cells": {
       "type": "array",
-      "description": "Test-level cells to rerun as object entries {caseId, deviceId}, where caseId is the run case path#testId shown in result.json; omitted reruns the failed cells.",
+      "description": "Test-level cells to rerun as object entries {caseId, deviceId}, where caseId is the run case path#testId shown in result.json; omitted reruns all failed, unstable, unverified, interrupted and blocked cells.",
       "items": {
        "type": "object",
        "properties": {
@@ -16617,7 +16655,7 @@
    "workspace": "optional",
    "cli": "run rerun",
    "mcp": "vilox_run",
-   "description": "Reproduce selected cells or all failed, unstable, interrupted and blocked cells.",
+   "description": "Reproduce selected cells or all failed, unstable, unverified, interrupted and blocked cells.",
    "mcpPolicy": "run",
    "result": {
     "type": "object",

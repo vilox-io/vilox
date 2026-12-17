@@ -1126,7 +1126,7 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 		if step.Attempt != cell.Attempt {
 			continue
 		}
-		if cell.Status == rundir.StatusFailed {
+		if cell.FailedStep > 0 {
 			if step.Index != cell.FailedStep {
 				continue
 			}
@@ -1176,7 +1176,7 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 		return filepath.ToSlash(value)
 	}
 	screenshot, tree = runFile(screenshot), runFile(tree)
-	if cell.Status == rundir.StatusFailed && failedStep > 0 {
+	if failedStep > 0 {
 		if screenshot == "" {
 			screenshot = relative(fmt.Sprintf("step-%03d.jpg", failedStep))
 		}

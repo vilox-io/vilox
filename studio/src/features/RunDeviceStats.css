@@ -76,6 +76,7 @@ button.rds-column{
 }
 
 .rds-progress-pass,
+.rds-progress-unverified,
 .rds-progress-fail{
   position: absolute;
   top: 0;
@@ -85,6 +86,10 @@ button.rds-column{
 
 .rds-progress-pass{
   background: var(--ok);
+}
+
+.rds-progress-unverified{
+  background: var(--warn);
 }
 
 .rds-progress-fail{

@@ -115,6 +115,7 @@ type MatrixGroup = {
   rows: MatrixRow[];
   passed: number;
   failed: number;
+  unverified: number;
   notApplicable: number;
   total: number;
 };
@@ -208,22 +209,59 @@ function recoveredRerunLabel(run: RunSummary) {
 
 function originalFailureLabel(run: RunSummary) {
   const resolution = rerunResolution(run);
-  if (!resolution || !needsRerun(run.status)) return "";
+  if (!resolution || !needsRerun(run.status) || !resolution.originalFailures) return "";
   return `首跑异常 ${resolution.originalFailures}`;
+}
+
+function originalUnverifiedLabel(run: RunSummary) {
+  const resolution = rerunResolution(run);
+  if (!resolution || !resolution.originalUnverified) return "";
+  return `原始无法判定 ${resolution.originalUnverified}`;
+}
+
+function recoveredUnverifiedLabel(run: RunSummary) {
+  const resolution = rerunResolution(run);
+  if (!resolution || !resolution.recoveredUnverified) return "";
+  return `复跑后已验证 ${resolution.recoveredUnverified}/${resolution.originalUnverified}`;
+}
+
+function unresolvedUnverifiedLabel(run: RunSummary) {
+  const resolution = rerunResolution(run);
+  if (!resolution || !resolution.unresolvedUnverified) return "";
+  return `复跑仍无法判定 ${resolution.unresolvedUnverified}/${resolution.originalUnverified}`;
+}
+
+function remainingUnverifiedLabel(run: RunSummary) {
+  const resolution = rerunResolution(run);
+  if (!resolution || !resolution.remainingUnverified) return "";
+  return `仍无法判定 ${resolution.remainingUnverified}`;
+}
+
+function resolutionStatusLabel(resolution: NonNullable<RunSummary["rerunResolution"]>) {
+  if (resolution.status === "passed") return "复跑后已验证";
+  if (resolution.status === "unverified") return "复跑仍无法判定";
+  return "复跑后仍有失败";
 }
 
 function resolutionSummaryLabel(resolution?: RunSummary["rerunResolution"]) {
   if (!resolution) return "";
-  if (resolution.status === "passed") {
-    return `复跑通过 ${resolution.recoveredFailures}/${resolution.originalFailures}`;
+  const parts = [resolutionStatusLabel(resolution)];
+  if (resolution.originalFailures > 0) {
+    parts.push(`真实失败已验证 ${resolution.recoveredFailures}/${resolution.originalFailures}`);
   }
-  if (resolution.recoveredFailures === resolution.originalFailures) {
-    return "原问题已恢复，另有异常";
+  if (resolution.originalUnverified > 0) {
+    parts.push(`原始无法判定 ${resolution.originalUnverified}`);
+    if (resolution.recoveredUnverified > 0) {
+      parts.push(`复跑后已验证 ${resolution.recoveredUnverified}/${resolution.originalUnverified}`);
+    }
+    if (resolution.unresolvedUnverified > 0) {
+      parts.push(`复跑仍无法判定 ${resolution.unresolvedUnverified}/${resolution.originalUnverified}`);
+    }
   }
-  if (resolution.recoveredFailures === 0) {
-    return `复跑未恢复 0/${resolution.originalFailures}`;
+  if (resolution.remainingUnverified > 0) {
+    parts.push(`仍无法判定 ${resolution.remainingUnverified}`);
   }
-  return `复跑补过 ${resolution.recoveredFailures}/${resolution.originalFailures}`;
+  return parts.join(" · ");
 }
 
 function runKindLabel(kind?: string) {
@@ -635,9 +673,13 @@ function RunHistory({
           const titles = runTitles(group.root, caseIndex);
           const children = group.children;
           const resolution = rerunResolution(group.root);
-          const recovered = resolution?.status === "passed";
+          const resolvedStatus = resolution?.status;
           const recoveredLabel = recoveredRerunLabel(group.root);
           const originalLabel = originalFailureLabel(group.root);
+          const originalUnverified = originalUnverifiedLabel(group.root);
+          const recoveredUnverified = recoveredUnverifiedLabel(group.root);
+          const unresolvedUnverified = unresolvedUnverifiedLabel(group.root);
+          const remainingUnverified = remainingUnverifiedLabel(group.root);
           return (
             <div className="s4-history-group" key={rootKey}>
               <div className="s4-history-row-wrap">
@@ -649,12 +691,18 @@ function RunHistory({
                   <div className="s4-history-row-top">
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--s1)", minWidth: 0 }}>
                       <RunStatusBadge
-                        status={recovered ? "passed" : group.root.status}
-                        label={recovered ? "复跑通过" : runPhaseLabel(group.root)}
+                        status={resolvedStatus ?? group.root.status}
+                        label={resolvedStatus && resolution
+                          ? resolutionStatusLabel(resolution)
+                          : runPhaseLabel(group.root)}
                         dot
                       />
                       {originalLabel && <Badge tone="err">{originalLabel}</Badge>}
+                      {originalUnverified && <Badge tone="warn">{originalUnverified}</Badge>}
                       {recoveredLabel && <Badge tone="warn">{recoveredLabel}</Badge>}
+                      {recoveredUnverified && <Badge tone="info">{recoveredUnverified}</Badge>}
+                      {unresolvedUnverified && <Badge tone="warn">{unresolvedUnverified}</Badge>}
+                      {remainingUnverified && <Badge tone="warn">{remainingUnverified}</Badge>}
                     </span>
                     <span className="s4-history-time">{relativeWhen(runStartedAt(group.root))}</span>
                   </div>
@@ -758,6 +806,7 @@ function ResultMatrix({
       const groupRows = byPath.get(path)!;
       let passed = 0;
       let failed = 0;
+      let unverified = 0;
       let notApplicable = 0;
       let total = 0;
       for (const row of groupRows) {
@@ -771,9 +820,10 @@ function ResultMatrix({
           total += 1;
           if (cell.status === "passed") passed += 1;
           if (cell.status === "failed") failed += 1;
+          if (cell.status === "unverified") unverified += 1;
         }
       }
-      return { path, rows: groupRows, passed, failed, notApplicable, total };
+      return { path, rows: groupRows, passed, failed, unverified, notApplicable, total };
     });
   }, [rows, deviceIds]);
 
@@ -822,6 +872,7 @@ function ResultMatrix({
                   {[
                     group.total > 0 ? `${group.passed}/${group.total} 通过` : "",
                     group.failed ? `${group.failed} 失败` : "",
+                    group.unverified ? `${group.unverified} 无法判定` : "",
                     group.notApplicable ? `${group.notApplicable} 不适用` : "",
                   ].filter(Boolean).join(" · ")}
                 </span>
@@ -1063,6 +1114,9 @@ function RunReason({
   if (isNotApplicableCell(cell)) {
     return <p className="s4-detail-reason">当前平台不适用此用例，不计入失败或通过。</p>;
   }
+  if (cell.status === "unverified") {
+    return <p className="s4-detail-reason">无法判定：{runReasonLabel(reason)}</p>;
+  }
   const snapshotDevice = devices.find(device => device.deviceId === cell.deviceId);
   const signing = snapshotDevice?.platform === "harmony" && snapshotDevice.kind === "physical"
     && (code === "HARMONY_SIGNING_CERT_PROFILE_MISMATCH" || code === "HARMONY_SIGNING_PROFILE_NOT_CONFIGURED");
@@ -1156,7 +1210,9 @@ function RunDetail({
   const { rows: flows, loading: flowsLoading, error: flowsError } = useCellTrace<RunFlow>(workspace, run.runId, cell, "flows");
   const selectedFlow = flows.find(flow => flowId(flow) === selectedFlowId);
   const selectedStep = steps.find(step => step.index === selectedStepIndex);
-  const failedStep = steps.find(step => step.index === cell.failedStep);
+  const failedStep = cell.status === "unverified"
+    ? steps.find(step => step.status === "unverified")
+    : steps.find(step => step.index === cell.failedStep);
   const failedAssertion = failedStep?.assertion;
   const deviceSnapshot = devices.find(device => device.deviceId === cell.deviceId);
   const pluginPlacement = cell.status === "failed" || cell.status === "blocked"
@@ -1167,10 +1223,13 @@ function RunDetail({
   const pluginStep = pluginPlacement === "run.failure" && cell.failedStep > 0
     ? cell.failedStep
     : selectedStep?.index;
-  const laterAttempt = attempts.filter(row => (row.attempt ?? 1) > (cell.attempt ?? 1) && (row.status === "passed" || row.status === "failed"))
+  const laterAttempt = attempts.filter(row => (row.attempt ?? 1) > (cell.attempt ?? 1)
+    && (row.status === "passed" || row.status === "failed" || row.status === "unverified"))
     .sort((a, b) => (b.attempt ?? 1) - (a.attempt ?? 1))[0];
   const laterOutcome = needsRerun(cell.status) && laterAttempt
-    ? laterAttempt.status === "passed" ? "same-cell-passed" : "same-cell-failed"
+    ? laterAttempt.status === "passed"
+      ? "same-cell-passed"
+      : laterAttempt.status === "unverified" ? "same-cell-unverified" : "same-cell-failed"
     : undefined;
   const attachmentsByStep = useMemo(() => {
     const map = new Map<number, RunAttachment[]>();
@@ -1193,7 +1252,7 @@ function RunDetail({
     }
     setSelectedStepIndex(current => {
       if (steps.some(step => step.index === current)) return current;
-      const failed = failedStep ?? steps.find(step => ["failed", "fail", "error"].includes(step.status.toLowerCase()));
+      const failed = failedStep ?? steps.find(step => ["failed", "fail", "error", "unverified"].includes(step.status.toLowerCase()));
       return failed?.index ?? steps.at(-1)?.index ?? -1;
     });
   }, [steps, failedStep, requestedStep]);
@@ -1285,7 +1344,7 @@ function RunDetail({
             {cellDurationLabel(cell)}
             {cell.status === "failed" && (cell.failedStep ?? 0) > 0
               ? ` · 失败在步骤 ${cell.failedStep}`
-              : ""}
+              : cell.status === "unverified" ? " · 无法确认断言结果" : ""}
           </p>
           {cell.aiTiming && cell.aiTiming.requests > 0 && !isRunActive(cell.status) && (
             <div className="s4-detail-timing">
@@ -1315,7 +1374,7 @@ function RunDetail({
               path={runFilePath(run.runId, cell, failedStep.tree)}
             />
           )}
-          {cell.status === "failed" && (cell.failedStep ?? 0) > 0 && (
+          {(cell.status === "failed" || cell.status === "unverified") && (
             <div className="s4-detail-failure-actions">
               {failedAssertion && <AssertionSummary assertion={failedAssertion} />}
               <Button
@@ -2379,6 +2438,7 @@ export default function RunsPage() {
               items={[
                 { label: "通过", value: counts.passed, tone: "ok" },
                 { label: "失败", value: counts.failed, tone: counts.failed ? "err" : "muted" },
+                { label: "无法判定", value: counts.unverified, tone: counts.unverified ? "warn" : "muted" },
                 ...(counts.unstable + counts.blocked + counts.interrupted > 0
                   ? [{
                     label: "需复核",
@@ -2406,6 +2466,7 @@ export default function RunsPage() {
             items={[
               { label: "通过", value: "—" },
               { label: "失败", value: "—" },
+              { label: "无法判定", value: "—" },
               { label: "跳过", value: "—" },
               { label: "耗时", value: "—" },
             ]}
@@ -2477,10 +2538,13 @@ export default function RunsPage() {
                       <Badge tone="muted">{detailAppName}</Badge>
                       <RunStatusBadge
                         status={selectedRun.status}
-                        label={selectedResolution ? `首跑${runStatus(selectedRun.status).label}` : runPhaseLabel(selectedRun, selectedResult)}
+                        label={selectedResolution
+                          ? `首跑${runStatus(selectedRun.status).label}`
+                          : runPhaseLabel(selectedRun, selectedResult)}
                       />
                       {selectedResolution && (
-                        <Badge tone={selectedResolution.status === "passed" ? "ok" : "warn"}>
+                        <Badge tone={selectedResolution.status === "passed" ? "ok"
+                          : selectedResolution.status === "failed" ? "err" : "warn"}>
                           {resolutionSummaryLabel(selectedResolution)}
                         </Badge>
                       )}
@@ -2563,6 +2627,7 @@ export default function RunsPage() {
                 <div className="s4-run-summary-line">
                   <span>{counts.passed} 通过</span>
                   <span>{counts.failed} 失败</span>
+                  {counts.unverified > 0 && <span>{counts.unverified} 无法判定</span>}
                   {counts.unstable > 0 && <span>{counts.unstable} 不稳定</span>}
                   {counts.blocked > 0 && <span>{counts.blocked} 环境阻塞</span>}
                   {counts.interrupted > 0 && <span>{counts.interrupted} 已中断</span>}

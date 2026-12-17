@@ -290,6 +290,7 @@
 .rt-marker.is-failed,
 .rt-marker.is-unstable,
 .rt-marker.is-blocked,
+.rt-marker.is-unverified,
 .rt-marker.is-interrupted{
   border-color: var(--warn-border);
 }

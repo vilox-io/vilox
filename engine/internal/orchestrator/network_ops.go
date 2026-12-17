@@ -300,12 +300,11 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 		return stepOutcome{Value: result}
 	}
 	assertion := &rundir.Assertion{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("at least %d matching request(s)", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
-	result["check"] = map[string]any{"status": "pass", "obligationId": obligationID}
+	var failure error
 	if len(matched) < times {
-		result["check"] = map[string]any{"status": "fail", "obligationId": obligationID}
-		return stepOutcome{Assertion: assertion, Value: result, Err: errors.New("ASSERTION_FAILED: matching request did not arrive")}
+		failure = errors.New("ASSERTION_FAILED: matching request did not arrive")
 	}
-	return stepOutcome{Assertion: assertion, Value: result}
+	return networkRequestStepOutcome(assertion, result, matched, "ASSERTION_UNVERIFIED: capture window captured incomplete matching request(s)", failure)
 }
 
 func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any, recordingID string) stepOutcome {
@@ -355,19 +354,35 @@ func (o *Orchestrator) networkRequestRecording(c *cellRun, params map[string]any
 		return stepOutcome{Value: result}
 	}
 	assertion := &rundir.Assertion{ID: obligationID, Kind: "network", Expected: fmt.Sprintf("exactly %d matching request(s) in recording", times), Actual: fmt.Sprintf("%d matching request(s)", len(matched))}
-	result["check"] = map[string]any{"status": "pass", "obligationId": obligationID}
-	if !capturedFlowsComplete(matched) {
-		result["check"] = map[string]any{"status": "unverified", "obligationId": obligationID}
-		return stepOutcome{
-			Assertion: assertion, Value: result,
-			Unverified: "ASSERTION_UNVERIFIED: recording window captured incomplete matching request(s)",
-		}
-	}
+	var failure error
 	if len(matched) != times {
-		result["check"] = map[string]any{"status": "fail", "obligationId": obligationID}
-		return stepOutcome{Assertion: assertion, Value: result, Err: fmt.Errorf("ASSERTION_FAILED: expected exactly %d matching request(s), got %d", times, len(matched))}
+		failure = fmt.Errorf("ASSERTION_FAILED: expected exactly %d matching request(s), got %d", times, len(matched))
+	}
+	return networkRequestStepOutcome(assertion, result, matched, "ASSERTION_UNVERIFIED: recording window captured incomplete matching request(s)", failure)
+}
+
+func networkRequestStepOutcome(assertion *rundir.Assertion, result map[string]any, matched []netplane.FlowSummary, unverified string, failure error) stepOutcome {
+	result["check"] = networkRequestCheck(assertion, "pass")
+	if !capturedFlowsComplete(matched) {
+		result["check"] = networkRequestCheck(assertion, "unverified")
+		return stepOutcome{Assertion: assertion, Value: result, Unverified: unverified}
+	}
+	if failure != nil {
+		result["check"] = networkRequestCheck(assertion, "fail")
+		return stepOutcome{Assertion: assertion, Value: result, Err: failure}
 	}
 	return stepOutcome{Assertion: assertion, Value: result}
+}
+
+func networkRequestCheck(assertion *rundir.Assertion, status string) contracts.CheckResult {
+	return contracts.CheckResult{
+		ObligationID:      assertion.ID,
+		Required:          true,
+		Source:            "network",
+		Method:            "deterministic",
+		Status:            status,
+		AfterUnknownInput: false,
+	}
 }
 
 // networkObserve reads one event batch after the caller's cursor. Open flows

@@ -112,7 +112,7 @@ func loopPrompt(session Session, modelInfo *promptModelInfo) string {
 		Pending  *Approval        `json:"pending,omitempty"`
 		Result   map[string]any   `json:"result,omitempty"`
 		Web      *webScreen       `json:"web,omitempty"`
-		Screen   *liveScreen      `json:"screen,omitempty"`
+		Screen   *modelScreen     `json:"screen,omitempty"`
 		Model    *promptModelInfo `json:"model,omitempty"`
 	}{Web: session.Web.modelView(), Screen: session.Screen.modelView(), Status: session.Status, Target: session.Target, Step: session.Step, Budget: session.StepBudget, Messages: trimMessages(session.Messages), Calls: trimCalls(session.Calls), Pending: session.Pending, Result: session.Result, Model: modelInfo}
 	if session.LiveOnly {

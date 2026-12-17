@@ -64,8 +64,8 @@ vilox run get --run-id RUN_ID
 
 - `run` 是运行计划与来源快照，包含用例、设备、App、环境、场景、提交和运行时快照。重新打开历史运行读取归档时，不依赖当前工作区里的同名文件。
 - `result.status` 是整个运行的状态。`result.cells` 是原始 attempt 行，同一格执行多次就有多行，`attempt` 从 1 开始。磁盘上的 `result.json` 用 `running` 记录正在执行的尝试，结束时将结果移入 `cells`。`run.get` 合并两者。若返回 `externalExecution: true`，运行由另一个 Engine 执行，需在发起端取消。
-- 原运行有复跑结论时，`run.get` 和 `run.list` 都返回 `rerunResolution`。`result.status` 保留原始结论。
-- `matrix` 是每个 `caseId` 与 `deviceId` 组合的一行聚合。`attempts` 和 `passedAttempts` 给出尝试总数与通过数，其他字段来自矩阵选中的代表 attempt。同格既有通过又有失败时，聚合状态为 `unstable`。
+- 原运行有复跑结论时，`run.get` 和 `run.list` 都返回 `rerunResolution`。`result.status` 保留原始结论；叠加复跑后的 `status` 独立为 `passed`、`failed` 或 `unverified`。`originalFailures` / `recoveredFailures` 区分原始真实失败与复跑后已验证，`originalUnverified`、`recoveredUnverified`、`unresolvedUnverified` 和 `remainingUnverified` 分别记录原始无法判定、复跑后已验证、复跑仍无法判定和最终仍无法判定的格数。
+- `matrix` 是每个 `caseId` 与 `deviceId` 组合的一行聚合。`attempts` 和 `passedAttempts` 给出尝试总数与通过数，其他字段来自矩阵选中的代表 attempt。同格既有通过又有失败时，聚合状态为 `unstable`；真实失败优先于 `unverified`，`unverified` 优先于通过。`deviceStats[]` 的 `unverified` 是独立计数，同时计入 `finished` 和 `total`。
 - `result.attachments` 按 `<caseId>/<deviceId>/attempts/<三位 attempt>` 分组。`stepsBytes`、`flowsBytes` 和 `evidenceIncomplete` 描述选中 attempt 或整格的实时证据状态。
 
 运行和格共用以下状态。`queued`、`running` 不是终态，其余为终态。
@@ -73,6 +73,7 @@ vilox run get --run-id RUN_ID
 | 状态 | 含义 |
 | --- | --- |
 | `passed` / `failed` | 通过或业务失败。 |
+| `unverified` | 终态，证据或观察不足，无法判定通过或失败；默认复跑会选择它，不计入通过或失败。 |
 | `unstable` | 同一格同时有通过和失败 attempt。 |
 | `blocked` | 设备准备、应用安装、抓包或必要上游等前置条件未满足。 |
 | `interrupted` | 执行所有权丢失或运行在收尾前意外结束。 |
@@ -121,7 +122,7 @@ vilox run rerun --run-id RUN_ID --mode current
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"cases/example.vilox.ts#TEST_ID","deviceId":"DEVICE_ID"}]'
 ```
 
-`--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、baseline、Mock、场景和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数和执行顺序，应用和环境按当前工作区解析，场景使用当前工作区的活动场景。省略 `cells` 时，复跑所有聚合为 `failed`、`unstable`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。`run.rerun` 接受可选的 `deviceMap`，将原设备 ID 显式映射为同平台、同设备类型的本机设备 ID，`cells` 中的 `deviceId` 按原运行设备 ID 选择。
+`--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、baseline、Mock、场景和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数和执行顺序，应用和环境按当前工作区解析，场景使用当前工作区的活动场景。省略 `cells` 时，复跑所有聚合为 `failed`、`unstable`、`unverified`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。`run.rerun` 接受可选的 `deviceMap`，将原设备 ID 显式映射为同平台、同设备类型的本机设备 ID，`cells` 中的 `deviceId` 按原运行设备 ID 选择。
 
 `run export` 返回 `.vilox.zip` 的本地 `path`，其中包含复现所需的运行计划、冻结输入、绑定、内联资源内容和结果证据。省略 `cells` 时导出所有结果格。各次执行的步骤、截图、界面树与附件随包导出。设备日志和流量摘要仅随未通过或缺证的执行导出，流量正文保留在本机。
 

@@ -92,6 +92,7 @@ function stepTone(status: string) {
   const value = status.toLowerCase();
   if (["passed", "pass", "ok", "settled_ok"].includes(value)) return "ok" as const;
   if (["failed", "fail", "error"].includes(value)) return "err" as const;
+  if (["unverified", "unknown"].includes(value)) return "unverified" as const;
   if (["running", "started"].includes(value)) return "info" as const;
   return "muted" as const;
 }
@@ -154,6 +155,7 @@ function evidenceSummary(step: RunStep, error: string) {
 function StepIcon({ tone }: { tone: StepDisplayTone }) {
   if (tone === "ok" || tone === "expected") return <CircleCheck size={16} strokeWidth={1.75} />;
   if (tone === "err") return <CircleX size={16} strokeWidth={1.75} />;
+  if (tone === "unverified") return <CircleAlert size={16} strokeWidth={1.75} />;
   if (tone === "notice") return <CircleAlert size={16} strokeWidth={1.75} />;
   if (tone === "muted") return <CircleSlash size={16} strokeWidth={1.75} />;
   return <CircleDashed size={16} strokeWidth={1.75} />;
@@ -238,7 +240,7 @@ export function RunTrace({
   selectedIndex: number;
   onSelect: (index: number) => void;
   attachmentsByStep?: Map<number, RunAttachment[]>;
-  laterOutcome?: "same-cell-passed" | "same-cell-failed";
+  laterOutcome?: "same-cell-passed" | "same-cell-failed" | "same-cell-unverified";
 }) {
   const list = useRef<HTMLOListElement>(null);
   if (loading && !steps.length) {
@@ -248,6 +250,7 @@ export function RunTrace({
   if (!steps.length) {
     if (cellStatus === "blocked") return <EmptyState title="准备阶段受阻" description="此格尚未执行用例步骤。" />;
     if (cellStatus === "interrupted") return <EmptyState title="运行已中断" description="中断前未记录完整步骤。" />;
+    if (cellStatus === "unverified") return <EmptyState title="无法判定这一格" description="没有记录足以判定通过或失败的步骤。" />;
     if (cellStatus === "queued") return <EmptyState title="等待这一格开始执行" />;
     if (cellStatus === "running") return <EmptyState title="正在等待首个步骤完成" />;
     return <EmptyState title="这一格没有步骤记录" />;
@@ -325,6 +328,12 @@ export function RunTrace({
               <span>对照两次尝试的错误和现场证据。</span>
             </div>
           )}
+          {laterOutcome === "same-cell-unverified" && (
+            <div className="s4-step-diagnosis-kind is-unverified">
+              <strong>本轮后续尝试仍无法判定</strong>
+              <span>对比两次尝试，原始证据不足以确认通过或失败。</span>
+            </div>
+          )}
         </section>
       )}
       {(failures.length > 0 || expected.length > 0 || notices.length > 0 || gaps.length > 0 || slow.length > 0) && (
@@ -369,6 +378,10 @@ export function RunTrace({
                   )}
                   {step.status === "cancelled" ? (
                     <span className="s4-step-review">运行已取消</span>
+                  ) : tone === "unverified" ? (
+                    <span className="s4-step-unverified">
+                      无法判定 · <code>{rawError || step.status}</code>
+                    </span>
                   ) : tone === "notice" || tone === "expected" ? (
                     <span className={`s4-step-${tone}`}>
                       {tone === "expected" ? "预期拒绝" : "返回错误"} · <code>{rawError || step.status}</code>

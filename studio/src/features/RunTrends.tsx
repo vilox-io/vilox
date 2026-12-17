@@ -109,7 +109,11 @@ function trendRowMatchesApp(row: Pick<TrendRow, "appScope">, app: TrendAppOption
 }
 
 function isCompletedExecution(status: string) {
-  return status === "passed" || status === "failed" || status === "unstable";
+  return status === "passed" || status === "failed" || status === "unverified" || status === "unstable";
+}
+
+function isFailureStatus(status: string) {
+  return status !== "unverified" && needsRerun(status);
 }
 
 function executionAttempts(cells: RunCell[]) {
@@ -142,7 +146,7 @@ function reasonLabel(reason?: string) {
 
 function failureGroups(items: TrendCell[]) {
   const groups = new Map<string, ReasonGroup>();
-  for (const item of items.filter(item => needsRerun(item.cell.status))) {
+  for (const item of items.filter(item => isFailureStatus(item.cell.status))) {
     const label = reasonLabel(item.cell.reason);
     const key = label;
     const group = groups.get(key) ?? { key, label, count: 0, cells: [] };
@@ -182,7 +186,9 @@ function verdictMix(items: TrendCell[]) {
   const statuses = new Set(items.filter(item => isCompletedExecution(item.cell.status)).map(item => item.cell.status));
   return {
     mixed: statuses.size > 1,
-    labels: [...statuses].map(status => status === "passed" ? "通过" : status === "failed" ? "失败" : "不稳定"),
+    labels: [...statuses].map(status => status === "passed" ? "通过"
+      : status === "failed" ? "失败"
+        : status === "unverified" ? "无法判定" : "不稳定"),
   };
 }
 
@@ -194,6 +200,7 @@ function attemptMix(items: TrendCell[]) {
     count: outcomes.length,
     passed: outcomes.filter(attempt => attempt.status === "passed").length,
     failed: outcomes.filter(attempt => attempt.status === "failed").length,
+    unverified: outcomes.filter(attempt => attempt.status === "unverified").length,
     unstable: outcomes.filter(attempt => attempt.status === "unstable").length,
   };
 }
@@ -239,6 +246,7 @@ function rowFacts(row: TrendRow) {
   const cells = row.segments[0] ?? [];
   const rounds = cells.length;
   const failures = cells.filter(item => item.cell.status === "failed").length;
+  const unverified = cells.filter(item => item.cell.status === "unverified").length;
   const unstable = cells.filter(item => item.cell.status === "unstable").length;
   const blocked = cells.filter(item => item.cell.status === "blocked").length;
   const interrupted = cells.filter(item => item.cell.status === "interrupted").length;
@@ -251,7 +259,7 @@ function rowFacts(row: TrendRow) {
     ? durations.reduce((total, value) => total + value, 0) / durations.length
     : undefined;
   return {
-    current, rounds, executions: durations.length, failures, unstable, blocked, interrupted, notApplicable, evidence, cleanup,
+    current, rounds, executions: durations.length, failures, unverified, unstable, blocked, interrupted, notApplicable, evidence, cleanup,
     changed: statuses.size > 1,
     average,
   };
@@ -425,7 +433,14 @@ function TrendDiagnostics({ row, onOpen }: {
   const mix = verdictMix(segment);
   const attempts = segment.map(item => attemptMix([item])).find(result => result.mixed);
   if (mix.mixed) facts.push(`同格结果在 ${mix.labels.join("、")} 间波动`);
-  if (attempts) facts.push(`同轮 ${attempts.count} 次执行中 ${attempts.passed} 次通过、${attempts.failed + attempts.unstable} 次未通过`);
+  if (attempts) {
+    const parts: string[] = [];
+    if (attempts.passed) parts.push(`${attempts.passed} 次通过`);
+    if (attempts.failed) parts.push(`${attempts.failed} 次失败`);
+    if (attempts.unstable) parts.push(`${attempts.unstable} 次不稳定`);
+    if (attempts.unverified) parts.push(`${attempts.unverified} 次无法判定`);
+    facts.push(`同轮 ${attempts.count} 次执行中 ${parts.join("、")}`);
+  }
   if (!facts.length && !regression && !recovered.length) return null;
   return (
     <section className="rt-diagnostics" aria-label={`${row.title} 趋势诊断`}>
@@ -445,10 +460,10 @@ function TrendDiagnostics({ row, onOpen }: {
           type="button"
           className="rt-diagnostic-link is-recovered"
           key={item.run.runId}
-          title={`${item.run.runId} · 同格复跑通过，原始失败保留在 ${item.run.rerunOf}`}
+          title={`${item.run.runId} · 同格复跑已验证，原始结论保留在 ${item.run.rerunOf}`}
           onClick={() => onOpen(item.run.workspaceId, item.run.runId, item.cell)}
         >
-          同格复跑通过 · {relativeTime(runStartedAt(item.run) || item.run.createdAt)}
+          同格复跑已验证 · {relativeTime(runStartedAt(item.run) || item.run.createdAt)}
         </button>
       ))}
     </section>
@@ -487,12 +502,13 @@ function TrendRowView({
           <span>{facts.rounds} 轮</span>
           {facts.notApplicable > 0 && <Badge tone="muted">{facts.notApplicable} 轮不适用</Badge>}
           {facts.failures > 0 && <Badge tone="err">{facts.failures} 轮失败</Badge>}
+          {facts.unverified > 0 && <Badge tone="warn">{facts.unverified} 轮无法判定</Badge>}
           {facts.unstable > 0 && <Badge tone="warn">{facts.unstable} 轮不稳定</Badge>}
           {facts.blocked > 0 && <Badge tone="warn">{facts.blocked} 轮阻塞</Badge>}
           {facts.interrupted > 0 && <Badge tone="warn">{facts.interrupted} 轮中断</Badge>}
           {facts.evidence > 0 && <Badge tone="warn">{facts.evidence} 轮缺证</Badge>}
           {facts.cleanup > 0 && <Badge tone="warn">{facts.cleanup} 轮清理异常</Badge>}
-          {facts.changed && !facts.failures && !facts.unstable && !facts.blocked && !facts.interrupted && (
+          {facts.changed && !facts.failures && !facts.unverified && !facts.unstable && !facts.blocked && !facts.interrupted && (
             <Badge tone="info">有变动</Badge>
           )}
           {facts.average !== undefined && (
@@ -607,7 +623,7 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell }: {
   const attention = rows.filter(isAttentionRow);
   const groups = useMemo(() => failureGroups(rows.flatMap(row => row.segments.flat())), [rows]);
   const filtered = (mode === "attention" ? attention : rows).filter(row => !reason ||
-    row.segments.some(segment => segment.some(item => needsRerun(item.cell.status) && reasonLabel(item.cell.reason) === reason)));
+    row.segments.some(segment => segment.some(item => isFailureStatus(item.cell.status) && reasonLabel(item.cell.reason) === reason)));
   const devices = scoped.flatMap(entry => "value" in entry ? entry.value.run.snapshot?.devices ?? [] : []);
 
   return (

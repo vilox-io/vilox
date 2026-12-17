@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "0a20aa71979ee12d03c7ec4e8590c1152118eb652f00a6ab1119fbb19e4fbb48"
+const SchemaHash = "fbca46854d865ec4c0852cf726fcbadccd8d7d9cde0f42534482d9564ffca080"
 const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1090,6 +1090,7 @@ type DeviceRunStats struct {
 	Finished        int64            `json:"finished"`
 	Passed          int64            `json:"passed"`
 	Failed          int64            `json:"failed"`
+	Unverified      int64            `json:"unverified"`
 	Running         int64            `json:"running"`
 	Queued          int64            `json:"queued"`
 	Unstable        int64            `json:"unstable"`
@@ -2417,9 +2418,13 @@ type RunPlan struct {
 	Snapshot    RunSnapshot          `json:"snapshot,omitempty,omitzero"`
 }
 type RunRerunResolution struct {
-	OriginalFailures  int64  `json:"originalFailures"`
-	RecoveredFailures int64  `json:"recoveredFailures"`
-	Status            string `json:"status"`
+	OriginalFailures     int64  `json:"originalFailures"`
+	RecoveredFailures    int64  `json:"recoveredFailures"`
+	OriginalUnverified   int64  `json:"originalUnverified"`
+	RecoveredUnverified  int64  `json:"recoveredUnverified"`
+	UnresolvedUnverified int64  `json:"unresolvedUnverified"`
+	RemainingUnverified  int64  `json:"remainingUnverified"`
+	Status               string `json:"status"`
 }
 type RunResult struct {
 	Running            []RunCell         `json:"running,omitempty,omitzero"`
@@ -2784,7 +2789,7 @@ var Methods = map[string]MethodInfo{
 	"run.list":               {"view", false, false, "optional", "run list", "vilox_run", "view", "List runs for one application or across all accessible applications.", "rpc", false},
 	"run.get":                {"view", false, false, "optional", "run get", "vilox_run", "view", "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.", "rpc", false},
 	"run.cancel":             {"run", true, false, "optional", "run cancel", "vilox_run", "run", "Cancel a run.", "rpc", false},
-	"run.rerun":              {"run", true, false, "optional", "run rerun", "vilox_run", "run", "Reproduce selected cells or all failed, unstable, interrupted and blocked cells.", "rpc", false},
+	"run.rerun":              {"run", true, false, "optional", "run rerun", "vilox_run", "run", "Reproduce selected cells or all failed, unstable, unverified, interrupted and blocked cells.", "rpc", false},
 	"run.triage":             {"view", false, false, "optional", "run triage", "vilox_run", "view", "Summarize a failed run cell and its evidence.", "rpc", false},
 	"run.export":             {"view", false, false, "optional", "run export", "vilox_run", "view", "Export a reproduction zip for a run.", "rpc", false},
 	"run.import":             {"run", true, false, "required", "run import", "vilox_run", "run", "Restore an archived run under a new local run ID without executing the imported case. Use run.rerun explicitly to reproduce it.", "rpc", false},
@@ -2870,4 +2875,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "c377cc486ef2c3928a8c2b4a43317d8f13ec7983f3eca4c6fe382fdcef0b3d44", "ios": "0eeecf229b7482e4fac7944cebd8b3219c8e207ebb10166c990da974f56dc7e5", "harmony": "569ae5b0cfc6d9f937dc773313647908f8b6a477e7273b2489a1af49dd81631a"}
+var NativeSourceHashes = map[string]string{"android": "c377cc486ef2c3928a8c2b4a43317d8f13ec7983f3eca4c6fe382fdcef0b3d44", "ios": "0eeecf229b7482e4fac7944cebd8b3219c8e207ebb10166c990da974f56dc7e5", "harmony": "f037022a1c0c993240c23696aad8e0617c8cf2d58fe2ca2ccc043e4c115477ee"}

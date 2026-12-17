@@ -6,21 +6,27 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 )
 
 const (
-	RerunResolutionPassed = StatusPassed
-	RerunResolutionFailed = StatusFailed
+	RerunResolutionPassed     = StatusPassed
+	RerunResolutionFailed     = StatusFailed
+	RerunResolutionUnverified = StatusUnverified
 )
 
 // RerunResolution is the display-only outcome of one rerunnable original run
 // after applying finished descendant reruns to the original case × device
 // slots.
 type RerunResolution struct {
-	OriginalFailures  int    `json:"originalFailures"`
-	RecoveredFailures int    `json:"recoveredFailures"`
-	Status            string `json:"status"`
+	OriginalFailures     int    `json:"originalFailures"`
+	RecoveredFailures    int    `json:"recoveredFailures"`
+	OriginalUnverified   int    `json:"originalUnverified"`
+	RecoveredUnverified  int    `json:"recoveredUnverified"`
+	UnresolvedUnverified int    `json:"unresolvedUnverified"`
+	RemainingUnverified  int    `json:"remainingUnverified"`
+	Status               string `json:"status"`
 }
 
 type rerunArchive struct {
@@ -103,7 +109,8 @@ func ApplyRerunResolutions(workspaceRoot string, summaries []Summary, onlyRunID 
 			continue
 		}
 		originalFailures := rerunOriginalSlots(root)
-		if len(originalFailures) == 0 {
+		originalUnverified := rerunOriginalUnverified(root)
+		if len(originalFailures) == 0 && len(originalUnverified) == 0 {
 			continue
 		}
 
@@ -159,7 +166,7 @@ func ApplyRerunResolutions(workspaceRoot string, summaries []Summary, onlyRunID 
 		}
 
 		if resolution := resolveRerunOutcome(
-			root, originalFailures, relevant,
+			root, originalFailures, originalUnverified, relevant,
 		); resolution != nil {
 			summaries[i].RerunResolution = resolution
 		}
@@ -231,27 +238,34 @@ func rerunOriginalSlots(root rerunArchive) map[CellRef]CellResult {
 	return failed
 }
 
+func rerunOriginalUnverified(root rerunArchive) map[CellRef]bool {
+	unverified := map[CellRef]bool{}
+	for _, result := range root.cells {
+		if result.Status == StatusUnverified {
+			unverified[CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}] = true
+		}
+	}
+	return unverified
+}
+
 func resolveRerunOutcome(
 	root rerunArchive,
 	originalFailures map[CellRef]CellResult,
+	originalUnverified map[CellRef]bool,
 	reruns []rerunResultScope,
 ) *RerunResolution {
 	states := map[CellRef]rerunSlotState{}
-	rootPassed := map[CellRef]bool{}
-	originalUnverified := map[CellRef]bool{}
 	for _, result := range root.cells {
 		cell := CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}
 		states[cell] = rerunArchiveState(root, result)
-		rootPassed[cell] = result.Status == StatusPassed
-		originalUnverified[cell] = result.Status == StatusUnverified
 	}
 
 	attempted := false
+	candidates := map[CellRef][]rerunSlotState{}
 	for _, scope := range reruns {
 		for _, result := range scope.archive.cells {
 			cell := CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}
-			current, exists := states[cell]
-			if !exists || !scope.slots[cell] ||
+			if _, exists := states[cell]; !exists || !scope.slots[cell] ||
 				(!NeedsRerun(result.Status) && result.Status != StatusPassed) {
 				continue
 			}
@@ -260,52 +274,81 @@ func resolveRerunOutcome(
 				!rerunRecoveryTrusted(scope.archive, result) {
 				continue
 			}
-			candidate := rerunArchiveState(scope.archive, result)
-			if rerunStatePreferred(candidate, current) {
-				states[cell] = candidate
-			}
+			candidates[cell] = append(candidates[cell], rerunArchiveState(scope.archive, result))
 		}
 	}
 	if !attempted {
 		return nil
 	}
 
-	recovered := 0
+	// Rerun archives arrive newest first. Comparing each candidate only with
+	// the current state makes the result depend on that order: an older pass
+	// could jump over a newer unverified rerun that was not allowed to mask a
+	// failure. Apply every cell's candidates oldest first instead.
+	for cell, items := range candidates {
+		sort.SliceStable(items, func(i, j int) bool {
+			return rerunStateNewer(items[j], items[i])
+		})
+		current := states[cell]
+		for _, candidate := range items {
+			if rerunStatePreferred(candidate, current) {
+				current = candidate
+			}
+		}
+		states[cell] = current
+	}
+
+	recoveredFailures, recoveredUnverified, unresolvedUnverified := 0, 0, 0
 	for cell := range originalFailures {
 		if states[cell].result.Status == StatusPassed {
-			recovered++
+			recoveredFailures++
 		}
 	}
-	regressed := false
-	for cell, passed := range rootPassed {
-		if passed && states[cell].result.Status != StatusPassed {
-			regressed = true
-			break
+	for cell := range originalUnverified {
+		switch states[cell].result.Status {
+		case StatusPassed:
+			recoveredUnverified++
+		case StatusUnverified:
+			unresolvedUnverified++
 		}
 	}
-	unresolved := false
-	for cell, unverified := range originalUnverified {
-		if unverified && states[cell].result.Status != StatusPassed {
-			unresolved = true
-			break
+	hasFailure := false
+	remainingUnverified := 0
+	for _, state := range states {
+		status := state.result.Status
+		if status == StatusUnverified {
+			remainingUnverified++
+		}
+		if rerunRealFailure(status) {
+			hasFailure = true
 		}
 	}
-	status := RerunResolutionFailed
-	if recovered == len(originalFailures) && !regressed && !unresolved {
-		status = RerunResolutionPassed
+	status := RerunResolutionPassed
+	if hasFailure {
+		status = RerunResolutionFailed
+	} else if remainingUnverified > 0 {
+		status = RerunResolutionUnverified
 	}
 	return &RerunResolution{
-		OriginalFailures:  len(originalFailures),
-		RecoveredFailures: recovered,
-		Status:            status,
+		OriginalFailures:     len(originalFailures),
+		RecoveredFailures:    recoveredFailures,
+		OriginalUnverified:   len(originalUnverified),
+		RecoveredUnverified:  recoveredUnverified,
+		UnresolvedUnverified: unresolvedUnverified,
+		RemainingUnverified:  remainingUnverified,
+		Status:               status,
 	}
 }
 
+func rerunRealFailure(status string) bool {
+	return status != StatusUnverified && NeedsRerun(status)
+}
+
 func rerunStatePreferred(candidate, current rerunSlotState) bool {
-	if current.result.Status == StatusFailed && candidate.result.Status == StatusUnverified {
+	if rerunRealFailure(current.result.Status) && candidate.result.Status == StatusUnverified {
 		return false
 	}
-	if current.result.Status == StatusUnverified && candidate.result.Status == StatusFailed {
+	if current.result.Status == StatusUnverified && rerunRealFailure(candidate.result.Status) {
 		return true
 	}
 	return rerunStateNewer(candidate, current)

@@ -5,6 +5,20 @@ import { ownOperation, sendOperation, op, OpError } from "./operation.js";
 import { runtime } from "./runtime.js";
 import { duration } from "./duration.js";
 import type { AttemptNetRequestParams, AttemptNetCaptureParams, AttemptNetDecodeParams, CheckResult, NetworkCapturedRequest, NetworkFlowDecodeResult, NetworkMockMutation, NetworkMockRegistration, NetworkRequestMatch, NetworkRequestResult, NetworkRule,NetworkRecording,AttemptNetRecordStartParams,AttemptNetObserveParams,NetworkRequestObservation } from "./generated/protocol.js";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import type { ValidateFunction } from "ajv";
+import schema from "./generated/schema.json" with { type: "json" };
+
+let validateCheckResult: ValidateFunction | undefined;
+
+function validCheckResult(value: unknown): value is CheckResult {
+  if (!validateCheckResult) {
+    const ajv = new Ajv2020({ strict: false, validateFormats: false });
+    ajv.addSchema(schema);
+    validateCheckResult = ajv.compile({ $ref: schema.$id + "#/$defs/CheckResult" });
+  }
+  return validateCheckResult(value) as boolean;
+}
 
 /** Live waits stop after at least times matches; they do not prove an exact count. */
 export interface NetworkWaitOptions { times?: number; timeoutMs?: number; signal?: AbortSignal; recordingId?: never }
@@ -40,7 +54,7 @@ export class NetworkRequestExpectation {
     if (!Number.isSafeInteger(withinMs) || withinMs < 1) throw new OpError("NETWORK_NEGATIVE_WINDOW_INVALID", { withinMs });
     return ownOperation(async () => {
       const combined = readSignal(signal);
-      const recording = await sendOperation<NetworkRecording>("net.record.start", { match }, combined);
+      const recording = await sendOperation<NetworkRecording>("net.record.start", { match });
       await delay(withinMs, undefined, { signal: combined });
       await sendOperation<NetworkRecording>("net.record.stop", { recordingId: recording.recordingId }, combined);
       return sendOperation<NetworkRequestResult>("net.request", { match, recordingId: recording.recordingId, times: 0, obligationId }, combined);
@@ -49,12 +63,12 @@ export class NetworkRequestExpectation {
   assertion(obligationId = this.obligationId): NetworkRequestAssertion {
     const check = (match: NetworkRequestMatch, options: NetworkAssertionOptions = {}) => ownOperation(async () => {
       const result = await this.read(match, options, obligationId);
-      if (!result.check) throw new OpError("NETWORK_ASSERTION_RESULT_INVALID", result);
+      if (!result.check || !validCheckResult(result.check)) throw new OpError("NETWORK_ASSERTION_RESULT_INVALID", result);
       return result.check;
     });
     const checkAbsent = (match: NetworkRequestMatch, options: { withinMs: number; signal?: AbortSignal }) => ownOperation(async () => {
       const result = await this.readAbsent(match, options.withinMs, obligationId, options.signal);
-      if (!result.check) throw new OpError("NETWORK_ASSERTION_RESULT_INVALID", result);
+      if (!result.check || !validCheckResult(result.check)) throw new OpError("NETWORK_ASSERTION_RESULT_INVALID", result);
       return result.check;
     });
     return {

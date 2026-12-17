@@ -36,7 +36,7 @@ type ManagedAppOption = { key: string; appId: string; appName: string; packageId
 
 type RunManageAction = "list" | "pin" | "unpin" | "delete";
 
-type StatusFilter = "all" | "attention" | "passed" | "failed" | "active" | "pinned";
+type StatusFilter = "all" | "attention" | "passed" | "failed" | "unverified" | "active" | "pinned";
 type SortMode = "recent" | "largest" | "oldest";
 
 const USAGE_TYPES = [
@@ -75,7 +75,7 @@ function timeLabel(value?: string) {
 }
 
 function isAttention(run: RunSummary) {
-  return ["failed", "unstable", "blocked", "interrupted"].includes(run.status) || Boolean(run.evidenceIncomplete);
+  return ["failed", "unstable", "unverified", "blocked", "interrupted"].includes(run.status) || Boolean(run.evidenceIncomplete);
 }
 
 function runTitle(run?: RunSummary) {
@@ -432,6 +432,7 @@ export function RunManagement({
       if (statusFilter === "attention" && (!run || !isAttention(run))) return false;
       if (statusFilter === "passed" && run?.status !== "passed") return false;
       if (statusFilter === "failed" && !(run && ["failed", "unstable"].includes(run.status))) return false;
+      if (statusFilter === "unverified" && run?.status !== "unverified") return false;
       if (statusFilter === "active" && !(run && ["queued", "running"].includes(run.status))) return false;
       if (!needle) return true;
       const haystack = [
@@ -469,6 +470,7 @@ export function RunManagement({
     attention: appRows.filter(item => item.run && isAttention(item.run)).length,
     passed: appRows.filter(item => item.run?.status === "passed").length,
     failed: appRows.filter(item => item.run && ["failed", "unstable"].includes(item.run.status)).length,
+    unverified: appRows.filter(item => item.run?.status === "unverified").length,
     active: appRows.filter(item => item.run && ["queued", "running"].includes(item.run.status)).length,
     pinned: appRows.filter(item => pinnedSet.has(item.key)).length,
   }), [appRows, pinnedSet]);
@@ -634,6 +636,7 @@ export function RunManagement({
                 { id: "attention", label: "需关注", count: counts.attention },
                 { id: "failed", label: "失败", count: counts.failed },
                 { id: "passed", label: "通过", count: counts.passed },
+                { id: "unverified", label: "无法判定", count: counts.unverified },
                 { id: "active", label: "进行中", count: counts.active },
                 { id: "pinned", label: "已收藏", count: counts.pinned },
               ]}

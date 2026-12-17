@@ -45,8 +45,8 @@ Mock 场景)、`project`、`app`。返回 `{runId}`;CLI 加 `--wait` 会等到�
 
 用 `run.get.matrix` 统计用例与设备组成的结果格。`result.cells` 保存每次执行，
 同一格多次执行有通过也有失败时，矩阵标为 `unstable`。`queued` 和 `running`
-表示尚未结束。终态包括 `passed`、`failed`、`unstable`、`blocked`、`interrupted`、
-`skipped` 和 `cancelled`。验收还要核对 `evidenceIncomplete` 和 `cleanupErrors`。
+表示尚未结束。终态包括 `passed`、`failed`、`unverified`、`unstable`、`blocked`、`interrupted`、
+`skipped` 和 `cancelled`。`unverified` 表示证据或观察不足，无法判定通过或失败，不计入通过或失败；默认复跑会选择它。验收还要核对 `evidenceIncomplete` 和 `cleanupErrors`。
 
 `runs/<runId>/` 保存 `run.json`、`result.json` 和 `inputs/files/` 下的执行时源码。
 `<caseId>/<deviceId>/attempts/001/` 起逐次保存 `steps.jsonl`、截图、界面树、附件、
@@ -54,7 +54,7 @@ Mock 场景)、`project`、`app`。返回 `{runId}`;CLI 加 `--wait` 会等到�
 该步骤才属于预期拒绝。
 
 - `vilox run cancel --run-id RUN_ID` 取消运行。
-- `vilox run rerun --run-id RUN_ID` 创建新运行，默认复跑失败、不稳定、阻塞和中断格。
+- `vilox run rerun --run-id RUN_ID` 创建新运行，默认复跑失败、不稳定、无法判定（`unverified`）、阻塞和中断格。
   可以用 `--cells` 指定格。
 - `vilox run triage --run-id RUN_ID --cell-id CASE_ID/DEVICE_ID` 查看代表记录，
   加 `--attempt 2` 指定第二次执行。

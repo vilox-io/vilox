@@ -2,6 +2,7 @@
 
 ## 0.4.0
 
+- Keep `unverified` as its own terminal run, cell, device-stat and rerun-resolution state across the contract, Engine and Studio without counting it as passed or failed.
 - Describe a task in Studio, inspect the actions and readbacks, and turn a
   session into a TypeScript test. Choose the expected values and replay twice
   from a fresh start. Project modules can supply local steps during replay.
@@ -28,6 +29,12 @@
 - Declare plugin, case, and resource requirements with version constraints and
   permissions, then review one workspace plan for reuse, installs, upgrades,
   conflicts, and missing permissions before applying it.
+- Check an existing model connection with `model.probe` or Studio's capability
+  button. Public synthetic samples check structured JSON for generate and
+  decide, plus image input, visual text reading and region grounding for
+  vision, through the shared gateway with `model.call` usage recorded. Checks
+  report `verified`, `unverified` or `unavailable`; vision is verified only
+  when all three samples pass, and settings and bindings are unchanged.
 
 ## 0.3.0
 

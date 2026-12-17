@@ -333,7 +333,7 @@ while that exact package version and digest remain available.
   archived with the run and are still read from the current workspace when
   plugin processes start.
 - `mode: current` reruns the selected cells, or the failed, unstable,
-  interrupted, and blocked cells when no cells are supplied. It collects case
+  unverified, interrupted, and blocked cells when no cells are supplied. It collects case
   input from the current workspace, resolves current plugin and resource
   bindings, and creates a new run with the original repeat count, random seed,
   and ordering choice.

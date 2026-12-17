@@ -369,10 +369,10 @@ func (o *Orchestrator) resourceRead(ctx context.Context, c *cellRun, params map[
 		return stepOutcome{Target: target, Err: err}
 	}
 	return stepOutcome{Target: target, Value: map[string]any{
-		"source":     content.Source,
-		"revision":   content.Revision,
-		"path":       content.Path,
-		"bodyBase64": base64.StdEncoding.EncodeToString([]byte(content.Body)),
+		"source":   content.Source,
+		"revision": content.Revision,
+		"path":     content.Path,
+		"body":     base64.StdEncoding.EncodeToString([]byte(content.Body)),
 	}}
 }
 

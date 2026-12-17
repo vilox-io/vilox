@@ -113,7 +113,7 @@ export function isRunActive(status?: string) {
 }
 
 export function needsRerun(status: string) {
-  return ["failed", "unstable", "blocked", "interrupted"].includes(status);
+  return ["failed", "unstable", "unverified", "blocked", "interrupted"].includes(status);
 }
 
 export function runNeedsAttention(run: RunSummary) {

@@ -1162,6 +1162,10 @@
   color: var(--err);
 }
 
+.s4-step-icon.is-unverified{
+  color: var(--warn);
+}
+
 .s4-step-icon.is-info{
   color: var(--accent);
 }
@@ -1247,10 +1251,15 @@
   line-height: 18px;
 }
 
-.s4-step-notice{
+.s4-step-notice,
+.s4-step-unverified{
   color: var(--text-muted);
   font-size: 11px;
   line-height: 16px;
+}
+
+.s4-step-unverified{
+  color: var(--warn);
 }
 
 .s4-step-expected{
@@ -2105,4 +2114,5 @@
 }
 .s4-matrix-cell.is-blocked,
 .s4-matrix-cell.is-interrupted,
+.s4-matrix-cell.is-unverified,
 .s4-matrix-cell.is-unstable { background-color: var(--warn-soft); }

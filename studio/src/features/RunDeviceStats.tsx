@@ -47,6 +47,7 @@ export function DeviceColumnStats({
 }) {
   const attention = stats.failed + stats.unstable + stats.blocked + stats.interrupted;
   const passRatio = stats.total ? stats.passed / stats.total : 0;
+  const unverifiedRatio = stats.total ? stats.unverified / stats.total : 0;
   const failRatio = stats.total ? Math.min(attention, stats.finished) / stats.total : 0;
   let outcome = `${stats.passed} 通过`;
   if (stats.batchPhase === "preparing") outcome = "准备中";
@@ -54,7 +55,12 @@ export function DeviceColumnStats({
   else if (stats.batchPhase === "running") outcome = `运行中 · ${stats.finished}/${stats.total}`;
   else if (stats.queued === stats.total) outcome = "排队中";
   else if (stats.live) outcome = `运行中 · ${stats.finished}/${stats.total}`;
-  else if (attention) outcome = `${stats.passed} 通过 · ${attention} ${stats.failed === attention ? "失败" : "异常"}`;
+  else if (attention || stats.unverified) {
+    const parts = [`${stats.passed} 通过`];
+    if (attention) parts.push(`${attention} ${stats.failed === attention ? "失败" : "异常"}`);
+    if (stats.unverified) parts.push(`${stats.unverified} 无法判定`);
+    outcome = parts.join(" · ");
+  }
   else if (stats.passed === stats.total) outcome = `${stats.passed} 全部通过`;
   else if (stats.skipped || stats.cancelled) outcome = `${stats.finished}/${stats.total} 已结束`;
   return (
@@ -75,7 +81,16 @@ export function DeviceColumnStats({
           title={`${stats.finished}/${stats.total} 完成`}
         >
           <span className="rds-progress-pass" style={{ width: `${passRatio * 100}%` }} />
-          <span className="rds-progress-fail" style={{ width: `${failRatio * 100}%`, left: `${passRatio * 100}%` }} />
+          {stats.unverified > 0 && (
+            <span
+              className="rds-progress-unverified"
+              style={{ width: `${unverifiedRatio * 100}%`, left: `${passRatio * 100}%` }}
+            />
+          )}
+          <span
+            className="rds-progress-fail"
+            style={{ width: `${failRatio * 100}%`, left: `${(passRatio + unverifiedRatio) * 100}%` }}
+          />
         </span>
         <span className="rds-column-outcome">{outcome}</span>
       </span>
@@ -344,6 +359,7 @@ function DeviceFocusSection({
         <div className="rds-focus-stats">
           <span><strong>{stats.passed}</strong> 通过</span>
           <span><strong>{stats.failed}</strong> 失败</span>
+          {stats.unverified > 0 && <span><strong>{stats.unverified}</strong> 无法判定</span>}
           {stats.unstable > 0 && <span><strong>{stats.unstable}</strong> 不稳定</span>}
           {stats.blocked > 0 && <span><strong>{stats.blocked}</strong> 阻塞</span>}
           {stats.interrupted > 0 && <span><strong>{stats.interrupted}</strong> 中断</span>}

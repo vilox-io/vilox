@@ -1,17 +1,13 @@
 import {op, OpError} from "./operation.js";
 import {parseJSON} from "./json.js";
 import {csv} from "./csv.js";
+import type {ResourceContent} from "./generated/protocol.js";
+
+export type {ResourceContent} from "./generated/protocol.js";
 
 /** Bytes of one versioned data resource file frozen into this run's bindings.
  * The Engine resolves the binding's locked revision, so a replayed run reads
  * the same content it originally executed against. */
-export interface ResourceContent {
-  source: string;
-  revision: string;
-  path: string;
-  bodyBase64: string;
-}
-
 export interface ResourceData {
   bytes: (input: string, path: string) => Promise<Buffer>;
   text: (input: string, path: string) => Promise<string>;
@@ -25,7 +21,9 @@ function validateResourceContent(result: unknown): ResourceContent {
       typeof value.source !== "string" || !value.source ||
       typeof value.revision !== "string" || !value.revision ||
       typeof value.path !== "string" || !value.path ||
-      typeof value.bodyBase64 !== "string")
+      typeof value.body !== "string" ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value.body) ||
+      Buffer.from(value.body, "base64").toString("base64") !== value.body)
     throw new OpError("RESOURCE_READ_RESULT_INVALID", result);
   return value;
 }
@@ -35,7 +33,7 @@ async function readResource(input: string, path: string): Promise<Buffer> {
   const content = validateResourceContent(
     await op<unknown>("resource.read", { input, path }),
   );
-  return Buffer.from(content.bodyBase64, "base64");
+  return Buffer.from(content.body, "base64");
 }
 
 export function createResourceData(): ResourceData {

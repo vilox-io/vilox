@@ -117,7 +117,7 @@ func deviceAttemptStats(row *contracts.DeviceRunStats, cells []CellResult) {
 		}
 		known = true
 		addReviewStats(&ai, cell.AITiming)
-		if cell.AutomationMs != nil && (cell.Status == StatusPassed || cell.Status == StatusFailed) {
+		if cell.AutomationMs != nil && (cell.Status == StatusPassed || cell.Status == StatusFailed || cell.Status == StatusUnverified) {
 			ms := *cell.AutomationMs
 			samples = append(samples, ms)
 			if slowest == "" || ms > longest {

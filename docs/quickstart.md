@@ -140,7 +140,7 @@ vilox run start --cases '["cases/example.vilox.ts#TEST_ID"]' --device-ids '["DEV
 vilox run get --run-id RUN_ID
 ```
 
-运行状态 `passed` 表示业务通过，`failed` 表示业务失败，`unstable` 表示同一格既有成功也有失败的执行记录。`blocked`、`interrupted`、`skipped` 和 `cancelled` 分别表示前置条件阻塞、执行中断、平台不适用和用户取消。另需查看 `run.cleanupErrors` 与 `run.evidenceIncomplete`，它们不会被业务 `passed` 掩盖。
+运行状态 `passed` 表示业务通过，`failed` 表示业务失败，`unverified` 表示证据或观察不足，无法判定通过或失败，不计入通过或失败且默认复跑会选择它，`unstable` 表示同一格既有成功也有失败的执行记录。`blocked`、`interrupted`、`skipped` 和 `cancelled` 分别表示前置条件阻塞、执行中断、平台不适用和用户取消。另需查看 `run.cleanupErrors` 与 `run.evidenceIncomplete`，它们不会被业务 `passed` 掩盖。
 
 如果用例失败，从顶层 `matrix` 找到需要处理的格，将完整的 `caseId`（含 `#testId`）和 `deviceId` 用 `/` 拼起来。默认读取该格的代表记录，也可指定 `result.cells` 中的 `attempt`。
 
@@ -149,7 +149,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
 
-修复源码后可只复跑失败的格。默认 `reproduce` 使用原运行归档的源码和绑定，`current` 使用当前工作区中的用例文件与绑定。跨机复跑可用可选 `deviceMap` 将原设备 ID 显式映射为同平台、同设备类型的本机 ID，`cells` 仍按原设备 ID 选择。
+修复源码后可只复跑需要处理的格。默认 `reproduce` 使用原运行归档的源码和绑定，`current` 使用当前工作区中的用例文件与绑定。跨机复跑可用可选 `deviceMap` 将原设备 ID 显式映射为同平台、同设备类型的本机 ID，`cells` 仍按原设备 ID 选择。
 
 ```sh
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"CASE_ID","deviceId":"DEVICE_ID"}]'

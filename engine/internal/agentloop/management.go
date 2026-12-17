@@ -99,6 +99,12 @@ func InterruptAbandoned(ctx context.Context, db *store.Store) error {
 		session.Error = "AGENT_ENGINE_INTERRUPTED"
 		session.Pending = nil
 		session.Screen = nil
+		// A cold engine restart cannot still own the live debugger binding that
+		// the previous process recorded. Clearing it here is the ownership fact:
+		// the next message starts from native state instead of trusting a stale DOM.
+		session.Web = nil
+		session.WebOwner = ""
+		session.WebPort = 0
 		session.interruptCalls(session.Error)
 		service.appendMessage(&session, MessageSystem, "引擎重启中断了本轮任务。继续前请核对最后一次操作的结果。", nil)
 		if err := service.put(ctx, &session, "agent.session.failed", nil); err != nil {

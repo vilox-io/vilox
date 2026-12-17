@@ -28,6 +28,7 @@ export function countCells(cells: RunCell[]) {
   return {
     passed: cells.filter(cell => cell.status === "passed").length,
     failed: cells.filter(cell => cell.status === "failed").length,
+    unverified: cells.filter(cell => cell.status === "unverified").length,
     unstable: cells.filter(cell => cell.status === "unstable").length,
     blocked: cells.filter(cell => cell.status === "blocked").length,
     interrupted: cells.filter(cell => cell.status === "interrupted").length,
@@ -55,6 +56,7 @@ export function RunStats({ run, result, cells, timing }: {
       items={[
         { label: "通过", value: counts.passed, tone: "ok" },
         { label: "失败", value: counts.failed, tone: counts.failed ? "err" : "muted" },
+        { label: "无法判定", value: counts.unverified, tone: counts.unverified ? "warn" : "muted" },
         pending
           ? { label: "需复核", value: pending, tone: "warn" }
           : { label: "跳过", value: counts.skipped, tone: "muted" },

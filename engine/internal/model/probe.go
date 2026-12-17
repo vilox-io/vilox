@@ -54,7 +54,6 @@ type probeCallObservation struct {
 // bindings, and a failed or inconclusive sample is never reported as verified.
 func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (contracts.ModelProbeResult, error) {
 	result := contracts.ModelProbeResult{Checks: []contracts.ModelProbeCheck{}}
-	connectionID = strings.TrimSpace(connectionID)
 	if connectionID == "" {
 		return result, errors.New("MODEL_CONNECTION_UNKNOWN")
 	}
@@ -351,6 +350,15 @@ func paintProbeRegion(canvas *image.RGBA) {
 }
 
 func decodeProbeJSON(raw []byte, value any) bool {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(raw, &keys) != nil {
+		return false
+	}
+	for key := range keys {
+		if key != strings.ToLower(key) {
+			return false
+		}
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {

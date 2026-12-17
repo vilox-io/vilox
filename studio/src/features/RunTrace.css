@@ -54,6 +54,10 @@
   color: var(--err);
 }
 
+.s4-step-diagnosis-kind.is-unverified strong {
+  color: var(--warn);
+}
+
 .s4-trace .s4-step-error code {
   display: block;
   margin-top: 1px;

@@ -26,6 +26,7 @@ export function ReportDeviceSnapshots({ run, cells }: { run: RunPlan; cells: Run
               <strong>{device.model || device.deviceId}</strong>
               {counts.passed > 0 && <Badge tone="ok">{counts.passed} 通过</Badge>}
               {counts.failed > 0 && <Badge tone="err">{counts.failed} 失败</Badge>}
+              {counts.unverified > 0 && <Badge tone="warn">{counts.unverified} 无法判定</Badge>}
               {issues > 0 && <Badge tone="warn">{issues} 需复核</Badge>}
             </div>
             <p>{facts.join(" · ")}</p>

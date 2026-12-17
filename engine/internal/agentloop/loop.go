@@ -350,13 +350,21 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	}
 	if err != nil {
 		session.Status = StatusFailed
-		session.Error = "MODEL_UNAVAILABLE"
-		s.appendMessage(&session, MessageSystem, "模型调用失败。", map[string]any{"error": err.Error()})
+		session.Error = modelErrorCode(err)
+		s.appendMessage(&session, MessageSystem, "模型调用失败。", map[string]any{"error": session.Error})
 		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
 		return session, err
 	}
 	var reply Action
-	if err = json.Unmarshal(output, &reply); err != nil {
+	trimmedOutput := bytes.TrimSpace(output)
+	if len(trimmedOutput) == 0 || trimmedOutput[0] != '{' {
+		var envelope any
+		if err := json.Unmarshal(trimmedOutput, &envelope); err != nil {
+			return s.invalidReply(ctx, session, output, err)
+		}
+		return s.invalidReply(ctx, session, output, errors.New("AGENT_MODEL_RESULT_INVALID"))
+	}
+	if err = json.Unmarshal(trimmedOutput, &reply); err != nil {
 		return s.invalidReply(ctx, session, output, err)
 	}
 	session.Step++
@@ -407,12 +415,32 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		}
 		return s.waitForScreenChange(ctx, session)
 	default:
-		session.Status = StatusFailed
-		session.Error = "AGENT_MODEL_ACTION_INVALID"
-		s.appendMessage(&session, MessageSystem, "模型返回了未知动作。", map[string]any{"action": reply.Type})
-		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
-		return session, errors.New(session.Error)
+		return s.invalidReply(ctx, session, output, errInvalidModelAction)
 	}
+}
+
+var errInvalidModelAction = errors.New("AGENT_MODEL_ACTION_INVALID")
+
+func modelErrorCode(err error) string {
+	if err == nil {
+		return "MODEL_UNAVAILABLE"
+	}
+	text := err.Error()
+	end := strings.IndexAny(text, ": \n\r\t")
+	if end < 0 {
+		end = len(text)
+	}
+	code := text[:end]
+	if len(code) < 2 || code[0] < 'A' || code[0] > 'Z' {
+		return "MODEL_UNAVAILABLE"
+	}
+	for _, char := range code[1:] {
+		if char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '_' {
+			continue
+		}
+		return "MODEL_UNAVAILABLE"
+	}
+	return code
 }
 
 // Keep diagnostics structural. Provider output can include private page text.
@@ -423,6 +451,10 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 	message := "模型返回的参数或结果必须是 JSON 对象。"
 	session.Error = "AGENT_MODEL_RESULT_INVALID"
 	switch {
+	case errors.Is(cause, errInvalidModelAction):
+		session.Error = "AGENT_MODEL_ACTION_INVALID"
+		details["cause"] = "missing_or_unknown_action_type"
+		message = "模型返回的动作类型缺失或不受支持。"
 	case errors.As(cause, &syntax):
 		session.Error = "AGENT_MODEL_JSON_INVALID"
 		details["offset"] = syntax.Offset

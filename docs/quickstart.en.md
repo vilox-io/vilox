@@ -157,7 +157,7 @@ You can also replace `RUN_ID` with `result.runId` and inspect the result in the 
 vilox run get --run-id RUN_ID
 ```
 
-Run status `passed` means the test passed. `failed` means the test failed. `unstable` means the same cell has both passing and failing execution records. `blocked`, `interrupted`, `skipped`, and `cancelled` indicate a blocked precondition, interrupted execution, inapplicable platform, and user cancellation respectively. Also inspect `run.cleanupErrors` and `run.evidenceIncomplete`. A business `passed` status does not hide either field.
+Run status `passed` means the test passed. `failed` means the test failed. `unverified` means evidence is insufficient to decide whether the test passed or failed; it is neither passing nor failing, and default reruns include it. `unstable` means the same cell has both passing and failing execution records. `blocked`, `interrupted`, `skipped`, and `cancelled` indicate a blocked precondition, interrupted execution, inapplicable platform, and user cancellation respectively. Also inspect `run.cleanupErrors` and `run.evidenceIncomplete`. A business `passed` status does not hide either field.
 
 If a case fails, find the cell in the top-level `matrix`. Combine the complete `caseId`, including `#testId`, with `deviceId` using `/`. By default, triage reads the representative record for the cell. You can also pass an `attempt` from `result.cells`.
 
@@ -166,7 +166,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
 
-After fixing the source, rerun only the failed cells. By default, `reproduce` uses the source and bindings archived with the run. `current` uses the current workspace's case files and bindings. For a cross-machine rerun, the optional `deviceMap` explicitly maps the recorded device IDs to local devices of the same platform and device kind. `cells` are selected by the recorded device IDs.
+After fixing the source, rerun only the cells that need attention. By default, `reproduce` uses the source and bindings archived with the run. `current` uses the current workspace's case files and bindings. For a cross-machine rerun, the optional `deviceMap` explicitly maps the recorded device IDs to local devices of the same platform and device kind. `cells` are selected by the recorded device IDs.
 
 ```sh
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"CASE_ID","deviceId":"DEVICE_ID"}]'

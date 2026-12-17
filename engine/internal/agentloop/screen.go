@@ -47,17 +47,35 @@ type liveScreen struct {
 	ValuesRedacted    bool                                      `json:"valuesRedacted,omitempty"`
 }
 
+type modelScreen struct {
+	ObservationID  string `json:"observationId"`
+	DeviceID       string `json:"deviceId"`
+	AppID          string `json:"appId"`
+	Nodes          []any  `json:"nodes"`
+	Protected      bool   `json:"protected,omitempty"`
+	Truncated      bool   `json:"truncated,omitempty"`
+	ValuesRedacted bool   `json:"valuesRedacted,omitempty"`
+}
+
+type redactedScreenNode struct {
+	Ref             int    `json:"ref"`
+	Protected       bool   `json:"protected,omitempty"`
+	InputProtection string `json:"inputProtection,omitempty"`
+}
+
 // Some native trees cannot identify secure editors. Keep the control
 // addressable by ID, but keep its value and child captions out of the
-// model projection and the archived observation.
-func redactUnknownEditors(nodes []contracts.UINode) bool {
+// model projection and the archived observation. Explicitly protected
+// controls follow the same rule: their subtree is part of the private editor,
+// never public observation content for the model.
+func redactSensitiveEditors(nodes []contracts.UINode) bool {
 	redacted := false
 	for i := range nodes {
 		node := &nodes[i]
-		if node.InputProtection == "unknown" || node.InputProtection == "" && node.Editable != nil && *node.Editable {
+		if node.InputProtection == "protected" || node.InputProtection == "unknown" || node.InputProtection == "" && node.Editable != nil && *node.Editable {
 			node.Text, node.Label, node.Hint, node.Placeholder, node.Children = "", nil, nil, nil, nil
 			redacted = true
-		} else if redactUnknownEditors(node.Children) {
+		} else if redactSensitiveEditors(node.Children) {
 			redacted = true
 		}
 	}
@@ -79,7 +97,7 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 		WebViewBoundary: hasWebViewBoundary(roots),
 		Protected:       contracts.HasProtectedInput(roots),
 	}
-	if redactUnknownEditors(roots) {
+	if redactSensitiveEditors(roots) {
 		screen.ValuesRedacted = true
 		object["tree"] = roots
 		delete(object, "screenshot")
@@ -411,13 +429,31 @@ func (s *liveScreen) localInputPendingData(ref int) map[string]any {
 
 // The model decides from compact screen facts, not the native fingerprints
 // retained only for authorized local input dispatch.
-func (s *liveScreen) modelView() *liveScreen {
+func (s *liveScreen) modelView() *modelScreen {
 	if s == nil {
 		return nil
 	}
-	view := *s
-	view.LocalInputTargets = nil
-	return &view
+	view := &modelScreen{
+		ObservationID:  s.ObservationID,
+		DeviceID:       s.DeviceID,
+		AppID:          s.AppID,
+		Nodes:          make([]any, len(s.Nodes)),
+		Protected:      s.Protected,
+		Truncated:      s.Truncated,
+		ValuesRedacted: s.ValuesRedacted,
+	}
+	for index, node := range s.Nodes {
+		if node.InputProtection != "protected" && node.InputProtection != "unknown" {
+			view.Nodes[index] = node
+			continue
+		}
+		view.Nodes[index] = redactedScreenNode{
+			Ref:             node.Ref,
+			Protected:       node.Protected,
+			InputProtection: node.InputProtection,
+		}
+	}
+	return view
 }
 
 // Keep repeated input compact in the tool trace. Both execution and draft

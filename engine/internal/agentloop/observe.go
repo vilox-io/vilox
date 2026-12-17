@@ -86,6 +86,20 @@ func conflictingLabels(screen *liveScreen) bool {
 	return false
 }
 
+// The compact node list is only one part of the live decision state. A
+// boundary or privacy class can change beyond the 120-node projection while
+// the projected nodes remain byte-for-byte equal.
+func sameObservedScreen(current, previous *liveScreen) bool {
+	if current == nil || previous == nil {
+		return false
+	}
+	return current.Truncated == previous.Truncated &&
+		current.WebViewBoundary == previous.WebViewBoundary &&
+		current.Protected == previous.Protected &&
+		current.ValuesRedacted == previous.ValuesRedacted &&
+		reflect.DeepEqual(current.Nodes, previous.Nodes)
+}
+
 func (s *Service) callTool(ctx context.Context, session Session, method string, params map[string]any) (any, error) {
 	if method == "device.act" {
 		if err := expandRepeatedInput(params); err != nil {
@@ -133,7 +147,7 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 			return nil, errors.New("AGENT_APP_CHANGED")
 		case wait:
 			next := compactScreen(ToolCall{Params: encode(params)}, view)
-			if next == nil || next.AppID != session.Screen.AppID || !reflect.DeepEqual(next.Nodes, session.Screen.Nodes) {
+			if next == nil || next.AppID != session.Screen.AppID || !sameObservedScreen(next, session.Screen) {
 				return value, nil
 			}
 		case afterAction:
@@ -173,7 +187,7 @@ func (s *Service) checkActionScreen(ctx context.Context, session Session) (any, 
 	if current.AppID != session.Screen.AppID {
 		return nil, errors.New("AGENT_APP_CHANGED")
 	}
-	if current.Truncated != session.Screen.Truncated || !reflect.DeepEqual(current.Nodes, session.Screen.Nodes) {
+	if !sameObservedScreen(current, session.Screen) {
 		return result, nil
 	}
 	return nil, nil
