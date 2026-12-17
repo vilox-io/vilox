@@ -322,7 +322,14 @@ func run() int {
 			return cliErrorExit(err)
 		}
 	}
-	fmt.Println(string(result))
+	// A successful mutation can carry a null result (run.cancel, agent.cancel).
+	// Print canonical JSON for it instead of an empty line that no JSON
+	// consumer can decode.
+	if len(result) == 0 {
+		fmt.Println("null")
+	} else {
+		fmt.Println(string(result))
+	}
 	if client.NativeFailed(method, result) {
 		return 69
 	}
