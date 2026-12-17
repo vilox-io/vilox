@@ -806,6 +806,16 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 				EnsureCapture: item.ensureCapture, SceneRules: item.state.sceneRules, BatchLogs: item.batchLogs,
 			})
 		}
+		// The cell has ended and this batch still holds the device write
+		// lease. A cell that met a dead runner kept its original transport
+		// failure; confirm the death here and rebuild through ReprepareHeld
+		// so the next cell and the cleanup that terminates the App and
+		// restores the phone's Wi-Fi proxy use a live session before the
+		// batch releases the device. The ended cell stays failed: nothing
+		// is replayed and its action result stays unknown.
+		if err == nil && o.runnerDeathAfterCell(ctx, current) {
+			o.reprepareHeldRunner(ctx, item.deviceID)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				o.markQueuedCancelled(item)
@@ -817,6 +827,41 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 		if attempt+1 < run.Plan().Repeat && lastCellResult(run, cell.CaseID(), item.deviceID).Status == rundir.StatusBlocked {
 			return
 		}
+	}
+}
+
+// runnerDeathAfterCell reports whether the runner that served the cell that
+// just ended is proven dead. It only looks at carriers with a held-lease
+// rebuild path: an exited launcher is death evidence, and so is a session-less
+// control hello failing with the runner-death fingerprint. A live runner
+// answering, or a missing session alone, proves neither.
+func (o *Orchestrator) runnerDeathAfterCell(ctx context.Context, device contracts.Device) bool {
+	if ctx.Err() != nil || !providers.SupportsRunnerRecovery(device) {
+		return false
+	}
+	if o.Authority.ExitedRunPreparation(device) != "" {
+		return true
+	}
+	provider, ok := o.Providers[device.Platform].(interface {
+		ProbeControl(context.Context, contracts.Device) error
+	})
+	if !ok {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return providers.RunnerDeathTransport(provider.ProbeControl(probeCtx, device))
+}
+
+// reprepareHeldRunner rebuilds a runner whose death was confirmed after a
+// cell ended, under the batch's own write lease. recoverRunDevice confirms
+// again under the preparation lock and rebuilds through ReprepareHeld. A
+// failed rebuild is reported and left to cleanup: the ended cell's verdict
+// and original error never change, and without a live session the proxy
+// restore names the device as not prepared.
+func (o *Orchestrator) reprepareHeldRunner(ctx context.Context, deviceID string) {
+	if _, err := o.recoverRunDevice(ctx, deviceID); err != nil {
+		slog.WarnContext(ctx, "runner_recovery_after_cell_failed", "deviceId", deviceID, "stage", "after_cell", "causes", operationFailure(err))
 	}
 }
 
@@ -836,7 +881,7 @@ func (o *Orchestrator) recoverRunDevice(ctx context.Context, deviceID string) (c
 		provider, ok := o.Providers[live.Platform].(interface {
 			ProbeControl(context.Context, contracts.Device) error
 		})
-		if ok && live.SessionID != "" {
+		if ok {
 			probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			probeErr = provider.ProbeControl(probeCtx, live)
 			cancel()
@@ -848,11 +893,15 @@ func (o *Orchestrator) recoverRunDevice(ctx context.Context, deviceID string) (c
 	switch {
 	case exitedID != "":
 		cause = "NATIVE_LAUNCHER_EXITED"
-	case live.SessionID == "":
-		return contracts.Device{}, errors.New("DEVICE_NOT_PREPARED: prepare this device on the devices page first")
 	case providers.RunnerDeathTransport(probeErr):
+		// The session hello is session-less: it answers whether the runner
+		// process is dead even when an invalidated session already hides
+		// its identity from LiveDevice, so that proof is read before a
+		// missing session is taken as an unprepared device.
 		exitedID = live.PreparationID
 		cause = operationFailure(probeErr)
+	case live.SessionID == "":
+		return contracts.Device{}, errors.New("DEVICE_NOT_PREPARED: prepare this device on the devices page first")
 	default:
 		return live, nil
 	}

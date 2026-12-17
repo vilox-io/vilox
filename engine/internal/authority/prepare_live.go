@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/occupy"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
@@ -41,7 +42,17 @@ func (a *Authority) ReprepareHeld(ctx context.Context, device contracts.Device) 
 // ReprepareDevice rebuilds a dead runner for an idle device, taking the full
 // preparation occupancy itself. It backs registry-driven recovery outside a
 // run: device-page observation, capture verification, diagnostics.
+// A device already write-leased by a run or a manual operation is not idle:
+// the acquisition refuses with DEVICE_BUSY, and that refusal is never the
+// failure of the call that led to the recovery.
 func (a *Authority) ReprepareDevice(ctx context.Context, deviceID string) (contracts.Device, error) {
+	// Idle-device rebuild starts no discovery or planning while the device is
+	// write-leased: a run batch or a manual operation owns that lease, and
+	// the caller keeps the transport failure that led here instead of a busy
+	// refusal from this recovery.
+	if a.occupancy.Owner(deviceID) != "" {
+		return contracts.Device{}, occupy.ErrBusy
+	}
 	device, err := a.LiveDevice(ctx, deviceID)
 	if err != nil {
 		return contracts.Device{}, err

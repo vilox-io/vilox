@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/occupy"
 )
 
 // RunnerDeathRepreparer rebuilds one device's native runner after the
@@ -71,6 +72,13 @@ func SupportsRunnerRecovery(d contracts.Device) bool {
 // preparation for the same death. Exactly one recovery is attempted per death;
 // a caller whose retry still fails receives the real error rather than another
 // rebuild, so a genuinely unrecoverable device surfaces instead of looping.
+//
+// A cell inside a run calls this while its batch owns the device write lease.
+// The idle-device preparer cannot take a second hold and refuses with
+// DEVICE_BUSY. That refusal belongs to the recovery, not to the operation
+// being observed, so the original transport cause is returned unchanged: the
+// cell fails with what its call actually met, and the batch rebuilds through
+// the held-lease path after the cell ends.
 func (r *AgentRegistry) recoverRunner(ctx context.Context, d contracts.Device, cause error) (contracts.Device, error) {
 	if !SupportsRunnerRecovery(d) {
 		return contracts.Device{}, cause
@@ -91,6 +99,9 @@ func (r *AgentRegistry) recoverRunner(ctx context.Context, d contracts.Device, c
 	device, err := reprepare(ctx, d.DeviceID)
 	if err != nil {
 		slog.WarnContext(ctx, "reprepare_failed", "deviceId", d.DeviceID, "causes", FailureCauses(err))
+		if errors.Is(err, occupy.ErrBusy) {
+			return contracts.Device{}, cause
+		}
 		return contracts.Device{}, err
 	}
 	slog.InfoContext(ctx, "reprepare_succeeded", "deviceId", d.DeviceID, "preparationId", device.PreparationID)
@@ -100,8 +111,12 @@ func (r *AgentRegistry) recoverRunner(ctx context.Context, d contracts.Device, c
 // retryIdempotent reruns one read-only transport operation after a runner
 // rebuild. Reads are idempotent by nature: repeating an observe can never
 // double-apply device state the way a repeated tap could, so a proven-dead
-// runner always justifies one transparent retry. Input is never retried here —
-// act goes through recoverAct, which respects the written-bytes boundary.
+// runner justifies one transparent retry when the caller is outside a run and
+// the idle-device rebuild can take its own write hold. Inside a run the batch
+// already holds that lease: the rebuild is refused and the original transport
+// failure is returned, leaving the honest verdict to the batch after the
+// cell. Input is never retried here — act goes through recoverAct, which
+// respects the written-bytes boundary.
 func (r *AgentRegistry) retryIdempotent(ctx context.Context, d contracts.Device, cause error, operation func(contracts.Device) error) error {
 	if !runnerDeathFingerprint(cause) {
 		return cause
@@ -120,6 +135,9 @@ func (r *AgentRegistry) retryIdempotent(ctx context.Context, d contracts.Device,
 // out before the answer was lost may already be half-executed on the device;
 // repeating it would double-tap or retype, so that failure is the caller's to
 // surface, never the registry's to retry.
+// Inside a batch the write lease is already held, so a dead runner's refusal
+// keeps the original transport failure: the cell stays failed and its action
+// result unknown, and no input is replayed.
 func (r *AgentRegistry) recoverAct(ctx context.Context, d contracts.Device, cause error, operation func(contracts.Device) error) error {
 	var transport *TransportError
 	if !errors.As(cause, &transport) || transport.Written || !runnerDeathFingerprint(cause) {
