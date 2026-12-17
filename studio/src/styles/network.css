@@ -863,7 +863,7 @@
 
 .mock-flow-table{
   width: 100%;
-  min-width: 650px;
+  min-width: 668px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -886,7 +886,7 @@
 .mock-flow-table th:nth-child(2){ width: 48px; }
 .mock-flow-table th:nth-child(3){ width: 128px; }
 .mock-flow-table th:nth-child(4){ width: 150px; }
-.mock-flow-table th:nth-child(6){ width: 60px; }
+.mock-flow-table th:nth-child(6){ width: 76px; }
 .mock-flow-table th:nth-child(7){ width: 80px; }
 
 .mock-flow-table td{
@@ -935,17 +935,23 @@
 }
 
 .mock-cell-path small{
-  display: flex;
+  display: block;
   align-items: center;
+  min-width: 0;
+  overflow: hidden;
   gap: 4px;
   color: var(--accent);
   font-size: 9.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mock-cell-number{
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   text-align: right;
+  text-overflow: clip;
+  white-space: nowrap;
 }
 
 .mock-row-actions{
@@ -1616,7 +1622,26 @@
 .mock-inspector-badges{
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.mock-inspector-badges .mock-badge{
+  flex: 0 1 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-overflow: clip;
+}
+
+.mock-inspector-badges .mock-badge svg{
+  flex: 0 0 auto;
+}
+
+.mock-inspector-badges .mock-mock-this{
+  flex: 0 0 auto;
 }
 
 .mock-protocol{
@@ -1645,17 +1670,27 @@
 
 .mock-request-line{
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 7px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .mock-request-line code{
-  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: visible;
   color: var(--text-muted);
   font-size: 10.5px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.mock-request-line .mock-method{
+  flex: 0 0 auto;
+  margin-top: 2px;
 }
 
 .mock-inspector-tabs{
