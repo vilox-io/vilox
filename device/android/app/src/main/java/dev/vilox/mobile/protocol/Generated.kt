@@ -114,7 +114,6 @@ typealias NativeActFailure = String
 @Serializable data class NativeActTargetIdentity(
   val `id`: String,
   val `class`: String,
-  val `bounds`: List<Long>,
   val `enabled`: Boolean,
   val `editable`: Boolean,
 )

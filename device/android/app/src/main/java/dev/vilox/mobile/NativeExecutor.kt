@@ -78,13 +78,9 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
 
     private fun validateLiveTargetIdentity(node: AccessibilityNodeInfo, source: NativeCapture.ActFrame,
                                            identity: NativeActTargetIdentity) {
-        val bounds = Rect().also { node.getBoundsInScreen(it) }
-        val clipped = CaptureBounds.clip(bounds.left, bounds.top, bounds.right, bounds.bottom,
-            source.width, source.height, node.isVisibleToUser)
         validateTargetIdentity(
             id = node.viewIdResourceName,
             className = node.className?.toString(),
-            bounds = listOf(clipped.left.toLong(), clipped.top.toLong(), clipped.right.toLong(), clipped.bottom.toLong()),
             enabled = node.isEnabled,
             editable = node.isEditable,
             identity = identity,

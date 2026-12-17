@@ -51,24 +51,19 @@ interface ScrollGeometry {
   captureSeq: string; inputCount: number; regionIdentity: string; rectangles: Map<string, Array<number>>;
 }
 function localSelector(node: UINode): LocalSelector { return { nodeId: node.nodeId }; }
-const nativeTargetIdentityFields: Array<string> = ['id', 'class', 'bounds', 'enabled', 'editable'];
+const nativeTargetIdentityFields: Array<string> = ['id', 'class', 'enabled', 'editable'];
 export function validateNativeTargetIdentity(node: UINode, identity: NativeActTargetIdentity): void {
   const unavailable: Array<string> = node.unavailableFields === undefined ? [] : node.unavailableFields;
   for (const field of nativeTargetIdentityFields) {
     if (unavailable.includes(field)) { throw new ActFailure('TARGET_FACT_UNAVAILABLE'); }
   }
   if (typeof node.id !== 'string' || typeof node.class !== 'string' ||
-      !Array.isArray(node.bounds) || node.bounds.length !== 4 ||
-      !node.bounds.every((value: number): boolean => Number.isSafeInteger(value) && value >= 0) ||
       typeof node.enabled !== 'boolean' || typeof node.editable !== 'boolean' ||
       typeof identity.id !== 'string' || typeof identity.class !== 'string' ||
-      !Array.isArray(identity.bounds) || identity.bounds.length !== 4 ||
-      !identity.bounds.every((value: number): boolean => Number.isSafeInteger(value) && value >= 0) ||
       typeof identity.enabled !== 'boolean' || typeof identity.editable !== 'boolean') {
     throw new ActFailure('TARGET_FACT_UNAVAILABLE');
   }
   if (node.id !== identity.id || node.class !== identity.class ||
-      node.bounds.some((value: number, index: number): boolean => value !== identity.bounds[index]) ||
       node.enabled !== identity.enabled || node.editable !== identity.editable) {
     throw new ActFailure('NATIVE_ACT_TARGET_MISMATCH');
   }

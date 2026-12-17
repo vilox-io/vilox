@@ -125,10 +125,6 @@ func RiskApproval(method string, params json.RawMessage) (kind, reason string) {
 		if hosts, exists := values["hosts"]; exists && hosts != nil {
 			return "change", "修改当前工作区的抓包范围"
 		}
-	case "device.observe":
-		if question := stringValue(values["visualQuestion"]); question != "" {
-			return "screen_review", "将当前设备截图发送给视觉模型，以回答「" + question + "」"
-		}
 	case "app.install":
 		return ApprovalInstallApp, "安装或覆盖设备上的 App 需要确认"
 	case "capture.ca":

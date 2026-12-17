@@ -5,8 +5,8 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "787a34975a936d67463ba93c70ef5d8dbc0e07ecf34530d198c303c959edc50e"
-const NativeSchemaHash = "77ded31b23351cf3981a439e8243c2bcca6e24701bcab6a5f6b26d2a32379a80"
+const SchemaHash = "a7cc0ec5464fa13349e34abe48377f5e83270001fbf613fcffb4c4ebab49b822"
+const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1586,11 +1586,10 @@ type NativeActTarget struct {
 	Point    []float64 `json:"point,omitempty,omitzero"`
 }
 type NativeActTargetIdentity struct {
-	ID       string  `json:"id"`
-	Class    string  `json:"class"`
-	Bounds   []int64 `json:"bounds"`
-	Enabled  bool    `json:"enabled"`
-	Editable bool    `json:"editable"`
+	ID       string `json:"id"`
+	Class    string `json:"class"`
+	Enabled  bool   `json:"enabled"`
+	Editable bool   `json:"editable"`
 }
 type NativeActTargetInfo struct {
 	Bounds     []int64   `json:"bounds"`
@@ -2843,4 +2842,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "0433f22970f44a23556f6056e03826e225534dc3b6fea97fb115d50ca2177c75", "ios": "b5f2f6a889ab5e9192f266e88f0b353a07aefd11b2ff61e0dd23a713aa905a97", "harmony": "0b9d83ae8bd108260437426f1bca1fcd32e06505662e319e5ada8ada336237cf"}
+var NativeSourceHashes = map[string]string{"android": "c377cc486ef2c3928a8c2b4a43317d8f13ec7983f3eca4c6fe382fdcef0b3d44", "ios": "0eeecf229b7482e4fac7944cebd8b3219c8e207ebb10166c990da974f56dc7e5", "harmony": "475cf80895628d130276cdb1f94610b307c01312351f1cdf36e715eb69b90f8e"}

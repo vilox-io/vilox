@@ -112,7 +112,6 @@ struct NativeActTarget: Codable {
 struct NativeActTargetIdentity: Codable {
   var `id`: String
   var `class`: String
-  var `bounds`: [Int64]
   var `enabled`: Bool
   var `editable`: Bool
 }

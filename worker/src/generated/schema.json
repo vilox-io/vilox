@@ -10495,7 +10495,7 @@
     },
     "NativeActTargetIdentity": {
       "type": "object",
-      "description": "The observed native target that a protected local input is authorized to enter. The executor compares these facts after target resolution and immediately before each input step, so a same-app navigation to another control cannot redirect a sensitive value.",
+      "description": "The observed native target that a protected local input is authorized to enter. The executor compares these semantic facts after target resolution and immediately before each input step, so a same-app navigation to another control cannot redirect a sensitive value. Layout geometry is deliberately excluded: the keyboard, IME switch or a scroll into view may move the same control between observation and injection.",
       "properties": {
         "id": {
           "type": "string",
@@ -10504,16 +10504,6 @@
         "class": {
           "type": "string",
           "minLength": 1
-        },
-        "bounds": {
-          "type": "array",
-          "items": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "minItems": 4,
-          "maxItems": 4
         },
         "enabled": {
           "type": "boolean"
@@ -10525,7 +10515,6 @@
       "required": [
         "id",
         "class",
-        "bounds",
         "enabled",
         "editable"
       ],

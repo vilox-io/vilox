@@ -111,7 +111,6 @@ export interface NativeActTarget {
 export interface NativeActTargetIdentity {
   id: string;
   class: string;
-  bounds: Array<number>;
   enabled: boolean;
   editable: boolean;
 }

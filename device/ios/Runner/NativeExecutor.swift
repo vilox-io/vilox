@@ -45,18 +45,16 @@ private enum NativeTargetValidation {
         return fields.union(["id", "class", "package", "bounds", "inputProtection", "enabled", "visible", "editable", "scrollable"])
     }
     static func validateTargetIdentity(node: [String: Any], against identity: NativeActTargetIdentity) throws {
-        let required: Set<String> = ["id", "class", "bounds", "enabled", "editable"]
+        let required: Set<String> = ["id", "class", "enabled", "editable"]
         let unavailable = Set(node["unavailableFields"] as? [String] ?? [])
         guard unavailable.isDisjoint(with: required),
               let id = node["id"] as? String,
               let className = node["class"] as? String,
-              let rawBounds = node["bounds"] as? [Int], rawBounds.count == 4,
               let enabled = node["enabled"] as? Bool,
               let editable = node["editable"] as? Bool else {
             throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
         }
-        let bounds = rawBounds.map(Int64.init)
-        guard id == identity.id, className == identity.`class`, bounds == identity.bounds,
+        guard id == identity.id, className == identity.`class`,
               enabled == identity.enabled, editable == identity.editable else {
             throw NativeActFailureError.code("NATIVE_ACT_TARGET_MISMATCH")
         }

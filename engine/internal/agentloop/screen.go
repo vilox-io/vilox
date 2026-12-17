@@ -274,24 +274,18 @@ func localInputProtection(node screenNode) string {
 }
 
 func observedTargetIdentity(node contracts.UINode) (contracts.NativeActTargetIdentity, bool) {
-	if strings.TrimSpace(node.ID) == "" || node.Class == "" || node.Editable == nil || len(node.Bounds) != 4 {
+	if strings.TrimSpace(node.ID) == "" || node.Class == "" || node.Editable == nil {
 		return contracts.NativeActTargetIdentity{}, false
 	}
 	for _, field := range node.UnavailableFields {
 		switch field {
-		case "id", "class", "bounds", "enabled", "editable":
-			return contracts.NativeActTargetIdentity{}, false
-		}
-	}
-	for _, value := range node.Bounds {
-		if value < 0 || value > 9007199254740991 {
+		case "id", "class", "enabled", "editable":
 			return contracts.NativeActTargetIdentity{}, false
 		}
 	}
 	return contracts.NativeActTargetIdentity{
 		ID:       node.ID,
 		Class:    node.Class,
-		Bounds:   append([]int64(nil), node.Bounds...),
 		Enabled:  node.Enabled,
 		Editable: *node.Editable,
 	}, true

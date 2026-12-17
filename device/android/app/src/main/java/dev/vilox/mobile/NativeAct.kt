@@ -30,46 +30,29 @@ internal interface ActDriver {
     fun screenshot(current: () -> Unit): ActScreenshot
 }
 
-internal fun nativeIdentityBounds(value: Any?): List<Long>? {
-    val array = value as? JSONArray ?: return null
-    if (array.length() != 4) return null
-    val bounds = ArrayList<Long>(4)
-    for (index in 0 until 4) {
-        val number = array.opt(index) as? Number ?: return null
-        val asDouble = number.toDouble()
-        val asLong = number.toLong()
-        if (!asDouble.isFinite() || asDouble < 0 || asLong < 0 || asLong > 9007199254740991L ||
-            asDouble != asLong.toDouble()) return null
-        bounds.add(asLong)
-    }
-    return bounds
-}
-
 internal fun validateTargetIdentity(
     id: String?,
     className: String?,
-    bounds: List<Long>?,
     enabled: Boolean?,
     editable: Boolean?,
     identity: NativeActTargetIdentity,
 ) {
-    if (id == null || className == null || bounds == null || bounds.size != 4 || enabled == null || editable == null) {
+    if (id == null || className == null || enabled == null || editable == null) {
         throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
     }
-    if (id != identity.id || className != identity.`class` || bounds != identity.bounds ||
+    if (id != identity.id || className != identity.`class` ||
         enabled != identity.enabled || editable != identity.editable) {
         throw NativeActAbort("NATIVE_ACT_TARGET_MISMATCH")
     }
 }
 
 internal fun validateTargetIdentity(node: JSONObject, identity: NativeActTargetIdentity) {
-    if (NativeNodeFacts.unavailable(node, listOf("id", "class", "bounds", "enabled", "editable"))) {
+    if (NativeNodeFacts.unavailable(node, listOf("id", "class", "enabled", "editable"))) {
         throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
     }
     validateTargetIdentity(
         id = NativeNodeFacts.value(node, "id") as? String,
         className = NativeNodeFacts.value(node, "class") as? String,
-        bounds = nativeIdentityBounds(NativeNodeFacts.value(node, "bounds")),
         enabled = NativeNodeFacts.value(node, "enabled") as? Boolean,
         editable = NativeNodeFacts.value(node, "editable") as? Boolean,
         identity = identity,
