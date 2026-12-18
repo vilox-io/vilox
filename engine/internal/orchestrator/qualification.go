@@ -1,9 +1,17 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"os"
+	"path"
 	"path/filepath"
+	"strings"
+
+	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
 func (o *Orchestrator) QualifyCase(ctx context.Context, workspace, original string, devices []string) (string, error) {
@@ -25,6 +33,277 @@ func (o *Orchestrator) QualifyCase(ctx context.Context, workspace, original stri
 	return o.StartFiles(ctx, workspace, RunRequest{
 		Cases:   []string{filepath.Join(w.Root, filepath.FromSlash(name))},
 		Devices: append([]string{}, devices...),
-		Kind:    "qualify", Repeat: 2,
+		Kind:    "qualify", Repeat: qualificationRepeat,
 	})
+}
+
+const qualificationRepeat = 2
+
+type qualificationCellKey struct {
+	caseID   string
+	deviceID string
+}
+
+type qualificationAttemptKey struct {
+	qualificationCellKey
+	attempt int
+}
+
+type qualificationResultFile struct {
+	RunID              string                       `json:"runId"`
+	Status             string                       `json:"status"`
+	CleanupErrors      []json.RawMessage            `json:"cleanupErrors"`
+	EvidenceIncomplete bool                         `json:"evidenceIncomplete"`
+	Cells              []qualificationAttemptResult `json:"cells"`
+	Running            []json.RawMessage            `json:"running"`
+}
+
+type qualificationAttemptResult struct {
+	CaseID             string               `json:"caseId"`
+	DeviceID           string               `json:"deviceId"`
+	Attempt            *int                 `json:"attempt"`
+	Status             string               `json:"status"`
+	EvidenceIncomplete bool                 `json:"evidenceIncomplete"`
+	AITiming           *qualificationTiming `json:"aiTiming"`
+}
+
+type qualificationTiming struct {
+	Requests   *int64 `json:"requests"`
+	Failures   *int64 `json:"failures"`
+	DurationMs *int64 `json:"durationMs"`
+}
+
+func (timing *qualificationTiming) zero() bool {
+	return timing != nil &&
+		timing.Requests != nil && *timing.Requests == 0 &&
+		timing.Failures != nil && *timing.Failures == 0 &&
+		timing.DurationMs != nil && *timing.DurationMs == 0
+}
+
+type qualificationAssertion struct {
+	ModelJudged *bool   `json:"modelJudged"`
+	Expected    *string `json:"expected"`
+	Actual      *string `json:"actual"`
+}
+
+type qualificationStep struct {
+	Attempt       int                     `json:"attempt"`
+	Action        string                  `json:"action"`
+	Status        string                  `json:"status"`
+	Screenshot    string                  `json:"screenshot"`
+	Tree          string                  `json:"tree"`
+	EvidenceError string                  `json:"evidenceError"`
+	Assertion     *qualificationAssertion `json:"assertion"`
+}
+
+func qualificationRunComplete(run *rundir.Run, summary rundir.Summary) bool {
+	record := run.Record()
+	plan := run.Plan()
+	if summary.RunID != run.ID() || record.RunID != run.ID() ||
+		summary.Kind != "qualify" || record.Kind != "qualify" ||
+		summary.Status != rundir.StatusPassed || record.Status != rundir.StatusPassed ||
+		summary.EvidenceIncomplete || record.EvidenceIncomplete ||
+		len(summary.CleanupErrors) != 0 || len(record.CleanupErrors) != 0 ||
+		plan.Repeat != qualificationRepeat || len(plan.Cells) != 0 ||
+		len(plan.Cases) == 0 || len(plan.Devices) == 0 {
+		return false
+	}
+
+	raw, err := os.ReadFile(filepath.Join(run.Dir(), "result.json"))
+	if err != nil {
+		return false
+	}
+	var result qualificationResultFile
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return false
+	}
+	if result.RunID != run.ID() || result.Status != rundir.StatusPassed || result.EvidenceIncomplete ||
+		len(result.CleanupErrors) != 0 || len(result.Running) != 0 {
+		return false
+	}
+
+	rawAttempts := make(map[qualificationAttemptKey]bool)
+	attemptsPerCell := make(map[qualificationCellKey]int)
+	for _, cell := range result.Cells {
+		if cell.CaseID == "" || cell.DeviceID == "" || cell.Attempt == nil || *cell.Attempt < 1 ||
+			cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete || !cell.AITiming.zero() {
+			return false
+		}
+		cellKey := qualificationCellKey{caseID: cell.CaseID, deviceID: cell.DeviceID}
+		attemptKey := qualificationAttemptKey{qualificationCellKey: cellKey, attempt: *cell.Attempt}
+		if rawAttempts[attemptKey] {
+			return false
+		}
+		rawAttempts[attemptKey] = true
+		attemptsPerCell[cellKey]++
+	}
+
+	typedResults := run.Results()
+	typedAttempts := make(map[qualificationAttemptKey]bool)
+	for _, cell := range typedResults {
+		if cell.CaseID == "" || cell.DeviceID == "" || cell.Attempt < 1 ||
+			cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete {
+			return false
+		}
+		attemptKey := qualificationAttemptKey{
+			qualificationCellKey: qualificationCellKey{caseID: cell.CaseID, deviceID: cell.DeviceID},
+			attempt:              cell.Attempt,
+		}
+		if typedAttempts[attemptKey] {
+			return false
+		}
+		typedAttempts[attemptKey] = true
+	}
+	if len(typedAttempts) != len(rawAttempts) {
+		return false
+	}
+	for attemptKey := range rawAttempts {
+		if !typedAttempts[attemptKey] {
+			return false
+		}
+	}
+
+	plannedCells := make(map[qualificationCellKey]bool)
+	for _, item := range plan.Cases {
+		for _, deviceID := range plan.Devices {
+			cellKey := qualificationCellKey{caseID: item.CaseID, deviceID: deviceID}
+			if plannedCells[cellKey] {
+				return false
+			}
+			plannedCells[cellKey] = true
+		}
+	}
+	if len(plannedCells) == 0 || len(attemptsPerCell) != len(plannedCells) {
+		return false
+	}
+	runRoot, err := os.OpenRoot(run.Dir())
+	if err != nil {
+		return false
+	}
+	defer runRoot.Close()
+	for cellKey := range plannedCells {
+		if attemptsPerCell[cellKey] != qualificationRepeat {
+			return false
+		}
+		for attempt := 1; attempt <= qualificationRepeat; attempt++ {
+			attemptKey := qualificationAttemptKey{qualificationCellKey: cellKey, attempt: attempt}
+			if !rawAttempts[attemptKey] || !typedAttempts[attemptKey] {
+				return false
+			}
+			if !qualificationAttemptComplete(runRoot, cellKey.caseID, cellKey.deviceID, attempt) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func qualificationAttemptComplete(runRoot *os.Root, caseID, deviceID string, attempt int) bool {
+	attemptPrefix := filepath.ToSlash(rundir.AttemptPath(caseID, deviceID, attempt))
+	steps, ok := readQualificationSteps(runRoot, path.Join(attemptPrefix, "steps.jsonl"))
+	if !ok {
+		return false
+	}
+	evidencePaths := make([]string, 0)
+	for _, step := range steps {
+		if step.Attempt != attempt || step.Action == "" || step.Action == "agent.check" {
+			return false
+		}
+		switch step.Status {
+		case rundir.StatusPassed, rundir.StatusFailed, rundir.StatusUnverified, rundir.StatusCancelled:
+		default:
+			return false
+		}
+		if step.Assertion != nil {
+			if step.Assertion.ModelJudged == nil || *step.Assertion.ModelJudged ||
+				step.Assertion.Expected == nil || *step.Assertion.Expected == "" ||
+				step.Assertion.Actual == nil || *step.Assertion.Actual == "" {
+				return false
+			}
+		} else if step.Status == rundir.StatusPassed && strings.HasPrefix(step.Action, "check.") {
+			return false
+		}
+		if step.EvidenceError != "" {
+			return false
+		}
+		requiresEvidence := step.Assertion != nil ||
+			step.Status == rundir.StatusFailed || step.Status == rundir.StatusUnverified
+		if step.Status == rundir.StatusCancelled {
+			requiresEvidence = false
+		}
+		if !requiresEvidence {
+			continue
+		}
+		if step.Screenshot == "" || step.Tree == "" {
+			return false
+		}
+		evidencePaths = append(evidencePaths, step.Screenshot, step.Tree)
+	}
+	if len(evidencePaths) == 0 {
+		return true
+	}
+	for _, recorded := range evidencePaths {
+		if !qualificationEvidenceExists(runRoot, attemptPrefix, recorded) {
+			return false
+		}
+	}
+	return true
+}
+
+func readQualificationSteps(root *os.Root, file string) ([]qualificationStep, bool) {
+	handle, err := root.Open(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, true
+	}
+	if err != nil {
+		return nil, false
+	}
+	raw, readErr := io.ReadAll(handle)
+	closeErr := handle.Close()
+	if readErr != nil || closeErr != nil {
+		return nil, false
+	}
+	steps := make([]qualificationStep, 0)
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
+			continue
+		}
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &object); err != nil || object == nil {
+			return nil, false
+		}
+		var step qualificationStep
+		if err := json.Unmarshal(trimmed, &step); err != nil {
+			return nil, false
+		}
+		steps = append(steps, step)
+	}
+	return steps, true
+}
+
+func qualificationEvidenceExists(root *os.Root, attemptPrefix, recorded string) bool {
+	if recorded == "" {
+		return false
+	}
+	clean := filepath.Clean(filepath.FromSlash(recorded))
+	if clean == "." || clean == ".." || filepath.IsAbs(clean) ||
+		strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return false
+	}
+	relative, err := filepath.Rel(filepath.Clean(filepath.FromSlash(attemptPrefix)), clean)
+	if err != nil || relative == "." || relative == ".." || filepath.IsAbs(relative) ||
+		strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return false
+	}
+	name := path.Join(attemptPrefix, filepath.ToSlash(relative))
+	info, err := root.Stat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 {
+		return false
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	return file.Close() == nil
 }

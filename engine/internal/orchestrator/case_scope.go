@@ -160,18 +160,25 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 			}
 		}
 		matrix := rundir.Matrix(run.Record(), run.Results())
-		complete := summary.Status == rundir.StatusPassed && !summary.EvidenceIncomplete && len(summary.CleanupErrors) == 0
-		files := make(map[string]bool)
+		matchedFiles := make(map[string]bool)
 		casePaths := make(map[string]string)
 		// A qualification applies only to the archived source bytes it ran.
 		for _, item := range plan.Cases {
 			casePaths[item.CaseID] = item.Path
 			if current, exists := caseHashes[item.Path]; exists && current == inputHashes[item.Path] {
-				files[item.Path] = complete
+				matchedFiles[item.Path] = true
 			}
 		}
-		if len(files) == 0 {
+		if len(matchedFiles) == 0 {
 			continue
+		}
+		complete := summary.Status == rundir.StatusPassed && !summary.EvidenceIncomplete && len(summary.CleanupErrors) == 0
+		if complete {
+			complete = qualificationRunComplete(run, summary)
+		}
+		files := make(map[string]bool, len(matchedFiles))
+		for name := range matchedFiles {
+			files[name] = complete
 		}
 		matchedCells := make(map[string]int)
 		for _, cell := range matrix {
@@ -180,7 +187,8 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 				continue
 			}
 			matchedCells[name]++
-			if cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete || cell.PassedAttempts != plan.Repeat {
+			if cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete ||
+				cell.Attempts != plan.Repeat || cell.PassedAttempts != plan.Repeat {
 				files[name] = false
 			}
 		}
