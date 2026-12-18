@@ -52,6 +52,8 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 			return s.workspaceTransfer(ctx, r)
 		}
 		return s.workspaceOperation(ctx, p, r)
+	case "lab":
+		return s.labOperation(ctx, p, r)
 	case "device":
 		if r.Method == "device.groups" {
 			return s.deviceGroups(ctx, r)

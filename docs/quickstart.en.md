@@ -17,17 +17,17 @@ This guide covers Vilox 0.4.0. Check your installed version with `vilox version`
 and use the matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
-[Vilox Lab](https://github.com/vilox-io/vilox-lab) lives in a separate
-repository and releases independently. The `main` release pipeline does not
-bundle the Lab apps, cases, or a Lab workspace. Development builds can opt into
-the offline nickname example with `--example-workspace DIR`; release builds do
-not include that optional example.
+Studio installs the first-run Lab example from official
+[Vilox Lab](https://github.com/vilox-io/vilox-lab) release assets for the
+platforms you select, into one managed Lab workspace. The Vilox runtime does
+not bundle the Lab apps, cases, or a Lab workspace. The full source Lab and its
+acceptance suite remain in the separate `vilox-lab` repository.
 
 To upgrade or migrate an existing installation, see [Updates](../README.md#updates).
 
 ## Prepare a simulator
 
-You only need one simulator to run the example. Use any platform whose toolchain is already installed.
+For the Lab example, prepare the tools and start one simulator for each platform you want to verify. You can select one platform or several.
 
 | Platform | Where to start it | Tools Vilox uses |
 | --- | --- | --- |
@@ -41,29 +41,31 @@ After starting a simulator, run `vilox device list` and verify that its `kind` i
 
 ## Run the example
 
-Open the workspace menu in Studio and select **新建工作区 → Lab 示例**. Download the archive for your simulator, extract it, and paste the path to the directory containing `example.json`. Create the workspace, select a matching simulator and click **运行示例**.
+On a fresh installation with no workspace, Studio's home page lists the platforms to verify directly: **all three simulators** (Android + iOS + HarmonyOS), **Android + iOS**, or any custom selection of one or more platforms. Vilox downloads only the official Vilox Lab release assets for the selected platforms, verifies their size and SHA-256, and merges them into one managed **Lab** workspace. It does not create a separate Lab for each platform, and you do not need to download or extract an archive, enter a directory, or provide `example.json`.
 
-Alternatively, run these commands from the extracted directory.
+After installation, the same page shows each platform's simulator status. When every selected platform has an available simulator, Studio prepares any required executors concurrently and runs the single example case (`cases/first-run.vilox.ts`) across all selected simulators in one run. If any selected platform has no simulator, is occupied, or lacks its SDK or tools, Studio shows a prompt for that platform and stops without submitting a partial run.
+
+Open the run details to inspect the multi-platform columns, the `Nickname: Vilox` assertion, and screenshots. You can also [view a recorded example screenshot](../studio/public/lab-nickname.jpg). The example checks the Lab app's nickname echo and runs offline.
+
+To add a platform later to the same Lab, select it on the example page and click **添加平台并运行** (Add platform and run). Vilox downloads only the missing platform and preserves existing platforms, configuration, and run history. A removed Lab workspace is not recreated on restart or upgrade; use **安装 Lab 示例** (Install Lab example) from the workspace menu to install it explicitly again.
+
+The CLI uses the same `lab.install` capability as Studio. For example, to install Android and iOS:
 
 ```sh
-vilox workspace create --root "$PWD" --example true
-vilox web open
+vilox lab install --json '{"platforms":["android","ios"]}'
 ```
 
-Select **Lab** in the workspace menu. Open **用例** (Cases), select `cases/first-run.vilox.ts`, and run it on the matching simulator. Open the run to inspect the nickname assertion and screenshot.
+Replace `platforms` with any non-empty array of `android`, `ios`, and `harmony`.
 
-Follow the [Lab guide](https://github.com/vilox-io/vilox-lab#run-cases) to clone
-and register the separate checkout, then run the reference cases and acceptance
-suite. The nickname assertion should read `Nickname: Vilox`. A
-[recorded screenshot](../studio/public/lab-nickname.jpg) is available without a
-device. A Lab or example workspace created by an older installation or a
-development build stays where it is and is not recreated after removal.
+This lightweight first-run example covers simulators and contains one nickname case. Physical devices still require separate connection, authorization, signing, and preparation as described under [Physical devices](#physical-devices). The full source Lab and its acceptance suite live in the separate [`vilox-lab`](https://github.com/vilox-io/vilox-lab#run-cases) repository; clone and register that checkout to run the full acceptance suite.
 
 ## Use your own app
 
 This walkthrough uses an Android emulator and a debug APK. Prepare the [Android tools](#prepare-a-simulator), the APK package name, and a unique piece of text visible on the app's first screen.
 
 In Studio, select or create a workspace from the upper-left workspace menu. When creating one, choose **托管工作区** (Managed workspace) to let Vilox create the directory, or **已有目录** (Existing directory) to register a local project in place.
+
+On a fresh installation with no workspace, you can also click **使用自己的 App** (Use your own app) on the Studio home page to create or register a workspace.
 
 Open **设置 → 工作区与应用** (Settings → Workspaces & apps) and use **当前工作区的应用** (Applications in the current workspace) to add or edit applications: enter the application name, logical application ID `appId`, and Android, iOS, and HarmonyOS package IDs, with optional physical-device and simulator overrides. A workspace can have a primary application (`appId` and `apps`) plus additional applications in `applications[]`. Each configured application uses a logical ID stored separately from its platform package or bundle IDs. Targets such as `android:physical` or `ios:simulator` override the platform default. An additional application requires a name, a unique logical ID, and at least one platform package ID. **添加应用** (Add application) updates only the current workspace and does not create a workspace or move its directory. Studio also rejects duplicate logical IDs and duplicate package or bundle IDs for the same platform within a workspace.
 
@@ -186,7 +188,7 @@ vilox run import --workspace TARGET_WORKSPACE_ID --file path/to/run.vilox.zip
 
 Use the workspace menu in Studio's upper-left corner to switch workspaces, create one, or open **管理工作区** (Manage workspaces). When creating one, choose **托管工作区** (Managed workspace) to let Vilox create the directory, or **已有目录** (Existing directory) to register a local project in place. In **设置 → 工作区与应用** (Settings → Workspaces & apps), the **工作区** (Workspaces) section lists all workspaces and lets you switch between them, while **当前工作区的应用** (Applications in the current workspace) adds or edits logical applications with their `appId` and platform package IDs.
 
-On first initialization, Vilox creates a default local workspace, or the example workspace when a development build includes one. Studio restores the last selected workspace on normal startup; a URL that names a workspace selects that workspace instead. Keep at least one ordinary workspace. Only an example workspace marked by the build can be removed when it is the sole workspace, and Vilox does not recreate it afterward.
+On a fresh installation with no workspace, Studio's home page shows the platform picker for installing the Lab example, and also offers **使用自己的 App** (Use your own app) to create or register a workspace. Studio restores the last selected workspace on normal startup; a URL that names a workspace selects that workspace instead. Keep at least one ordinary workspace. A Lab example workspace can be removed when it is the sole workspace; Vilox does not recreate it on restart or upgrade, and you can install it explicitly again with **安装 Lab 示例** (Install Lab example) from the workspace menu.
 
 Before removing a workspace, check its name, path, case files, and run count. A normal removal clears the workspace registration and that workspace's Vilox-private configuration, including application configuration, plugin selections and configuration, sessions, model configuration, workspace environment variables and credentials, catalog source state, and capture hosts. Shared plugin accounts in the machine-level account library are preserved. It preserves project files, cases, Mocks, and run archives in the directory. Automatic cleanup no longer covers those archived runs. A managed directory can also be deleted permanently, including all cases, Mocks, pinned runs, and other files. Vilox never deletes an external directory. Removing an additional application only removes it from the current workspace's application list and keeps the workspace directory, cases, Mocks, run records, plugins, and capture hosts.
 
@@ -211,7 +213,7 @@ vilox device groups --action list
 
 ## Physical devices
 
-Connect and prepare physical devices separately as described in the [device guide](devices.md). Physical-device executors in the release bundle are signed on your Mac. The optional example added by a development build includes only the simulator Lab app and is not part of a `main` release build.
+Connect and prepare physical devices separately as described in the [device guide](devices.md), including authorization, executor signing, and signing the app under test. Physical-device executors in the release bundle are signed on your Mac. The first-run Lab example installs simulator apps only; the full source Lab on physical devices follows the separate repository's guide.
 
 - Android uses the JDK and Android SDK Build Tools for signing. Later upgrades reuse the local key.
 - iPhone requires an Apple development certificate and a development provisioning profile that matches your Runner Bundle ID and covers the target iPhone.

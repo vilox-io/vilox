@@ -39,7 +39,7 @@ vilox web open
 
 ## 快速开始
 
-若要按独立的 Lab 指南运行示例，**任选一个平台**，在 Mac 上装好对应工具并启动一台模拟器。下表的工具和系统镜像要求同样适用于 Vilox 执行器。
+要运行 Lab 示例，选择一个或多个平台，在 Mac 上装好对应工具，并为每个所选平台启动一台模拟器。下表的工具和系统镜像要求同样适用于 Vilox 执行器。
 
 | 平台 | 本机工具 | Lab 模拟器 |
 | --- | --- | --- |
@@ -51,13 +51,19 @@ vilox web open
 
 ### 运行 Lab 示例
 
-从 [Lab 发布页](https://github.com/vilox-io/vilox-lab/releases/latest) 下载对应模拟器的示例包，按[快速开始](docs/quickstart.md#运行示例)运行内置用例。
+全新安装且没有工作区时，Studio 首页会直接让用户选择要验证的平台：**三端模拟器**（Android + iOS + HarmonyOS）、**Android + iOS**，或自行勾选任意平台组合。Vilox 只下载所选平台对应的官方 [Vilox Lab](https://github.com/vilox-io/vilox-lab) release 资产，校验大小和 SHA-256 后合并进同一个受管的 **Lab** 工作区。不会为每个平台单独创建 Lab，也不需要手动下载或解压压缩包、填写目录路径或准备 `example.json`。
 
-[Vilox Lab](https://github.com/vilox-io/vilox-lab) 独立发布。你可以单独安装、更新或移除对应模拟器的示例。
+安装完成后，同一页会显示各平台的模拟器状态。所有所选平台的模拟器都就绪时，Studio 会并发准备所需执行器，并用一条示例用例在所选模拟器上发起一次多平台运行。任一已选平台缺少模拟器、模拟器被占用，或缺少对应 SDK/工具时，Studio 会给出该平台的提示，不会提交半套运行。打开运行详情可查看多平台列、`Nickname: Vilox` 昵称断言和截图；没有设备时也可以先看[示例截图](studio/public/lab-nickname.jpg)。
 
-`main` 的开发构建可通过 `--example-workspace DIR` 选择附带离线昵称示例（见[源码构建](#源码构建)）。要运行完整的源码 Lab，请克隆独立仓库并按[运行指南](https://github.com/vilox-io/vilox-lab#run-cases)登记该目录、运行验收套件。[昵称用例](https://github.com/vilox-io/vilox-lab/blob/main/example/first-run.ts)的期望值为 `Nickname: Vilox`；没有设备时也可以先看[示例截图](studio/public/lab-nickname.jpg)。
+要在同一个 Lab 中继续添加平台，在示例页选中缺少的平台并点击 **添加平台并运行**，Vilox 只下载新增平台，已有平台、配置和运行历史都会保留。删除 Lab 工作区后，重启或升级 Vilox 都不会自动恢复；需要时从工作区菜单选择 **安装 Lab 示例** 显式重新安装。
 
-由旧版安装或开发构建创建的 Lab 或示例工作区会保留在原处。移除后，即使重启或升级 Vilox 也不会重新创建。
+CLI 与 Studio 使用同一 `lab.install` 能力。下面示例安装 Android 和 iOS；`platforms` 可换成 `android`、`ios`、`harmony` 的任意非空数组：
+
+```sh
+vilox lab install --json '{"platforms":["android","ios"]}'
+```
+
+这个轻量的首次运行示例只覆盖模拟器，且只有一条昵称用例。真机仍需单独完成连接、授权、签名和准备，见[使用真机](#使用真机)。完整的源码 Lab 及其验收套件仍在独立仓库 [`vilox-lab`](https://github.com/vilox-io/vilox-lab#run-cases) 中；克隆并登记该目录后可运行完整验收套件。
 
 ### 把一次探索变成回归用例
 
@@ -240,24 +246,10 @@ python3 third_party/scrcpy/build.py \
   --android-sdk "$ANDROID_HOME"
 ```
 
-以下两种构建方式选一种。构建会替换 `--output` 指定的候选包目录。
-
-**普通开发包**（仅含 Runtime，不附带示例工作区）
+构建开发版 Runtime，构建会替换 `--output` 指定的候选包目录。
 
 ```sh
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
-```
-
-**带 Lab 示例的开发包**
-
-[构建 Lab App](https://github.com/vilox-io/vilox-lab#build-the-demo-apps) 还需要 Swift 6.1+ 和 `PATH` 中的 `xcodegen`。
-请把独立仓库 [`vilox-lab`](https://github.com/vilox-io/vilox-lab#run-cases) 克隆到本仓库的同级目录，使下文的 `../vilox-lab/package-example.py` 可用（也可替换为自己的克隆路径）；再把三端模拟器 App 和用例打包到一个新目录或空目录，并在构建时通过 `--example-workspace DIR` 附带这份示例工作区。这个可选离线示例用于开发构建，不包含在 `main` 的发布构建中。
-
-```sh
-export PATH="$PWD/.toolchains/gradle-8.13/bin:$PATH"
-python3 ../vilox-lab/package-example.py --output .checks/lab-example
-python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned \
-  --example-workspace .checks/lab-example
 ```
 
 验证候选包。如果 Engine 正在运行，安装前先用 `vilox engine stop --drain --wait` 等待当前任务结束并停止引擎。

@@ -26,7 +26,7 @@ Studio、CLI 和 MCP 通过同一套 Engine 契约读写工作区和运行数据
 | `bytes` | 托管工作区统计目录内全部普通文件。外部工作区只统计 `runs/`、`mocks/`、用例文件和根目录 `vilox.config.ts`。符号链接不计 |
 | `busy` | 存在运行、抓包、录制、任务或未结束的 Agent 会话 |
 
-`workspace.remove({workspaceId, deleteFiles})` 默认只移除登记。`deleteFiles=true` 仅适用于托管工作区，并在提交前检查最后一个工作区和忙状态。最后一个普通工作区返回 `WORKSPACE_LAST`。首次初始化时生成的 Lab 示例允许单独移除，即使它是唯一的工作区。重启和升级沿用已有数据目录的初始化记录，不会重新创建示例。占用期间返回 `WORKSPACE_BUSY`，对外部工作区彻底删除返回 `WORKSPACE_NOT_MANAGED`。
+`workspace.remove({workspaceId, deleteFiles})` 默认只移除登记。`deleteFiles=true` 仅适用于托管工作区，并在提交前检查最后一个工作区和忙状态。最后一个普通工作区返回 `WORKSPACE_LAST`。受管的 Lab 示例工作区允许单独移除，即使它是唯一的工作区。启动、重启和升级都不会自动创建或恢复 Lab；只有用户显式通过 `lab.install` 或 Studio 安装入口才会重新创建。占用期间返回 `WORKSPACE_BUSY`，对外部工作区彻底删除返回 `WORKSPACE_NOT_MANAGED`。
 
 托管目录彻底删除采用两阶段提交。先把项目目录改名为 `managed/removing-*`，再删除登记。登记提交前失败会恢复原目录。登记提交后若最终文件删除失败，工作区已不可见，残留目录留在 `managed/` 下，调用返回 `WORKSPACE_FILES_DELETE_FAILED`。
 

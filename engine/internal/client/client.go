@@ -5,9 +5,9 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"github.com/vilox-io/vilox/engine/contracts"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/vilox-io/vilox/engine/contracts"
 	"io"
 	"net"
 	"net/http"
@@ -88,6 +88,12 @@ func WithRPCBudget(ctx context.Context, method string) (context.Context, context
 	if method == "device.prepare" {
 		// A Harmony preparation may await two platform install receipts, each
 		// bounded at five minutes; the transport must not cut them short.
+		budget = 15 * time.Minute
+	}
+	if method == "lab.install" {
+		// Installing a multi-platform Lab downloads and verifies bounded
+		// official release archives, so the client budget must cover the
+		// same operation as the download client.
 		budget = 15 * time.Minute
 	}
 	return context.WithTimeout(ctx, budget)

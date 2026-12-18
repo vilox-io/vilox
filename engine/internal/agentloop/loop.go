@@ -842,6 +842,9 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			callCtx, launchWatch = context.WithCancel(ctx)
 			defer launchWatch()
 		}
+		if method == "lab.install" {
+			callCtx = withToolSession(callCtx, session.ID)
+		}
 		result, err = s.callTool(s.recordCalls(callCtx, &session, session.Step, call.ID), session, method, dispatchParams)
 		finishReadback()
 		if err == nil {
@@ -850,6 +853,9 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			if verified != nil {
 				result = verified
 			}
+		}
+		if err == nil && method == "lab.install" {
+			err = s.verifyLabInstall(ctx, session.WorkspaceID, result, params)
 		}
 	}
 	call.EndedAt = store.Now()

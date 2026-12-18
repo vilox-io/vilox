@@ -8613,6 +8613,34 @@
         }
       ]
     },
+    "LabInstallResult": {
+      "type": "object",
+      "properties": {
+        "workspace": {
+          "$ref": "#/$defs/Workspace"
+        },
+        "version": {
+          "type": "string"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "platforms": {
+          "type": "array",
+          "description": "Installed platforms in canonical order: android, ios, harmony.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "workspace",
+        "version",
+        "tag",
+        "platforms"
+      ],
+      "additionalProperties": false
+    },
     "MockAck": {
       "type": "object",
       "properties": {
@@ -18447,10 +18475,6 @@
       "params": {
         "type": "object",
         "properties": {
-          "example": {
-            "type": "boolean",
-            "description": "Register a downloaded Lab example from root using its example.json and platform mappings."
-          },
           "applications": {
             "type": "array",
             "items": {
@@ -18573,6 +18597,50 @@
           "workspaceId"
         ],
         "additionalProperties": false
+      }
+    },
+    "lab.install": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "destructive": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "platforms": {
+            "type": "array",
+            "description": "Platforms to install into the managed Lab example workspace. Duplicate platforms are ignored.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "android",
+                "ios",
+                "harmony"
+              ]
+            }
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(\\+([0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*))?$",
+            "description": "Optional semantic Lab release version. Adding missing platforms keeps the installed Lab version; a new Lab uses the latest release. A different version updates all installed platforms in that Lab."
+          },
+          "workspaceId": {
+            "type": "string",
+            "description": "Existing managed Lab example workspace to update; defaults to the managed Lab workspace."
+          }
+        },
+        "required": [
+          "platforms"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "lab install",
+      "mcp": "vilox_workspace",
+      "description": "Install selected Android, iOS and HarmonyOS simulator apps into the managed Lab example workspace, keeping one Lab release version.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/LabInstallResult"
       }
     },
     "device.list": {

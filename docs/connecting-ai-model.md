@@ -62,6 +62,6 @@ vilox --workspace WORKSPACE_ID model probe --connection-id main
 
 ## 相关文档
 
-- [快速入门](quickstart.md)完整演示离线示例与“把探索变成用例”的流程。
+- [快速入门](quickstart.md)完整演示安装 Lab 示例与“把探索变成用例”的流程。
 - [常见问题与错误码](troubleshooting.md)列出设备、抓包和插件错误码。
 - [CLI 和 MCP](cli-and-mcp.md)说明工作区选择与命令约定。

@@ -102,8 +102,8 @@ before retrying exploration. If the probe passes but exploration still fails:
 
 ## Related guides
 
-- [Quickstart](quickstart.en.md) walks through the offline example and
-  exploration-to-case flow.
+- [Quickstart](quickstart.en.md) walks through installing the Lab example and
+  the exploration-to-case flow.
 - [Troubleshooting](troubleshooting.md) lists device, capture, and plugin error codes.
 - [CLI and MCP](cli-and-mcp.md) documents workspace selection and command
   conventions.

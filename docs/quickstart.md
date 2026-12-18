@@ -15,13 +15,13 @@ vilox web open
 `vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
 本指南适用于 Vilox 0.4.0。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
 
-[Vilox Lab](https://github.com/vilox-io/vilox-lab) 位于独立仓库并独立发布。`main` 的发布流程不捆绑 Lab App、用例或 Lab 工作区。开发构建可用 `--example-workspace DIR` 选择附带离线昵称示例，正式发布构建不包含该可选示例。
+首次运行的 Lab 示例由 Studio 按所选平台下载官方 [Vilox Lab](https://github.com/vilox-io/vilox-lab) release 资产，并合并安装到受管的 Lab 工作区；Vilox 运行时不预置 Lab App、用例或 Lab 工作区。完整的源码 Lab 及其验收套件仍在独立的 `vilox-lab` 仓库中。
 
 升级或迁移已有安装，见[升级说明](../README.zh-CN.md#升级)。
 
 ## 准备模拟器
 
-运行示例只需启动一台模拟器。选择已有工具链的平台即可。
+运行 Lab 示例时，为每个要验证的平台准备工具链并启动一台模拟器；可以只选一个平台，也可以同时选多个平台。
 
 | 平台 | 从哪里启动 | Vilox 使用的工具 |
 | --- | --- | --- |
@@ -35,22 +35,29 @@ vilox web open
 
 ## 运行示例
 
-在 Studio 左上角打开工作区菜单，选择 **新建工作区 → Lab 示例**。下载对应模拟器的压缩包并解压，粘贴含有 `example.json` 的目录路径。创建后选择匹配的模拟器，点击 **运行示例**。
+全新安装且没有工作区时，Studio 首页会直接列出要验证的平台：**三端模拟器**（Android + iOS + HarmonyOS）、**Android + iOS**，或自行勾选任意平台组合（至少一个）。Vilox 只下载所选平台对应的官方 Vilox Lab release 资产，校验大小和 SHA-256 后合并安装到同一个受管的 **Lab** 工作区，不会为每个平台单独创建 Lab，也不需要手动下载或解压压缩包、填写目录或 `example.json`。
 
-也可以从解压目录运行以下命令。
+安装完成后，同一页会显示各平台的模拟器状态。所有所选平台的模拟器都就绪时，Studio 会并发准备所需执行器，并用一条示例用例（`cases/first-run.vilox.ts`）在所选模拟器上发起一次多平台运行。任一已选平台缺少模拟器、模拟器被占用，或缺少对应 SDK/工具时，Studio 会在对应平台给出提示并停止，不会提交半套运行。
+
+运行完成后打开运行详情，可查看多平台列、`Nickname: Vilox` 昵称断言和截图；也可以直接[查看示例截图](../studio/public/lab-nickname.jpg)。示例检查 Lab App 的昵称回显，可离线运行。
+
+要在同一个 Lab 中继续添加平台，在示例页选中缺少的平台并点击 **添加平台并运行**，Vilox 只下载新增平台，已有平台、配置和运行历史都会保留。删除 Lab 工作区后，重启或升级 Vilox 都不会自动恢复；需要时从工作区菜单选择 **安装 Lab 示例** 显式重新安装。
+
+CLI 与 Studio 使用同一 `lab.install` 能力。例如安装 Android 和 iOS：
 
 ```sh
-vilox workspace create --root "$PWD" --example true
-vilox web open
+vilox lab install --json '{"platforms":["android","ios"]}'
 ```
 
-在 Studio 左上角选择 **Lab**，进入 **用例**，打开 `cases/first-run.vilox.ts`，选择对应模拟器并运行。打开运行结果，检查昵称断言和截图。
+`platforms` 可换成 `android`、`ios`、`harmony` 的任意非空数组。
 
-按 [Lab 指南](https://github.com/vilox-io/vilox-lab#run-cases) 克隆并登记独立项目，再运行参考用例和验收套件。昵称断言应显示 `Nickname: Vilox`；也可以直接[预览报告截图](../studio/public/lab-nickname.jpg)。由旧版安装或开发构建创建的 Lab 或示例工作区会保留在原处，移除后不会重新创建。
+这个轻量的首次运行示例只覆盖模拟器，且只有一条昵称用例。完整的源码 Lab 和验收套件仍在独立仓库中：按 [Lab 指南](https://github.com/vilox-io/vilox-lab#run-cases) 克隆并登记 `vilox-lab` 后再运行完整验收套件。真机仍需单独完成连接、授权、签名和准备，见[使用真机](#使用真机)。
 
 ## 使用自己的 App
 
 以 Android 模拟器和一个调试 APK 为例。准备好 [Android 工具](#准备模拟器)、APK 的包名和首屏上唯一可见的一段文字。
+
+首次打开且没有工作区时，也可以直接在 Studio 首页点击 **使用自己的 App** 新建或登记工作区。
 
 在 Studio 左上角工作区菜单选择或新建工作区。新建时选择「托管工作区」可让 Vilox 创建目录，选择「已有目录」可直接登记本地项目。
 
@@ -169,7 +176,7 @@ vilox run import --workspace TARGET_WORKSPACE_ID --file path/to/run.vilox.zip
 
 在 Studio 左上角工作区菜单可以切换工作区、新建工作区或进入「管理工作区」。新建时选择「托管工作区」可让 Vilox 创建目录，选择「已有目录」可直接登记本地项目。**设置 → 工作区与应用** 的「工作区」区域列出全部工作区并在其间切换，「当前工作区的应用」区域用于添加或编辑逻辑应用并配置 `appId` 和平台包名。
 
-首次初始化时，Vilox 会创建默认的本机工作区；如果开发构建附带示例，则创建示例工作区。Studio 正常启动时会恢复上次选择的工作区，URL 显式指定工作区时则打开该工作区。普通工作区在只剩一个时不能移除；只有构建附带的示例工作区在作为唯一工作区时可以移除，移除后不会重新创建。
+全新安装且没有工作区时，Studio 首页直接显示平台选择以安装 Lab 示例，也可选择 **使用自己的 App** 新建或登记工作区。Studio 正常启动时会恢复上次选择的工作区，URL 显式指定工作区时则打开该工作区。普通工作区在只剩一个时不能移除；Lab 示例工作区作为唯一工作区时可以移除，移除后不会因重启或升级自动恢复，需要时可通过工作区菜单 **安装 Lab 示例** 显式重新安装。
 
 移除工作区前核对工作区名称、路径、用例文件和运行数量。普通移除会清除工作区登记及该工作区的 Vilox 私有配置，包括应用配置、插件选择与设置、会话、模型配置、工作区环境变量与凭据、扩展源状态和抓包范围。本机账号库中的共享插件账号保留。目录中的项目文件、用例、Mock 与运行归档会保留，但不再受自动清理管理。托管工作区还可选择彻底删除目录，包含其中所有用例、Mock、收藏的运行及其他文件。外部目录不会被 Vilox 删除。移除附加应用只会从当前工作区的应用列表中移除该应用，工作区目录、用例、Mock、运行记录、插件和抓包范围都会保留。
 
@@ -195,7 +202,7 @@ vilox device groups --action list
 
 ## 使用真机
 
-真机需单独[连接并准备设备](devices.md)。发布包中的真机执行器在本机加签，Lab 真机包按独立项目的说明准备。开发构建通过 `--example-workspace` 附带的可选示例只包含模拟器 Lab App，不随 `main` 的发布构建一起提供。
+真机需单独[连接并准备设备](devices.md)，完成授权、执行器签名和被测 App 的签名。发布包中的真机执行器在本机加签，Lab 真机包按独立项目的说明准备。首次运行的 Lab 示例只提供模拟器 App，真机上的完整源码 Lab 请按独立项目的说明准备。
 
 - Android 使用 JDK 和 Android SDK Build Tools 签名，后续覆盖安装复用本机密钥。
 - iPhone 需要 Apple 开发证书，以及与你的 Runner Bundle ID 匹配且覆盖目标 iPhone 的开发描述文件。

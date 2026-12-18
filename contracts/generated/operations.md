@@ -76,6 +76,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `env.vars.get` | `vilox env vars get` | `vilox_env` | view | required | `view` |
 | `env.vars.resolve` | `vilox env vars resolve` | — | — | required | `view` |
 | `env.vars.set` | `vilox env vars set` | `vilox_env` | view | required | `view` |
+| `lab.install` | `vilox lab install` | `vilox_workspace` | view | optional | `view` |
 | `mock.delete` | `vilox mock delete` | `vilox_mock` | network | required | `network.manual` |
 | `mock.fromFlow` | `vilox mock from-flow` | `vilox_mock` | network | required | `network.manual` |
 | `mock.list` | `vilox mock list` | `vilox_mock` | network | required | `network.manual` |

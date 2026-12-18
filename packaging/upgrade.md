@@ -144,9 +144,9 @@ The Go installer owns the registry. It validates the manifest, copies the candid
 `versions/<version>-<installationId>/`, and publishes `active.json` atomically. Missing
 components, conflicting entry points, and protocol mismatches fail the install.
 
-An Engine first started with a custom `--state DIR` creates its default workspace
-in `DIR/local`. To use an existing project with that state directory, register
-the project explicitly.
+An Engine first started with a custom `--state DIR` starts with an empty
+workspace list. Create a managed workspace, register an existing project, or
+install Lab explicitly.
 
 ## Upgrade from 0.3
 

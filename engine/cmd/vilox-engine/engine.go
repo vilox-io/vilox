@@ -103,18 +103,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	var storeIdentity struct {
 		ID string `json:"id"`
 	}
-	// An empty list after the user removed the example is a valid choice.
-	// Seed only once, before marking the data store as initialized.
 	if _, e = db.Get(ctx, "store_identity", "active", &storeIdentity); errors.Is(e, store.ErrNotFound) {
-		if e = startup.run(ctx, "workspace.default", func(ctx context.Context) error {
-			var payloadDir string
-			if c.payloadManifest != "" {
-				payloadDir = filepath.Dir(c.payloadManifest)
-			}
-			return api.EnsureDefaultWorkspace(ctx, db, payloadDir)
-		}); e != nil {
-			return e
-		}
 		storeIdentity.ID = store.ID("store")
 		e = db.Put(ctx, "store_identity", "active", "", storeIdentity)
 	}

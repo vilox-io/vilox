@@ -28,6 +28,9 @@ var descriptions = map[string]string{
 
 // Action is the method name without its resource prefix.
 func Action(tool, method string) string {
+	if tool == "vilox_workspace" && method == "lab.install" {
+		return "install-lab"
+	}
 	prefix := strings.TrimPrefix(tool, "vilox_") + "."
 	return strings.TrimPrefix(method, prefix)
 }

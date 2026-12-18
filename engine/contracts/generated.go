@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "fbca46854d865ec4c0852cf726fcbadccd8d7d9cde0f42534482d9564ffca080"
+const SchemaHash = "dee74298a543b2a89821df63e84e18a9e7746d92a20dc901f334d9fe7abee48a"
 const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1435,6 +1435,12 @@ type InstalledPlugin struct {
 	Problem       string             `json:"problem,omitempty,omitzero"`
 }
 type JSONPatchOperation = types.JSONPatchOperation
+type LabInstallResult struct {
+	Workspace Workspace `json:"workspace"`
+	Version   string    `json:"version"`
+	Tag       string    `json:"tag"`
+	Platforms []string  `json:"platforms"`
+}
 type MockAck struct {
 	Ok bool `json:"ok"`
 }
@@ -2761,6 +2767,7 @@ var Methods = map[string]MethodInfo{
 	"workspace.create":       {"view", true, false, "optional", "workspace create", "vilox_workspace", "view", "Create a managed workspace by name, or register an existing project by providing its root.", "rpc", false},
 	"workspace.update":       {"view", true, false, "optional", "workspace update", "vilox_workspace", "view", "Update workspace name, applications or environment.", "rpc", false},
 	"workspace.remove":       {"view", true, false, "optional", "workspace remove", "vilox_workspace", "view", "Remove workspace configuration and live capture. Preserve project files unless deleteFiles is requested for a managed workspace.", "rpc", true},
+	"lab.install":            {"view", true, false, "optional", "lab install", "vilox_workspace", "view", "Install selected Android, iOS and HarmonyOS simulator apps into the managed Lab example workspace, keeping one Lab release version.", "rpc", false},
 	"device.list":            {"device.manage", false, false, "optional", "device list", "vilox_device", "device", "List currently connected devices from adb, hdc, simctl and devicectl.", "rpc", false},
 	"device.discover":        {"device.manage", false, false, "optional", "device discover", "vilox_device", "device", "Discover wireless setup candidates for one platform without connecting, pairing or changing device state.", "rpc", false},
 	"device.prepare":         {"device.manage", true, false, "required", "device prepare", "vilox_device", "device", "Prepare a device for automation; progress arrives on engine.events.", "rpc", false},

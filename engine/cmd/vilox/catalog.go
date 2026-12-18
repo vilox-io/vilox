@@ -223,9 +223,27 @@ func catalogHelp(output io.Writer, args []string) error {
 				if short := selectorFlag(key); short != "" {
 					label = "--" + short + ", --" + short + "-id"
 				}
-				line := fmt.Sprintf("  %s <%v> (%s)", label, property["type"], kind)
+				typeText := fmt.Sprintf("%v", property["type"])
+				switch declared := property["type"].(type) {
+				case string:
+					typeText = declared
+				case []any:
+					for _, value := range declared {
+						if name, ok := value.(string); ok {
+							typeText = name
+							break
+						}
+					}
+				}
+				if typeText == "array" {
+					typeText = "JSON array"
+				}
+				line := fmt.Sprintf("  %s <%s> (%s)", label, typeText, kind)
 				if description, _ := property["description"].(string); description != "" {
 					line += "  " + description
+				}
+				if command == "lab.install" && key == "platforms" {
+					line += "  Example: --platforms '[\"android\",\"ios\"]'"
 				}
 				fmt.Fprintln(output, line)
 			}

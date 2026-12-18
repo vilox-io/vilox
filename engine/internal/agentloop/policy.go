@@ -32,6 +32,7 @@ var toolWhitelist = map[string]string{
 	"engine.storageCleanup": "清理已达到保留期限的运行记录", "engine.updateStatus": "",
 	"workspace.list": "", "workspace.preview": "", "workspace.create": "创建托管工作区并配置应用",
 	"workspace.update": "修改当前工作区与应用",
+	"lab.install":      "安装 Lab 示例并准备多平台应用",
 	"context.sources":  "", "context.search": "", "context.read": "",
 	"task.plan": "", "task.start": "", "task.get": "", "task.list": "",
 	"agent.history": "",
@@ -81,6 +82,14 @@ func ValidateToolParams(method string, params map[string]any) error {
 			case "name", "workspaceId", "appId", "apps", "applications":
 			default:
 				return errors.New("AGENT_WORKSPACE_FORM_REQUIRED")
+			}
+		}
+	case "lab.install":
+		for key := range params {
+			switch key {
+			case "platforms", "version", "workspaceId":
+			default:
+				return errors.New("AGENT_LAB_INSTALL_FORM_REQUIRED")
 			}
 		}
 	}
@@ -165,6 +174,9 @@ func RiskApproval(method string, params json.RawMessage) (kind, reason string) {
 }
 
 func ValidateTarget(method string, target Target, params json.RawMessage) error {
+	if method == "lab.install" {
+		return nil
+	}
 	if target.WorkspaceID == "" {
 		return errors.New("AGENT_TARGET_WORKSPACE_REQUIRED")
 	}

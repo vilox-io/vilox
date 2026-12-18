@@ -102,3 +102,39 @@ func (s *Service) verifySetting(ctx context.Context, workspace, method string, p
 	}
 	return nil, mismatch
 }
+
+func (s *Service) verifyLabInstall(ctx context.Context, workspace string, result any, params map[string]any) error {
+	mismatch := errors.New("AGENT_SETTING_NOT_CONFIRMED")
+	receipt, ok := result.(map[string]any)
+	if !ok {
+		return mismatch
+	}
+	installed, _ := receipt["workspace"].(map[string]any)
+	workspaceID := stringValue(installed["workspaceId"])
+	if workspaceID == "" || strings.TrimSpace(stringValue(installed["exampleCase"])) == "" {
+		return mismatch
+	}
+	raw, err := s.Call(ctx, workspace, "workspace.list", map[string]any{})
+	if err != nil {
+		return err
+	}
+	value, err := jsonValue(raw)
+	if err != nil {
+		return mismatch
+	}
+	items, _ := value.([]any)
+	for _, item := range items {
+		listed, _ := item.(map[string]any)
+		if stringValue(listed["workspaceId"]) != workspaceID {
+			continue
+		}
+		apps, _ := listed["apps"].(map[string]any)
+		for _, platform := range stringSlice(params["platforms"]) {
+			if strings.TrimSpace(stringValue(apps[platform])) == "" {
+				return mismatch
+			}
+		}
+		return nil
+	}
+	return mismatch
+}

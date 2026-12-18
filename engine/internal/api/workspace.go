@@ -15,14 +15,11 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
-	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
-
-const defaultWorkspaceName = "本机"
 
 // managedWorkspaceRoot is the Engine-private parent of every managed
 // workspace root. Only workspaces rooted here may ever have their files
@@ -40,9 +37,6 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	case "workspace.create":
 		s.mutation.Lock()
 		defer s.mutation.Unlock()
-		if boolean(x, "example") && str(x, "root") == "" {
-			return nil, errors.New("WORKSPACE_ROOT_REQUIRED")
-		}
 		if str(x, "root") != "" {
 			root, err := resolveWorkspaceRoot(str(x, "root"))
 			if err != nil {
@@ -51,7 +45,7 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 			if err := s.checkWorkspaceRootFree(ctx, root, ""); err != nil {
 				return nil, err
 			}
-			return createWorkspace(ctx, s.Store, x, "")
+			return createWorkspace(ctx, s.Store, x)
 		}
 		if strings.TrimSpace(str(x, "name")) == "" {
 			return nil, errors.New("WORKSPACE_NAME_REQUIRED")
@@ -325,7 +319,7 @@ func workspaceRootsOverlap(a, b string) bool {
 	return inside(a, b) || inside(b, a)
 }
 
-func createWorkspace(ctx context.Context, db *store.Store, x map[string]any, exampleCase string) (contracts.Workspace, error) {
+func createWorkspace(ctx context.Context, db *store.Store, x map[string]any) (contracts.Workspace, error) {
 	root, e := resolveWorkspaceRoot(str(x, "root"))
 	if e != nil {
 		return contracts.Workspace{}, e
@@ -334,23 +328,7 @@ func createWorkspace(ctx context.Context, db *store.Store, x map[string]any, exa
 	if e != nil || !info.IsDir() {
 		return contracts.Workspace{}, errors.New("WORKSPACE_ROOT_REQUIRED")
 	}
-	if boolean(x, "example") {
-		source, err := os.OpenRoot(root)
-		if err != nil {
-			return contracts.Workspace{}, err
-		}
-		defer source.Close()
-		example, err := readExample(source)
-		if err != nil {
-			return contracts.Workspace{}, err
-		}
-		if strings.TrimSpace(str(x, "name")) == "" {
-			x["name"] = example.Name
-		}
-		x["apps"], x["appId"] = example.Apps, "lab"
-		exampleCase = example.Case
-	}
-	return putWorkspace(ctx, db, x, root, false, exampleCase)
+	return putWorkspace(ctx, db, x, root, false, "")
 }
 
 // createManagedWorkspace registers a workspace whose files live entirely
@@ -446,43 +424,6 @@ func putWorkspace(ctx context.Context, db *store.Store, x map[string]any, root s
 	return w, db.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w)
 }
 
-// EnsureDefaultWorkspace gives a new Engine store a usable local workspace
-// without duplicating workspace.create's construction and validation rules.
-func EnsureDefaultWorkspace(ctx context.Context, db *store.Store, payloadDir string) error {
-	workspaces, err := db.List(ctx, "workspace", "")
-	if err != nil {
-		return err
-	}
-	if len(workspaces) != 0 {
-		return nil
-	}
-	if payloadDir != "" {
-		created, err := ensureExampleWorkspace(ctx, db, payloadDir)
-		if err != nil || created {
-			return err
-		}
-	}
-	// A custom state store owns its default workspace. Otherwise its startup
-	// retention pass could delete run archives in the normal Engine's workspace.
-	root := filepath.Join(db.Root, "local")
-	if db.Root == client.DefaultRoot() {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		root = filepath.Join(home, ".vilox", "local")
-	}
-	if err := os.MkdirAll(root, 0700); err != nil {
-		return err
-	}
-	_, err = createWorkspace(ctx, db, map[string]any{
-		"name": defaultWorkspaceName,
-		"root": root,
-		"apps": map[string]any{},
-	}, "")
-	return err
-}
-
 func (s *Server) workspace(ctx context.Context, id string) (contracts.Workspace, error) {
 	var workspace contracts.Workspace
 	_, err := s.Store.Get(ctx, "workspace", id, &workspace)
@@ -570,23 +511,35 @@ func (s *Server) previewWorkspace(ctx context.Context, id string) (map[string]an
 // workspaceBusy reports whether any live subsystem still uses the workspace.
 // Removal refuses exactly these states, so the preview exposes them upfront.
 func (s *Server) workspaceBusy(ctx context.Context, id string) (bool, error) {
+	busy, err := s.workspaceBusyWithoutRuns(ctx, id)
+	if err != nil || busy {
+		return busy, err
+	}
+	if s.Orchestrator != nil && s.Orchestrator.WorkspaceBusy(id) {
+		return true, nil
+	}
+	return false, nil
+}
+
+func (s *Server) workspaceBusyWithoutRuns(ctx context.Context, id string) (bool, error) {
 	agents, err := s.Store.List(ctx, "agent_session", id)
 	if err != nil {
 		return false, err
 	}
+	toolSession := agentloop.ToolSessionID(ctx)
 	for _, raw := range agents {
 		var session agentloop.Session
 		if err := contracts.DecodeJSON(raw, &session); err != nil {
 			return false, err
+		}
+		if toolSession != "" && session.ID == toolSession {
+			continue
 		}
 		if session.Status != agentloop.StatusDone && session.Status != agentloop.StatusFailed && session.Status != agentloop.StatusCancelled {
 			return true, nil
 		}
 	}
 	if s.Net != nil && s.Net.WorkspaceBusy(id) || recording.Default.WorkspaceActive(id) {
-		return true, nil
-	}
-	if s.Orchestrator != nil && s.Orchestrator.WorkspaceBusy(id) {
 		return true, nil
 	}
 	return false, nil

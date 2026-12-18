@@ -381,7 +381,7 @@ func resolveCommandSelection(ctx context.Context, c *client.Client, workspace, a
 	}
 	switch len(workspaces) {
 	case 0:
-		return "", nil, errors.New("APPLICATION_REQUIRED: no accessible applications")
+		return "", nil, errors.New(`WORKSPACE_REQUIRED: no workspaces yet; run vilox lab install --json '{"platforms":["android"]}' or vilox workspace create --name demo`)
 	case 1:
 		return workspaces[0].WorkspaceID, nil, nil
 	default:

@@ -3,6 +3,7 @@ import { Check, ChevronDown, FolderSearch, PanelsTopLeft, MessageSquare, Package
 import { StudioProvider, useStudio } from "./StudioContext";
 import { PRIMARY_PAGES, SECONDARY_PAGES, type Page } from "./navigation";
 import { Home } from "./features/Home";
+import { FirstRunSetup } from "./features/home/FirstRunSetup";
 import { useHomeSessions } from "./features/home/useHomeSessions";
 import { SidebarSessions } from "./features/home/SidebarSessions";
 import { AskVilox } from "./features/home/AskVilox";
@@ -25,18 +26,35 @@ import {
   Toaster,
 } from "./ui";
 
-type WorkspaceCreateMode = "managed" | "directory" | "example";
-
-const LAB_EXAMPLE_RELEASE_URL = "https://github.com/vilox-io/vilox-lab/releases/latest";
+type WorkspaceCreateMode = "managed" | "directory";
 
 function lastPathSegment(path: string) {
   return path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "";
 }
 
-function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
+function WorkspaceMenu({
+  onCreate,
+  onInstallLab,
+}: {
+  onCreate: () => void;
+  onInstallLab: () => void;
+}) {
   const { workspaces, workspace, workspaceInfo, chooseWorkspace, navigate, online, refreshWorkspaces, setError } = useStudio();
   const manageAll = () => navigate("settings", { settingsTab: "workspace" });
-  const itemCount = workspaces.length + 2;
+  const managedExampleWorkspace = workspaces.find(item =>
+    item.workspaceId === workspace && item.managed === true && Boolean(item.exampleCase))
+    ?? workspaces.find(item => item.managed === true && Boolean(item.exampleCase));
+  const itemCount = workspaces.length + 3;
+
+  function openLabExample() {
+    if (!online) return;
+    if (managedExampleWorkspace) {
+      navigate("overview", { workspaceId: managedExampleWorkspace.workspaceId });
+      return;
+    }
+    onInstallLab();
+  }
+
   return (
     <div className="workspace-menu">
       <Menu
@@ -61,7 +79,11 @@ function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
         items={[
           ...workspaces.map(item => {
             const duplicate = workspaces.some(other => other.workspaceId !== item.workspaceId && other.name === item.name);
+            const legacyExample = Boolean(item.exampleCase) && item.managed !== true;
             const pathLabel = duplicate ? item.root : item.managed ? "" : lastPathSegment(item.root);
+            const subtitle = legacyExample
+              ? ["旧版示例（非托管）", pathLabel].filter(Boolean).join(" · ")
+              : pathLabel;
             return {
               label: (
                 <span className="workspace-menu-option">
@@ -70,17 +92,33 @@ function WorkspaceMenu({ onCreate }: { onCreate: () => void }) {
                   </span>
                   <span className="workspace-menu-copy">
                     <span>{item.name}</span>
-                    {pathLabel && pathLabel.toLowerCase() !== item.name.toLowerCase() && (
-                      <small>{pathLabel}</small>
+                    {subtitle && subtitle.toLowerCase() !== item.name.toLowerCase() && (
+                      <small>{subtitle}</small>
                     )}
                   </span>
                 </span>
               ),
-              keywords: `${item.name} ${pathLabel} ${item.root}`,
+              keywords: `${item.name} ${subtitle} ${item.root}`,
               onSelect: () => chooseWorkspace(item.workspaceId),
               manage: () => navigate("settings", { settingsTab: "workspace", workspaceId: item.workspaceId }),
             };
           }),
+          {
+            label: (
+              <span className="workspace-menu-option">
+                <span className="workspace-menu-check">
+                  <PackageOpen size={15} strokeWidth={1.75} />
+                </span>
+                <span className="workspace-menu-copy">
+                  <span>安装 Lab 示例</span>
+                  <small>{managedExampleWorkspace ? "打开已安装的托管 Lab 工作区" : "选择平台，安装到新的托管 Lab 工作区"}</small>
+                </span>
+              </span>
+            ),
+            keywords: `安装 Lab 示例 ${managedExampleWorkspace ? "打开已安装的托管 Lab 工作区" : "选择平台，安装到新的托管 Lab 工作区"}`,
+            onSelect: openLabExample,
+            disabledReason: online ? undefined : "引擎未连接",
+          },
           {
             label: "新建工作区",
             onSelect: onCreate,
@@ -132,6 +170,7 @@ function StudioShell() {
     () => localStorage.getItem("vilox.sidebar.collapsed") === "true",
   );
   const [creating, setCreating] = useState(false);
+  const [labDialogOpen, setLabDialogOpen] = useState(false);
   const [name, setName] = useState("");
   const [createMode, setCreateMode] = useState<WorkspaceCreateMode>("managed");
   const [root, setRoot] = useState("");
@@ -158,22 +197,23 @@ function StudioShell() {
     setCreating(true);
   }
 
+  function openLabInstall() {
+    if (!studio.online) return;
+    studio.setError("");
+    setLabDialogOpen(true);
+  }
+
   const engineTone = studio.connection === "connecting" ? "warn" : studio.online ? "ok" : "err";
   const engineLabel = studio.connection === "connecting" ? "连接中" : studio.online ? "已连接" : "未连接";
   const unknownWorkspace = studio.online
     && Boolean(studio.route.workspaceId)
     && !studio.workspaces.some(item => item.workspaceId === studio.route.workspaceId);
+  const noWorkspaceOverview = studio.online && studio.workspaces.length === 0 && studio.page === "overview";
+  const inlineError = noWorkspaceOverview || labDialogOpen;
 
   function content() {
-    if (studio.online && studio.workspaces.length === 0 && studio.page === "overview") {
-      return (
-        <EmptyState
-          icon={<FolderSearch size={32} />}
-          title="创建第一个工作区"
-          description="选择已有项目目录，或让 Vilox 创建一个新目录。"
-          action={<Button variant="primary" onClick={openCreate}>新建工作区</Button>}
-        />
-      );
+    if (noWorkspaceOverview) {
+      return <FirstRunSetup onUseOwnApp={openCreate} />;
     }
     if (unknownWorkspace) {
       return (
@@ -220,7 +260,7 @@ function StudioShell() {
           else if (pinnedPages.some(item => item.id === id)) studio.navigate("extensions", { pluginPage: id });
           else studio.navigate(id as Page);
         }}
-        header={<WorkspaceMenu onCreate={openCreate} />}
+        header={<WorkspaceMenu onCreate={openCreate} onInstallLab={openLabInstall} />}
         sessions={
           <SidebarSessions
             controller={homeSessions}
@@ -254,7 +294,7 @@ function StudioShell() {
                   </button>
                 </div>
               )}
-              {studio.error && !creating && (
+              {studio.error && !creating && !inlineError && (
                 <div className="error-banner" role="alert">
                   <span>{studio.error}</span>
                   <button aria-label="关闭错误" onClick={() => studio.setError("")}>
@@ -286,7 +326,7 @@ function StudioShell() {
                   : createMode === "managed" && !name.trim()
                     ? "请填写名称"
                     : createMode !== "managed" && !root.trim()
-                      ? createMode === "example" ? "请填写解压目录" : "请选择目录"
+                      ? "请选择目录"
                       : undefined}
             >
               创建工作区
@@ -312,18 +352,6 @@ function StudioShell() {
             }
             const trimmedRoot = root.trim();
             if (!trimmedRoot) return;
-            if (createMode === "example") {
-              void studio.createWorkspace({
-                name: workspaceName || undefined,
-                root: trimmedRoot,
-                example: true,
-              }).then(value => {
-                if (!value) return;
-                setCreating(false);
-                studio.navigate("overview", { workspaceId: value.workspaceId });
-              });
-              return;
-            }
             const fallbackName = lastPathSegment(root);
             void studio.createWorkspace({ name: workspaceName || fallbackName, root: trimmedRoot }).then(value => {
               if (!value) return;
@@ -336,14 +364,13 @@ function StudioShell() {
             label="创建方式"
             hint={createMode === "managed"
               ? "由 Vilox 创建目录，移除工作区时可选择删除目录。"
-              : createMode === "directory" ? "登记现有项目，文件保留在原目录。" : undefined}
+              : "登记现有项目，文件保留在原目录。"}
           >
             <SegmentedControl
               ariaLabel="工作区位置"
               items={[
                 { id: "managed", label: "托管工作区" },
                 { id: "directory", label: "已有目录" },
-                { id: "example", label: "Lab 示例" },
               ]}
               value={createMode}
               onChange={id => {
@@ -352,55 +379,57 @@ function StudioShell() {
               }}
             />
           </Field>
-          {createMode === "example" && (
-            <div className="ui-field">
-              <span className="ui-field-hint">
-                按模拟器平台
-                <a
-                  href={LAB_EXAMPLE_RELEASE_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                >下载 Lab 示例</a>，解压后粘贴含有 example.json 的目录路径。
-              </span>
-            </div>
-          )}
-          <Field
-            label="名称"
-            hint={createMode === "example"
-              ? "可选，显示在侧栏的工作区切换里。"
-              : "显示在侧栏的工作区切换里。"}
-          >
+          <Field label="名称" hint="显示在侧栏的工作区切换里。">
             <Input
               value={name}
               onChange={event => setName(event.target.value)}
-              placeholder={createMode === "example"
-                ? "可选，例如：Lab 示例"
-                : createMode === "directory" ? lastPathSegment(root) || "例如：我的项目" : "例如：我的项目"}
+              placeholder={createMode === "directory" ? lastPathSegment(root) || "例如：我的项目" : "例如：我的项目"}
               autoFocus
             />
           </Field>
-          {createMode !== "managed" && (
+          {createMode === "directory" && (
             <div className="ui-field settings-path-field">
               <label className="ui-field-label" htmlFor="workspace-root">
-                {createMode === "example" ? "解压目录" : "目录"}
+                目录
               </label>
               <span className="settings-path-row">
                 <Input
                   id="workspace-root"
                   value={root}
                   onChange={event => setRoot(event.target.value)}
-                  placeholder={createMode === "example" ? "/Users/you/Downloads/vilox-lab" : "/Users/you/project"}
+                  placeholder="/Users/you/project"
                 />
               </span>
-              {createMode === "directory" && (
-                <span className="ui-field-hint">用例、Mock 和运行记录都保存在这个目录。</span>
-              )}
+              <span className="ui-field-hint">用例、Mock 和运行记录都保存在这个目录。</span>
             </div>
           )}
           {studio.error && (
             <p role="alert" className="case-error-text">{studio.error}</p>
           )}
         </form>
+      </Dialog>
+      <Dialog
+        open={labDialogOpen}
+        title="安装 Lab 示例"
+        closeDisabledReason={studio.busy ? "正在安装 Lab，完成前不可关闭" : undefined}
+        onClose={() => {
+          if (studio.busy) return;
+          studio.setError("");
+          setLabDialogOpen(false);
+        }}
+      >
+        <FirstRunSetup
+          variant="dialog"
+          onCancel={() => {
+            if (studio.busy) return;
+            studio.setError("");
+            setLabDialogOpen(false);
+          }}
+          onInstalled={result => {
+            setLabDialogOpen(false);
+            studio.navigate("overview", { workspaceId: result.workspace.workspaceId });
+          }}
+        />
       </Dialog>
       <Toaster />
     </div>

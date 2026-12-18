@@ -8,17 +8,23 @@ export interface DialogProps {
   onClose: () => void;
   title: ReactNode;
   footer?: ReactNode;
+  closeDisabledReason?: string;
   children: ReactNode;
 }
 
-export function Dialog({ open, onClose, title, footer, children }: DialogProps) {
+export function Dialog({ open, onClose, title, footer, closeDisabledReason, children }: DialogProps) {
   const titleId = useId();
+  const closeReasonId = useId();
   const ref = useRef<HTMLDivElement>(null);
-  useModalBehavior(open, onClose, ref);
+  const close = () => {
+    if (closeDisabledReason) return;
+    onClose();
+  };
+  useModalBehavior(open, close, ref);
   if (!open) return null;
   return createPortal(
     <div className="ui-overlay ui-overlay--dialog" onClick={event => {
-      if (event.target === event.currentTarget) onClose();
+      if (event.target === event.currentTarget) close();
     }}>
       <div
         className="ui-dialog"
@@ -30,7 +36,16 @@ export function Dialog({ open, onClose, title, footer, children }: DialogProps) 
       >
         <header className="ui-dialog-header">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="ui-overlay-close" aria-label="关闭对话框" onClick={onClose}>
+          {closeDisabledReason && <span id={closeReasonId} className="ui-button-reason">{closeDisabledReason}</span>}
+          <button
+            type="button"
+            className="ui-overlay-close"
+            aria-label="关闭对话框"
+            aria-describedby={closeDisabledReason ? closeReasonId : undefined}
+            title={closeDisabledReason}
+            disabled={Boolean(closeDisabledReason)}
+            onClick={close}
+          >
             <X size={16} strokeWidth={1.75} />
           </button>
         </header>

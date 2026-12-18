@@ -58,11 +58,11 @@ replaced.
 
 ## Quickstart
 
-To follow the separate Lab example, choose **one platform**, install its tools
-on the Mac, and start one simulator. The simulator versions below are the
-starting baselines for this quickstart, the Lab example, and the own-app
-walkthrough in this README. They are not a claim that every older OS release is
-supported.
+To run the Lab example, choose **one or more platforms**, install their tools
+on the Mac, and start a simulator for each platform you select. The simulator
+versions below are the starting baselines for this quickstart, the Lab example,
+and the own-app walkthrough in this README. They are not a claim that every
+older OS release is supported.
 
 | Platform | Local tools | Simulator for Lab |
 | --- | --- | --- |
@@ -82,24 +82,44 @@ check `failures` and the [SDK paths](docs/devices.md#工具发现), including
 
 ### Run the Lab example
 
-[Download the simulator example](https://github.com/vilox-io/vilox-lab/releases/latest) and [run the included test](docs/quickstart.en.md#run-the-example).
+On a fresh installation with no workspace, Studio's home page asks which
+platforms to verify: **all three simulators** (Android + iOS + HarmonyOS),
+**Android + iOS**, or any custom selection. Vilox downloads only the official
+[Vilox Lab](https://github.com/vilox-io/vilox-lab) release assets for the
+selected platforms, verifies their size and SHA-256, and merges them into one
+managed **Lab** workspace. It does not create a separate Lab for each platform,
+and you do not need to download or extract archives, enter a directory, or
+locate `example.json`.
 
-[Vilox Lab](https://github.com/vilox-io/vilox-lab) lives in a separate
-repository and releases independently. Install the example for the simulator
-you want to use. You can update or remove it separately from Vilox.
+After installation, the same page shows each platform's simulator status. When
+every selected platform has an available simulator, Studio prepares any
+required executors concurrently and runs the single example case across all
+selected simulators in one run. If a selected platform has no simulator, is
+occupied, or is missing its SDK or tools, Studio shows a prompt for that
+platform and does not submit a partial run. Open the run details to see a
+result column for each platform and inspect the `Nickname: Vilox` assertion
+and screenshots. You can also [view a recorded example
+screenshot](studio/public/lab-nickname.jpg) without a device.
 
-A development build from `main` can opt into the offline nickname example with
-`--example-workspace DIR` (see [Build from source](#build-from-source)). For the
-full source Lab, clone the separate repository and follow its
-[run guide](https://github.com/vilox-io/vilox-lab#run-cases) to register that
-checkout and run its acceptance suite. The
-[nickname test](https://github.com/vilox-io/vilox-lab/blob/main/example/first-run.ts)
-expects `Nickname: Vilox`; a [recorded example](studio/public/lab-nickname.jpg)
-is available without a device.
+To add another platform to the same Lab, select it on the example page and
+click **添加平台并运行** (Add platform and run) to install only the missing platform. Existing
+platforms, configuration, and run history are preserved. A removed Lab
+workspace is not recreated on restart or upgrade; use **安装 Lab 示例**
+(Install Lab example) in the workspace menu to install it explicitly again.
 
-An existing Lab or example workspace created by an older installation or a
-development build stays where it is. Removing it is persistent across Vilox
-upgrades and restarts, and Vilox does not recreate it.
+The CLI uses the same `lab.install` capability as Studio. Replace `platforms`
+with any non-empty array of `android`, `ios`, and `harmony`:
+
+```sh
+vilox lab install --json '{"platforms":["android","ios"]}'
+```
+
+This lightweight first-run example covers simulators and contains one nickname
+case. Physical devices still require separate connection, authorization,
+signing, and preparation as described under [Physical devices](#physical-devices).
+The full source Lab, including its acceptance suite, lives in the separate
+[`vilox-lab`](https://github.com/vilox-io/vilox-lab#run-cases) repository;
+clone and register that checkout to run the full acceptance suite.
 
 ### Turn an exploration into a test
 
@@ -440,29 +460,10 @@ python3 third_party/scrcpy/build.py \
   --android-sdk "$ANDROID_HOME"
 ```
 
-Choose one build. The build replaces its `--output` directory.
-
-**Standard development build** (Runtime only, without an example workspace)
+Build the development runtime. The build replaces its `--output` directory.
 
 ```sh
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
-```
-
-**Development build with Lab**
-
-The [Lab build](https://github.com/vilox-io/vilox-lab#build-the-demo-apps) also needs Swift 6.1+ and
-`xcodegen` on `PATH`. Clone [`vilox-lab`](https://github.com/vilox-io/vilox-lab#run-cases)
-beside this checkout so `../vilox-lab/package-example.py` resolves (or replace
-that path with your clone location), then package the three simulator apps and
-case in a new or empty directory. Pass that example workspace to `build` with
-`--example-workspace DIR`. This optional offline example is for development
-builds and is not included in `main` release builds.
-
-```sh
-export PATH="$PWD/.toolchains/gradle-8.13/bin:$PATH"
-python3 ../vilox-lab/package-example.py --output .checks/lab-example
-python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned \
-  --example-workspace .checks/lab-example
 ```
 
 Verify the candidate. If an Engine is running, let it finish its work with

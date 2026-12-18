@@ -104,13 +104,19 @@ func (o *Orchestrator) WorkspaceBusy(workspace string) bool {
 	return o.workspaceBusyLocked(workspace)
 }
 
-func (o *Orchestrator) RemoveWorkspaceExclusive(workspace string, remove func() error) error {
+// WorkspaceExclusive serializes a workspace file change against run admission
+// and refuses to proceed while a live run still owns the workspace.
+func (o *Orchestrator) WorkspaceExclusive(workspace string, mutate func() error) error {
 	o.runMu.Lock()
 	defer o.runMu.Unlock()
 	if o.workspaceBusyLocked(workspace) {
 		return errors.New("WORKSPACE_BUSY")
 	}
-	return remove()
+	return mutate()
+}
+
+func (o *Orchestrator) RemoveWorkspaceExclusive(workspace string, remove func() error) error {
+	return o.WorkspaceExclusive(workspace, remove)
 }
 
 func (o *Orchestrator) workspaceBusyLocked(workspace string) bool {

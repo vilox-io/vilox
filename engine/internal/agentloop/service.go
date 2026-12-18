@@ -15,6 +15,20 @@ const sessionKind = "agent_session"
 type Caller func(ctx context.Context, workspace, method string, params map[string]any) (any, error)
 type Model func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error)
 
+type toolSessionKey struct{}
+
+func withToolSession(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, toolSessionKey{}, id)
+}
+
+// ToolSessionID returns the agent session currently dispatching a tool call.
+// Workspace mutation checks use it to exclude the caller itself while still
+// refusing concurrent sessions, captures and runs.
+func ToolSessionID(ctx context.Context) string {
+	id, _ := ctx.Value(toolSessionKey{}).(string)
+	return id
+}
+
 type EvidenceSink interface {
 	Put(ctx context.Context, workspace, kind string, body []byte) (contracts.EvidenceItem, error)
 }

@@ -90,7 +90,22 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 					s.Orchestrator.WatchLaunchDialogs(watchCtx, ws, device, provider)
 				})
 			}
-			return s.dispatch(callCtx, p, contracts.APIRequest{Method: method, WorkspaceID: ws, RequestID: r.RequestID, Params: params})
+			dispatchWorkspace := ws
+			if method == "lab.install" {
+				dispatchWorkspace = ""
+				if _, present := params["workspaceId"]; !present && ws != "" {
+					if workspace, err := s.workspace(callCtx, ws); err == nil &&
+						workspace.Managed && workspace.ExampleCase != "" {
+						next := make(map[string]any, len(params)+1)
+						for key, value := range params {
+							next[key] = value
+						}
+						next["workspaceId"] = ws
+						params = next
+					}
+				}
+			}
+			return s.dispatch(callCtx, p, contracts.APIRequest{Method: method, WorkspaceID: dispatchWorkspace, RequestID: r.RequestID, Params: params})
 		},
 		Generate: s.Model.GenerateJSON,
 		Decide:   s.Model.DecideJSON,

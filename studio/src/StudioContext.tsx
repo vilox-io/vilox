@@ -11,11 +11,13 @@ import {
 } from "react";
 import { call, runUpdatedCell, StudioError, subscribe, type EngineEvent } from "./bridge";
 import { friendlyError } from "./features/workspace-management/app-management";
+import type { LabInstallResult } from "./generated/protocol";
 import { createNavigation, routeTarget, type NavigateParams, type Page, type RouteTarget } from "./navigation";
 import type {
   ConnectionState,
   DeviceDiscoveryFailure,
   DeviceView,
+  Platform,
   RunSummary,
   WorkspaceView,
 } from "./studio-state";
@@ -35,13 +37,14 @@ export interface StudioController {
   workspace: string;
   workspaceInfo?: WorkspaceView;
   chooseWorkspace: (workspaceId: string) => void;
-  createWorkspace: (input: { name?: string; root?: string; example?: boolean }) => Promise<WorkspaceView | undefined>;
+  createWorkspace: (input: { name?: string; root?: string }) => Promise<WorkspaceView | undefined>;
+  installLab: (platforms: Platform[], workspaceId?: string) => Promise<LabInstallResult | undefined>;
   refreshWorkspaces: () => Promise<void>;
 
   devices: DeviceView[];
   devicesStatus: "loading" | "ready" | "error";
   deviceFailures: DeviceDiscoveryFailure[];
-  refreshDevices: () => Promise<void>;
+  refreshDevices: () => Promise<DeviceView[] | undefined>;
   runs: RunSummary[];
   allRuns: ApplicationRun[];
   resolveApp: (text: string) => WorkspaceView | undefined;
@@ -63,6 +66,44 @@ function messageOf(reason: unknown) {
   if (reason instanceof StudioError) return reason.message;
   if (reason instanceof Error) return reason.message;
   return String(reason);
+}
+
+function labInstallErrorMessage(reason: unknown) {
+  const code = reason && typeof reason === "object" && "code" in reason
+    && typeof (reason as { code?: unknown }).code === "string"
+    ? (reason as { code: string }).code
+    : "";
+  const raw = messageOf(reason).trim();
+  if (code === "LAB_PLATFORMS_REQUIRED") return "请至少选择一个要安装的平台。";
+  if (code === "LAB_PLATFORMS_INVALID") return "平台选择无效，请重新选择 Android、iOS 或 HarmonyOS。";
+  if (code === "LAB_RELEASE_PLATFORM_UNAVAILABLE") return "当前 Lab 版本暂不提供所选平台，请更换平台或稍后重试。";
+  if (code === "LAB_VERSION_INVALID") return "Lab 版本格式无效，请更新 Vilox 后重试。";
+  if (code === "LAB_WORKSPACE_NOT_MANAGED") return "当前 Lab 工作区不是托管目录，无法原地添加平台，请新建托管的 Lab 工作区。";
+  if (code === "LAB_WORKSPACE_NOT_EXAMPLE") return "当前工作区不是 Lab 示例工作区，请从工作区菜单打开或安装 Lab 示例。";
+  if (code === "WORKSPACE_AMBIGUOUS") return "检测到多个 Lab 工作区，请先在工作区菜单选择一个，再添加平台。";
+  if (code === "WORKSPACE_BUSY") return "Lab 工作区正在运行任务、抓包或录制，请结束后再添加平台。";
+  if (code === "LAB_ARCHIVE_SIZE_MISMATCH") return "Lab 安装包大小不匹配，文件可能不完整，请重新下载。";
+  if (code === "LAB_ARCHIVE_SHA256_MISMATCH") return "Lab 安装包校验失败，请重新下载。";
+  if (code === "LAB_ARCHIVE_INVALID" || code === "LAB_WORKSPACE_INVALID" || code === "LAB_ARCHIVE_CASE_MISMATCH") {
+    return "Lab 安装包内容无效，请稍后重试或检查当前 Lab 版本。";
+  }
+  if (code === "LAB_RELEASE_METADATA_INVALID" || code === "LAB_INSTALL_METADATA_INVALID" || code === "LAB_INSTALL_EMPTY") {
+    return "Lab 发布信息无效，请稍后重试。";
+  }
+  if (code === "LAB_WORKSPACE_ROOT_INVALID") return "当前 Lab 工作区目录无效，请检查目录权限后重新安装 Lab。";
+  if (code === "LAB_INSTALL_CHANGED") return "Lab 安装过程中已有其他更新，请刷新后重试。";
+  if (code === "LAB_INSTALL_ROLLBACK_FAILED") return "Lab 更新失败且未能完整回滚，请检查工作区目录与权限。";
+  if (code === "LAB_RELEASE_BASE_INVALID") return "Lab 下载地址配置无效，请检查网络代理或更新 Vilox 后重试。";
+  if (code === "LAB_RELEASE_DOWNLOAD_FAILED") {
+    return "无法下载 Lab 安装包，请检查网络连接或代理设置后重试。";
+  }
+  if (code === "WORKSPACE_ID_MISMATCH") return "工作区与 Lab 安装目标不一致，请刷新后重试。";
+  if (/failed to fetch|networkerror|load failed|timeout|timed out/i.test(`${code} ${raw}`)) {
+    return "无法下载 Lab 安装包，请检查网络连接或代理设置后重试。";
+  }
+  const message = friendlyError(reason, "Lab 安装失败，请稍后重试。").trim();
+  if (!message || /^[A-Z][A-Z0-9_:-]+$/.test(message)) return "Lab 安装失败，请稍后重试。";
+  return message;
 }
 
 function listedWorkspace(values: WorkspaceView[], workspaceId: string) {
@@ -121,13 +162,26 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const online = connection === "online";
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setErrorValue] = useState("");
+  const errorFromConnection = useRef(false);
+  const setError = useCallback((message: string) => {
+    errorFromConnection.current = false;
+    setErrorValue(message);
+  }, []);
+  const setConnectionError = useCallback((message: string) => {
+    errorFromConnection.current = Boolean(message);
+    setErrorValue(message);
+  }, []);
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   // Resolve a deep link in the same render as its object ID. A delayed
   // state update could briefly read a different application's same-named case.
   const workspace = requestedWorkspace
     ? listedWorkspace(workspaces, requestedWorkspace)
-    : preferredWorkspace(workspaces) || (workspaces.find(item => item.exampleCase) ?? workspaces[0])?.workspaceId || "";
+    : preferredWorkspace(workspaces)
+      || (workspaces.find(item => item.managed === true && Boolean(item.exampleCase))
+        ?? workspaces.find(item => Boolean(item.exampleCase))
+        ?? workspaces[0])?.workspaceId
+      || "";
   const workspaceInfo = workspaces.find(item => item.workspaceId === workspace);
   useEffect(() => {
     if (!workspace) {
@@ -140,6 +194,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (!requestedWorkspace) navigation.syncWorkspace(workspace);
   }, [navigation, requestedWorkspace, workspace, online, workspaces.length]);
   const [devices, setDevices] = useState<DeviceView[]>([]);
+  const devicesRef = useRef<DeviceView[]>([]);
   const [devicesStatus, setDevicesStatus] = useState<StudioController["devicesStatus"]>("loading");
   const [deviceFailures, setDeviceFailures] = useState<DeviceDiscoveryFailure[]>([]);
   const allRuns = useMemo(() => runRows.filter(run => run.workspaceId === workspace), [runRows, workspace]);
@@ -158,42 +213,51 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
   const workspacesRef = useRef(workspaces);
-  workspacesRef.current = workspaces;
+  const workspaceRequest = useRef(0);
   const deviceRequest = useRef(0);
   const mount = useRef(0);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
   const eventCursor = useRef("0");
 
-  const refreshWorkspaces = useCallback(async () => {
-    const values = await call("workspace.list", "", {});
-    workspacesRef.current = values;
-    setWorkspaces(values);
+  const loadWorkspaces = useCallback(async () => {
+    const request = ++workspaceRequest.current;
+    const values = await call("workspace.list", "", {}) as WorkspaceView[];
+    if (request === workspaceRequest.current) {
+      workspacesRef.current = values;
+      setWorkspaces(values);
+    }
+    return values;
   }, []);
+
+  const refreshWorkspaces = useCallback(async () => {
+    await loadWorkspaces();
+  }, [loadWorkspaces]);
 
   // A dropped event stream only re-checks reachability, so an Engine the user
   // stopped stays stopped until the user explicitly reconnects.
   const connect = useCallback(async () => {
     const visit = ++mount.current;
     setConnection("connecting");
-    setError("");
     try {
-      const values = await call("workspace.list", "", {}) as WorkspaceView[];
+      await loadWorkspaces();
       if (visit !== mount.current) return;
-      workspacesRef.current = values;
-      setWorkspaces(values);
+      if (errorFromConnection.current) setConnectionError("");
       setConnection("online");
     } catch (reason) {
       if (visit !== mount.current) return;
+      workspaceRequest.current++;
       setConnection("offline");
       workspacesRef.current = [];
       setWorkspaces([]);
+      devicesRef.current = [];
+      setDevices([]);
       setDeviceFailures([]);
       setAllRuns([]);
       // 连接失败已经由统一的 Engine 离线条表达。只有 Engine 返回的结构化错误
       // 才值得在页面里重复展示；代理断开时的非 JSON 文本属于传输实现细节。
-      setError(reason instanceof StudioError ? reason.message : "");
+      setConnectionError(reason instanceof StudioError ? reason.message : "");
     }
-  }, []);
+  }, [loadWorkspaces, setConnectionError]);
 
   useEffect(() => {
     void connect();
@@ -202,20 +266,27 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     };
   }, [connect]);
 
-  const loadDevices = useCallback(async (options?: { reportError?: boolean; foreground?: boolean }) => {
+  const loadDevices = useCallback(async (options?: {
+    reportError?: boolean;
+    foreground?: boolean;
+  }): Promise<DeviceView[] | undefined> => {
     const request = ++deviceRequest.current;
     const current = () => request === deviceRequest.current;
     if (options?.foreground) setDevicesStatus("loading");
     try {
       const value = await call("device.list", "", {});
-      if (!current()) return;
-      setDevices(value.devices);
+      if (!current()) return devicesRef.current;
+      const list = value.devices as DeviceView[];
+      devicesRef.current = list;
+      setDevices(list);
       setDeviceFailures(value.failures ?? []);
       setDevicesStatus("ready");
+      return list;
     } catch (reason) {
-      if (!current()) return;
+      if (!current()) return devicesRef.current;
       setDevicesStatus("error");
       if (options?.reportError) setError(messageOf(reason));
+      return undefined;
     }
   }, []);
 
@@ -238,6 +309,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (!online) {
       deviceRequest.current++;
       runRequest.current++;
+      devicesRef.current = [];
       setDevices([]);
       setDevicesStatus("loading");
       setDeviceFailures([]);
@@ -314,18 +386,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     navigation.selectWorkspace(workspaceId);
   }, [navigation]);
 
-  const createWorkspace = useCallback(async (input: { name?: string; root?: string; example?: boolean }) => {
+  const createWorkspace = useCallback(async (input: { name?: string; root?: string }) => {
     setBusy(true);
     setError("");
     try {
-      const params: { name?: string; root?: string; example?: boolean } = {};
+      const params: { name?: string; root?: string } = {};
       if (input.name !== undefined) params.name = input.name;
       if (input.root !== undefined) params.root = input.root;
-      if (input.example) params.example = true;
       const value = await call("workspace.create", "", params);
-      const values = await call("workspace.list", "", {}) as WorkspaceView[];
-      workspacesRef.current = values;
-      setWorkspaces(values);
+      const values = await loadWorkspaces();
       const listed = listedWorkspace(values, value.workspaceId);
       if (!listed) {
         throw new Error("WORKSPACE_CREATE_UNLISTED");
@@ -339,11 +408,44 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     } finally {
       setBusy(false);
     }
-  }, [navigation]);
+  }, [navigation, loadWorkspaces]);
 
   const refreshDevices = useCallback(async () => {
-    if (online) await loadDevices({ reportError: true, foreground: true });
+    if (!online) return undefined;
+    return await loadDevices({ reportError: true, foreground: true });
   }, [online, loadDevices]);
+
+  const installLab = useCallback(async (platforms: Platform[], workspaceId?: string) => {
+    setBusy(true);
+    setError("");
+    let value: LabInstallResult;
+    try {
+      const params: { platforms: Platform[]; workspaceId?: string } = { platforms };
+      if (workspaceId) params.workspaceId = workspaceId;
+      value = await call("lab.install", workspaceId ?? "", params);
+    } catch (reason) {
+      setError(labInstallErrorMessage(reason));
+      setBusy(false);
+      return undefined;
+    }
+    try {
+      const values = await loadWorkspaces();
+      const installed = listedWorkspace(values, value.workspace.workspaceId);
+      if (!installed) {
+        setError("Lab 已安装，但工作区列表尚未刷新，请重新连接后打开 Lab 工作区。");
+        return undefined;
+      }
+      await loadDevices({ reportError: false });
+      const version = value.version?.trim();
+      toast(version ? `Lab ${version} 已安装` : "Lab 已安装", "ok");
+      return value;
+    } catch {
+      setError("Lab 已安装，但工作区列表刷新失败，请重新连接后打开 Lab 工作区。");
+      return undefined;
+    } finally {
+      setBusy(false);
+    }
+  }, [loadDevices, loadWorkspaces]);
 
   const openRun = useCallback((runId: string) => {
     navigation.navigate("runs", { workspaceId: workspaceRef.current || undefined, runId });
@@ -373,6 +475,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       workspaceInfo,
       chooseWorkspace,
       createWorkspace,
+      installLab,
       refreshWorkspaces,
       devices,
       devicesStatus,
