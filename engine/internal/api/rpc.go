@@ -62,7 +62,7 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, errors.New("WORKSPACE_REQUIRED"), 400)
 		return
 	}
-	if e = principal.Require(info.Scope, request.WorkspaceID, false); e != nil {
+	if e = principal.Require(info.Scope, request.WorkspaceID, info.Human); e != nil {
 		s.write(w, nil, e, 403)
 		return
 	}

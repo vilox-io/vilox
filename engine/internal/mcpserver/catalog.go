@@ -21,7 +21,7 @@ var descriptions = map[string]string{
 	"vilox_catalog":   "Browse and configure catalog sources, plan upgrades and apply packages for one workspace.",
 	"vilox_plugin":    "List, install, remove, enable, configure and call plugins for one workspace.",
 	"vilox_task":      "Plan, start and inspect test tasks.",
-	"vilox_agent":     "Search and manage task-loop conversations across accessible applications by session ID; list, message, step, approve and cancel them.",
+	"vilox_agent":     "Search and manage task-loop conversations across accessible applications by session ID; list, message, step and cancel them.",
 	"vilox_model":     "Read and update model configuration for one workspace.",
 	"vilox_engine":    "Read Engine status and stop the Engine.",
 }

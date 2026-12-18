@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "f1c3132fe3f7428f3caee85eccb75eebd109e674c7699e3ab03a8c0a77e6c2ad"
+const SchemaHash = "0c9e92660464d03bbf56e3c64b5dc377baa6311468a357fdae1014b2688eea1d"
 const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2890,7 +2890,7 @@ var Methods = map[string]MethodInfo{
 	"agent.history":          {"view", false, false, "optional", "agent history", "vilox_agent", "view", "Search conversation titles, messages and operation summaries for one application or across all accessible applications.", "rpc", false},
 	"agent.message":          {"run", true, false, "optional", "agent message", "vilox_agent", "run", "Append a user message to a task-loop session and advance it.", "caller", false},
 	"agent.step":             {"run", true, false, "optional", "agent step", "vilox_agent", "run", "Advance a non-terminal task-loop session once.", "caller", false},
-	"agent.approve":          {"run", true, false, "optional", "agent approve", "vilox_agent", "run", "Approve or deny a pending high-risk task-loop operation.", "caller", false},
+	"agent.approve":          {"run", true, true, "optional", "agent approve", "", "", "Approve or deny a pending high-risk task-loop operation from the local operator channel. Not exposed to MCP.", "caller", false},
 	"agent.cancel":           {"run", true, false, "optional", "agent cancel", "vilox_agent", "run", "Cancel a non-terminal Vilox task-loop session.", "rpc", false},
 	"model.get":              {"view", false, false, "required", "model get", "vilox_model", "view", "Read model connections and role assignments for the current workspace.", "rpc", false},
 	"model.probe":            {"view", true, false, "required", "model probe", "vilox_model", "view", "Probe one existing workspace model connection with public synthetic samples. Reports verified, unverified, or unavailable for generate, decide, and vision, including structured JSON, image input, visual text reading, and region grounding. Uses the shared gateway request path and records model.call usage; never edits bindings or settings.", "rpc", false},

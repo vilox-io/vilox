@@ -4,7 +4,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 
 | Engine method | CLI | MCP | MCP policy | Workspace | Scope |
 |---|---|---|---|---|---|
-| `agent.approve` | `vilox agent approve` | `vilox_agent` | run | optional | `run` |
+| `agent.approve` | `vilox agent approve` | — | — | optional | `run` |
 | `agent.cancel` | `vilox agent cancel` | `vilox_agent` | run | optional | `run` |
 | `agent.create` | `vilox agent create` | `vilox_agent` | run | required | `run` |
 | `agent.demonstrate` | `vilox agent demonstrate` | `vilox_agent` | run | optional | `run` |

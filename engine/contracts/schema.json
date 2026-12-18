@@ -22446,7 +22446,7 @@
       "lifetime": "caller",
       "scope": "run",
       "mutates": true,
-      "human": false,
+      "human": true,
       "params": {
         "type": "object",
         "properties": {
@@ -22477,9 +22477,9 @@
       },
       "workspace": "optional",
       "cli": "agent approve",
-      "mcp": "vilox_agent",
-      "description": "Approve or deny a pending high-risk task-loop operation.",
-      "mcpPolicy": "run",
+      "mcp": "",
+      "description": "Approve or deny a pending high-risk task-loop operation from the local operator channel. Not exposed to MCP.",
+      "mcpPolicy": "",
       "result": {
         "type": "object",
         "additionalProperties": true
