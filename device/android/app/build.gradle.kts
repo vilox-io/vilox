@@ -31,6 +31,7 @@ android {
     buildFeatures { compose = true }
     compileOptions { isCoreLibraryDesugaringEnabled = true; sourceCompatibility = JavaVersion.VERSION_11; targetCompatibility = JavaVersion.VERSION_11 }
     kotlinOptions { jvmTarget = "11" }
+    testOptions { unitTests.isReturnDefaultValues = true }
     // The release build type carries no signing config deliberately: Android
     // follows the same local-signing model as the iOS and HarmonyOS physical
     // executors. Payloads ship unsigned and device preparation signs one
@@ -49,4 +50,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

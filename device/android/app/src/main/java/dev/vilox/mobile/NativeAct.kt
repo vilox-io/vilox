@@ -958,10 +958,65 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         chosen = admit(sample(true, waitForForeground = true), request.target!!, true,
                             identity = request.targetIdentity).target
                     }
-                    val settled = driver.input(request.action, chosen, destination, ::check)
-                    recordInput(settled, "input")
-                    effect = settled.effect
-                    if (settled.status != "completed") throw NativeActAbort(inputFailure(settled))
+                    var pendingFailure: InputCompletion? = null
+                    fun failPending(fallback: NativeActAbort): Nothing {
+                        pendingFailure?.let {
+                            recordInput(it, "input")
+                            throw NativeActAbort(inputFailure(it))
+                        }
+                        throw fallback
+                    }
+                    while (true) {
+                        try { check() } catch (error: NativeActAbort) {
+                            if (error.code == "TIMEOUT" && pendingFailure != null) failPending(error)
+                            throw error
+                        }
+                        val settled = try { driver.input(request.action, chosen, destination, ::check) }
+                        catch (error: NativeActAbort) {
+                            if (error.code == "TIMEOUT" && pendingFailure != null) failPending(error)
+                            throw error
+                        } catch (error: CaptureUnavailable) {
+                            if (pendingFailure != null) failPending(NativeActAbort("TIMEOUT"))
+                            throw error
+                        }
+                        if (settled.code == "TARGET_NOT_STABLE" && inputNotDispatched(settled) &&
+                            inputTarget != null && chosen != null) {
+                            val currentTarget = chosen!!
+                            val spec = inputTarget!!
+                            if (pendingFailure == null) pendingFailure = settled
+                            readiness("live_guard_changed", currentTarget.frame, first = currentTarget)
+                            Log.i("ViloxTiming", JSONObject().put("event", "act_preinput_changed")
+                                .put("actionId", request.actionId).put("sessionId", request.sessionId)
+                                .put("phase", phase).put("reason", settled.code).put("origin", "input")
+                                .put("preflightCode", settled.preflightCode ?: JSONObject.NULL)
+                                .put("captureSeq", currentTarget.frame.captureSeq).toString())
+                            try {
+                                val resolved = admit(sample(pointer, waitForForeground = true), spec, pointer,
+                                    if (kind == "drag" || kind == "swipe") request.action.to else null,
+                                    stabilize = kind != "scrollUntil",
+                                    identity = if (spec === request.target) request.targetIdentity else null)
+                                frame = resolved.frame
+                                chosen = resolved.target
+                                destination = resolved.destination
+                                targetInfo = chosen?.info()
+                            } catch (error: NativeActAbort) {
+                                if (error.code == "TIMEOUT") failPending(error)
+                                throw error
+                            } catch (error: CaptureUnavailable) {
+                                failPending(NativeActAbort("TIMEOUT"))
+                                throw error
+                            }
+                            if (kind == "setChecked" && chosen?.let { checked(it) == request.action.checked } == true) break
+                            continue
+                        }
+                        if (pendingFailure != null && settled.code == "TIMEOUT" && inputNotDispatched(settled)) {
+                            failPending(NativeActAbort("TIMEOUT"))
+                        }
+                        recordInput(settled, "input")
+                        effect = settled.effect
+                        if (settled.status != "completed") throw NativeActAbort(inputFailure(settled))
+                        break
+                    }
                 }
             } finally { actMs = now() - acting }
             val verifying = now()
