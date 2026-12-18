@@ -3,10 +3,18 @@ import XCTest
 final class ViloxAutomationTests: XCTestCase {
     override func record(_ issue: XCTIssue) {
         let dictionary = Thread.current.threadDictionary
-        guard dictionary[ViloxCommandIssueKey] != nil else {
-            super.record(issue)
-            return
-        }
+        // This process is a server, not a test suite. XCTest records daemon
+        // failures — a screenshot request timeout is the documented example —
+        // as test issues, and a recorded issue interrupts the async test
+        // method, killing the listener while the session has healthy work
+        // queued behind one failed operation. No operational failure may ever
+        // reach XCTest's verdict: the issue is captured as per-thread
+        // operation evidence (ViloxNativeEvents converts it into that
+        // operation's error) and logged with the operation's trace id when
+        // one is present. Fatal startup failures still terminate the test by
+        // throwing, never through this recording channel.
+        let trace = dictionary["ViloxExecutionTrace"] as? String ?? ""
+        NSLog("Vilox native diagnostic: event=xctest_issue_intercepted requestId=%@ detail=%@", trace, issue.compactDescription)
         dictionary[ViloxCommandIssueKey] = issue.compactDescription
     }
 

@@ -2875,4 +2875,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "2095e4218a02ecb12768d3cc553c6cf3191dfdeca6aeb9a6d1c4d8526d0039a9", "ios": "0eeecf229b7482e4fac7944cebd8b3219c8e207ebb10166c990da974f56dc7e5", "harmony": "f037022a1c0c993240c23696aad8e0617c8cf2d58fe2ca2ccc043e4c115477ee"}
+var NativeSourceHashes = map[string]string{"android": "2095e4218a02ecb12768d3cc553c6cf3191dfdeca6aeb9a6d1c4d8526d0039a9", "ios": "1cc7a760772c7e12faf4002d6c67c63681fa637b95b72c76aca16fed1e503efe", "harmony": "f037022a1c0c993240c23696aad8e0617c8cf2d58fe2ca2ccc043e4c115477ee"}

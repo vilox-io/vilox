@@ -78,6 +78,16 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 // Read-only transition confirmation; call after the synchronous desktop activation returns.
 + (BOOL)confirmBackgroundForApplication:(XCUIApplication *)app timeout:(NSTimeInterval)timeout;
 
+// XCUIScreen.screenshot reports daemon failures — the documented case is a
+// timed-out screenshot request — only by recording a test issue, while the
+// image it returns cannot be distinguished from a live frame. This is the
+// sole acquisition point: it resets the calling thread's intercepted-issue
+// mailbox before the request and converts an intercepted issue, an unusable
+// image or an Objective-C exception into an NSError the operation maps onto
+// its own failure result. The runner never lets the recording reach XCTest,
+// so one slow daemon never costs the whole session.
++ (nullable XCUIScreenshot *)mainScreenScreenshotWithError:(NSError **)error;
+
 // System-owned alerts are hosted by SpringBoard even when the tested App
 // remains foreground. This is a read fact used to select the observation
 // source, not an input authority.

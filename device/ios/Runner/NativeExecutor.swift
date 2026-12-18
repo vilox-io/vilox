@@ -1209,12 +1209,6 @@ final class NativeExecutor {
             } catch let error as NativeActFailureError { terminal("rejected", error.code); return }
             catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
             do {
-                let previousIssue = Thread.current.threadDictionary[ViloxCommandIssueKey]
-                Thread.current.threadDictionary[ViloxCommandIssueKey] = NSNull()
-                defer {
-                    if let previousIssue { Thread.current.threadDictionary[ViloxCommandIssueKey] = previousIssue }
-                    else { Thread.current.threadDictionary.removeObject(forKey: ViloxCommandIssueKey) }
-                }
                 let lifecycleOperation = operation == "activate" ? "activateApp" : operation
                 let lifecycle = try ViloxNativeEvents.lifecycle(lifecycleOperation, application: app,
                     timeout: remainingCommandTimeout(deadline))
@@ -2888,8 +2882,20 @@ extension NativeExecutor {
                 // window. On devices whose AX layer tracks the model layer,
                 // this pair of screenshots is the only evidence that the
                 // rendered pixels moved while AX frames stayed at the endpoint.
-                let firstShot = pixelAction ? ViloxNativeEvents.displayImage(
-                    XCUIScreen.main.screenshot().image, orientation: resolvedFrame.orientation).cgImage : nil
+                // Pixel evidence is mandatory for these actions, so an
+                // unavailable screenshot is the operation's own failure, never
+                // silent evidence skipping or a XCTest-level test issue.
+                let firstShot: CGImage?
+                if pixelAction {
+                    let screenshot = try ViloxNativeEvents.mainScreenScreenshot()
+                    guard let pixels = ViloxNativeEvents.displayImage(screenshot.image,
+                        orientation: resolvedFrame.orientation).cgImage else {
+                        throw ViloxError.invalid("XCTest screenshot pixel buffer unavailable")
+                    }
+                    firstShot = pixels
+                } else {
+                    firstShot = nil
+                }
                 let firstSampledAt = DispatchTime.now().uptimeNanoseconds
                 try await awaitStabilityWindow(since: firstSampledAt)
                 try check()
@@ -2936,9 +2942,16 @@ extension NativeExecutor {
                     // global animation state; XCTest's monitor can report idle
                     // while such an animator is still running.
                     lastStabilityRejection = nil
-                    if pixelAction, let target = second, target.index != nil,
-                       let firstShot, let afterShot = ViloxNativeEvents.displayImage(
-                        XCUIScreen.main.screenshot().image, orientation: resolvedNext.orientation).cgImage {
+                    if pixelAction, let target = second, target.index != nil {
+                        // The screenshot channel itself failed or produced no
+                        // usable pixels: the operation cannot prove visual
+                        // stability, so it fails instead of silently skipping
+                        // the evidence it depends on.
+                        let screenshot = try ViloxNativeEvents.mainScreenScreenshot()
+                        guard let firstShot, let afterShot = ViloxNativeEvents.displayImage(
+                            screenshot.image, orientation: resolvedNext.orientation).cgImage else {
+                            throw ViloxError.invalid("XCTest screenshot pixel buffer unavailable")
+                        }
                         let verdict = pixelMotion(frame: resolvedNext, target: target,
                                                   firstShot: firstShot, afterShot: afterShot, trackingMotion: trackingMotion)
                         NativeExecutor.inputLog.notice("event=target_motion requestId=\(self.request.actionId, privacy: .public) verdict=\(verdict.rawValue, privacy: .public) tracking=\(trackingMotion)")

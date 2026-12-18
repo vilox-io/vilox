@@ -2364,6 +2364,32 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     }
 }
 
++ (XCUIScreenshot *)mainScreenScreenshotWithError:(NSError **)error {
+    @try {
+        [NSThread.currentThread.threadDictionary removeObjectForKey:ViloxCommandIssueKey];
+        XCUIScreenshot *shot = XCUIScreen.mainScreen.screenshot;
+        NSString *issue = ViloxCurrentCommandIssue();
+        [NSThread.currentThread.threadDictionary removeObjectForKey:ViloxCommandIssueKey];
+        if (issue) {
+            if (error) *error = ViloxEventError(@"XCTest screenshot recorded a test issue");
+            return nil;
+        }
+        if (!shot) {
+            if (error) *error = ViloxEventError(@"XCTest screenshot image unavailable");
+            return nil;
+        }
+        CGImageRef pixels = shot.image.CGImage;
+        if (!pixels || CGImageGetWidth(pixels) == 0 || CGImageGetHeight(pixels) == 0) {
+            if (error) *error = ViloxEventError(@"XCTest screenshot image unavailable");
+            return nil;
+        }
+        return shot;
+    } @catch (NSException *exception) {
+        if (error) *error = ViloxEventError(@"XCTest screenshot exception");
+        return nil;
+    }
+}
+
 + (NSDictionary *)geometryForApplication:(XCUIApplication *)app error:(NSError **)error {
     @try {
         if (!ViloxRequires(app, @[@"interfaceOrientation"])) {
@@ -2844,7 +2870,10 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         }
         ViloxCapturePhase(&timing, "screenshot");
         uint64_t screenStarted = mach_absolute_time();
-        if (wantsPixels) shot = XCUIScreen.mainScreen.screenshot;
+        if (wantsPixels) {
+            shot = [self mainScreenScreenshotWithError:error];
+            if (!shot) return nil;
+        }
         double screenMs = ViloxCaptureMilliseconds(screenStarted, mach_absolute_time());
         ViloxCapturePhase(&timing, NULL);
         if (!geometry) {
@@ -3463,6 +3492,10 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     BOOL primitiveUnavailable = NO;
     NSString *issue = nil;
     @try {
+        // The mailbox is per-thread evidence of this operation alone. Issues
+        // are consumed (or logged and dropped) by the operation that recorded
+        // them; nothing older may be attributed to this transition.
+        [NSThread.currentThread.threadDictionary removeObjectForKey:ViloxCommandIssueKey];
         XCUIApplicationState finalState;
         XCUIApplicationState expectedState;
         id terminatingProcess = nil;

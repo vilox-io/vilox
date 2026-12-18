@@ -133,7 +133,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "0eeecf229b7482e4fac7944cebd8b3219c8e207ebb10166c990da974f56dc7e5",
+    "sourceHash": "1cc7a760772c7e12faf4002d6c67c63681fa637b95b72c76aca16fed1e503efe",
     "files": [
       {
         "path": "device/ios/Agent.storyboard",
@@ -165,15 +165,15 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.h",
-        "sha256": "a6bb8c3c55f483b169a2cb94062c989fc94910c17204bd175957ac653c7bc788"
+        "sha256": "1e6432162a47de1a6bc30fff8f453d4b983e418734d89e8d9d4108cc2017df5f"
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "eca0c01f4baf8fbaec93ebbb0865c78d71f1e2dde3d05a94b3109a012e631ce5"
+        "sha256": "7d5f7f76506c3b21bcf22e2b6b7bd9c96b738c2e8d0588a8855d9c7f1838a635"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
-        "sha256": "16781fb07a7670e8c5968f99aec7746021dd2c981bd99eed319771b012134234"
+        "sha256": "560a83d564e756e78fc7dea56276cd6788f8056399949a68413b592585c4dbb2"
       },
       {
         "path": "device/ios/Runner/NativeReadError.swift",
@@ -185,11 +185,11 @@
       },
       {
         "path": "device/ios/Runner/NativeServer.swift",
-        "sha256": "8f06b5e0af96386222e136bb850af2ed4043b6d57303ce6bf5ed66d150447ff5"
+        "sha256": "30a1d6a02c77e63921ca860e697df612d0dad8c0da363c2c3768119e207336b8"
       },
       {
         "path": "device/ios/Runner/ViloxAutomationTests.swift",
-        "sha256": "c764bf74a87ac45039b07ef5c973c90d38cf426a3f788e04913cc02445e613ff"
+        "sha256": "c41de5587ebcb058306ce545b65b2f3b99b21e51693be43dd822e67e635bdc7b"
       },
       {
         "path": "device/ios/Shared/Generated.swift",

@@ -843,9 +843,15 @@ private final class MJPEGStreamer {
       return
     }
     let started = DispatchTime.now()
-    let image = XCUIScreen.main.screenshot().image
-    for client in clients.values where client.due(started) {
-      if let jpeg = client.scaledJPEG(image) { client.enqueue(jpeg) }
+    // A live stream has no operation to fail: an unavailable frame is dropped
+    // and the next interval captures again. The acquisition boundary converts
+    // screenshot daemon failures — including the recorded-issue timeout —
+    // into an error instead of letting them reach XCTest's verdict.
+    if let screenshot = try? ViloxNativeEvents.mainScreenScreenshot() {
+      let image = screenshot.image
+      for client in clients.values where client.due(started) {
+        if let jpeg = client.scaledJPEG(image) { client.enqueue(jpeg) }
+      }
     }
     queue.asyncAfter(deadline: started + interval) { [weak self] in self?.capture(token) }
   }
