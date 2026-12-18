@@ -34,8 +34,8 @@ func TestWorkspaceUpdateProtectsManagedLabMapping(t *testing.T) {
 	server := newLabTestServer(t)
 	record := testLabInstallRecord("1.0.0", "android")
 	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android":           "dev.vilox.lab",
-		"android:simulator": "dev.vilox.lab.sim",
+		"android":           "dev.vilox.fixture",
+		"android:simulator": "dev.vilox.fixture.sim",
 	}, map[string][]byte{
 		"apps/existing-android.apk": []byte("android artifact"),
 	}, &record)
@@ -49,8 +49,8 @@ func TestWorkspaceUpdateProtectsManagedLabMapping(t *testing.T) {
 	rejected := []map[string]any{
 		{"workspaceId": workspace.WorkspaceID, "appId": "com.wrong.app"},
 		{"workspaceId": workspace.WorkspaceID, "apps": map[string]string{"android": "com.wrong.app"}},
-		{"workspaceId": workspace.WorkspaceID, "apps": map[string]string{"android:simulator": "dev.vilox.lab.sim"}},
-		{"workspaceId": workspace.WorkspaceID, "apps": map[string]string{"android": "dev.vilox.lab", "ios": "dev.vilox.lab"}},
+		{"workspaceId": workspace.WorkspaceID, "apps": map[string]string{"android:simulator": "dev.vilox.fixture.sim"}},
+		{"workspaceId": workspace.WorkspaceID, "apps": map[string]string{"android": "dev.vilox.fixture", "ios": "dev.vilox.fixture"}},
 	}
 	for _, params := range rejected {
 		if _, err := update(params); err == nil || !strings.Contains(err.Error(), "LAB_APPLICATION_MANAGED") {
@@ -60,8 +60,8 @@ func TestWorkspaceUpdateProtectsManagedLabMapping(t *testing.T) {
 	raw, err := update(map[string]any{
 		"workspaceId": workspace.WorkspaceID,
 		"apps": map[string]string{
-			"android":           "dev.vilox.lab",
-			"android:simulator": "dev.vilox.lab.sim",
+			"android":           "dev.vilox.fixture",
+			"android:simulator": "dev.vilox.fixture.sim",
 			"ios:simulator":     "com.example.ios.sim",
 		},
 	})
@@ -70,8 +70,8 @@ func TestWorkspaceUpdateProtectsManagedLabMapping(t *testing.T) {
 	}
 	allowed := raw.(contracts.Workspace)
 	if allowed.AppID != labApplicationID ||
-		allowed.Apps["android"] != "dev.vilox.lab" ||
-		allowed.Apps["android:simulator"] != "dev.vilox.lab.sim" ||
+		allowed.Apps["android"] != "dev.vilox.fixture" ||
+		allowed.Apps["android:simulator"] != "dev.vilox.fixture.sim" ||
 		allowed.Apps["ios:simulator"] != "com.example.ios.sim" {
 		t.Fatalf("allowed update result = %#v", allowed)
 	}
@@ -83,7 +83,7 @@ func TestWorkspaceUpdateProtectsManagedLabMapping(t *testing.T) {
 	corrupt.AppID = "com.wrong.app"
 	corrupt.Apps = map[string]string{
 		"android":           "com.wrong.app",
-		"android:simulator": "dev.vilox.lab.sim",
+		"android:simulator": "dev.vilox.fixture.sim",
 	}
 	if err := server.Store.Put(context.Background(), "workspace", corrupt.WorkspaceID, corrupt.WorkspaceID, corrupt); err != nil {
 		t.Fatalf("corrupt lab workspace: %v", err)
@@ -97,8 +97,8 @@ func TestWorkspaceUpdateProtectsManagedLabMapping(t *testing.T) {
 	}
 	repaired := repairedRaw.(contracts.Workspace)
 	if repaired.Name != "Renamed Lab" || repaired.AppID != labApplicationID ||
-		repaired.Apps["android"] != "dev.vilox.lab" ||
-		repaired.Apps["android:simulator"] != "dev.vilox.lab.sim" {
+		repaired.Apps["android"] != "dev.vilox.fixture" ||
+		repaired.Apps["android:simulator"] != "dev.vilox.fixture.sim" {
 		t.Fatalf("workspace.update did not repair Lab projection: %#v", repaired)
 	}
 }
@@ -107,11 +107,11 @@ func TestWorkspaceProjectionUsesInstallRecordVersion(t *testing.T) {
 	server := newLabTestServer(t)
 	record := testLabInstallRecord("1.2.3", "android")
 	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android": "dev.vilox.lab",
+		"android": "dev.vilox.fixture",
 	}, map[string][]byte{
 		"apps/existing-android.apk": []byte("android artifact"),
-		labExampleManifest:          []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.lab"}}`),
-		labExampleConfig:            []byte(archiveConfig("android", "dev.vilox.lab", "apps/existing-android.apk")),
+		labExampleManifest:          []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.fixture"}}`),
+		labExampleConfig:            []byte(archiveConfig("android", "dev.vilox.fixture", "apps/existing-android.apk")),
 		labExampleCase:              []byte(labTestCaseSource),
 	}, &record)
 	ctx := context.Background()
@@ -134,7 +134,7 @@ func TestWorkspaceProjectionUsesInstallRecordVersion(t *testing.T) {
 		Params: map[string]any{
 			"workspaceId": workspace.WorkspaceID,
 			"name":        "Lab Renamed",
-			"apps":        map[string]string{"android": "dev.vilox.lab"},
+			"apps":        map[string]string{"android": "dev.vilox.fixture"},
 		},
 	})
 	if err != nil {
@@ -164,11 +164,11 @@ func TestWorkspaceProjectionUsesInstallRecordVersion(t *testing.T) {
 func TestWorkspaceLegacyLabWithoutRecordHasUnknownVersion(t *testing.T) {
 	server := newLabTestServer(t)
 	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android": "dev.vilox.lab",
+		"android": "dev.vilox.fixture",
 	}, map[string][]byte{
 		"apps/legacy-android.apk": []byte("legacy android artifact"),
-		labExampleManifest:        []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.lab"}}`),
-		labExampleConfig:          []byte(archiveConfig("android", "dev.vilox.lab", "apps/legacy-android.apk")),
+		labExampleManifest:        []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.fixture"}}`),
+		labExampleConfig:          []byte(archiveConfig("android", "dev.vilox.fixture", "apps/legacy-android.apk")),
 		labExampleCase:            []byte(labTestCaseSource),
 	}, nil)
 	ctx := context.Background()

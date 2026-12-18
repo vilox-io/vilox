@@ -207,7 +207,7 @@ func TestVerifyLabInstallRequiresSessionWorkspace(t *testing.T) {
 		}
 		return []any{map[string]any{
 			"workspaceId": "ws-session",
-			"apps":        map[string]any{"android": "dev.vilox.lab"},
+			"apps":        map[string]any{"android": "dev.vilox.fixture"},
 		}}, nil
 	}
 	matching := map[string]any{

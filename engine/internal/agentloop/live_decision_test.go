@@ -126,7 +126,7 @@ func TestLiveOnlyCreateRunsAppLaunchOnFirstStep(t *testing.T) {
 		case "app.launch":
 			return map[string]any{"ok": true}, nil
 		case "device.observe":
-			return liveObservationResult("dev.vilox.lab"), nil
+			return liveObservationResult("dev.vilox.fixture"), nil
 		default:
 			t.Fatalf("unexpected dispatch %s", method)
 			return nil, nil
@@ -135,7 +135,7 @@ func TestLiveOnlyCreateRunsAppLaunchOnFirstStep(t *testing.T) {
 
 	session, err := service.Create(context.Background(), "ws-cold", map[string]any{
 		"text":     "open the target app",
-		"target":   map[string]any{"deviceId": "dev-cold", "app": "dev.vilox.lab"},
+		"target":   map[string]any{"deviceId": "dev-cold", "app": "dev.vilox.fixture"},
 		"liveOnly": true,
 	})
 	if err != nil {
@@ -151,7 +151,7 @@ func TestLiveOnlyCreateRunsAppLaunchOnFirstStep(t *testing.T) {
 		t.Fatalf("tool dispatch order = %#v", dispatched)
 	}
 	launch := dispatched[0].params
-	if launch["deviceId"] != "dev-cold" || launch["appId"] != "dev.vilox.lab" {
+	if launch["deviceId"] != "dev-cold" || launch["appId"] != "dev.vilox.fixture" {
 		t.Fatalf("app.launch target params = %#v", launch)
 	}
 	if _, ok := launch["arguments"]; ok {
@@ -160,7 +160,7 @@ func TestLiveOnlyCreateRunsAppLaunchOnFirstStep(t *testing.T) {
 	if _, ok := launch["abilityName"]; ok {
 		t.Fatalf("liveOnly app.launch kept model-supplied abilityName: %#v", launch)
 	}
-	if session.Screen == nil || session.Screen.AppID != "dev.vilox.lab" {
+	if session.Screen == nil || session.Screen.AppID != "dev.vilox.fixture" {
 		t.Fatalf("session did not retain readback screen: %#v", session.Screen)
 	}
 }
@@ -245,7 +245,7 @@ func TestObserveHandsOffToUnifiedLiveDecision(t *testing.T) {
 		dispatched = append(dispatched, recordedToolDispatch{method: method, params: copyDispatchParams(params)})
 		switch method {
 		case "device.observe":
-			return liveObservationResult("dev.vilox.lab"), nil
+			return liveObservationResult("dev.vilox.fixture"), nil
 		case "app.launch", "device.act":
 			return map[string]any{"ok": true}, nil
 		default:
@@ -256,7 +256,7 @@ func TestObserveHandsOffToUnifiedLiveDecision(t *testing.T) {
 
 	session, err := service.Create(context.Background(), "ws-observe", map[string]any{
 		"text":   "tap open",
-		"target": map[string]any{"deviceId": "dev-1", "app": "dev.vilox.lab"},
+		"target": map[string]any{"deviceId": "dev-1", "app": "dev.vilox.fixture"},
 	})
 	if err != nil {
 		t.Fatalf("Create observe to decide: %v", err)
@@ -278,7 +278,7 @@ func TestObserveHandsOffToUnifiedLiveDecision(t *testing.T) {
 		}
 	}
 	launch := dispatched[1].params
-	if launch["deviceId"] != "dev-1" || launch["appId"] != "dev.vilox.lab" {
+	if launch["deviceId"] != "dev-1" || launch["appId"] != "dev.vilox.fixture" {
 		t.Fatalf("non-liveOnly decide app.launch target params = %#v", launch)
 	}
 	if len(session.Calls) != 5 {
@@ -291,8 +291,8 @@ func TestObserveHandsOffToUnifiedLiveDecision(t *testing.T) {
 	if act["observationId"] != session.Calls[2].ID {
 		t.Fatalf("device.act observationId = %v, want %q", act["observationId"], session.Calls[2].ID)
 	}
-	if act["expectedApp"] != "dev.vilox.lab" {
-		t.Fatalf("device.act expectedApp = %v, want dev.vilox.lab", act["expectedApp"])
+	if act["expectedApp"] != "dev.vilox.fixture" {
+		t.Fatalf("device.act expectedApp = %v, want dev.vilox.fixture", act["expectedApp"])
 	}
 	selector, _ := act["selector"].(map[string]any)
 	if selector["text"] != "Open" {
@@ -339,14 +339,14 @@ func TestLiveDecisionRejectsStaleAndNonLiveObservations(t *testing.T) {
 				}
 				observeCalls++
 				if observeCalls == 1 {
-					return liveObservationResult("dev.vilox.lab"), nil
+					return liveObservationResult("dev.vilox.fixture"), nil
 				}
-				return observationResult(tc.source, tc.stale, "dev.vilox.lab"), nil
+				return observationResult(tc.source, tc.stale, "dev.vilox.fixture"), nil
 			}
 
 			session, err := service.Create(context.Background(), "ws-stale-observe", map[string]any{
 				"text":   "observe",
-				"target": map[string]any{"deviceId": "dev-1", "app": "dev.vilox.lab"},
+				"target": map[string]any{"deviceId": "dev-1", "app": "dev.vilox.fixture"},
 			})
 			if err == nil || err.Error() != "AGENT_LIVE_OBSERVATION_REQUIRED" {
 				t.Fatalf("Create error = %v, want AGENT_LIVE_OBSERVATION_REQUIRED", err)
@@ -395,9 +395,9 @@ func TestLiveDecisionRejectsStaleReadbackAfterAction(t *testing.T) {
 		case "device.observe":
 			observeCalls++
 			if observeCalls == 3 {
-				return observationResult("run-evidence", true, "dev.vilox.lab"), nil
+				return observationResult("run-evidence", true, "dev.vilox.fixture"), nil
 			}
-			return liveObservationResult("dev.vilox.lab"), nil
+			return liveObservationResult("dev.vilox.fixture"), nil
 		case "device.act":
 			actionCalls++
 			return map[string]any{"ok": true}, nil
@@ -409,7 +409,7 @@ func TestLiveDecisionRejectsStaleReadbackAfterAction(t *testing.T) {
 
 	session, err := service.Create(context.Background(), "ws-stale-readback", map[string]any{
 		"text":   "tap open",
-		"target": map[string]any{"deviceId": "dev-1", "app": "dev.vilox.lab"},
+		"target": map[string]any{"deviceId": "dev-1", "app": "dev.vilox.fixture"},
 	})
 	if err == nil || err.Error() != "AGENT_LIVE_OBSERVATION_REQUIRED" {
 		t.Fatalf("Create error = %v, want AGENT_LIVE_OBSERVATION_REQUIRED", err)
@@ -462,7 +462,7 @@ func TestObserveIntoDecideBindsObservedScreenWithoutTarget(t *testing.T) {
 		dispatched = append(dispatched, recordedToolDispatch{method: method, params: copyDispatchParams(params)})
 		switch method {
 		case "device.observe":
-			return liveObservationResult("dev.vilox.lab"), nil
+			return liveObservationResult("dev.vilox.fixture"), nil
 		case "app.launch":
 			return map[string]any{"ok": true}, nil
 		default:
@@ -488,7 +488,7 @@ func TestObserveIntoDecideBindsObservedScreenWithoutTarget(t *testing.T) {
 		t.Fatalf("tool dispatch order = %#v", dispatched)
 	}
 	launch := dispatched[1].params
-	if launch["deviceId"] != "dev-observed" || launch["appId"] != "dev.vilox.lab" {
+	if launch["deviceId"] != "dev-observed" || launch["appId"] != "dev.vilox.fixture" {
 		t.Fatalf("app.launch did not bind the observed screen: %#v", launch)
 	}
 }
@@ -562,7 +562,7 @@ func TestGenerateStageCannotDispatchDeviceWritesBeforeObservation(t *testing.T) 
 
 	session, err := service.Create(context.Background(), "ws-generate", map[string]any{
 		"text":   "plan first",
-		"target": map[string]any{"deviceId": "dev-1", "app": "dev.vilox.lab"},
+		"target": map[string]any{"deviceId": "dev-1", "app": "dev.vilox.fixture"},
 	})
 	if err == nil || err.Error() != "AGENT_TOOL_NOT_ALLOWED" {
 		t.Fatalf("Create generate write error = %v, want AGENT_TOOL_NOT_ALLOWED", err)

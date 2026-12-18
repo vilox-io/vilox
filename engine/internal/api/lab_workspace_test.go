@@ -28,7 +28,7 @@ func TestMergeLabConfigPreservesEditsAndUpdatesPreparedPlatform(t *testing.T) {
 	existing := []byte(`import { defineConfig } from '@vilox/test';
 
 // top note: fake ios: { id, artifact: 'ignored' }
-const id = 'dev.vilox.lab';
+const id = 'dev.vilox.fixture';
 const sample = 'value, with } brace and // text';
 
 export default defineConfig({
@@ -50,8 +50,8 @@ export default defineConfig({
   },
 });
 `)
-	android := labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/lab-android.apk"}
-	ios := labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/lab-ios.app"}
+	android := labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/lab-android.apk"}
+	ios := labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/lab-ios.app"}
 	entries := map[string]labInstalledPlatform{"android": android, "ios": ios}
 	prepared := []labPreparedPlatform{
 		{
@@ -90,8 +90,8 @@ export default defineConfig({
 		}
 	}
 	assertLabConfigPlatforms(t, merged, map[string]labConfigPlatformFields{
-		"android": {AppID: "dev.vilox.lab", Artifact: "apps/lab-android.apk"},
-		"ios":     {AppID: "dev.vilox.lab", Artifact: "apps/lab-ios.app"},
+		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/lab-android.apk"},
+		"ios":     {AppID: "dev.vilox.fixture", Artifact: "apps/lab-ios.app"},
 	})
 }
 
@@ -103,8 +103,8 @@ export default defineConfig({
   run: { timeoutMs: 4321, note: 'a, b } // text' },
 });
 `)
-	android := labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/legacy-android.apk"}
-	ios := labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/lab-ios.app"}
+	android := labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/legacy-android.apk"}
+	ios := labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/lab-ios.app"}
 	entries := map[string]labInstalledPlatform{"android": android, "ios": ios}
 	prepared := []labPreparedPlatform{
 		{platform: "android", entry: android},
@@ -124,8 +124,8 @@ export default defineConfig({
 		t.Fatalf("existing outer config was not preserved:\n%s", config)
 	}
 	assertLabConfigPlatforms(t, merged, map[string]labConfigPlatformFields{
-		"android": {AppID: "dev.vilox.lab", Artifact: "apps/legacy-android.apk"},
-		"ios":     {AppID: "dev.vilox.lab", Artifact: "apps/lab-ios.app"},
+		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/legacy-android.apk"},
+		"ios":     {AppID: "dev.vilox.fixture", Artifact: "apps/lab-ios.app"},
 	})
 }
 
@@ -134,16 +134,16 @@ func TestMergeLabConfigUsesLastDuplicateProperty(t *testing.T) {
 
 export default defineConfig({
   app: {
-    android: { id: 'dev.vilox.lab', artifact: { simulator: 'apps/first.apk' } },
+    android: { id: 'dev.vilox.fixture', artifact: { simulator: 'apps/first.apk' } },
     android: {
-      id: 'dev.vilox.lab',
+      id: 'dev.vilox.fixture',
       id: 'com.wrong.app',
       artifact: { simulator: 'apps/second.apk', simulator: 'apps/old.apk' },
     },
   },
 });
 `)
-	fixed := labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/fixed.apk"}
+	fixed := labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/fixed.apk"}
 	entries := map[string]labInstalledPlatform{"android": fixed}
 	prepared := []labPreparedPlatform{{platform: "android", entry: fixed}}
 
@@ -166,7 +166,7 @@ export default defineConfig({
 		t.Fatalf("unexpected duplicate property rewrite:\n%s", config)
 	}
 	assertLabConfigPlatforms(t, merged, map[string]labConfigPlatformFields{
-		"android": {AppID: "dev.vilox.lab", Artifact: "apps/fixed.apk"},
+		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/fixed.apk"},
 	})
 }
 
@@ -174,19 +174,19 @@ func TestMergeLabConfigIgnoresNestedIDConstant(t *testing.T) {
 	existing := []byte(`import { defineConfig } from '@vilox/test';
 
 const helper = () => {
-  const id = 'dev.vilox.lab';
+  const id = 'dev.vilox.fixture';
   return id;
 };
 
 export default defineConfig({
   app: {
-    android: { id: 'dev.vilox.lab', artifact: 'apps/android.apk' },
+    android: { id: 'dev.vilox.fixture', artifact: 'apps/android.apk' },
   },
 });
 `)
-	ios := labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/ios.app"}
+	ios := labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/ios.app"}
 	entries := map[string]labInstalledPlatform{
-		"android": {AppID: "dev.vilox.lab", Artifact: "apps/android.apk"},
+		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/android.apk"},
 		"ios":     ios,
 	}
 	prepared := []labPreparedPlatform{{
@@ -206,22 +206,22 @@ export default defineConfig({
 	if strings.Contains(config, "ios: { id,") {
 		t.Fatalf("merge used nested id constant as a module binding:\n%s", config)
 	}
-	if !strings.Contains(config, "ios: { id: 'dev.vilox.lab',") {
+	if !strings.Contains(config, "ios: { id: 'dev.vilox.fixture',") {
 		t.Fatalf("merge did not materialize ios app id:\n%s", config)
 	}
 	if !strings.Contains(config, "artifact: 'apps/android.apk'") {
 		t.Fatalf("merge rewrote an unprepared string artifact:\n%s", config)
 	}
 	assertLabConfigPlatforms(t, merged, map[string]labConfigPlatformFields{
-		"android": {AppID: "dev.vilox.lab", Artifact: "apps/android.apk"},
-		"ios":     {AppID: "dev.vilox.lab", Artifact: "apps/ios.app"},
+		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/android.apk"},
+		"ios":     {AppID: "dev.vilox.fixture", Artifact: "apps/ios.app"},
 	})
 }
 
 func TestMergeLabConfigPrefersExportedConfigOverHelperCall(t *testing.T) {
 	existing := []byte(`import { defineConfig } from '@vilox/test';
 
-const id = 'dev.vilox.lab';
+const id = 'dev.vilox.fixture';
 
 const preview = defineConfig({
   app: {
@@ -235,9 +235,9 @@ export default defineConfig({
   },
 });
 `)
-	ios := labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/ios.app"}
+	ios := labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/ios.app"}
 	entries := map[string]labInstalledPlatform{
-		"android": {AppID: "dev.vilox.lab", Artifact: "apps/android.apk"},
+		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/android.apk"},
 		"ios":     ios,
 	}
 	prepared := []labPreparedPlatform{{
@@ -267,15 +267,15 @@ export default defineConfig({
 		t.Fatalf("exported config was not updated in place:\n%s", config)
 	}
 	assertLabConfigPlatforms(t, merged, map[string]labConfigPlatformFields{
-		"android": {AppID: "dev.vilox.lab", Artifact: "apps/android.apk"},
-		"ios":     {AppID: "dev.vilox.lab", Artifact: "apps/ios.app"},
+		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/android.apk"},
+		"ios":     {AppID: "dev.vilox.fixture", Artifact: "apps/ios.app"},
 	})
 }
 
 func TestLabInstallRepairsExistingPlatformConfigAndPreservesUserData(t *testing.T) {
 	release := newLabTestRelease(t, "1.0.0", labTestArchiveSpec{
 		platform: "android",
-		appID:    "dev.vilox.lab",
+		appID:    "dev.vilox.fixture",
 		artifact: "apps/lab-android.apk",
 	})
 	server := newLabTestServer(t)
@@ -283,12 +283,12 @@ func TestLabInstallRepairsExistingPlatformConfigAndPreservesUserData(t *testing.
   "name": "Custom Lab",
   "case": "cases/first-run.vilox.ts",
   "note": "keep",
-  "apps": { "android": "dev.vilox.lab" }
+  "apps": { "android": "dev.vilox.fixture" }
 }
 `)
 	customConfig := []byte(`import { defineConfig } from '@vilox/test';
 
-const id = 'dev.vilox.lab';
+const id = 'dev.vilox.fixture';
 
 export default defineConfig({
   app: {
@@ -304,7 +304,7 @@ export default defineConfig({
 	customCase := []byte("// custom case\n")
 	record := testLabInstallRecord("1.0.0", "android")
 	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android":           "dev.vilox.lab",
+		"android":           "dev.vilox.fixture",
 		"android:simulator": "com.example.sim",
 	}, map[string][]byte{
 		labExampleManifest: customExample,
@@ -338,7 +338,7 @@ export default defineConfig({
 		t.Fatalf("repaired config kept stale artifact path:\n%s", config)
 	}
 	assertLabConfigPlatforms(t, configRaw, map[string]labConfigPlatformFields{
-		"android": {AppID: "dev.vilox.lab", Artifact: "apps/lab-android.apk"},
+		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/lab-android.apk"},
 	})
 
 	exampleRaw, err := os.ReadFile(filepath.Join(workspace.Root, labExampleManifest))
@@ -349,7 +349,7 @@ export default defineConfig({
 		!strings.Contains(string(exampleRaw), `"note": "keep"`) {
 		t.Fatalf("example user fields lost:\n%s", exampleRaw)
 	}
-	if result.Workspace.Apps["android"] != "dev.vilox.lab" ||
+	if result.Workspace.Apps["android"] != "dev.vilox.fixture" ||
 		result.Workspace.Apps["android:simulator"] != "com.example.sim" {
 		t.Fatalf("workspace apps changed unexpectedly: %#v", result.Workspace.Apps)
 	}
@@ -363,14 +363,14 @@ export default defineConfig({
 func TestLabInstallLegacyConfigWithoutAppBuildsParseableConfig(t *testing.T) {
 	release := newLabTestRelease(t, "1.1.0", labTestArchiveSpec{
 		platform: "ios",
-		appID:    "dev.vilox.lab",
+		appID:    "dev.vilox.fixture",
 		artifact: "apps/lab-ios.app",
 	})
 	server := newLabTestServer(t)
 	existingArtifact := []byte("legacy android artifact")
 	customConfig := []byte(`import { defineConfig } from '@vilox/test';
 
-const id = 'dev.vilox.lab';
+const id = 'dev.vilox.fixture';
 
 // keep outer config
 export default defineConfig({
@@ -379,10 +379,10 @@ export default defineConfig({
 `)
 	customCase := []byte("// legacy case\n")
 	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android": "dev.vilox.lab",
+		"android": "dev.vilox.fixture",
 	}, map[string][]byte{
 		"apps/legacy-android.apk": existingArtifact,
-		labExampleManifest:        []byte(`{"name":"Legacy Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.lab"}}`),
+		labExampleManifest:        []byte(`{"name":"Legacy Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.fixture"}}`),
 		labExampleConfig:          customConfig,
 		labExampleCase:            customCase,
 	}, nil)
@@ -415,15 +415,15 @@ export default defineConfig({
 		t.Fatalf("outer config fields or comments lost:\n%s", config)
 	}
 	assertLabConfigPlatforms(t, configRaw, map[string]labConfigPlatformFields{
-		"android": {AppID: "dev.vilox.lab", Artifact: "apps/legacy-android.apk"},
-		"ios":     {AppID: "dev.vilox.lab", Artifact: "apps/lab-ios.app"},
+		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/legacy-android.apk"},
+		"ios":     {AppID: "dev.vilox.fixture", Artifact: "apps/lab-ios.app"},
 	})
 
 	exampleRaw, err := os.ReadFile(filepath.Join(workspace.Root, labExampleManifest))
 	if err != nil {
 		t.Fatalf("read merged example: %v", err)
 	}
-	if !bytes.Contains(exampleRaw, []byte(`"ios": "dev.vilox.lab"`)) {
+	if !bytes.Contains(exampleRaw, []byte(`"ios": "dev.vilox.fixture"`)) {
 		t.Fatalf("legacy example not merged:\n%s", exampleRaw)
 	}
 }
@@ -585,7 +585,7 @@ func TestMergeLabConfigPreservesRegularExpressionLiterals(t *testing.T) {
 
 const quoted = /['"` + backtick + `}]/;
 const nested = /[a-z,\\/{}]/gi;
-const id = 'dev.vilox.lab';
+const id = 'dev.vilox.fixture';
 const kept = 'string with , } // still text';
 const template = ` + backtick + `template with , } and // text` + backtick + `;
 
@@ -609,8 +609,8 @@ export default defineConfig({
   },
 });
 `)
-	android := labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/old-android.apk"}
-	ios := labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/ios.app"}
+	android := labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/old-android.apk"}
+	ios := labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/ios.app"}
 	entries := map[string]labInstalledPlatform{"android": android, "ios": ios}
 	prepared := []labPreparedPlatform{{
 		platform:    "ios",
@@ -649,13 +649,13 @@ export default defineConfig({
 		}
 	}
 	assertLabConfigPlatforms(t, merged, map[string]labConfigPlatformFields{
-		"android": {AppID: "dev.vilox.lab", Artifact: "apps/old-android.apk"},
-		"ios":     {AppID: "dev.vilox.lab", Artifact: "apps/ios.app"},
+		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/old-android.apk"},
+		"ios":     {AppID: "dev.vilox.fixture", Artifact: "apps/ios.app"},
 	})
 }
 
 func TestMergeLabConfigRejectsUnterminatedRegexLiterals(t *testing.T) {
-	entry := labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/lab-android.apk"}
+	entry := labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/lab-android.apk"}
 	entries := map[string]labInstalledPlatform{"android": entry}
 	prepared := []labPreparedPlatform{{platform: "android", entry: entry}}
 	cases := []struct {
@@ -666,7 +666,7 @@ func TestMergeLabConfigRejectsUnterminatedRegexLiterals(t *testing.T) {
 			name: "missing closing slash",
 			config: `import { defineConfig } from '@vilox/test';
 
-const id = 'dev.vilox.lab';
+const id = 'dev.vilox.fixture';
 
 export default defineConfig({
   run: { include: /a,b },
@@ -678,7 +678,7 @@ export default defineConfig({
 			name: "unterminated character class",
 			config: `import { defineConfig } from '@vilox/test';
 
-const id = 'dev.vilox.lab';
+const id = 'dev.vilox.fixture';
 
 export default defineConfig({
   run: { include: /[a,b/ },
@@ -688,7 +688,7 @@ export default defineConfig({
 		},
 		{
 			name:   "escaped trailing backslash",
-			config: "import { defineConfig } from '@vilox/test';\n\nconst id = 'dev.vilox.lab';\n\nexport default defineConfig({\n  run: { include: /a,b\\ },\n  app: {},\n});\n",
+			config: "import { defineConfig } from '@vilox/test';\n\nconst id = 'dev.vilox.fixture';\n\nexport default defineConfig({\n  run: { include: /a,b\\ },\n  app: {},\n});\n",
 		},
 	}
 	for _, tc := range cases {

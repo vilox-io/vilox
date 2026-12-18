@@ -239,12 +239,12 @@ func testLabInstallRecord(version string, platforms ...string) labInstallRecord 
 		Platforms: map[string]labInstalledPlatform{},
 	}
 	for _, platform := range platforms {
-		entry := labInstalledPlatform{AppID: "dev.vilox.lab"}
+		entry := labInstalledPlatform{AppID: "dev.vilox.fixture"}
 		switch platform {
 		case "android":
 			entry.Artifact = "apps/existing-android.apk"
 		case "ios":
-			entry.Artifact = "apps/ViloxLab.app"
+			entry.Artifact = "apps/FixtureApp.app"
 		case "harmony":
 			entry.Artifact = "apps/existing-harmony.hap"
 		}
@@ -328,7 +328,7 @@ func listedWorkspace(t *testing.T, workspaces []contracts.Workspace, workspaceID
 func TestLabInstallMergesUserEditsWhenAddingPlatform(t *testing.T) {
 	release := newLabTestRelease(t, "1.0.0", labTestArchiveSpec{
 		platform: "ios",
-		appID:    "dev.vilox.lab",
+		appID:    "dev.vilox.fixture",
 		artifact: "apps/lab-ios.app",
 	})
 	server := newLabTestServer(t)
@@ -340,15 +340,15 @@ func TestLabInstallMergesUserEditsWhenAddingPlatform(t *testing.T) {
   "case": "cases/first-run.vilox.ts",
   "note": "keep this user field",
   "apps": {
-    "android": "dev.vilox.lab",
+    "android": "dev.vilox.fixture",
     "android:simulator": "com.example.sim"
   }
 }
 `)
-	customConfig := []byte("import { defineConfig } from '@vilox/test';\n\nconst id = 'dev.vilox.lab';\n\n// user config note\nexport default defineConfig({\n  run: { timeoutMs: 12345 },\n  app: {\n    android: {\n      id,\n      artifact: { simulator: 'apps/existing-android.apk' },\n      webviewPort: 9222,\n    },\n  },\n});\n")
+	customConfig := []byte("import { defineConfig } from '@vilox/test';\n\nconst id = 'dev.vilox.fixture';\n\n// user config note\nexport default defineConfig({\n  run: { timeoutMs: 12345 },\n  app: {\n    android: {\n      id,\n      artifact: { simulator: 'apps/existing-android.apk' },\n      webviewPort: 9222,\n    },\n  },\n});\n")
 	record := testLabInstallRecord("1.0.0", "android")
 	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android":           "dev.vilox.lab",
+		"android":           "dev.vilox.fixture",
 		"android:simulator": "com.example.sim",
 	}, map[string][]byte{
 		"apps/existing-android.apk": existingArtifact,
@@ -380,8 +380,8 @@ func TestLabInstallMergesUserEditsWhenAddingPlatform(t *testing.T) {
 	if result.Workspace.AppID != labApplicationID {
 		t.Fatalf("appId = %q, want %q", result.Workspace.AppID, labApplicationID)
 	}
-	if result.Workspace.Apps["android"] != "dev.vilox.lab" ||
-		result.Workspace.Apps["ios"] != "dev.vilox.lab" ||
+	if result.Workspace.Apps["android"] != "dev.vilox.fixture" ||
+		result.Workspace.Apps["ios"] != "dev.vilox.fixture" ||
 		result.Workspace.Apps["android:simulator"] != "com.example.sim" {
 		t.Fatalf("workspace apps not merged: %#v", result.Workspace.Apps)
 	}
@@ -398,7 +398,7 @@ func TestLabInstallMergesUserEditsWhenAddingPlatform(t *testing.T) {
 		t.Fatalf("example user fields lost: %#v", example)
 	}
 	apps, ok := example["apps"].(map[string]any)
-	if !ok || apps["android"] != "dev.vilox.lab" || apps["ios"] != "dev.vilox.lab" ||
+	if !ok || apps["android"] != "dev.vilox.fixture" || apps["ios"] != "dev.vilox.fixture" ||
 		apps["android:simulator"] != "com.example.sim" {
 		t.Fatalf("example apps not merged: %#v", example["apps"])
 	}
@@ -420,8 +420,8 @@ func TestLabInstallMergesUserEditsWhenAddingPlatform(t *testing.T) {
 
 func TestLabInstallCreatesSingleManagedLabWorkspace(t *testing.T) {
 	release := newLabTestRelease(t, "3.0.0",
-		labTestArchiveSpec{platform: "android", appID: "dev.vilox.lab", artifact: "apps/lab-android.apk"},
-		labTestArchiveSpec{platform: "harmony", appID: "dev.vilox.lab", artifact: "apps/lab-harmony.hap"},
+		labTestArchiveSpec{platform: "android", appID: "dev.vilox.fixture", artifact: "apps/lab-android.apk"},
+		labTestArchiveSpec{platform: "harmony", appID: "dev.vilox.fixture", artifact: "apps/lab-harmony.hap"},
 	)
 	server := newLabTestServer(t)
 	result := labInstallViaDispatch(t, server, "", map[string]any{
@@ -437,8 +437,8 @@ func TestLabInstallCreatesSingleManagedLabWorkspace(t *testing.T) {
 		result.Workspace.AppID != labApplicationID {
 		t.Fatalf("fresh install workspace = %#v", result.Workspace)
 	}
-	if result.Workspace.Apps["android"] != "dev.vilox.lab" ||
-		result.Workspace.Apps["harmony"] != "dev.vilox.lab" {
+	if result.Workspace.Apps["android"] != "dev.vilox.fixture" ||
+		result.Workspace.Apps["harmony"] != "dev.vilox.fixture" {
 		t.Fatalf("fresh install apps = %#v", result.Workspace.Apps)
 	}
 	if got := strings.Join(release.archiveRequests(), ","); got != "android.tar.gz,harmony.tar.gz" {
@@ -470,7 +470,7 @@ func TestLabInstallCreatesSingleManagedLabWorkspace(t *testing.T) {
 func TestLabInstallLegacyWorkspaceWithoutRecordAddsOnlyRequestedPlatform(t *testing.T) {
 	release := newLabTestRelease(t, "1.1.0", labTestArchiveSpec{
 		platform: "ios",
-		appID:    "dev.vilox.lab",
+		appID:    "dev.vilox.fixture",
 		artifact: "apps/lab-ios.app",
 	})
 	server := newLabTestServer(t)
@@ -479,12 +479,12 @@ func TestLabInstallLegacyWorkspaceWithoutRecordAddsOnlyRequestedPlatform(t *test
 	customExample := []byte(`{
   "name": "Legacy Lab",
   "case": "cases/first-run.vilox.ts",
-  "apps": { "android": "dev.vilox.lab" }
+  "apps": { "android": "dev.vilox.fixture" }
 }
 `)
-	customConfig := []byte("import { defineConfig } from '@vilox/test';\n\nconst id = 'dev.vilox.lab';\n\nexport default defineConfig({\n  app: {\n    android: {\n      id,\n      artifact: { simulator: 'apps/legacy-android.apk' },\n      webviewPort: 9333,\n    },\n  },\n});\n")
+	customConfig := []byte("import { defineConfig } from '@vilox/test';\n\nconst id = 'dev.vilox.fixture';\n\nexport default defineConfig({\n  app: {\n    android: {\n      id,\n      artifact: { simulator: 'apps/legacy-android.apk' },\n      webviewPort: 9333,\n    },\n  },\n});\n")
 	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android": "dev.vilox.lab",
+		"android": "dev.vilox.fixture",
 	}, map[string][]byte{
 		"apps/legacy-android.apk": existingArtifact,
 		labExampleManifest:        customExample,
@@ -531,10 +531,10 @@ func TestLabInstallLegacyWorkspaceWithoutRecordAddsOnlyRequestedPlatform(t *test
 		t.Fatalf("read merged example: %v", err)
 	}
 	if !strings.Contains(string(exampleRaw), `"Legacy Lab"`) ||
-		!strings.Contains(string(exampleRaw), `"ios": "dev.vilox.lab"`) {
+		!strings.Contains(string(exampleRaw), `"ios": "dev.vilox.fixture"`) {
 		t.Fatalf("legacy example not merged:\n%s", exampleRaw)
 	}
-	if result.Workspace.Apps["android"] != "dev.vilox.lab" || result.Workspace.Apps["ios"] != "dev.vilox.lab" {
+	if result.Workspace.Apps["android"] != "dev.vilox.fixture" || result.Workspace.Apps["ios"] != "dev.vilox.fixture" {
 		t.Fatalf("legacy workspace apps not merged: %#v", result.Workspace.Apps)
 	}
 
@@ -565,16 +565,16 @@ func TestLabInstallLegacyWorkspaceWithoutRecordAddsOnlyRequestedPlatform(t *test
 
 func TestLabInstallExplicitVersionReplacesWholeLegacyLab(t *testing.T) {
 	release := newLabTestRelease(t, "2.0.0",
-		labTestArchiveSpec{platform: "android", appID: "dev.vilox.lab", artifact: "apps/lab-android-v2.apk"},
-		labTestArchiveSpec{platform: "ios", appID: "dev.vilox.lab", artifact: "apps/lab-ios-v2.app"},
+		labTestArchiveSpec{platform: "android", appID: "dev.vilox.fixture", artifact: "apps/lab-android-v2.apk"},
+		labTestArchiveSpec{platform: "ios", appID: "dev.vilox.fixture", artifact: "apps/lab-ios-v2.app"},
 	)
 	server := newLabTestServer(t)
-	customConfig := []byte("import { defineConfig } from '@vilox/test';\n\nconst id = 'dev.vilox.lab';\n\nexport default defineConfig({\n  app: {\n    android: {\n      id,\n      artifact: { simulator: 'apps/legacy-android.apk' },\n      webviewPort: 9444,\n    },\n  },\n});\n")
+	customConfig := []byte("import { defineConfig } from '@vilox/test';\n\nconst id = 'dev.vilox.fixture';\n\nexport default defineConfig({\n  app: {\n    android: {\n      id,\n      artifact: { simulator: 'apps/legacy-android.apk' },\n      webviewPort: 9444,\n    },\n  },\n});\n")
 	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android": "dev.vilox.lab",
+		"android": "dev.vilox.fixture",
 	}, map[string][]byte{
 		"apps/legacy-android.apk": []byte("legacy android"),
-		labExampleManifest:        []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.lab"}}`),
+		labExampleManifest:        []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.fixture"}}`),
 		labExampleConfig:          customConfig,
 		labExampleCase:            []byte("// old case\n"),
 	}, nil)
@@ -629,11 +629,11 @@ func TestLabInstallNoDownloadRepairsWorkspaceProjection(t *testing.T) {
 	record := testLabInstallRecord("1.0.0", "android")
 	workspace := seedLabWorkspace(t, server, "other", map[string]string{
 		"android":           "com.wrong.app",
-		"android:simulator": "dev.vilox.lab.sim",
+		"android:simulator": "dev.vilox.fixture.sim",
 	}, map[string][]byte{
 		"apps/existing-android.apk": []byte("android artifact"),
-		labExampleManifest:          []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.lab"}}`),
-		labExampleConfig:            []byte(archiveConfig("android", "dev.vilox.lab", "apps/existing-android.apk")),
+		labExampleManifest:          []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.fixture"}}`),
+		labExampleConfig:            []byte(archiveConfig("android", "dev.vilox.fixture", "apps/existing-android.apk")),
 		labExampleCase:              []byte(labTestCaseSource),
 	}, &record)
 	oldExample := setOldFileModTime(t, labExampleManifest, workspace.Root)
@@ -649,31 +649,31 @@ func TestLabInstallNoDownloadRepairsWorkspaceProjection(t *testing.T) {
 	if result.Workspace.AppID != labApplicationID {
 		t.Fatalf("appId = %q, want %q", result.Workspace.AppID, labApplicationID)
 	}
-	if result.Workspace.Apps["android"] != "dev.vilox.lab" ||
-		result.Workspace.Apps["android:simulator"] != "dev.vilox.lab.sim" {
+	if result.Workspace.Apps["android"] != "dev.vilox.fixture" ||
+		result.Workspace.Apps["android:simulator"] != "dev.vilox.fixture.sim" {
 		t.Fatalf("apps not repaired: %#v", result.Workspace.Apps)
 	}
 	persisted, err := server.workspace(context.Background(), workspace.WorkspaceID)
 	if err != nil {
 		t.Fatalf("load persisted workspace: %v", err)
 	}
-	if persisted.AppID != labApplicationID || persisted.Apps["android"] != "dev.vilox.lab" ||
-		persisted.Apps["android:simulator"] != "dev.vilox.lab.sim" {
+	if persisted.AppID != labApplicationID || persisted.Apps["android"] != "dev.vilox.fixture" ||
+		persisted.Apps["android:simulator"] != "dev.vilox.fixture.sim" {
 		t.Fatalf("repaired projection not persisted: %#v", persisted.Apps)
 	}
-	assertFileUnchanged(t, labExampleManifest, workspace.Root, []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.lab"}}`), oldExample)
-	assertFileUnchanged(t, labExampleConfig, workspace.Root, []byte(archiveConfig("android", "dev.vilox.lab", "apps/existing-android.apk")), oldConfig)
+	assertFileUnchanged(t, labExampleManifest, workspace.Root, []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.fixture"}}`), oldExample)
+	assertFileUnchanged(t, labExampleConfig, workspace.Root, []byte(archiveConfig("android", "dev.vilox.fixture", "apps/existing-android.apk")), oldConfig)
 	assertFileUnchanged(t, labExampleCase, workspace.Root, []byte(labTestCaseSource), oldCase)
 }
 
 func TestApplyLabWorkspaceUpdateRollsBackFilesWhenStoreWriteFails(t *testing.T) {
 	server := newLabTestServer(t)
 	originalArtifact := []byte("original artifact")
-	originalExample := []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.lab"}}`)
-	originalConfig := []byte(archiveConfig("android", "dev.vilox.lab", "apps/existing-android.apk"))
+	originalExample := []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.fixture"}}`)
+	originalConfig := []byte(archiveConfig("android", "dev.vilox.fixture", "apps/existing-android.apk"))
 	originalCase := []byte(labTestCaseSource)
 	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android": "dev.vilox.lab",
+		"android": "dev.vilox.fixture",
 	}, map[string][]byte{
 		"apps/existing-android.apk": originalArtifact,
 		labExampleManifest:          originalExample,
@@ -688,20 +688,20 @@ func TestApplyLabWorkspaceUpdateRollsBackFilesWhenStoreWriteFails(t *testing.T) 
 		t.Fatalf("close store to force commit failure: %v", err)
 	}
 	updated := workspace
-	updated.Apps = map[string]string{"android": "dev.vilox.lab"}
+	updated.Apps = map[string]string{"android": "dev.vilox.fixture"}
 	_, err := server.applyLabWorkspaceUpdate(
 		context.Background(),
 		workspace,
 		updated,
 		[]labPreparedPlatform{{
 			platform:     "android",
-			entry:        labInstalledPlatform{AppID: "dev.vilox.lab", Artifact: "apps/existing-android.apk"},
+			entry:        labInstalledPlatform{AppID: "dev.vilox.fixture", Artifact: "apps/existing-android.apk"},
 			artifactPath: staged,
 		}},
 		[]byte("replacement case"),
-		[]byte(`{"name":"Changed","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.lab"}}`),
-		[]byte(archiveConfig("android", "dev.vilox.lab", "apps/existing-android.apk")+"// changed\n"),
-		[]byte(`{"version":"1.0.0","tag":"lab-v1.0.0","case":"cases/first-run.vilox.ts","platforms":{"android":{"appId":"dev.vilox.lab","artifact":"apps/existing-android.apk"}}}`),
+		[]byte(`{"name":"Changed","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.fixture"}}`),
+		[]byte(archiveConfig("android", "dev.vilox.fixture", "apps/existing-android.apk")+"// changed\n"),
+		[]byte(`{"version":"1.0.0","tag":"lab-v1.0.0","case":"cases/first-run.vilox.ts","platforms":{"android":{"appId":"dev.vilox.fixture","artifact":"apps/existing-android.apk"}}}`),
 	)
 	if err == nil {
 		t.Fatal("applyLabWorkspaceUpdate succeeded with a closed store")
@@ -732,7 +732,7 @@ func TestApplyLabWorkspaceUpdateRollsBackFilesWhenStoreWriteFails(t *testing.T) 
 func TestLabInstallProjectsExampleVersionAcrossWorkspaceReads(t *testing.T) {
 	newLabTestRelease(t, "2.4.1", labTestArchiveSpec{
 		platform: "android",
-		appID:    "dev.vilox.lab",
+		appID:    "dev.vilox.fixture",
 		artifact: "apps/lab-android.apk",
 	})
 	server := newLabTestServer(t)
@@ -780,8 +780,8 @@ func TestLabInstallProjectsExampleVersionAcrossWorkspaceReads(t *testing.T) {
 	}
 
 	second := newLabTestRelease(t, "2.5.0",
-		labTestArchiveSpec{platform: "android", appID: "dev.vilox.lab", artifact: "apps/lab-android.apk"},
-		labTestArchiveSpec{platform: "ios", appID: "dev.vilox.lab", artifact: "apps/lab-ios.app"},
+		labTestArchiveSpec{platform: "android", appID: "dev.vilox.fixture", artifact: "apps/lab-android.apk"},
+		labTestArchiveSpec{platform: "ios", appID: "dev.vilox.fixture", artifact: "apps/lab-ios.app"},
 	)
 	upgraded := labInstallViaDispatch(t, server, workspaceID, map[string]any{
 		"platforms": []string{"ios"},
