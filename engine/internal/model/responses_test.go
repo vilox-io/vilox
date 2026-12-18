@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -21,7 +22,7 @@ func TestOpenAIResponsesBodyJSONMode(t *testing.T) {
 			if tc.image != "" {
 				images = append(images, tc.image)
 			}
-			body := openAIResponsesBody(tc.model, "json instructions", tc.text, images)
+			body := openAIResponsesBody(tc.model, "json instructions", tc.text, images, jsonObjectResponseFormat)
 
 			if body["model"] != tc.model || body["store"] != false {
 				t.Fatalf("unexpected Responses envelope: %#v", body)
@@ -33,6 +34,9 @@ func TestOpenAIResponsesBodyJSONMode(t *testing.T) {
 			format, ok := text["format"].(map[string]any)
 			if !ok || format["type"] != "json_object" {
 				t.Fatalf("text.format = %#v, want json_object", text["format"])
+			}
+			if len(format) != 1 {
+				t.Fatalf("text.format = %#v, want only type", format)
 			}
 			if _, ok := body["response_format"]; ok {
 				t.Fatalf("Responses request used chat-completions response_format: %#v", body)
@@ -73,6 +77,76 @@ func TestOpenAIResponsesBodyJSONMode(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func openAIResponsesTextFormat(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	text, ok := body["text"].(map[string]any)
+	if !ok {
+		t.Fatalf("text = %#v, want object", body["text"])
+	}
+	format, ok := text["format"].(map[string]any)
+	if !ok {
+		t.Fatalf("text.format = %#v, want object", text["format"])
+	}
+	return format
+}
+
+func TestOpenAIResponsesBodyActionSchema(t *testing.T) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type": map[string]any{"type": "string", "enum": []string{"tool", "done"}},
+			"params": map[string]any{
+				"type":                 "object",
+				"additionalProperties": true,
+			},
+		},
+		"required":             []string{"type"},
+		"additionalProperties": false,
+	}
+	body := openAIResponsesBody("responses-model", "json instructions", "decide now", []string{"YWJj"}, actionResponseFormat(schema))
+
+	if body["model"] != "responses-model" || body["store"] != false {
+		t.Fatalf("unexpected Responses envelope: %#v", body)
+	}
+	format := openAIResponsesTextFormat(t, body)
+	if format["type"] != "json_schema" || format["name"] != "vilox_action" || format["strict"] != true {
+		t.Fatalf("text.format = %#v, want strict vilox_action json_schema", format)
+	}
+	if !reflect.DeepEqual(format["schema"], schema) {
+		t.Fatalf("text.format.schema changed: got %#v, want %#v", format["schema"], schema)
+	}
+	if _, ok := body["response_format"]; ok {
+		t.Fatalf("Responses request used chat-completions response_format: %#v", body)
+	}
+
+	input, ok := body["input"].([]any)
+	if !ok || len(input) != 2 {
+		t.Fatalf("input = %#v, want two messages", body["input"])
+	}
+	systemMessage, _ := input[0].(map[string]any)
+	if systemMessage["role"] != "developer" {
+		t.Fatalf("system role = %#v, want developer", systemMessage["role"])
+	}
+	systemParts, _ := systemMessage["content"].([]any)
+	systemPart, _ := systemParts[0].(map[string]any)
+	if systemPart["type"] != "input_text" || systemPart["text"] != "json instructions" {
+		t.Fatalf("system part = %#v", systemPart)
+	}
+	user, _ := input[1].(map[string]any)
+	parts, _ := user["content"].([]any)
+	if len(parts) != 2 {
+		t.Fatalf("user content = %#v, want prompt and image", user["content"])
+	}
+	promptPart, _ := parts[0].(map[string]any)
+	imagePart, _ := parts[1].(map[string]any)
+	if promptPart["type"] != "input_text" || promptPart["text"] != "decide now" {
+		t.Fatalf("prompt part = %#v", promptPart)
+	}
+	if imagePart["type"] != "input_image" || imagePart["image_url"] != imageDataURL("YWJj") {
+		t.Fatalf("image part = %#v", imagePart)
 	}
 }
 

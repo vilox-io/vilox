@@ -42,6 +42,7 @@ type probeSample struct {
 	capability string
 	prompt     string
 	images     []string
+	format     responseFormat
 	validate   func([]byte) string
 	mismatch   string
 }
@@ -58,7 +59,7 @@ type probeCallObservation struct {
 // Every sample goes through the shared gateway call, cancellation, timeout,
 // usage, and error classification path. It never changes model settings or
 // bindings, and a failed or inconclusive sample is never reported as verified.
-func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (contracts.ModelProbeResult, error) {
+func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string, actionSchema map[string]any) (contracts.ModelProbeResult, error) {
 	result := contracts.ModelProbeResult{Checks: []contracts.ModelProbeCheck{}}
 	if connectionID == "" {
 		return result, errors.New("MODEL_CONNECTION_UNKNOWN")
@@ -101,21 +102,26 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 			role:       GenerateCapability,
 			capability: probeStructuredJSON,
 			prompt:     `Public synthetic sample. Compute 19 + 23 as the integer "sum" and return the two strings "probe" and "json" in "tags". Return only {"sum":<integer>,"tags":["probe","json"]}.`,
+			format:     jsonObjectResponseFormat,
 			validate:   classifyProbeStructuredGenerate,
 			mismatch:   "The structured JSON response did not contain the required computed integer and string fields.",
 		},
 		{
 			role:       DecideCapability,
 			capability: probeStructuredJSON,
-			prompt:     `Public synthetic sample. Candidate rows: [{"id":"a","label":"Retry","enabled":true},{"id":"b","label":"Submit","enabled":false},{"id":"c","label":"Submit","enabled":true},{"id":"d","label":"Cancel","enabled":true}]. Select the id of the only enabled candidate whose label is Submit. Return only {"choice":"<id>"}.`,
-			validate:   classifyProbeStructuredDecide,
-			mismatch:   "The structured JSON response did not select the enabled synthetic candidate with the requested label.",
+			prompt:     `Public synthetic sample. Candidate rows: [{"id":"a","label":"Retry","enabled":true},{"id":"b","label":"Submit","enabled":false},{"id":"c","label":"Submit","enabled":true},{"id":"d","label":"Cancel","enabled":true}]. Select the id of the only enabled candidate whose label is Submit. Return only one Vilox action object with type "done", a short text summary, and result {"choice":"<id>"}, for example {"type":"done","text":"Selected candidate.","result":{"choice":"<id>"}}.`,
+			format:     actionResponseFormat(actionSchema),
+			validate: func(raw []byte) string {
+				return classifyProbeAction(raw, actionSchema)
+			},
+			mismatch: "The structured JSON response did not select the enabled synthetic candidate with the requested label.",
 		},
 		{
 			role:       VisionCapability,
 			capability: probeImageInput,
 			prompt:     `Inspect only the supplied synthetic image. It contains two colored rectangles, one on the left and one on the right. Return only {"left":"<red|green|blue>","right":"<red|green|blue>"} with the matching lowercase English color names in left-to-right order.`,
 			images:     []string{colorImage},
+			format:     jsonObjectResponseFormat,
 			validate:   classifyProbeImageInput,
 			mismatch:   "The response did not identify both synthetic rectangle colors in left-to-right order.",
 		},
@@ -124,6 +130,7 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 			capability: probeImageText,
 			prompt:     `Inspect only the supplied synthetic image. Read the four digits printed from left to right. Return only {"text":"<four digits>"} with the digits as a string.`,
 			images:     []string{textImage},
+			format:     jsonObjectResponseFormat,
 			validate:   classifyProbeImageText,
 			mismatch:   "The response did not read the synthetic image digits correctly.",
 		},
@@ -132,6 +139,7 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 			capability: probeRegionGround,
 			prompt:     `Inspect only the supplied synthetic image. Locate the only green rectangle. Return only {"box":[x1,y1,x2,y2]} with normalized coordinates from 0 to 1000 relative to the full image: (0,0) is the top-left corner and (1000,1000) is the bottom-right corner.`,
 			images:     []string{regionImage},
+			format:     jsonObjectResponseFormat,
 			validate:   classifyProbeRegion,
 			mismatch:   "The response did not localize the synthetic green rectangle within the required overlap tolerance.",
 		},
@@ -164,7 +172,7 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 
 		recorded = recorded[:0]
 		callCtx := context.WithValue(captureCtx, capabilityKey{}, sample.role)
-		raw, callErr := g.call(callCtx, workspace, owner, connection, probeSystemPrompt, sample.prompt, sample.images, nil)
+		raw, callErr := g.call(callCtx, workspace, owner, connection, sample.format, probeSystemPrompt, sample.prompt, sample.images, nil)
 		var observation probeCallObservation
 		if len(recorded) != 0 {
 			observation = readProbeCall(recorded[len(recorded)-1])
@@ -467,12 +475,30 @@ func classifyProbeStructuredGenerate(raw []byte) string {
 	return ""
 }
 
-func classifyProbeStructuredDecide(raw []byte) string {
-	fields, code := probeJSONObject(raw, "choice")
-	if code != "" {
-		return code
+func classifyProbeAction(raw []byte, schema map[string]any) string {
+	if !json.Valid(raw) {
+		return probeResponseUnparseable
 	}
-	choice, ok := probeJSONString(fields["choice"])
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return probeResponseShapeInvalid
+	}
+	var value map[string]any
+	if json.Unmarshal(trimmed, &value) != nil {
+		return probeResponseShapeInvalid
+	}
+	if err := contracts.ValidateJSONSchema(schema, value); err != nil {
+		return probeResponseShapeInvalid
+	}
+	actionType, _ := value["type"].(string)
+	if actionType != "done" {
+		return probeResponseShapeInvalid
+	}
+	result, ok := value["result"].(map[string]any)
+	if !ok {
+		return probeResponseShapeInvalid
+	}
+	choice, ok := result["choice"].(string)
 	if !ok {
 		return probeResponseShapeInvalid
 	}

@@ -6,9 +6,34 @@ import (
 	"strings"
 )
 
+type responseFormat struct {
+	kind   string
+	name   string
+	schema map[string]any
+	strict bool
+}
+
+var jsonObjectResponseFormat = responseFormat{kind: "json_object"}
+
+func actionResponseFormat(schema map[string]any) responseFormat {
+	return responseFormat{kind: "json_schema", name: "vilox_action", schema: schema, strict: true}
+}
+
+func (format responseFormat) openAIResponses() map[string]any {
+	if format.kind == "json_schema" {
+		return map[string]any{
+			"type":   "json_schema",
+			"name":   format.name,
+			"strict": format.strict,
+			"schema": format.schema,
+		}
+	}
+	return map[string]any{"type": "json_object"}
+}
+
 // Responses uses its own wire format at the explicitly configured endpoint.
 // It shares the caller's session and transport with the other protocols.
-func openAIResponsesBody(model, system, prompt string, images []string) map[string]any {
+func openAIResponsesBody(model, system, prompt string, images []string, format responseFormat) map[string]any {
 	parts := []any{map[string]any{"type": "input_text", "text": prompt}}
 	for _, image := range images {
 		parts = append(parts, map[string]any{"type": "input_image", "image_url": imageDataURL(image)})
@@ -21,7 +46,7 @@ func openAIResponsesBody(model, system, prompt string, images []string) map[stri
 			map[string]any{"role": "developer", "content": []any{map[string]any{"type": "input_text", "text": system}}},
 			map[string]any{"role": "user", "content": parts},
 		},
-		"store": false, "text": map[string]any{"format": map[string]any{"type": "json_object"}},
+		"store": false, "text": map[string]any{"format": format.openAIResponses()},
 	}
 }
 

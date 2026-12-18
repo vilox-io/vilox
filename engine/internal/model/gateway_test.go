@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -75,6 +76,21 @@ func (f *modelGatewayFixture) configure(t *testing.T, endpoint string) {
 	}}, map[string]string{"generate": "stub", "decide": "stub", "vision": "stub"})
 	if err != nil {
 		t.Fatalf("configure model: %v", err)
+	}
+}
+
+func (f *modelGatewayFixture) configureResponses(t *testing.T, endpoint, reasoningEffort string) {
+	t.Helper()
+	current, err := f.gateway.Configuration(context.Background(), f.workspace)
+	if err != nil {
+		t.Fatalf("read model configuration: %v", err)
+	}
+	_, err = f.gateway.Configure(context.Background(), f.workspace, current.Revision, []Config{{
+		WorkspaceID: f.workspace, ConnectionID: "stub", Provider: "local", Protocol: "openai-responses",
+		Endpoint: endpoint, Model: "stub-model", ReasoningEffort: reasoningEffort,
+	}}, map[string]string{"generate": "stub", "decide": "stub", "vision": "stub"})
+	if err != nil {
+		t.Fatalf("configure responses model: %v", err)
 	}
 }
 
@@ -156,6 +172,32 @@ func chatCompletionResponse(content, finishReason string) string {
 		"usage": map[string]any{"prompt_tokens": 3, "completion_tokens": 2},
 	})
 	return string(raw)
+}
+
+func openAIResponsesResponse(content string) string {
+	raw, _ := json.Marshal(map[string]any{
+		"model":  "stub-model",
+		"status": "completed",
+		"output": []any{map[string]any{
+			"type": "message", "role": "assistant", "status": "completed", "phase": "final_answer",
+			"content": []any{map[string]any{"type": "output_text", "text": content}},
+		}},
+		"usage": map[string]any{"input_tokens": 5, "output_tokens": 2},
+	})
+	return string(raw)
+}
+
+func jsonMap(t *testing.T, value any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("encode json: %v", err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("decode json: %v", err)
+	}
+	return out
 }
 
 func reviewDecisionResponse(decision map[string]any) string {
@@ -722,4 +764,253 @@ func TestReviewResponseErrorClassification(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGatewayResponsesActionCallsUseStrictSchema(t *testing.T) {
+	fixture := newModelGatewayFixture(t)
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type":   map[string]any{"type": "string", "enum": []string{"tool", "ask", "done", "fail", "wait"}},
+			"method": map[string]any{"type": "string", "enum": []string{"app.launch", "device.observe"}},
+			"params": map[string]any{"type": "object", "additionalProperties": true},
+			"text":   map[string]any{"type": "string"},
+		},
+		"required":             []string{"type"},
+		"additionalProperties": false,
+	}
+	server := newLoopbackModelServer(t, func(map[string]any) (int, string) {
+		return http.StatusOK, openAIResponsesResponse(`{"type":"done","text":"ok"}`)
+	})
+	fixture.configureResponses(t, server.server.URL, "high")
+
+	var records []map[string]any
+	ctx := WithCallRecorder(context.Background(), func(record map[string]any) {
+		records = append(records, record)
+	})
+	raw, err := fixture.gateway.GenerateActionJSON(ctx, fixture.workspace, "agent", "system instructions", "plan next step", schema)
+	if err != nil {
+		t.Fatalf("GenerateActionJSON: %v", err)
+	}
+	if string(raw) != `{"type":"done","text":"ok"}` {
+		t.Fatalf("GenerateActionJSON output = %s", raw)
+	}
+	if server.count() != 1 {
+		t.Fatalf("GenerateActionJSON model calls = %d, want 1", server.count())
+	}
+	body := server.last(t).body
+	if body["model"] != "stub-model" || body["store"] != false {
+		t.Fatalf("unexpected Responses request: %#v", body)
+	}
+	if _, ok := body["response_format"]; ok {
+		t.Fatalf("Responses request used chat-completions response_format: %#v", body)
+	}
+	reasoning, _ := body["reasoning"].(map[string]any)
+	if reasoning["effort"] != "high" {
+		t.Fatalf("reasoning = %#v, want high", body["reasoning"])
+	}
+	input, _ := body["input"].([]any)
+	if len(input) != 2 {
+		t.Fatalf("input = %#v, want two messages", body["input"])
+	}
+	systemMessage, _ := input[0].(map[string]any)
+	if systemMessage["role"] != "developer" {
+		t.Fatalf("system role = %#v, want developer", systemMessage["role"])
+	}
+	userMessage, _ := input[1].(map[string]any)
+	parts, _ := userMessage["content"].([]any)
+	firstPart, _ := parts[0].(map[string]any)
+	if firstPart["type"] != "input_text" || firstPart["text"] != "plan next step" {
+		t.Fatalf("user prompt part = %#v", firstPart)
+	}
+	format := openAIResponsesTextFormat(t, body)
+	if format["type"] != "json_schema" || format["name"] != "vilox_action" || format["strict"] != true {
+		t.Fatalf("text.format = %#v, want strict vilox_action json_schema", format)
+	}
+	if !reflect.DeepEqual(format["schema"], jsonMap(t, schema)) {
+		t.Fatalf("text.format.schema = %#v, want %#v", format["schema"], jsonMap(t, schema))
+	}
+
+	raw, err = fixture.gateway.DecideActionJSON(ctx, fixture.workspace, "agent", "system instructions", "tap next", schema)
+	if err != nil {
+		t.Fatalf("DecideActionJSON: %v", err)
+	}
+	if string(raw) != `{"type":"done","text":"ok"}` {
+		t.Fatalf("DecideActionJSON output = %s", raw)
+	}
+	if server.count() != 2 {
+		t.Fatalf("DecideActionJSON model calls = %d, want 2", server.count())
+	}
+	if format := openAIResponsesTextFormat(t, server.last(t).body); format["type"] != "json_schema" || format["strict"] != true {
+		t.Fatalf("DecideActionJSON text.format = %#v, want strict json_schema", format)
+	}
+
+	raw, err = fixture.gateway.GenerateJSON(ctx, fixture.workspace, "task", "system instructions", "plan task")
+	if err != nil {
+		t.Fatalf("GenerateJSON: %v", err)
+	}
+	if string(raw) != `{"type":"done","text":"ok"}` {
+		t.Fatalf("GenerateJSON output = %s", raw)
+	}
+	if server.count() != 3 {
+		t.Fatalf("GenerateJSON model calls = %d, want 3", server.count())
+	}
+	if format := openAIResponsesTextFormat(t, server.last(t).body); format["type"] != "json_object" || len(format) != 1 {
+		t.Fatalf("GenerateJSON text.format = %#v, want json_object", format)
+	}
+	if len(records) != 3 {
+		t.Fatalf("recorded model calls = %d, want 3", len(records))
+	}
+	if records[0]["capability"] != GenerateCapability || records[1]["capability"] != DecideCapability || records[2]["capability"] != GenerateCapability {
+		t.Fatalf("recorded capabilities = %#v, %#v, %#v", records[0]["capability"], records[1]["capability"], records[2]["capability"])
+	}
+}
+
+func TestGatewayResponsesActionProviderRejectionMakesSinglePost(t *testing.T) {
+	fixture := newModelGatewayFixture(t)
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type": map[string]any{"type": "string", "enum": []string{"done"}},
+		},
+		"required":             []string{"type"},
+		"additionalProperties": false,
+	}
+	server := newLoopbackModelServer(t, func(map[string]any) (int, string) {
+		return http.StatusBadRequest, `{"error":"strict schema unsupported"}`
+	})
+	fixture.configureResponses(t, server.server.URL, "")
+
+	_, err := fixture.gateway.DecideActionJSON(context.Background(), fixture.workspace, "agent", "system", "decide", schema)
+	if !errs.HasCode(err, "MODEL_PROVIDER_REJECTED") {
+		t.Fatalf("DecideActionJSON error = %v, want MODEL_PROVIDER_REJECTED", err)
+	}
+	var rejection *ProviderRejection
+	if !errors.As(err, &rejection) || rejection.Status != http.StatusBadRequest {
+		t.Fatalf("ProviderRejection = %#v, want HTTP 400", rejection)
+	}
+	if server.count() != 1 {
+		t.Fatalf("provider rejection produced %d POSTs, want 1", server.count())
+	}
+	format := openAIResponsesTextFormat(t, server.last(t).body)
+	if format["type"] != "json_schema" || format["strict"] != true {
+		t.Fatalf("rejected request format = %#v, want strict json_schema", format)
+	}
+}
+
+func TestGatewayChatCompletionsActionKeepsJSONObject(t *testing.T) {
+	fixture := newModelGatewayFixture(t)
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type": map[string]any{"type": "string", "enum": []string{"done"}},
+		},
+		"required":             []string{"type"},
+		"additionalProperties": false,
+	}
+	server := newLoopbackModelServer(t, func(map[string]any) (int, string) {
+		return http.StatusOK, chatCompletionResponse(`{"type":"done","text":"ok"}`, "stop")
+	})
+	fixture.configure(t, server.server.URL)
+
+	if _, err := fixture.gateway.GenerateActionJSON(context.Background(), fixture.workspace, "agent", "system", "plan", schema); err != nil {
+		t.Fatalf("GenerateActionJSON: %v", err)
+	}
+	if server.count() != 1 {
+		t.Fatalf("model calls = %d, want 1", server.count())
+	}
+	body := server.last(t).body
+	if _, ok := body["text"]; ok {
+		t.Fatalf("chat-completions request unexpectedly used Responses text.format: %#v", body)
+	}
+	responseFormat, _ := body["response_format"].(map[string]any)
+	if len(responseFormat) != 1 || responseFormat["type"] != "json_object" {
+		t.Fatalf("chat-completions response_format = %#v, want json_object", body["response_format"])
+	}
+
+	if _, err := fixture.gateway.DecideActionJSON(context.Background(), fixture.workspace, "agent", "system", "decide", schema); err != nil {
+		t.Fatalf("DecideActionJSON: %v", err)
+	}
+	if server.count() != 2 {
+		t.Fatalf("model calls = %d, want 2", server.count())
+	}
+	body = server.last(t).body
+	responseFormat, _ = body["response_format"].(map[string]any)
+	if len(responseFormat) != 1 || responseFormat["type"] != "json_object" {
+		t.Fatalf("chat-completions decide response_format = %#v, want json_object", body["response_format"])
+	}
+}
+
+func TestGatewayResponsesNonActionCallsKeepJSONObject(t *testing.T) {
+	t.Run("review", func(t *testing.T) {
+		fixture := newModelGatewayFixture(t)
+		shot := fixture.put(t, "screenshot", testPNG(t))
+		server := newLoopbackModelServer(t, func(map[string]any) (int, string) {
+			return http.StatusOK, openAIResponsesResponse(`{"status":"unverified","publicExplanation":"insufficient","evidenceRefs":[]}`)
+		})
+		connection := fixture.reviewConfig(server.server.URL)
+		connection.Protocol = "openai-responses"
+		connection.ReasoningEffort = "high"
+		decision, err := fixture.gateway.Review(context.Background(), fixture.workspace, "owner", connection,
+			[]ReviewReference{{Role: "current", EvidenceID: shot.EvidenceID}}, "goal", testReviewSpan())
+		if err != nil {
+			t.Fatalf("Review: %v", err)
+		}
+		if decision["status"] != "unverified" {
+			t.Fatalf("decision status = %v, want unverified", decision["status"])
+		}
+		if server.count() != 1 {
+			t.Fatalf("Review model calls = %d, want 1", server.count())
+		}
+		body := server.last(t).body
+		if format := openAIResponsesTextFormat(t, body); format["type"] != "json_object" || len(format) != 1 {
+			t.Fatalf("Review text.format = %#v, want json_object", format)
+		}
+		if body["store"] != false {
+			t.Fatalf("Review store = %#v, want false", body["store"])
+		}
+		reasoning, _ := body["reasoning"].(map[string]any)
+		if reasoning["effort"] != "high" {
+			t.Fatalf("Review reasoning = %#v, want high", body["reasoning"])
+		}
+	})
+
+	t.Run("describe screen", func(t *testing.T) {
+		fixture := newModelGatewayFixture(t)
+		shot := fixture.put(t, "screenshot", testPNG(t))
+		server := newLoopbackModelServer(t, func(map[string]any) (int, string) {
+			return http.StatusOK, openAIResponsesResponse(`{"description":"Orders screen","evidenceRef":"` + shot.EvidenceID + `"}`)
+		})
+		fixture.configureResponses(t, server.server.URL, "")
+		if _, err := fixture.gateway.DescribeScreen(context.Background(), fixture.workspace, "owner", shot.EvidenceID, "Describe"); err != nil {
+			t.Fatalf("DescribeScreen: %v", err)
+		}
+		if server.count() != 1 {
+			t.Fatalf("DescribeScreen model calls = %d, want 1", server.count())
+		}
+		if format := openAIResponsesTextFormat(t, server.last(t).body); format["type"] != "json_object" || len(format) != 1 {
+			t.Fatalf("DescribeScreen text.format = %#v, want json_object", format)
+		}
+	})
+
+	t.Run("generate json", func(t *testing.T) {
+		fixture := newModelGatewayFixture(t)
+		server := newLoopbackModelServer(t, func(map[string]any) (int, string) {
+			return http.StatusOK, openAIResponsesResponse(`{"ok":true}`)
+		})
+		fixture.configureResponses(t, server.server.URL, "")
+		raw, err := fixture.gateway.GenerateJSON(context.Background(), fixture.workspace, "task", "system", "plan")
+		if err != nil {
+			t.Fatalf("GenerateJSON: %v", err)
+		}
+		if string(raw) != `{"ok":true}` {
+			t.Fatalf("GenerateJSON output = %s", raw)
+		}
+		if server.count() != 1 {
+			t.Fatalf("GenerateJSON model calls = %d, want 1", server.count())
+		}
+		if format := openAIResponsesTextFormat(t, server.last(t).body); format["type"] != "json_object" || len(format) != 1 {
+			t.Fatalf("GenerateJSON text.format = %#v, want json_object", format)
+		}
+	})
 }

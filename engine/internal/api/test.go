@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 	"github.com/vilox-io/vilox/engine/internal/recording"
@@ -153,7 +154,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	case "model.get":
 		return s.Model.Configuration(ctx, ws)
 	case "model.probe":
-		return s.Model.Probe(ctx, ws, str(x, "connectionId"))
+		return s.Model.Probe(ctx, ws, str(x, "connectionId"), agentloop.ActionSchema())
 	case "model.set":
 		return s.Model.Set(ctx, ws, x)
 	default:

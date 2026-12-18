@@ -55,7 +55,7 @@ func (g *Gateway) DescribeScreenGrounding(ctx context.Context, workspace, owner,
 			"x1 must be less than x2 and y1 less than y2. Do not output Markdown, extra fields, or coordinates you cannot support.",
 		evidenceID, MaxScreenGroundingRegions,
 	)
-	raw, err := g.call(ctx, workspace, owner, config, system, question, []string{base64.StdEncoding.EncodeToString(data)}, []string{evidenceID})
+	raw, err := g.call(ctx, workspace, owner, config, jsonObjectResponseFormat, system, question, []string{base64.StdEncoding.EncodeToString(data)}, []string{evidenceID})
 	if err != nil {
 		return ScreenGrounding{}, err
 	}

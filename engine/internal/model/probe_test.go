@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,10 @@ import (
 )
 
 func TestProbeResponseClassification(t *testing.T) {
+	actionSchema := probeTestActionSchema()
+	validateAction := func(raw []byte) string {
+		return classifyProbeAction(raw, actionSchema)
+	}
 	cases := []struct {
 		name     string
 		validate func([]byte) string
@@ -26,7 +31,7 @@ func TestProbeResponseClassification(t *testing.T) {
 		want     string
 	}{
 		{name: "generate verified", validate: classifyProbeStructuredGenerate, raw: `{"sum":42,"tags":["probe","json"]}`},
-		{name: "decide verified", validate: classifyProbeStructuredDecide, raw: `{"choice":"c"}`},
+		{name: "decide verified", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":"c"}}`},
 		{name: "image input verified", validate: classifyProbeImageInput, raw: `{"left":" Blue ","right":" RED "}`},
 		{name: "image text verified", validate: classifyProbeImageText, raw: `{"text":" 4827 "}`},
 		{name: "region exact verified", validate: classifyProbeRegion, raw: `{"box":[562.5,437.5,812.5,687.5]}`},
@@ -46,9 +51,14 @@ func TestProbeResponseClassification(t *testing.T) {
 		{name: "generate wrong sum mismatch", validate: classifyProbeStructuredGenerate, raw: `{"sum":41,"tags":["probe","json"]}`, want: probeResponseMismatch},
 		{name: "generate wrong tags mismatch", validate: classifyProbeStructuredGenerate, raw: `{"sum":42,"tags":["json","probe"]}`, want: probeResponseMismatch},
 		{name: "generate extra tag mismatch", validate: classifyProbeStructuredGenerate, raw: `{"sum":42,"tags":["probe","json","extra"]}`, want: probeResponseMismatch},
-		{name: "decide null choice shape invalid", validate: classifyProbeStructuredDecide, raw: `{"choice":null}`, want: probeResponseShapeInvalid},
-		{name: "decide numeric choice shape invalid", validate: classifyProbeStructuredDecide, raw: `{"choice":3}`, want: probeResponseShapeInvalid},
-		{name: "decide wrong choice mismatch", validate: classifyProbeStructuredDecide, raw: `{"choice":"b"}`, want: probeResponseMismatch},
+		{name: "decide legacy envelope shape invalid", validate: validateAction, raw: `{"choice":"c"}`, want: probeResponseShapeInvalid},
+		{name: "decide wrong action type shape invalid", validate: validateAction, raw: `{"type":"wait","result":{"choice":"c"}}`, want: probeResponseShapeInvalid},
+		{name: "decide missing result shape invalid", validate: validateAction, raw: `{"type":"done","text":"c"}`, want: probeResponseShapeInvalid},
+		{name: "decide extra envelope field shape invalid", validate: validateAction, raw: `{"type":"done","result":{"choice":"c"},"extra":true}`, want: probeResponseShapeInvalid},
+		{name: "decide fenced action unparseable", validate: validateAction, raw: "```json\n{\"type\":\"done\",\"result\":{\"choice\":\"c\"}}\n```", want: probeResponseUnparseable},
+		{name: "decide null choice shape invalid", validate: validateAction, raw: `{"type":"done","result":{"choice":null}}`, want: probeResponseShapeInvalid},
+		{name: "decide numeric choice shape invalid", validate: validateAction, raw: `{"type":"done","result":{"choice":3}}`, want: probeResponseShapeInvalid},
+		{name: "decide wrong choice mismatch", validate: validateAction, raw: `{"type":"done","result":{"choice":"b"}}`, want: probeResponseMismatch},
 		{name: "image input null color shape invalid", validate: classifyProbeImageInput, raw: `{"left":null,"right":"red"}`, want: probeResponseShapeInvalid},
 		{name: "image input swapped colors mismatch", validate: classifyProbeImageInput, raw: `{"left":"red","right":"blue"}`, want: probeResponseMismatch},
 		{name: "image text numeric field shape invalid", validate: classifyProbeImageText, raw: `{"text":4827}`, want: probeResponseShapeInvalid},
@@ -110,7 +120,28 @@ type probeTestFixture struct {
 	workspace string
 }
 
+func probeTestActionSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type":   map[string]any{"type": "string", "enum": []string{"tool", "ask", "done", "fail", "wait"}},
+			"method": map[string]any{"type": "string"},
+			"params": map[string]any{"type": "object", "additionalProperties": true},
+			"text":   map[string]any{"type": "string"},
+			"result": map[string]any{"type": "object", "additionalProperties": true},
+			"reason": map[string]any{"type": "string"},
+		},
+		"required":             []string{"type"},
+		"additionalProperties": false,
+	}
+}
+
 func newProbeTestFixture(t *testing.T, endpoint string) *probeTestFixture {
+	t.Helper()
+	return newProbeTestFixtureWithProtocol(t, "chat-completions", endpoint)
+}
+
+func newProbeTestFixtureWithProtocol(t *testing.T, protocol, endpoint string) *probeTestFixture {
 	t.Helper()
 	db, err := store.Open(t.TempDir())
 	if err != nil {
@@ -135,7 +166,7 @@ func newProbeTestFixture(t *testing.T, endpoint string) *probeTestFixture {
 	gateway := New(db, ev)
 	t.Cleanup(gateway.Close)
 	_, err = gateway.Configure(context.Background(), workspace.WorkspaceID, 0, []Config{{
-		WorkspaceID: workspace.WorkspaceID, ConnectionID: "probe", Provider: "local", Protocol: "chat-completions",
+		WorkspaceID: workspace.WorkspaceID, ConnectionID: "probe", Provider: "local", Protocol: protocol,
 		Endpoint: endpoint, Model: "probe-model",
 	}}, map[string]string{"generate": "probe", "decide": "probe", "vision": "probe"})
 	if err != nil {
@@ -148,16 +179,20 @@ type probeTestServer struct {
 	server   *httptest.Server
 	mu       sync.Mutex
 	requests int
+	bodies   []map[string]any
 }
 
 func newProbeTestServer(t *testing.T, respond func(index int) (int, string)) *probeTestServer {
 	t.Helper()
 	fake := &probeTestServer{}
 	fake.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
+		raw, _ := io.ReadAll(r.Body)
+		var requestBody map[string]any
+		_ = json.Unmarshal(raw, &requestBody)
 		fake.mu.Lock()
 		index := fake.requests
 		fake.requests++
+		fake.bodies = append(fake.bodies, requestBody)
 		fake.mu.Unlock()
 		status, body := respond(index)
 		w.Header().Set("Content-Type", "application/json")
@@ -172,6 +207,15 @@ func (s *probeTestServer) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.requests
+}
+
+func (s *probeTestServer) request(index int) map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if index < 0 || index >= len(s.bodies) {
+		return nil
+	}
+	return s.bodies[index]
 }
 
 func probeTestChatResponse(t *testing.T, content, finishReason string) string {
@@ -190,10 +234,27 @@ func probeTestChatResponse(t *testing.T, content, finishReason string) string {
 	return string(raw)
 }
 
+func probeTestResponsesResponse(t *testing.T, content string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"model":  "probe-model",
+		"status": "completed",
+		"output": []any{map[string]any{
+			"type": "message", "role": "assistant", "status": "completed", "phase": "final_answer",
+			"content": []any{map[string]any{"type": "output_text", "text": content}},
+		}},
+		"usage": map[string]any{"input_tokens": 11, "output_tokens": 7},
+	})
+	if err != nil {
+		t.Fatalf("encode synthetic response: %v", err)
+	}
+	return string(raw)
+}
+
 func probeTestVerifiedAnswers() []string {
 	return []string{
 		`{"sum":42,"tags":["probe","json"]}`,
-		`{"choice":"c"}`,
+		`{"type":"done","text":"Selected candidate.","result":{"choice":"c"}}`,
 		`{"left":"blue","right":"red"}`,
 		`{"text":"4827"}`,
 		`{"box":[562.5,437.5,812.5,687.5]}`,
@@ -222,7 +283,7 @@ func TestProbeAllFiveVerifiedAndRecordsUsage(t *testing.T) {
 		return http.StatusOK, probeTestChatResponse(t, answers[index], "stop")
 	})
 	fixture := newProbeTestFixture(t, fake.server.URL)
-	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
+	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
 	if err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
@@ -258,7 +319,7 @@ func TestProbeEachResponseFailureLeavesOtherChecksAndRolesVerified(t *testing.T)
 		notInText string
 	}{
 		{name: "generate unparseable", index: 0, content: "secret-probe-token not json", finish: "stop", wantCode: probeResponseUnparseable, notInText: "secret-probe-token"},
-		{name: "decide shape invalid", index: 1, content: `{"choice":7,"secret":"secret-probe-token"}`, finish: "stop", wantCode: probeResponseShapeInvalid, notInText: "secret-probe-token"},
+		{name: "decide shape invalid", index: 1, content: `{"type":"done","result":{"choice":7},"secret":"secret-probe-token"}`, finish: "stop", wantCode: probeResponseShapeInvalid, notInText: "secret-probe-token"},
 		{name: "image input semantic mismatch", index: 2, content: `{"left":"green","right":"green"}`, finish: "stop", wantCode: probeResponseMismatch, notInText: "green"},
 		{name: "image text semantic mismatch", index: 3, content: `{"text":"9999"}`, finish: "stop", wantCode: probeResponseMismatch, notInText: "9999"},
 		{name: "region coordinates invalid", index: 4, content: `{"box":[-1,437.5,1001,687.5]}`, finish: "stop", wantCode: probeRegionCoordinates, notInText: "-1"},
@@ -280,7 +341,7 @@ func TestProbeEachResponseFailureLeavesOtherChecksAndRolesVerified(t *testing.T)
 				return http.StatusOK, probeTestChatResponse(t, answers[index], finish)
 			})
 			fixture := newProbeTestFixture(t, fake.server.URL)
-			result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
+			result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
 			if err != nil {
 				t.Fatalf("Probe: %v", err)
 			}
@@ -326,7 +387,7 @@ func TestProbeProviderAndTransportFailuresStayDistinctAndRedacted(t *testing.T) 
 			return http.StatusTooManyRequests, `{"error":"` + secret + `"}`
 		})
 		fixture := newProbeTestFixture(t, fake.server.URL)
-		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
+		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
 		if err != nil {
 			t.Fatalf("Probe: %v", err)
 		}
@@ -361,7 +422,7 @@ func TestProbeProviderAndTransportFailuresStayDistinctAndRedacted(t *testing.T) 
 			t.Fatalf("close listener: %v", err)
 		}
 		fixture := newProbeTestFixture(t, endpoint)
-		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
+		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
 		if err != nil {
 			t.Fatalf("Probe: %v", err)
 		}
@@ -384,7 +445,7 @@ func TestProbeProviderAndTransportFailuresStayDistinctAndRedacted(t *testing.T) 
 			return http.StatusOK, "not a provider envelope " + secret
 		})
 		fixture := newProbeTestFixture(t, fake.server.URL)
-		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
+		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
 		if err != nil {
 			t.Fatalf("Probe: %v", err)
 		}
@@ -421,7 +482,7 @@ func TestProbeInFlightTimeoutStopsRemainingSamples(t *testing.T) {
 	fixture := newProbeTestFixture(t, server.URL)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
 	defer cancel()
-	result, err := fixture.gateway.Probe(ctx, fixture.workspace, "probe")
+	result, err := fixture.gateway.Probe(ctx, fixture.workspace, "probe", probeTestActionSchema())
 	if err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
@@ -458,7 +519,7 @@ func TestProbeInFlightCancelStopsRemainingSamples(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		result, err := fixture.gateway.Probe(ctx, fixture.workspace, "probe")
+		result, err := fixture.gateway.Probe(ctx, fixture.workspace, "probe", probeTestActionSchema())
 		done <- outcome{result: result, err: err}
 	}()
 	select {
@@ -493,4 +554,214 @@ func TestProbeInFlightCancelStopsRemainingSamples(t *testing.T) {
 	probeTestAssertRole(t, GenerateCapability, got.result.Generate, probeUnverified)
 	probeTestAssertRole(t, DecideCapability, got.result.Decide, probeUnverified)
 	probeTestAssertRole(t, VisionCapability, got.result.Vision, probeUnverified)
+}
+
+func TestProbeOpenAIResponsesSendsStrictActionSchemaForDecide(t *testing.T) {
+	answers := probeTestVerifiedAnswers()
+	fake := newProbeTestServer(t, func(index int) (int, string) {
+		if index >= len(answers) {
+			return http.StatusInternalServerError, `{}`
+		}
+		return http.StatusOK, probeTestResponsesResponse(t, answers[index])
+	})
+	fixture := newProbeTestFixtureWithProtocol(t, "openai-responses", fake.server.URL)
+	schema := probeTestActionSchema()
+	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", schema)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if fake.count() != 5 || len(result.Checks) != 5 {
+		t.Fatalf("requests = %d, checks = %d, want 5 and 5", fake.count(), len(result.Checks))
+	}
+	for _, check := range result.Checks {
+		if check.Status != probeVerified || check.ErrorCode != "" || check.Message != "" {
+			t.Fatalf("%s/%s = %s %s %q, want verified", check.Role, check.Capability, check.Status, check.ErrorCode, check.Message)
+		}
+		if check.InputTokens == nil || *check.InputTokens != 11 || check.OutputTokens == nil || *check.OutputTokens != 7 {
+			t.Fatalf("%s/%s usage = (%v, %v), want (11, 7)", check.Role, check.Capability, check.InputTokens, check.OutputTokens)
+		}
+	}
+	probeTestAssertRole(t, GenerateCapability, result.Generate, probeVerified)
+	probeTestAssertRole(t, DecideCapability, result.Decide, probeVerified)
+	probeTestAssertRole(t, VisionCapability, result.Vision, probeVerified)
+
+	for index := 0; index < 5; index++ {
+		body := fake.request(index)
+		if body == nil {
+			t.Fatalf("probe request %d has no body", index)
+		}
+		if body["store"] != false {
+			t.Fatalf("probe request %d store = %#v, want false", index, body["store"])
+		}
+		input, _ := body["input"].([]any)
+		if len(input) != 2 {
+			t.Fatalf("probe request %d input = %#v, want two messages", index, body["input"])
+		}
+		systemMessage, _ := input[0].(map[string]any)
+		if systemMessage["role"] != "developer" {
+			t.Fatalf("probe request %d system role = %#v, want developer", index, systemMessage["role"])
+		}
+		format := openAIResponsesTextFormat(t, body)
+		if index == 1 {
+			if format["type"] != "json_schema" || format["name"] != "vilox_action" || format["strict"] != true {
+				t.Fatalf("decide probe text.format = %#v, want strict vilox_action json_schema", format)
+			}
+			if !reflect.DeepEqual(format["schema"], jsonMap(t, schema)) {
+				t.Fatalf("decide probe schema = %#v, want %#v", format["schema"], jsonMap(t, schema))
+			}
+			continue
+		}
+		if format["type"] != "json_object" || len(format) != 1 {
+			t.Fatalf("probe request %d text.format = %#v, want json_object", index, format)
+		}
+	}
+}
+
+func TestProbeChatCompletionsKeepsJSONObjectAndValidatesAction(t *testing.T) {
+	answers := probeTestVerifiedAnswers()
+	fake := newProbeTestServer(t, func(index int) (int, string) {
+		if index >= len(answers) {
+			return http.StatusInternalServerError, `{}`
+		}
+		return http.StatusOK, probeTestChatResponse(t, answers[index], "stop")
+	})
+	fixture := newProbeTestFixture(t, fake.server.URL)
+	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if fake.count() != 5 || len(result.Checks) != 5 {
+		t.Fatalf("requests = %d, checks = %d, want 5 and 5", fake.count(), len(result.Checks))
+	}
+	for _, check := range result.Checks {
+		if check.Status != probeVerified || check.ErrorCode != "" {
+			t.Fatalf("%s/%s = %s %s %q, want verified", check.Role, check.Capability, check.Status, check.ErrorCode, check.Message)
+		}
+	}
+	for index := 0; index < 5; index++ {
+		body := fake.request(index)
+		if body == nil {
+			t.Fatalf("probe request %d has no body", index)
+		}
+		if _, ok := body["text"]; ok {
+			t.Fatalf("probe request %d used Responses text.format: %#v", index, body)
+		}
+		responseFormat, _ := body["response_format"].(map[string]any)
+		if len(responseFormat) != 1 || responseFormat["type"] != "json_object" {
+			t.Fatalf("probe request %d response_format = %#v, want json_object", index, body["response_format"])
+		}
+	}
+}
+
+func TestProbeOpenAIResponsesDecideRejectionStaysUnverifiedWithoutFallback(t *testing.T) {
+	const secret = "{{SECRET_zzc7nd2d}}"
+	answers := probeTestVerifiedAnswers()
+	fake := newProbeTestServer(t, func(index int) (int, string) {
+		if index == 1 {
+			return http.StatusUnprocessableEntity, `{"error":"` + secret + `"}`
+		}
+		if index >= len(answers) {
+			return http.StatusInternalServerError, `{}`
+		}
+		return http.StatusOK, probeTestResponsesResponse(t, answers[index])
+	})
+	fixture := newProbeTestFixtureWithProtocol(t, "openai-responses", fake.server.URL)
+	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if fake.count() != 5 || len(result.Checks) != 5 {
+		t.Fatalf("requests = %d, checks = %d, want 5 and 5", fake.count(), len(result.Checks))
+	}
+	for index, check := range result.Checks {
+		if index == 1 {
+			if check.Status != probeUnverified || check.ErrorCode != "MODEL_PROVIDER_REJECTED" || check.HttpStatus != http.StatusUnprocessableEntity {
+				t.Fatalf("decide rejection = %s %s HTTP %d", check.Status, check.ErrorCode, check.HttpStatus)
+			}
+			if !strings.Contains(check.Message, "HTTP 422") || strings.Contains(check.Message, secret) || strings.Contains(check.ErrorCode, secret) {
+				t.Fatalf("decide rejection message = %q", check.Message)
+			}
+			continue
+		}
+		if check.Status != probeVerified || check.ErrorCode != "" {
+			t.Fatalf("check %d = %s %s %q, want verified", index, check.Status, check.ErrorCode, check.Message)
+		}
+	}
+	probeTestAssertRole(t, GenerateCapability, result.Generate, probeVerified)
+	probeTestAssertRole(t, DecideCapability, result.Decide, probeUnverified)
+	probeTestAssertRole(t, VisionCapability, result.Vision, probeVerified)
+
+	format := openAIResponsesTextFormat(t, fake.request(1))
+	if format["type"] != "json_schema" || format["name"] != "vilox_action" || format["strict"] != true {
+		t.Fatalf("rejected decide request format = %#v, want strict vilox_action json_schema", format)
+	}
+}
+
+func TestProbeOpenAIResponsesDecideActionEnvelopeOutcomes(t *testing.T) {
+	cases := []struct {
+		name       string
+		content    string
+		wantStatus string
+		wantCode   string
+	}{
+		{
+			name: "valid action selects candidate c", content: `{"type":"done","text":"Selected candidate.","result":{"choice":"c"}}`,
+			wantStatus: probeVerified,
+		},
+		{
+			name: "legacy probe envelope rejected", content: `{"choice":"c"}`,
+			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+		},
+		{
+			name: "wrong action type", content: `{"type":"wait","result":{"choice":"c"}}`,
+			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+		},
+		{
+			name: "wrong candidate", content: `{"type":"done","result":{"choice":"b"}}`,
+			wantStatus: probeUnverified, wantCode: probeResponseMismatch,
+		},
+		{
+			name: "fenced action", content: "```json\n{\"type\":\"done\",\"result\":{\"choice\":\"c\"}}\n```",
+			wantStatus: probeUnverified, wantCode: probeResponseUnparseable,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			answers := probeTestVerifiedAnswers()
+			answers[1] = tc.content
+			fake := newProbeTestServer(t, func(index int) (int, string) {
+				if index >= len(answers) {
+					return http.StatusInternalServerError, `{}`
+				}
+				return http.StatusOK, probeTestResponsesResponse(t, answers[index])
+			})
+			fixture := newProbeTestFixtureWithProtocol(t, "openai-responses", fake.server.URL)
+			result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+			if err != nil {
+				t.Fatalf("Probe: %v", err)
+			}
+			if fake.count() != 5 || len(result.Checks) != 5 {
+				t.Fatalf("requests = %d, checks = %d, want 5 and 5", fake.count(), len(result.Checks))
+			}
+			check := result.Checks[1]
+			if check.Status != tc.wantStatus || check.ErrorCode != tc.wantCode {
+				t.Fatalf("decide check = %s %s %q, want %s %s", check.Status, check.ErrorCode, check.Message, tc.wantStatus, tc.wantCode)
+			}
+			for index, other := range result.Checks {
+				if index == 1 {
+					continue
+				}
+				if other.Status != probeVerified || other.ErrorCode != "" {
+					t.Fatalf("check %d = %s %s %q, want verified", index, other.Status, other.ErrorCode, other.Message)
+				}
+			}
+			probeTestAssertRole(t, GenerateCapability, result.Generate, probeVerified)
+			probeTestAssertRole(t, DecideCapability, result.Decide, tc.wantStatus)
+			probeTestAssertRole(t, VisionCapability, result.Vision, probeVerified)
+			format := openAIResponsesTextFormat(t, fake.request(1))
+			if format["type"] != "json_schema" || format["strict"] != true {
+				t.Fatalf("decide request format = %#v, want strict json_schema", format)
+			}
+		})
+	}
 }

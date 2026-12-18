@@ -179,7 +179,7 @@ func reviewSchemaHint(suppliedRefs, requiredRefs []string) string {
 }
 
 func (g *Gateway) reviewDecision(ctx context.Context, workspace, owner string, c Config, schemaHint, prompt string, images, suppliedRefs, requiredRefs []string) (map[string]any, error) {
-	out, e := g.call(ctx, workspace, owner, c, schemaHint, prompt, images, suppliedRefs)
+	out, e := g.call(ctx, workspace, owner, c, jsonObjectResponseFormat, schemaHint, prompt, images, suppliedRefs)
 	if e != nil {
 		return nil, e
 	}
@@ -245,7 +245,7 @@ func WithCallRecorder(ctx context.Context, record func(map[string]any)) context.
 	return context.WithValue(ctx, callRecorderKey{}, record)
 }
 
-func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, system, prompt string, images, evidenceRefs []string) (out []byte, callErr error) {
+func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, format responseFormat, system, prompt string, images, evidenceRefs []string) (out []byte, callErr error) {
 	capability := capabilityFromContext(ctx)
 	started := time.Now()
 	recordModel := c.Model
@@ -290,7 +290,7 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, s
 	}
 	body := map[string]any{"model": c.Model}
 	if c.Protocol == "openai-responses" {
-		body = openAIResponsesBody(c.Model, system, prompt, images)
+		body = openAIResponsesBody(c.Model, system, prompt, images, format)
 		if c.ReasoningEffort != "" {
 			body["reasoning"] = map[string]any{"effort": c.ReasoningEffort}
 		}
@@ -316,6 +316,8 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, s
 			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": imageDataURL(image)}})
 		}
 		body["messages"] = []any{map[string]any{"role": "system", "content": system}, map[string]any{"role": "user", "content": parts}}
+		// Chat Completions keeps its existing response_format wire contract;
+		// Responses json_schema syntax is not applied to this protocol.
 		body["response_format"] = map[string]any{"type": "json_object"}
 		if c.ReasoningEffort != "" {
 			body["reasoning_effort"] = c.ReasoningEffort
