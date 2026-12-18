@@ -55,11 +55,34 @@ type probeCallObservation struct {
 	outputTokens *int64
 }
 
+func probeDecideActionSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type": map[string]any{
+				"type": "string",
+				"enum": []string{"done"},
+			},
+			"text": map[string]any{"type": "string"},
+			"result": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"choice": map[string]any{"type": "string"},
+				},
+				"required":             []string{"choice"},
+				"additionalProperties": false,
+			},
+		},
+		"required":             []string{"type", "text", "result"},
+		"additionalProperties": false,
+	}
+}
+
 // Probe checks one existing connection with public synthetic samples only.
 // Every sample goes through the shared gateway call, cancellation, timeout,
 // usage, and error classification path. It never changes model settings or
 // bindings, and a failed or inconclusive sample is never reported as verified.
-func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string, actionSchema map[string]any) (contracts.ModelProbeResult, error) {
+func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (contracts.ModelProbeResult, error) {
 	result := contracts.ModelProbeResult{Checks: []contracts.ModelProbeCheck{}}
 	if connectionID == "" {
 		return result, errors.New("MODEL_CONNECTION_UNKNOWN")
@@ -97,6 +120,7 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string, act
 	if err != nil {
 		return result, errors.New("MODEL_PROBE_SAMPLE_FAILED")
 	}
+	decideSchema := probeDecideActionSchema()
 	samples := []probeSample{
 		{
 			role:       GenerateCapability,
@@ -110,9 +134,9 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string, act
 			role:       DecideCapability,
 			capability: probeStructuredJSON,
 			prompt:     `Public synthetic sample. Candidate rows: [{"id":"a","label":"Retry","enabled":true},{"id":"b","label":"Submit","enabled":false},{"id":"c","label":"Submit","enabled":true},{"id":"d","label":"Cancel","enabled":true}]. Select the id of the only enabled candidate whose label is Submit. Return only one Vilox action object with type "done", a short text summary, and result {"choice":"<id>"}, for example {"type":"done","text":"Selected candidate.","result":{"choice":"<id>"}}.`,
-			format:     actionResponseFormat(actionSchema),
+			format:     actionResponseFormat(decideSchema),
 			validate: func(raw []byte) string {
-				return classifyProbeAction(raw, actionSchema)
+				return classifyProbeAction(raw, decideSchema)
 			},
 			mismatch: "The structured JSON response did not select the enabled synthetic candidate with the requested label.",
 		},

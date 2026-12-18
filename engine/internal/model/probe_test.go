@@ -20,7 +20,7 @@ import (
 )
 
 func TestProbeResponseClassification(t *testing.T) {
-	actionSchema := probeTestActionSchema()
+	actionSchema := probeDecideActionSchema()
 	validateAction := func(raw []byte) string {
 		return classifyProbeAction(raw, actionSchema)
 	}
@@ -52,13 +52,16 @@ func TestProbeResponseClassification(t *testing.T) {
 		{name: "generate wrong tags mismatch", validate: classifyProbeStructuredGenerate, raw: `{"sum":42,"tags":["json","probe"]}`, want: probeResponseMismatch},
 		{name: "generate extra tag mismatch", validate: classifyProbeStructuredGenerate, raw: `{"sum":42,"tags":["probe","json","extra"]}`, want: probeResponseMismatch},
 		{name: "decide legacy envelope shape invalid", validate: validateAction, raw: `{"choice":"c"}`, want: probeResponseShapeInvalid},
-		{name: "decide wrong action type shape invalid", validate: validateAction, raw: `{"type":"wait","result":{"choice":"c"}}`, want: probeResponseShapeInvalid},
+		{name: "decide wrong action type shape invalid", validate: validateAction, raw: `{"type":"wait","text":"Selected candidate.","result":{"choice":"c"}}`, want: probeResponseShapeInvalid},
+		{name: "decide missing text shape invalid", validate: validateAction, raw: `{"type":"done","result":{"choice":"c"}}`, want: probeResponseShapeInvalid},
 		{name: "decide missing result shape invalid", validate: validateAction, raw: `{"type":"done","text":"c"}`, want: probeResponseShapeInvalid},
-		{name: "decide extra envelope field shape invalid", validate: validateAction, raw: `{"type":"done","result":{"choice":"c"},"extra":true}`, want: probeResponseShapeInvalid},
-		{name: "decide fenced action unparseable", validate: validateAction, raw: "```json\n{\"type\":\"done\",\"result\":{\"choice\":\"c\"}}\n```", want: probeResponseUnparseable},
-		{name: "decide null choice shape invalid", validate: validateAction, raw: `{"type":"done","result":{"choice":null}}`, want: probeResponseShapeInvalid},
-		{name: "decide numeric choice shape invalid", validate: validateAction, raw: `{"type":"done","result":{"choice":3}}`, want: probeResponseShapeInvalid},
-		{name: "decide wrong choice mismatch", validate: validateAction, raw: `{"type":"done","result":{"choice":"b"}}`, want: probeResponseMismatch},
+		{name: "decide missing choice shape invalid", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{}}`, want: probeResponseShapeInvalid},
+		{name: "decide extra envelope field shape invalid", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":"c"},"extra":true}`, want: probeResponseShapeInvalid},
+		{name: "decide extra result field shape invalid", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":"c","extra":true}}`, want: probeResponseShapeInvalid},
+		{name: "decide fenced action unparseable", validate: validateAction, raw: "```json\n{\"type\":\"done\",\"text\":\"Selected candidate.\",\"result\":{\"choice\":\"c\"}}\n```", want: probeResponseUnparseable},
+		{name: "decide null choice shape invalid", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":null}}`, want: probeResponseShapeInvalid},
+		{name: "decide numeric choice shape invalid", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":3}}`, want: probeResponseShapeInvalid},
+		{name: "decide wrong choice mismatch", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":"b"}}`, want: probeResponseMismatch},
 		{name: "image input null color shape invalid", validate: classifyProbeImageInput, raw: `{"left":null,"right":"red"}`, want: probeResponseShapeInvalid},
 		{name: "image input swapped colors mismatch", validate: classifyProbeImageInput, raw: `{"left":"red","right":"blue"}`, want: probeResponseMismatch},
 		{name: "image text numeric field shape invalid", validate: classifyProbeImageText, raw: `{"text":4827}`, want: probeResponseShapeInvalid},
@@ -118,22 +121,6 @@ const probeTestWorkspace = "workspace_model_probe_test"
 type probeTestFixture struct {
 	gateway   *Gateway
 	workspace string
-}
-
-func probeTestActionSchema() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"type":   map[string]any{"type": "string", "enum": []string{"tool", "ask", "done", "fail", "wait"}},
-			"method": map[string]any{"type": "string"},
-			"params": map[string]any{"type": "object", "additionalProperties": true},
-			"text":   map[string]any{"type": "string"},
-			"result": map[string]any{"type": "object", "additionalProperties": true},
-			"reason": map[string]any{"type": "string"},
-		},
-		"required":             []string{"type"},
-		"additionalProperties": false,
-	}
 }
 
 func newProbeTestFixture(t *testing.T, endpoint string) *probeTestFixture {
@@ -283,7 +270,7 @@ func TestProbeAllFiveVerifiedAndRecordsUsage(t *testing.T) {
 		return http.StatusOK, probeTestChatResponse(t, answers[index], "stop")
 	})
 	fixture := newProbeTestFixture(t, fake.server.URL)
-	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
 	if err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
@@ -341,7 +328,7 @@ func TestProbeEachResponseFailureLeavesOtherChecksAndRolesVerified(t *testing.T)
 				return http.StatusOK, probeTestChatResponse(t, answers[index], finish)
 			})
 			fixture := newProbeTestFixture(t, fake.server.URL)
-			result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+			result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
 			if err != nil {
 				t.Fatalf("Probe: %v", err)
 			}
@@ -387,7 +374,7 @@ func TestProbeProviderAndTransportFailuresStayDistinctAndRedacted(t *testing.T) 
 			return http.StatusTooManyRequests, `{"error":"` + secret + `"}`
 		})
 		fixture := newProbeTestFixture(t, fake.server.URL)
-		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
 		if err != nil {
 			t.Fatalf("Probe: %v", err)
 		}
@@ -422,7 +409,7 @@ func TestProbeProviderAndTransportFailuresStayDistinctAndRedacted(t *testing.T) 
 			t.Fatalf("close listener: %v", err)
 		}
 		fixture := newProbeTestFixture(t, endpoint)
-		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
 		if err != nil {
 			t.Fatalf("Probe: %v", err)
 		}
@@ -445,7 +432,7 @@ func TestProbeProviderAndTransportFailuresStayDistinctAndRedacted(t *testing.T) 
 			return http.StatusOK, "not a provider envelope " + secret
 		})
 		fixture := newProbeTestFixture(t, fake.server.URL)
-		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+		result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
 		if err != nil {
 			t.Fatalf("Probe: %v", err)
 		}
@@ -482,7 +469,7 @@ func TestProbeInFlightTimeoutStopsRemainingSamples(t *testing.T) {
 	fixture := newProbeTestFixture(t, server.URL)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
 	defer cancel()
-	result, err := fixture.gateway.Probe(ctx, fixture.workspace, "probe", probeTestActionSchema())
+	result, err := fixture.gateway.Probe(ctx, fixture.workspace, "probe")
 	if err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
@@ -519,7 +506,7 @@ func TestProbeInFlightCancelStopsRemainingSamples(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		result, err := fixture.gateway.Probe(ctx, fixture.workspace, "probe", probeTestActionSchema())
+		result, err := fixture.gateway.Probe(ctx, fixture.workspace, "probe")
 		done <- outcome{result: result, err: err}
 	}()
 	select {
@@ -556,7 +543,7 @@ func TestProbeInFlightCancelStopsRemainingSamples(t *testing.T) {
 	probeTestAssertRole(t, VisionCapability, got.result.Vision, probeUnverified)
 }
 
-func TestProbeOpenAIResponsesSendsStrictActionSchemaForDecide(t *testing.T) {
+func TestProbeOpenAIResponsesSendsStrictDecideSchema(t *testing.T) {
 	answers := probeTestVerifiedAnswers()
 	fake := newProbeTestServer(t, func(index int) (int, string) {
 		if index >= len(answers) {
@@ -565,8 +552,7 @@ func TestProbeOpenAIResponsesSendsStrictActionSchemaForDecide(t *testing.T) {
 		return http.StatusOK, probeTestResponsesResponse(t, answers[index])
 	})
 	fixture := newProbeTestFixtureWithProtocol(t, "openai-responses", fake.server.URL)
-	schema := probeTestActionSchema()
-	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", schema)
+	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
 	if err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
@@ -606,8 +592,25 @@ func TestProbeOpenAIResponsesSendsStrictActionSchemaForDecide(t *testing.T) {
 			if format["type"] != "json_schema" || format["name"] != "vilox_action" || format["strict"] != true {
 				t.Fatalf("decide probe text.format = %#v, want strict vilox_action json_schema", format)
 			}
-			if !reflect.DeepEqual(format["schema"], jsonMap(t, schema)) {
-				t.Fatalf("decide probe schema = %#v, want %#v", format["schema"], jsonMap(t, schema))
+			wantSchema := jsonMap(t, map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"type": map[string]any{"type": "string", "enum": []string{"done"}},
+					"text": map[string]any{"type": "string"},
+					"result": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"choice": map[string]any{"type": "string"},
+						},
+						"required":             []string{"choice"},
+						"additionalProperties": false,
+					},
+				},
+				"required":             []string{"type", "text", "result"},
+				"additionalProperties": false,
+			})
+			if !reflect.DeepEqual(format["schema"], wantSchema) {
+				t.Fatalf("decide probe schema = %#v, want %#v", format["schema"], wantSchema)
 			}
 			continue
 		}
@@ -626,7 +629,7 @@ func TestProbeChatCompletionsKeepsJSONObjectAndValidatesAction(t *testing.T) {
 		return http.StatusOK, probeTestChatResponse(t, answers[index], "stop")
 	})
 	fixture := newProbeTestFixture(t, fake.server.URL)
-	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
 	if err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
@@ -666,7 +669,7 @@ func TestProbeOpenAIResponsesDecideRejectionStaysUnverifiedWithoutFallback(t *te
 		return http.StatusOK, probeTestResponsesResponse(t, answers[index])
 	})
 	fixture := newProbeTestFixtureWithProtocol(t, "openai-responses", fake.server.URL)
-	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+	result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
 	if err != nil {
 		t.Fatalf("Probe: %v", err)
 	}
@@ -713,15 +716,31 @@ func TestProbeOpenAIResponsesDecideActionEnvelopeOutcomes(t *testing.T) {
 			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
 		},
 		{
-			name: "wrong action type", content: `{"type":"wait","result":{"choice":"c"}}`,
+			name: "wrong action type", content: `{"type":"wait","text":"Selected candidate.","result":{"choice":"c"}}`,
 			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
 		},
 		{
-			name: "wrong candidate", content: `{"type":"done","result":{"choice":"b"}}`,
+			name: "minimal old schema object rejected", content: `{"type":"done"}`,
+			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+		},
+		{
+			name: "missing text", content: `{"type":"done","result":{"choice":"c"}}`,
+			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+		},
+		{
+			name: "missing result", content: `{"type":"done","text":"Selected candidate."}`,
+			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+		},
+		{
+			name: "missing choice", content: `{"type":"done","text":"Selected candidate.","result":{}}`,
+			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+		},
+		{
+			name: "wrong candidate", content: `{"type":"done","text":"Selected candidate.","result":{"choice":"b"}}`,
 			wantStatus: probeUnverified, wantCode: probeResponseMismatch,
 		},
 		{
-			name: "fenced action", content: "```json\n{\"type\":\"done\",\"result\":{\"choice\":\"c\"}}\n```",
+			name: "fenced action", content: "```json\n{\"type\":\"done\",\"text\":\"Selected candidate.\",\"result\":{\"choice\":\"c\"}}\n```",
 			wantStatus: probeUnverified, wantCode: probeResponseUnparseable,
 		},
 	}
@@ -736,7 +755,7 @@ func TestProbeOpenAIResponsesDecideActionEnvelopeOutcomes(t *testing.T) {
 				return http.StatusOK, probeTestResponsesResponse(t, answers[index])
 			})
 			fixture := newProbeTestFixtureWithProtocol(t, "openai-responses", fake.server.URL)
-			result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe", probeTestActionSchema())
+			result, err := fixture.gateway.Probe(context.Background(), fixture.workspace, "probe")
 			if err != nil {
 				t.Fatalf("Probe: %v", err)
 			}
