@@ -1,0 +1,327 @@
+package model
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+func TestOpenAIResponsesBodyJSONMode(t *testing.T) {
+	cases := []struct {
+		name  string
+		model string
+		text  string
+		image string
+	}{
+		{name: "text only", model: "responses-model", text: "decide now"},
+		{name: "text and image", model: "responses-model", text: "inspect screen", image: "YWJj"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			images := []string{}
+			if tc.image != "" {
+				images = append(images, tc.image)
+			}
+			body := openAIResponsesBody(tc.model, "json instructions", tc.text, images)
+
+			if body["model"] != tc.model || body["store"] != false {
+				t.Fatalf("unexpected Responses envelope: %#v", body)
+			}
+			text, ok := body["text"].(map[string]any)
+			if !ok {
+				t.Fatalf("text = %#v, want object", body["text"])
+			}
+			format, ok := text["format"].(map[string]any)
+			if !ok || format["type"] != "json_object" {
+				t.Fatalf("text.format = %#v, want json_object", text["format"])
+			}
+			if _, ok := body["response_format"]; ok {
+				t.Fatalf("Responses request used chat-completions response_format: %#v", body)
+			}
+
+			input, ok := body["input"].([]any)
+			if !ok || len(input) != 2 {
+				t.Fatalf("input = %#v, want two messages", body["input"])
+			}
+			systemMessage, ok := input[0].(map[string]any)
+			if !ok {
+				t.Fatalf("system input = %#v", input[0])
+			}
+			systemParts, ok := systemMessage["content"].([]any)
+			if !ok || len(systemParts) != 1 {
+				t.Fatalf("system content = %#v", systemMessage["content"])
+			}
+			systemPart, ok := systemParts[0].(map[string]any)
+			if !ok || systemPart["type"] != "input_text" || systemPart["text"] != "json instructions" {
+				t.Fatalf("system part = %#v", systemParts[0])
+			}
+			user, ok := input[1].(map[string]any)
+			if !ok {
+				t.Fatalf("user input = %#v", input[1])
+			}
+			parts, ok := user["content"].([]any)
+			if !ok || len(parts) != 1+len(images) {
+				t.Fatalf("user content = %#v, want %d parts", user["content"], 1+len(images))
+			}
+			first, ok := parts[0].(map[string]any)
+			if !ok || first["type"] != "input_text" || first["text"] != tc.text {
+				t.Fatalf("first user part = %#v", parts[0])
+			}
+			if len(images) == 1 {
+				imagePart, ok := parts[1].(map[string]any)
+				if !ok || imagePart["type"] != "input_image" || imagePart["image_url"] != imageDataURL(tc.image) {
+					t.Fatalf("image part = %#v", parts[1])
+				}
+			}
+		})
+	}
+}
+
+func decodeOpenAIResponse(t *testing.T, raw string) openAIResponse {
+	t.Helper()
+	var response openAIResponse
+	if err := json.Unmarshal([]byte(raw), &response); err != nil {
+		t.Fatalf("decode openAIResponse: %v", err)
+	}
+	return response
+}
+
+func TestOpenAIResponseText(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		want    string
+		wantErr string
+	}{
+		{
+			name: "reasoning followed by final answer",
+			raw: `{"status":"completed","output":[
+				{"type":"reasoning","content":[]},
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"output_text","text":"{\"ok\":true}"}
+				]}
+			]}`,
+			want: `{"ok":true}`,
+		},
+		{
+			name: "commentary ignored before final answer",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"commentary","content":[
+					{"type":"output_text","text":"Inspecting the current screen."}
+				]},
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			want: `{"action":"wait"}`,
+		},
+		{
+			name: "unphased message ignored once response has phase",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","content":[
+					{"type":"output_text","text":"legacy output"}
+				]},
+				{"type":"message","role":"assistant","status":"completed","phase":"commentary","content":[
+					{"type":"output_text","text":"Working."}
+				]},
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			want: `{"action":"wait"}`,
+		},
+		{
+			name: "commentary only",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"commentary","content":[
+					{"type":"output_text","text":"Still thinking."}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_NONFINAL",
+		},
+		{
+			name: "commentary and unphased message without final answer",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"commentary","content":[
+					{"type":"output_text","text":"Working."}
+				]},
+				{"type":"message","role":"assistant","status":"completed","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_NONFINAL",
+		},
+		{
+			name: "unknown explicit phase",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"analysis","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_INVALID",
+		},
+		{
+			name: "empty explicit phase",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_INVALID",
+		},
+		{
+			name: "missing phase preserves concatenation",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","content":[
+					{"type":"output_text","text":"{\"action\":"}
+				]},
+				{"type":"message","role":"assistant","status":"completed","content":[
+					{"type":"output_text","text":"\"wait\"}"}
+				]}
+			]}`,
+			want: `{"action":"wait"}`,
+		},
+		{
+			name: "null phase preserves legacy behavior",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":null,"content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			want: `{"action":"wait"}`,
+		},
+		{
+			name: "multiple output text parts in final answer",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"output_text","text":"{\"action\":"},
+					{"type":"output_text","text":"\"wait\"}"}
+				]}
+			]}`,
+			want: `{"action":"wait"}`,
+		},
+		{
+			name: "multiple final answer messages concatenate",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"output_text","text":"{\"action\":"}
+				]},
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"output_text","text":"\"wait\"}"}
+				]}
+			]}`,
+			want: `{"action":"wait"}`,
+		},
+		{
+			name: "refusal in final answer",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"refusal","text":"cannot comply"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_REFUSED",
+		},
+		{
+			name: "refusal in commentary",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"commentary","content":[
+					{"type":"refusal","text":"cannot comply"}
+				]},
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_REFUSED",
+		},
+		{
+			name: "incomplete top level status",
+			raw: `{"status":"incomplete","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_INCOMPLETE",
+		},
+		{
+			name: "error field",
+			raw: `{"status":"completed","error":{"message":"failed"},"output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_INVALID",
+		},
+		{
+			name: "incomplete details field",
+			raw: `{"status":"completed","incomplete_details":{"reason":"max_output_tokens"},"output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_INVALID",
+		},
+		{
+			name: "function call item",
+			raw: `{"status":"completed","output":[
+				{"type":"function_call","call_id":"call_1","name":"tap","arguments":"{}"}
+			]}`,
+			wantErr: "MODEL_RESPONSE_INVALID",
+		},
+		{
+			name: "unknown output item",
+			raw: `{"status":"completed","output":[
+				{"type":"web_search_call","status":"completed"}
+			]}`,
+			wantErr: "MODEL_RESPONSE_INVALID",
+		},
+		{
+			name: "incomplete assistant message",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"incomplete","phase":"final_answer","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_INVALID",
+		},
+		{
+			name: "non assistant message",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"user","status":"completed","content":[
+					{"type":"output_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_INVALID",
+		},
+		{
+			name: "unknown content part",
+			raw: `{"status":"completed","output":[
+				{"type":"message","role":"assistant","status":"completed","phase":"final_answer","content":[
+					{"type":"input_text","text":"{\"action\":\"wait\"}"}
+				]}
+			]}`,
+			wantErr: "MODEL_RESPONSE_INVALID",
+		},
+		{
+			name: "empty output",
+			raw:  `{"status":"completed","output":[]}`,
+			want: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := decodeOpenAIResponse(t, tc.raw).text()
+			if tc.wantErr != "" {
+				if err == nil || err.Error() != tc.wantErr {
+					t.Fatalf("text() error = %v, want %s", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("text() error = %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("text() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

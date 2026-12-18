@@ -34,9 +34,10 @@ type openAIResponse struct {
 	Error             json.RawMessage `json:"error"`
 	IncompleteDetails json.RawMessage `json:"incomplete_details"`
 	Output            []struct {
-		Type    string `json:"type"`
-		Role    string `json:"role"`
-		Status  string `json:"status"`
+		Type    string  `json:"type"`
+		Role    string  `json:"role"`
+		Status  string  `json:"status"`
+		Phase   *string `json:"phase"`
 		Content []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
@@ -51,13 +52,30 @@ func (response openAIResponse) text() (string, error) {
 	if len(response.Error) != 0 && string(response.Error) != "null" || len(response.IncompleteDetails) != 0 && string(response.IncompleteDetails) != "null" {
 		return "", errors.New("MODEL_RESPONSE_INVALID")
 	}
-	var text strings.Builder
+	// Phased Responses separate commentary from final_answer. Once a phase
+	// appears, only final_answer text is returned.
+	var legacyText, finalText strings.Builder
+	hasExplicitPhase := false
+	hasFinalAnswer := false
 	for _, item := range response.Output {
 		if item.Type == "reasoning" {
 			continue
 		}
 		if item.Type != "message" || item.Role != "assistant" || item.Status != "completed" {
 			return "", errors.New("MODEL_RESPONSE_INVALID")
+		}
+		phase := ""
+		if item.Phase != nil {
+			phase = *item.Phase
+			switch phase {
+			case "commentary":
+				hasExplicitPhase = true
+			case "final_answer":
+				hasExplicitPhase = true
+				hasFinalAnswer = true
+			default:
+				return "", errors.New("MODEL_RESPONSE_INVALID")
+			}
 		}
 		for _, part := range item.Content {
 			if part.Type == "refusal" {
@@ -66,8 +84,20 @@ func (response openAIResponse) text() (string, error) {
 			if part.Type != "output_text" {
 				return "", errors.New("MODEL_RESPONSE_INVALID")
 			}
-			text.WriteString(part.Text)
+			switch phase {
+			case "commentary":
+			case "final_answer":
+				finalText.WriteString(part.Text)
+			default:
+				legacyText.WriteString(part.Text)
+			}
 		}
 	}
-	return text.String(), nil
+	if hasExplicitPhase {
+		if !hasFinalAnswer {
+			return "", errors.New("MODEL_RESPONSE_NONFINAL")
+		}
+		return finalText.String(), nil
+	}
+	return legacyText.String(), nil
 }
