@@ -105,11 +105,11 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 }
 
 func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operation string, params map[string]any) stepOutcome {
-	if strings.HasPrefix(operation, "net.") && o.Net != nil {
+	if o.Net != nil {
 		if err := o.Net.CheckIOSSimulatorProxy(ctx, c.device); err != nil {
 			return stepOutcome{Err: err}
 		}
-		if !c.caChecked {
+		if strings.HasPrefix(operation, "net.") && !c.caChecked {
 			if reason := caNotInstalled(ctx, o.Net, c.device); reason != "" {
 				return stepOutcome{Err: errors.New(reason)}
 			}
