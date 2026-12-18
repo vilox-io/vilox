@@ -11,16 +11,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/resources"
-	"github.com/vilox-io/vilox/engine/internal/toolchain"
 )
 
 var localPluginIdentifier = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$`)
-var localGoVersion = regexp.MustCompile(`^go([0-9]+)\.([0-9]+)(?:\.[0-9]+)?$`)
 var localResourceVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$`)
 
 type localPluginManifest struct {
@@ -186,36 +184,16 @@ func buildLocalPlugin(ctx context.Context, root string) error {
 }
 
 func findLocalGo(ctx context.Context) (string, error) {
-	goPath, err := exec.LookPath("go")
+	goPath, _, err := extensions.SelectGoToolchain(ctx)
 	if err != nil {
-		goPath, err = toolchain.ManagedGoPath()
-		if err != nil {
-			return "", localGoToolchainMissing()
+		if ctx.Err() != nil {
+			return "", ctx.Err()
 		}
-	}
-	output, err := exec.CommandContext(ctx, goPath, "version").Output()
-	if ctx.Err() != nil {
-		return "", ctx.Err()
-	}
-	if err != nil || !supportedLocalGoVersion(strings.TrimSpace(string(output))) {
 		return "", localGoToolchainMissing()
 	}
 	return goPath, nil
 }
 
-func supportedLocalGoVersion(output string) bool {
-	for _, field := range strings.Fields(output) {
-		match := localGoVersion.FindStringSubmatch(field)
-		if match == nil {
-			continue
-		}
-		major, majorErr := strconv.Atoi(match[1])
-		minor, minorErr := strconv.Atoi(match[2])
-		return majorErr == nil && minorErr == nil && (major > 1 || major == 1 && minor >= 21)
-	}
-	return false
-}
-
 func localGoToolchainMissing() error {
-	return errors.New("PUBLISH_GO_TOOLCHAIN_MISSING: Go 1.21 or newer is required; run `vilox status --fix`")
+	return errors.New("PUBLISH_GO_TOOLCHAIN_MISSING: Go " + strings.TrimPrefix(extensions.GoToolchainMinimumVersion, "go") + " or newer is required; run `vilox status --fix`")
 }

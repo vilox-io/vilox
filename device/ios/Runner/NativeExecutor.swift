@@ -136,6 +136,11 @@ final class NativeExecutor {
     fileprivate func selectApp(_ app: String) {
         if app != springboardBundle { current = app }
     }
+    // Every synchronous XCTest call belongs to the active session task. Async
+    // continuations re-enter their own task owner explicitly at the boundary.
+    private func owned<T>(_ body: () throws -> T) rethrows -> T {
+        try session.withActiveIssueOwner(body)
+    }
     // The initial system-App default is not an explicit App selection. Keep only
     // this semantic identity across a same-process session replacement.
     private var selectedApp: String?
@@ -233,50 +238,55 @@ final class NativeExecutor {
         let value: [AnyHashable: Any]
         var callbackFailure: Error?
         do {
-            if let fields, let bindingPlan {
-                value = try ViloxNativeEvents.actionSample(for: XCUIApplication(bundleIdentifier: app), fields: fields, bindingIndices: { input, error in
-                    do {
-                        try self.checkReadable()
-                        guard let nodes = input["nodes"] as? [[String: Any]],
-                              let geometry = input["geometry"] as? [String: Any],
-                              let logicalWidth = geometry["width"] as? Double, let logicalHeight = geometry["height"] as? Double,
-                              let width = input["width"] as? Int, let height = input["height"] as? Int,
-                              logicalWidth > 0, logicalHeight > 0, width > 0, height > 0 else {
-                            throw NativeObservationFailure.captureShapeInvalid
+            value = try owned {
+                if let fields, let bindingPlan {
+                    return try ViloxNativeEvents.actionSample(for: XCUIApplication(bundleIdentifier: app), fields: fields, bindingIndices: { input, error in
+                        do {
+                            try self.checkReadable()
+                            guard let nodes = input["nodes"] as? [[String: Any]],
+                                  let geometry = input["geometry"] as? [String: Any],
+                                  let logicalWidth = geometry["width"] as? Double, let logicalHeight = geometry["height"] as? Double,
+                                  let width = input["width"] as? Int, let height = input["height"] as? Int,
+                                  logicalWidth > 0, logicalHeight > 0, width > 0, height > 0 else {
+                                throw NativeObservationFailure.captureShapeInvalid
+                            }
+                            let projected = try NativeCaptureTree.project(nodes, sequence: "bindings", app: app,
+                                width: width, height: height, scaleX: Double(width) / logicalWidth, scaleY: Double(height) / logicalHeight)
+                            return try bindingPlan(projected.tree, projected.nodes)
+                        } catch let failure {
+                            callbackFailure = failure
+                            error?.pointee = failure as NSError
+                            return nil
                         }
-                        let projected = try NativeCaptureTree.project(nodes, sequence: "bindings", app: app,
-                            width: width, height: height, scaleX: Double(width) / logicalWidth, scaleY: Double(height) / logicalHeight)
-                        return try bindingPlan(projected.tree, projected.nodes)
-                    } catch let failure {
-                        callbackFailure = failure
-                        error?.pointee = failure as NSError
-                        return nil
-                    }
-                }, visibilityPlan: { input, error in
-                    do {
-                        try self.checkReadable()
-                        guard let visibilityPlan else { return ["scope": "app", "reason": "visibility_plan_absent"] }
-                        guard let nodes = input["nodes"] as? [[String: Any]],
-                              let geometry = input["geometry"] as? [String: Any],
-                              let logicalWidth = geometry["width"] as? Double, let logicalHeight = geometry["height"] as? Double,
-                              let width = input["width"] as? Int, let height = input["height"] as? Int,
-                              logicalWidth > 0, logicalHeight > 0, width > 0, height > 0 else {
-                            throw NativeObservationFailure.captureShapeInvalid
+                    }, visibilityPlan: { input, error in
+                        do {
+                            try self.checkReadable()
+                            guard let visibilityPlan else { return ["scope": "app", "reason": "visibility_plan_absent"] }
+                            guard let nodes = input["nodes"] as? [[String: Any]],
+                                  let geometry = input["geometry"] as? [String: Any],
+                                  let logicalWidth = geometry["width"] as? Double, let logicalHeight = geometry["height"] as? Double,
+                                  let width = input["width"] as? Int, let height = input["height"] as? Int,
+                                  logicalWidth > 0, logicalHeight > 0, width > 0, height > 0 else {
+                                throw NativeObservationFailure.captureShapeInvalid
+                            }
+                            let projected = try NativeCaptureTree.project(nodes, sequence: "visibility-plan", app: app,
+                                width: width, height: height, scaleX: Double(width) / logicalWidth, scaleY: Double(height) / logicalHeight)
+                            return try visibilityPlan(projected.tree, projected.nodes)
+                        } catch let failure {
+                            callbackFailure = failure
+                            error?.pointee = failure as NSError
+                            return nil
                         }
-                        let projected = try NativeCaptureTree.project(nodes, sequence: "visibility-plan", app: app,
-                            width: width, height: height, scaleX: Double(width) / logicalWidth, scaleY: Double(height) / logicalHeight)
-                        return try visibilityPlan(projected.tree, projected.nodes)
-                    } catch let failure {
-                        callbackFailure = failure
-                        error?.pointee = failure as NSError
-                        return nil
-                    }
-                }, current: { error in
-                    do { try self.checkReadable(); return true }
-                    catch let failure { callbackFailure = failure; error?.pointee = failure as NSError; return false }
-                })
-            } else if let fields { value = try ViloxNativeEvents.actionSample(for: XCUIApplication(bundleIdentifier: app), fields: fields) }
-            else { value = try ViloxNativeEvents.capture(for: XCUIApplication(bundleIdentifier: app), projection: projection, fields: observationFields) }
+                    }, current: { error in
+                        do { try self.checkReadable(); return true }
+                        catch let failure { callbackFailure = failure; error?.pointee = failure as NSError; return false }
+                    })
+                } else if let fields {
+                    return try ViloxNativeEvents.actionSample(for: XCUIApplication(bundleIdentifier: app), fields: fields)
+                } else {
+                    return try ViloxNativeEvents.capture(for: XCUIApplication(bundleIdentifier: app), projection: projection, fields: observationFields)
+                }
+            }
         }
         catch {
             if let callbackFailure { throw callbackFailure }
@@ -356,14 +366,16 @@ final class NativeExecutor {
     }
 
     private func actualForegroundApp() throws -> String? {
-        // A system alert owns input even when XCTest still reports the app as foreground.
-        if ViloxNativeEvents.springboardAlertPresent() { return springboardBundle }
-        for bundle in foregroundProbeApps() {
-            let foreground = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: bundle))
-            try checkReadable()
-            if foreground.boolValue { return bundle }
+        try owned {
+            // A system alert owns input even when XCTest still reports the app as foreground.
+            if ViloxNativeEvents.springboardAlertPresent() { return springboardBundle }
+            for bundle in foregroundProbeApps() {
+                let foreground = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: bundle))
+                try checkReadable()
+                if foreground.boolValue { return bundle }
+            }
+            return nil
         }
-        return nil
     }
 
     private func observedApp(followForeground: Bool) throws -> String {
@@ -371,7 +383,7 @@ final class NativeExecutor {
         // keep reporting foreground while its own tree does not contain the
         // alert, so select the actual system source for this observation.
         if followForeground { return try actualForegroundApp() ?? current }
-        return ViloxNativeEvents.springboardAlertPresent() ? springboardBundle : current
+        return owned { ViloxNativeEvents.springboardAlertPresent() } ? springboardBundle : current
     }
 
     // This read proves only App context. It neither creates a UI observation
@@ -383,7 +395,9 @@ final class NativeExecutor {
         if followForeground {
             app = try actualForegroundApp() ?? "unknown"
         } else {
-            let foreground = try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: current))
+            let foreground = try owned {
+                try ViloxNativeEvents.foreground(for: XCUIApplication(bundleIdentifier: current))
+            }
             try checkReadable()
             app = foreground.boolValue ? current : "unknown"
         }
@@ -394,6 +408,7 @@ final class NativeExecutor {
     private func checkReadable() throws {
         do { try session.checkReadable() }
         catch { throw NativeObservationFailure.sessionStopping }
+        if session.activeHasIssue() { throw NativeObservationFailure.captureFailed }
     }
 
     func close() -> String? {
@@ -553,14 +568,16 @@ final class NativeExecutor {
 
     private func validateForeground(_ frame: Capture) throws {
         let geometry: [AnyHashable: Any]
-        do { geometry = try ViloxNativeEvents.geometry(for: XCUIApplication(bundleIdentifier: frame.app)) }
+        do { geometry = try owned { try ViloxNativeEvents.geometry(for: XCUIApplication(bundleIdentifier: frame.app)) } }
         catch { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
         try checkForegroundGeometry(geometry, frame: frame)
     }
 
     private func readTargetState(_ target: XCUIElement, app: String, fields: Set<String>) throws -> [AnyHashable: Any] {
         do {
-            return try ViloxNativeEvents.targetState(for: target, application: XCUIApplication(bundleIdentifier: app), fields: fields)
+            return try owned {
+                try ViloxNativeEvents.targetState(for: target, application: XCUIApplication(bundleIdentifier: app), fields: fields)
+            }
         } catch {
             let failure = error as NSError
             if failure.domain == ViloxNativeErrorDomain && failure.code == ViloxNativeErrorCode.captureChanged.rawValue {
@@ -646,27 +663,29 @@ final class NativeExecutor {
         try validateForeground(source)
         let start = try logicalPoint(point, source)
         var admittedGeometry: [AnyHashable: Any]?
-        let owned: Bool
+        let scrollOwned: Bool
         var callbackFailure: Error?
         do {
-            owned = try ViloxNativeEvents.scrollHitTest(for: source.targets[index]!,
-                application: XCUIApplication(bundleIdentifier: source.app), point: start,
-                expectedIdentity: source.nativeIdentities[index], fields: required, validateState: { value, error in
-                    do {
-                        _ = try self.checkedScrollSurfaceFrame(value, source: source, index: index, required: required)
-                        // scrollHitTest proves its initial and post-hit geometry
-                        // dictionaries equal before admitting this region. Reuse
-                        // that same synchronous result for the capture-frame
-                        // comparison; the independent beforeDispatch query below
-                        // remains unchanged.
-                        admittedGeometry = value["geometry"] as? [AnyHashable: Any]
-                        return true
-                    } catch let failure {
-                        callbackFailure = failure
-                        error?.pointee = failure as NSError
-                        return false
-                    }
-                }).boolValue
+            scrollOwned = try owned {
+                try ViloxNativeEvents.scrollHitTest(for: source.targets[index]!,
+                    application: XCUIApplication(bundleIdentifier: source.app), point: start,
+                    expectedIdentity: source.nativeIdentities[index], fields: required, validateState: { value, error in
+                        do {
+                            _ = try self.checkedScrollSurfaceFrame(value, source: source, index: index, required: required)
+                            // scrollHitTest proves its initial and post-hit geometry
+                            // dictionaries equal before admitting this region. Reuse
+                            // that same synchronous result for the capture-frame
+                            // comparison; the independent beforeDispatch query below
+                            // remains unchanged.
+                            admittedGeometry = value["geometry"] as? [AnyHashable: Any]
+                            return true
+                        } catch let failure {
+                            callbackFailure = failure
+                            error?.pointee = failure as NSError
+                            return false
+                        }
+                    }).boolValue
+            }
         } catch {
             if let callbackFailure { throw callbackFailure }
             let failure = error as NSError
@@ -675,7 +694,7 @@ final class NativeExecutor {
             }
             throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE")
         }
-        guard owned else { throw NativeActFailureError.code("TARGET_COVERED") }
+        guard scrollOwned else { throw NativeActFailureError.code("TARGET_COVERED") }
         guard let admittedGeometry else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
         try checkForegroundGeometry(admittedGeometry, frame: source)
     }
@@ -723,7 +742,9 @@ final class NativeExecutor {
         }
         let live = try NativeCaptureTree.project([raw], sequence: source.sequence, app: source.app,
                                                 width: size[0], height: size[1], scaleX: transform[0], scaleY: transform[3]).nodes[0]
-        let geometry = try ViloxNativeEvents.geometry(for: XCUIApplication(bundleIdentifier: source.app))
+        let geometry = try owned {
+            try ViloxNativeEvents.geometry(for: XCUIApplication(bundleIdentifier: source.app))
+        }
         guard let logical = source.viewport["logicalSize"] as? [Int], logical.count == 2,
               geometry["foreground"] as? Bool == true, geometry["orientation"] as? Int == source.orientation,
               geometry["width"] as? Double == Double(logical[0]), geometry["height"] as? Double == Double(logical[1]),
@@ -742,8 +763,10 @@ final class NativeExecutor {
             enum Routing { case target, other, unknown }
             func routing(_ candidate: CGPoint) throws -> Routing {
                 do {
-                    return try ViloxNativeEvents.targetHitTest(for: target, application: XCUIApplication(bundleIdentifier: source.app),
-                        point: candidate, expectedIdentity: identity).boolValue ? .target : .other
+                    return try owned {
+                        try ViloxNativeEvents.targetHitTest(for: target, application: XCUIApplication(bundleIdentifier: source.app),
+                            point: candidate, expectedIdentity: identity).boolValue
+                    } ? .target : .other
                 } catch {
                     let failure = error as NSError
                     if failure.domain == ViloxNativeErrorDomain && failure.code == ViloxNativeErrorCode.captureChanged.rawValue {
@@ -907,21 +930,27 @@ final class NativeExecutor {
         case "Backspace": text = XCUIKeyboardKey.delete.rawValue
         default: throw ViloxError.invalid("key unsupported")
         }
-        return [Step(record: try ViloxNativeEvents.record(forOperation: "text", point: .zero, end: .zero,
-                                                         duration: 0.025, text: text, orientation: orientation))]
+        return [Step(record: try owned {
+            try ViloxNativeEvents.record(forOperation: "text", point: .zero, end: .zero,
+                                         duration: 0.025, text: text, orientation: orientation)
+        })]
     }
     private func prepare(_ operation: String, _ params: [String: Any], _ source: Capture, requestId: String, targetGuard: [String: Any]?) throws -> [Step] {
         func eventPoints(_ points: [CGPoint]) throws -> [CGPoint] {
-            try ViloxNativeEvents.eventSynthesisPoints(for: XCUIApplication(bundleIdentifier: source.app),
-                points: points.map { NSValue(cgPoint: $0) }, orientation: source.orientation).map { $0.cgPointValue }
+            try owned {
+                try ViloxNativeEvents.eventSynthesisPoints(for: XCUIApplication(bundleIdentifier: source.app),
+                    points: points.map { NSValue(cgPoint: $0) }, orientation: source.orientation).map { $0.cgPointValue }
+            }
         }
         func record(_ kind: String, point: CGPoint = .zero, end: CGPoint = .zero,
                     duration: Double = 0.025, text: String = "") throws -> Step {
             let points: [CGPoint]
             if ["text", "caretEnd", "clearText"].contains(kind) { points = [point, end] }
             else { points = try eventPoints([point, end]) }
-            return Step(record: try ViloxNativeEvents.record(forOperation: kind, point: points[0], end: points[1],
-                                                     duration: duration, text: text, orientation: source.orientation))
+            return Step(record: try owned {
+                try ViloxNativeEvents.record(forOperation: kind, point: points[0], end: points[1],
+                                             duration: duration, text: text, orientation: source.orientation)
+            })
         }
         func activationGuard(_ point: CGPoint) -> (() throws -> Void) {
             {
@@ -936,7 +965,9 @@ final class NativeExecutor {
             guard let target = source.targets[index] else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
             let app = XCUIApplication(bundleIdentifier: source.app), identity = source.nativeIdentities[index]
             func hasFocus() throws -> Bool {
-                try ViloxNativeEvents.keyboardFocus(for: target, application: app, expectedIdentity: identity).boolValue
+                try owned {
+                    try ViloxNativeEvents.keyboardFocus(for: target, application: app, expectedIdentity: identity).boolValue
+                }
             }
             func focused() throws {
                 guard try hasFocus() else { throw ViloxError.invalid("captured target lost native keyboard focus") }
@@ -976,7 +1007,9 @@ final class NativeExecutor {
             let app = XCUIApplication(bundleIdentifier: source.app)
             let identity = source.nativeIdentities[index]
             func textState(expectedValue: String? = nil, latestValue: Bool = false) throws -> [AnyHashable: Any] {
-                let value = try ViloxNativeEvents.textState(for: target, application: app, expectedValue: expectedValue, latestValue: latestValue)
+                let value = try owned {
+                    try ViloxNativeEvents.textState(for: target, application: app, expectedValue: expectedValue, latestValue: latestValue)
+                }
                 guard value["nativeIdentity"] as? String == identity else { throw NativeTargetValidation.Failure.changed }
                 return value
             }
@@ -1097,13 +1130,16 @@ final class NativeExecutor {
             let starts = [CGPoint(x: point.x - logicalRadius, y: point.y), CGPoint(x: point.x + logicalRadius, y: point.y)]
             let ends = [CGPoint(x: point.x - logicalRadius * scale, y: point.y), CGPoint(x: point.x + logicalRadius * scale, y: point.y)]
             let converted = try eventPoints(starts + ends)
-            return [Step(record: try ViloxNativeEvents.pinchRecord(withStartPoints: Array(converted.prefix(2)).map { NSValue(cgPoint: $0) },
-                endPoints: Array(converted.suffix(2)).map { NSValue(cgPoint: $0) }, duration: duration, orientation: source.orientation))]
+            return [Step(record: try owned {
+                try ViloxNativeEvents.pinchRecord(withStartPoints: Array(converted.prefix(2)).map { NSValue(cgPoint: $0) },
+                    endPoints: Array(converted.suffix(2)).map { NSValue(cgPoint: $0) }, duration: duration, orientation: source.orientation)
+            })]
         default: throw ViloxError.invalid("operation unsupported")
         }
     }
 
     private func checkCommand(_ task: ExecutionSession.Task) throws {
+        if session.hasIssue(task) { throw NativeActFailureError.code("NATIVE_XCTEST_ISSUE") }
         do { try session.checkActive(task) }
         catch is ExecutionSession.DeadlineExpired { throw NativeActFailureError.code("TIMEOUT") }
         catch { throw NativeActFailureError.code("NATIVE_SESSION_STOPPING") }
@@ -1153,10 +1189,12 @@ final class NativeExecutor {
         var finished = false
         let finishProbe: (NativeNetworkProbeResult, String, String?) -> Void = { result, status, code in
             DispatchQueue.main.async {
-                guard !finished else { return }
-                finished = true
-                probeSession.invalidateAndCancel()
-                finish(status: status, code: code, probe: result)
+                self.session.withIssueOwner(task) {
+                    guard !finished else { return }
+                    finished = true
+                    probeSession.invalidateAndCancel()
+                    finish(status: status, code: code, probe: result)
+                }
             }
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeout)
@@ -1182,9 +1220,18 @@ final class NativeExecutor {
     func execute(_ command: [String: Any], task: ExecutionSession.Task,
                  completion: @escaping (NativeExecutionReply) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
+        session.withIssueOwner(task) {
+            executeOwned(command, task: task, completion: completion)
+        }
+    }
+
+    private func executeOwned(_ command: [String: Any], task: ExecutionSession.Task,
+                              completion: @escaping (NativeExecutionReply) -> Void) {
         let requestId = task.requestId ?? ""
-        func terminal(_ status: String, _ code: String? = nil, partial: Bool = false) {
-            if let reply = session.finish(task, status: status, code: code, partial: partial) { completion(reply) }
+        func terminal(_ status: String, _ code: String? = nil, partial: Bool = false,
+                      issueCode: String = "NATIVE_XCTEST_ISSUE") {
+            if let reply = session.finish(task, status: status, code: code, partial: partial,
+                                          issueCode: issueCode) { completion(reply) }
         }
         do { try checkCommand(task) }
         catch let error as NativeActFailureError { terminal("rejected", error.code); return }
@@ -1202,39 +1249,54 @@ final class NativeExecutor {
         }
         let app = XCUIApplication(bundleIdentifier: target)
         if operation == "launch" || operation == "activate" || operation == "terminate" {
+            let issueCode = operation == "launch" ? "NATIVE_APP_LAUNCH_FAILED" : "NATIVE_LIFECYCLE_FAILED"
             var completedEffect = false
             do {
                 if let arguments = params["arguments"] as? [String: String] { app.launchEnvironment = arguments }
                 try checkCommand(task)
-            } catch let error as NativeActFailureError { terminal("rejected", error.code); return }
-            catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
+            } catch let error as NativeActFailureError {
+                terminal("rejected", error.code, issueCode: issueCode); return
+            }
+            catch { terminal("rejected", "NATIVE_SESSION_STOPPING", issueCode: issueCode); return }
             do {
                 let lifecycleOperation = operation == "activate" ? "activateApp" : operation
-                let lifecycle = try ViloxNativeEvents.lifecycle(lifecycleOperation, application: app,
-                    timeout: remainingCommandTimeout(deadline))
-                if let issue = lifecycle["issue"] as? String {
-                    let code = operation == "launch" ? "NATIVE_APP_LAUNCH_FAILED" : "NATIVE_LIFECYCLE_FAILED"
-                    terminal("failed", code + ": " + issue)
-                    return
+                let lifecycle = try owned {
+                    try ViloxNativeEvents.lifecycle(lifecycleOperation, application: app,
+                        timeout: remainingCommandTimeout(deadline))
                 }
-                if lifecycle["dispatched"] as? Bool == true {
+                let dispatched = lifecycle["dispatched"] as? Bool == true
+                if dispatched {
                     completedEffect = true; session.recordCompletedEffect(task)
                     if operation == "launch" || operation == "activate" { current = target }
                 }
+                if lifecycle["issue"] as? Bool == true {
+                    if dispatched || completedEffect || session.wasDispatched(task) {
+                        terminal("failed", issueCode, partial: true, issueCode: issueCode)
+                    } else {
+                        terminal("rejected", issueCode, issueCode: issueCode)
+                    }
+                    return
+                }
                 try checkCommand(task)
                 guard lifecycle["dispatched"] as? Bool == true else {
-                    terminal("rejected", "NATIVE_LIFECYCLE_REJECTED"); return
+                    terminal("rejected", "NATIVE_LIFECYCLE_REJECTED", issueCode: issueCode); return
                 }
                 let confirmed = lifecycle["confirmed"] as? Bool == true
-                terminal(confirmed ? "completed" : "failed", confirmed ? nil : "NATIVE_LIFECYCLE_STATE_FAILED", partial: !confirmed)
+                terminal(confirmed ? "completed" : "failed", confirmed ? nil : "NATIVE_LIFECYCLE_STATE_FAILED",
+                         partial: !confirmed, issueCode: issueCode)
             } catch let error as NativeActFailureError {
-                terminal(completedEffect ? "failed" : "rejected", error.code, partial: completedEffect)
-            } catch { terminal("failed", "NATIVE_LIFECYCLE_FAILED") }
+                let dispatched = completedEffect || session.wasDispatched(task)
+                terminal(dispatched ? "failed" : "rejected", error.code, partial: dispatched, issueCode: issueCode)
+            } catch {
+                let dispatched = completedEffect || session.wasDispatched(task)
+                terminal(dispatched ? "failed" : "rejected", "NATIVE_LIFECYCLE_FAILED",
+                         partial: dispatched, issueCode: issueCode)
+            }
             return
         }
         let steps: [Step]
         do {
-            let geometry = try ViloxNativeEvents.geometry(for: app)
+            let geometry = try owned { try ViloxNativeEvents.geometry(for: app) }
             try checkCommand(task)
             guard geometry["foreground"] as? Bool == true else {
                 terminal("rejected", "NATIVE_APP_OR_GEOMETRY_CHANGED"); return
@@ -1282,7 +1344,7 @@ final class NativeExecutor {
                 guard let source else { terminal("rejected", "NATIVE_CAPTURE_SESSION_CHANGED"); return }
                 steps = try prepare(operation, params, source, requestId: requestId, targetGuard: command["targetGuard"] as? [String: Any])
             }
-        } catch let error as NativeActFailureError where ["TIMEOUT", "NATIVE_SESSION_STOPPING"].contains(error.code) {
+        } catch let error as NativeActFailureError where ["TIMEOUT", "NATIVE_SESSION_STOPPING", "NATIVE_XCTEST_ISSUE"].contains(error.code) {
             terminal("rejected", error.code); return
         } catch NativeTargetValidation.Failure.changed {
             terminal("rejected", "NATIVE_TARGET_CHANGED"); return
@@ -1299,6 +1361,17 @@ final class NativeExecutor {
                          beforeDispatch: (() throws -> Void)? = nil,
                          measured: ((String, UInt64, UInt64, Bool?) -> Void)? = nil,
                          completion: @escaping (String, String?, Int, NativeTargetValidation.Failure?) -> Void) {
+        session.withIssueOwner(task) {
+            performOwned(steps, task: task, check: check, beforeDispatch: beforeDispatch,
+                         measured: measured, completion: completion)
+        }
+    }
+
+    private func performOwned(_ steps: [Step], task: ExecutionSession.Task,
+                              check: @escaping () throws -> Void,
+                              beforeDispatch: (() throws -> Void)? = nil,
+                              measured: ((String, UInt64, UInt64, Bool?) -> Void)? = nil,
+                              completion: @escaping (String, String?, Int, NativeTargetValidation.Failure?) -> Void) {
         let requestId = task.requestId ?? ""
         var completed = 0
         var finished = false
@@ -1334,58 +1407,66 @@ final class NativeExecutor {
                 catch let error as NativeActFailureError { finish(completed == 0 ? "rejected" : "failed", error.code); return }
                 catch { finish(completed == 0 ? "rejected" : "failed", "NATIVE_SESSION_STOPPING"); return }
             }
+            guard session.markDispatched(task) else {
+                finish(completed == 0 ? "rejected" : "failed", "NATIVE_XCTEST_ISSUE")
+                return
+            }
             Self.inputLog.notice("event=record_submit request=\(requestId, privacy: .public) step=\(stepIndex)")
             let submittedAt = DispatchTime.now().uptimeNanoseconds
             do {
                 try ViloxNativeEvents.submitRecord(step.record, completion: { success, _ in
                     let acknowledgedAt = DispatchTime.now().uptimeNanoseconds
                     DispatchQueue.main.async {
-                        let handledAt = DispatchTime.now().uptimeNanoseconds
-                        Self.inputLog.notice("event=record_complete request=\(requestId, privacy: .public) step=\(stepIndex) success=\(success)")
-                        guard !finished else { return }
-                        measured?("input_to_ack", submittedAt, acknowledgedAt, success)
-                        measured?("input_handoff", acknowledgedAt, handledAt, nil)
-                        guard success else { finish("failed", "NATIVE_EVENT_COMPLETION_FAILED"); return }
-                        completed += 1
-                        self.session.recordCompletedEffect(task)
-                        // SDK acknowledgement closes this record. Application-wide
-                        // animation idle is neither input delivery nor business
-                        // success. Required editor readback below, the next
-                        // record's guards and Act verification own those facts.
-                        var pending = false
-                        func readback() {
+                        self.session.withIssueOwner(task) {
+                            let handledAt = DispatchTime.now().uptimeNanoseconds
+                            Self.inputLog.notice("event=record_complete request=\(requestId, privacy: .public) step=\(stepIndex) success=\(success)")
                             guard !finished else { return }
-                            do {
-                                let started = DispatchTime.now().uptimeNanoseconds
-                                defer { measured?("input_readback", started, DispatchTime.now().uptimeNanoseconds, nil) }
-                                do { try check() }
-                                catch let error as NativeActFailureError { finish("failed", error.code); return }
-                                catch { finish("failed", "NATIVE_SESSION_STOPPING"); return }
+                            measured?("input_to_ack", submittedAt, acknowledgedAt, success)
+                            measured?("input_handoff", acknowledgedAt, handledAt, nil)
+                            guard success else { finish("failed", "NATIVE_EVENT_COMPLETION_FAILED"); return }
+                            completed += 1
+                            self.session.recordCompletedEffect(task)
+                            // SDK acknowledgement closes this record. Application-wide
+                            // animation idle is neither input delivery nor business
+                            // success. Required editor readback below, the next
+                            // record's guards and Act verification own those facts.
+                            var pending = false
+                            func readback() {
+                                guard !finished else { return }
                                 do {
-                                    if let condition = step.after {
-                                        if try !condition.read() {
-                                            if !pending {
-                                                Self.inputLog.notice("event=text_condition requestId=\(requestId, privacy: .public) step=\(stepIndex) condition=\(condition.kind, privacy: .public) outcome=pending")
-                                                pending = true
+                                    let started = DispatchTime.now().uptimeNanoseconds
+                                    defer { measured?("input_readback", started, DispatchTime.now().uptimeNanoseconds, nil) }
+                                    do { try check() }
+                                    catch let error as NativeActFailureError { finish("failed", error.code); return }
+                                    catch { finish("failed", "NATIVE_SESSION_STOPPING"); return }
+                                    do {
+                                        if let condition = step.after {
+                                            if try !condition.read() {
+                                                if !pending {
+                                                    Self.inputLog.notice("event=text_condition requestId=\(requestId, privacy: .public) step=\(stepIndex) condition=\(condition.kind, privacy: .public) outcome=pending")
+                                                    pending = true
+                                                }
+                                                // Yield the SDK lane to process App focus/value
+                                                // transitions. Only reread the same native target;
+                                                // the input record is never submitted again.
+                                                DispatchQueue.main.async {
+                                                    self.session.withIssueOwner(task) { readback() }
+                                                }
+                                                return
                                             }
-                                            // Yield the SDK lane to process App focus/value
-                                            // transitions. Only reread the same native target;
-                                            // the input record is never submitted again.
-                                            DispatchQueue.main.async { readback() }
-                                            return
+                                            Self.inputLog.notice("event=text_condition requestId=\(requestId, privacy: .public) step=\(stepIndex) condition=\(condition.kind, privacy: .public) outcome=confirmed")
                                         }
-                                        Self.inputLog.notice("event=text_condition requestId=\(requestId, privacy: .public) step=\(stepIndex) condition=\(condition.kind, privacy: .public) outcome=confirmed")
+                                    } catch {
+                                        if let condition = step.after {
+                                            Self.inputLog.notice("event=text_condition requestId=\(requestId, privacy: .public) step=\(stepIndex) condition=\(condition.kind, privacy: .public) outcome=unavailable")
+                                        }
+                                        finish("failed", "NATIVE_READBACK_FAILED"); return
                                     }
-                                } catch {
-                                    if let condition = step.after {
-                                        Self.inputLog.notice("event=text_condition requestId=\(requestId, privacy: .public) step=\(stepIndex) condition=\(condition.kind, privacy: .public) outcome=unavailable")
-                                    }
-                                    finish("failed", "NATIVE_READBACK_FAILED"); return
                                 }
+                                next()
                             }
-                            next()
+                            readback()
                         }
-                        readback()
                     }
                 })
                 measured?("input_dispatch", submittedAt, DispatchTime.now().uptimeNanoseconds, true)
@@ -1400,60 +1481,104 @@ final class NativeExecutor {
     private func background(_ app: XCUIApplication, params: [String: Any], task: ExecutionSession.Task, deadline: UInt64,
                             completion: @escaping (NativeExecutionReply) -> Void) {
         var finished = false
-        func terminal(_ status: String, _ code: String? = nil, partial: Bool = false) {
+        func terminal(_ status: String, _ code: String? = nil, partial: Bool = false,
+                      issueCode: String = "NATIVE_BACKGROUND_FAILED") {
             guard !finished else { return }
             finished = true
-            if let reply = session.finish(task, status: status, code: code, partial: partial) { completion(reply) }
+            if let reply = session.finish(task, status: status, code: code, partial: partial,
+                                          issueCode: issueCode) { completion(reply) }
         }
         do { try checkCommand(task) }
         catch let error as NativeActFailureError { terminal("rejected", error.code); return }
         catch { terminal("rejected", "NATIVE_SESSION_STOPPING"); return }
         var completedEffect = false
         do {
-            let lifecycle = try ViloxNativeEvents.lifecycle("background", application: app,
-                timeout: remainingCommandTimeout(deadline))
-            if lifecycle["dispatched"] as? Bool == true {
+            let lifecycle = try owned {
+                try ViloxNativeEvents.lifecycle("background", application: app,
+                    timeout: remainingCommandTimeout(deadline))
+            }
+            let dispatched = lifecycle["dispatched"] as? Bool == true
+            if dispatched {
                 completedEffect = true; session.recordCompletedEffect(task)
+            }
+            if lifecycle["issue"] as? Bool == true {
+                if dispatched || completedEffect || session.wasDispatched(task) {
+                    terminal("failed", "NATIVE_BACKGROUND_FAILED", partial: true,
+                             issueCode: "NATIVE_BACKGROUND_FAILED")
+                } else {
+                    terminal("rejected", "NATIVE_BACKGROUND_FAILED",
+                             issueCode: "NATIVE_BACKGROUND_FAILED")
+                }
+                return
             }
             try checkCommand(task)
             guard lifecycle["dispatched"] as? Bool == true else {
-                terminal("rejected", "NATIVE_BACKGROUND_NOT_DISPATCHED"); return
+                terminal("rejected", "NATIVE_BACKGROUND_NOT_DISPATCHED", issueCode: "NATIVE_BACKGROUND_FAILED"); return
             }
-            let confirmed = ViloxNativeEvents.confirmBackground(for: app, timeout: try remainingCommandTimeout(deadline))
+            let confirmTimeout = try remainingCommandTimeout(deadline)
+            let confirmed = owned {
+                ViloxNativeEvents.confirmBackground(for: app, timeout: confirmTimeout)
+            }
             try checkCommand(task)
             guard confirmed else {
-                terminal("failed", "NATIVE_BACKGROUND_STATE_FAILED", partial: true); return
+                terminal("failed", "NATIVE_BACKGROUND_STATE_FAILED", partial: true,
+                         issueCode: "NATIVE_BACKGROUND_FAILED"); return
             }
         } catch let error as NativeActFailureError {
-            terminal(completedEffect ? "failed" : "rejected", error.code, partial: completedEffect); return
-        } catch { terminal("failed", "NATIVE_BACKGROUND_FAILED"); return }
+            let dispatched = completedEffect || session.wasDispatched(task)
+            terminal(dispatched ? "failed" : "rejected", error.code, partial: dispatched,
+                     issueCode: "NATIVE_BACKGROUND_FAILED"); return
+        } catch {
+            let dispatched = completedEffect || session.wasDispatched(task)
+            terminal(dispatched ? "failed" : "rejected", "NATIVE_BACKGROUND_FAILED",
+                     partial: dispatched, issueCode: "NATIVE_BACKGROUND_FAILED"); return
+        }
         guard let duration = params["durationMs"] as? Double else { terminal("completed"); return }
         let resume = DispatchWorkItem {
-            self.session.onStop(task, nil)
-            guard !finished else { return }
-            do { try self.checkCommand(task) }
-            catch let error as NativeActFailureError { terminal("failed", error.code, partial: true); return }
-            catch { terminal("failed", "NATIVE_SESSION_STOPPING", partial: true); return }
-            do {
-                let lifecycle = try ViloxNativeEvents.lifecycle("activate", application: app,
-                    timeout: self.remainingCommandTimeout(deadline))
-                if lifecycle["dispatched"] as? Bool == true { self.session.recordCompletedEffect(task) }
-                try self.checkCommand(task)
-                guard lifecycle["dispatched"] as? Bool == true else {
-                    terminal("failed", "NATIVE_BACKGROUND_PROCESS_UNAVAILABLE", partial: true); return
+            self.session.withIssueOwner(task) {
+                self.session.onStop(task, nil)
+                guard !finished else { return }
+                do { try self.checkCommand(task) }
+                catch let error as NativeActFailureError {
+                    terminal("failed", error.code, partial: true, issueCode: "NATIVE_ACTIVATION_FAILED"); return
                 }
-                guard lifecycle["confirmed"] as? Bool == true else {
-                    terminal("failed", "NATIVE_FOREGROUND_STATE_FAILED", partial: true); return
+                catch {
+                    terminal("failed", "NATIVE_SESSION_STOPPING", partial: true, issueCode: "NATIVE_ACTIVATION_FAILED"); return
                 }
-                terminal("completed")
-            } catch let error as NativeActFailureError { terminal("failed", error.code, partial: true) }
-            catch { terminal("failed", "NATIVE_ACTIVATION_FAILED", partial: true) }
+                do {
+                    let lifecycle = try ViloxNativeEvents.lifecycle("activate", application: app,
+                        timeout: self.remainingCommandTimeout(deadline))
+                    if lifecycle["dispatched"] as? Bool == true { self.session.recordCompletedEffect(task) }
+                    if lifecycle["issue"] as? Bool == true {
+                        terminal("failed", "NATIVE_ACTIVATION_FAILED", partial: true,
+                                 issueCode: "NATIVE_ACTIVATION_FAILED"); return
+                    }
+                    try self.checkCommand(task)
+                    guard lifecycle["dispatched"] as? Bool == true else {
+                        terminal("failed", "NATIVE_BACKGROUND_PROCESS_UNAVAILABLE", partial: true,
+                                 issueCode: "NATIVE_ACTIVATION_FAILED"); return
+                    }
+                    guard lifecycle["confirmed"] as? Bool == true else {
+                        terminal("failed", "NATIVE_FOREGROUND_STATE_FAILED", partial: true,
+                                 issueCode: "NATIVE_ACTIVATION_FAILED"); return
+                    }
+                    terminal("completed", issueCode: "NATIVE_ACTIVATION_FAILED")
+                } catch let error as NativeActFailureError {
+                    terminal("failed", error.code, partial: true, issueCode: "NATIVE_ACTIVATION_FAILED")
+                } catch {
+                    terminal("failed", "NATIVE_ACTIVATION_FAILED", partial: true, issueCode: "NATIVE_ACTIVATION_FAILED")
+                }
+            }
         }
         session.onStop(task) {
             // Home has already returned and this task is only waiting. There
             // is no outstanding SDK callback to fake or touch to abandon.
             resume.cancel()
-            DispatchQueue.main.async { terminal("failed", "NATIVE_SESSION_STOPPING", partial: true) }
+            DispatchQueue.main.async {
+                self.session.withIssueOwner(task) {
+                    terminal("failed", "NATIVE_SESSION_STOPPING", partial: true)
+                }
+            }
         }
         let requestedResume = DispatchTime.now() + duration / 1000
         // An earlier deadline wakes only to reject; it never admits a shorter
@@ -1593,14 +1718,19 @@ extension NativeExecutor {
             let pointerKinds: Set<String> = ["tap", "longPress", "doubleTap", "swipe", "drag", "pinch", "setChecked", "scrollUntil"]
             guard pointerKinds.contains(request.action.kind) else { return }
             let app = XCUIApplication(bundleIdentifier: request.app)
-            guard try ViloxNativeEvents.foreground(for: app).boolValue else {
+            let foreground = try executor.session.withIssueOwner(task) {
+                try ViloxNativeEvents.foreground(for: app).boolValue
+            }
+            guard foreground else {
                 throw NativeActFailureError.code("APP_NOT_FOREGROUND")
             }
             try check()
             let now = DispatchTime.now().uptimeNanoseconds
             guard now < deadline else { throw NativeActFailureError.code("TIMEOUT") }
             let remaining = Double(deadline - now) / 1_000_000_000
-            _ = try ViloxNativeEvents.waitForQuiescence(for: app, timeout: remaining)
+            _ = try executor.session.withIssueOwner(task) {
+                try ViloxNativeEvents.waitForQuiescence(for: app, timeout: remaining)
+            }
             try check()
         }
         private func emitMeasurements(started: UInt64) {
@@ -1945,6 +2075,9 @@ extension NativeExecutor {
             stageStarted = started
         }
         private func check() throws {
+            if executor.session.hasIssue(task) {
+                throw NativeActFailureError.code("INJECTION_UNCONFIRMED")
+            }
             do { try executor.session.checkActive(task) }
             catch { throw NativeActFailureError.code("CANCELLED") }
             guard DispatchTime.now().uptimeNanoseconds < deadline else { throw NativeActFailureError.code("TIMEOUT") }
@@ -2796,6 +2929,9 @@ extension NativeExecutor {
             }
             guard completion.0 == "completed" else {
                 let code = completion.1 ?? ""
+                if code == "NATIVE_XCTEST_ISSUE" {
+                    throw NativeActFailureError.code("INJECTION_UNCONFIRMED")
+                }
                 if ["TIMEOUT", "CANCELLED", "APP_NOT_FOREGROUND", "TARGET_NOT_STABLE", "TARGET_FACT_UNAVAILABLE",
                     "NATIVE_ACT_TARGET_MISMATCH"].contains(code) { throw NativeActFailureError.code(code) }
                 if ["NATIVE_EVENT_COMPLETION_FAILED", "NATIVE_EVENT_DISPATCH_FAILED"].contains(code) {
@@ -2887,7 +3023,9 @@ extension NativeExecutor {
                 // silent evidence skipping or a XCTest-level test issue.
                 let firstShot: CGImage?
                 if pixelAction {
-                    let screenshot = try ViloxNativeEvents.mainScreenScreenshot()
+                    let screenshot = try executor.session.withIssueOwner(task) {
+                        try ViloxNativeEvents.mainScreenScreenshot()
+                    }
                     guard let pixels = ViloxNativeEvents.displayImage(screenshot.image,
                         orientation: resolvedFrame.orientation).cgImage else {
                         throw ViloxError.invalid("XCTest screenshot pixel buffer unavailable")
@@ -2947,7 +3085,9 @@ extension NativeExecutor {
                         // usable pixels: the operation cannot prove visual
                         // stability, so it fails instead of silently skipping
                         // the evidence it depends on.
-                        let screenshot = try ViloxNativeEvents.mainScreenScreenshot()
+                        let screenshot = try executor.session.withIssueOwner(task) {
+                            try ViloxNativeEvents.mainScreenScreenshot()
+                        }
                         guard let firstShot, let afterShot = ViloxNativeEvents.displayImage(
                             screenshot.image, orientation: resolvedNext.orientation).cgImage else {
                             throw ViloxError.invalid("XCTest screenshot pixel buffer unavailable")

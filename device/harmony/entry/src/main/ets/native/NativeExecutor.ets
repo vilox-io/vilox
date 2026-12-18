@@ -430,14 +430,16 @@ export class NativeExecutor implements ActPort {
     }
     return { frame: source, node: expected, identity: identity };
   }
-  private async admitCoordinates(targets: Array<CapturedTarget>, command: NativeCommand): Promise<void> {
+  private async admitCoordinates(targets: Array<CapturedTarget>, command: NativeCommand, task: ExecutionTask,
+    paste?: PasteTarget): Promise<void> {
     const source = targets[0].frame;
     const started = actNow(); let layoutCompleted = false; let layoutMs: number | undefined; let admitted = false;
     const timing = new ActStageTimer();
     try {
       let layout: LayoutSnapshot;
       try {
-        layout = await this.layout(source.app, source.sequence, source.width, source.height, LayoutReadPurpose.Screen, undefined, timing);
+        layout = await this.layout(source.app, source.sequence, source.width, source.height, LayoutReadPurpose.Screen,
+          undefined, timing, 'layout', task.deadline);
       } catch (error) {
         // The target window leaving the dump before input dispatch is the
         // same pre-input transition the binding guards already report as
@@ -448,8 +450,13 @@ export class NativeExecutor implements ActPort {
       }
       layoutCompleted = true; layoutMs = Math.max(0, actNow() - started);
       timing.start('targetGuard');
+      this.session.check(task);
       for (const target of targets) {
-        this.currentTarget(layout, target.identity, target.node, command.targetGuard);
+        if (paste !== undefined) {
+          this.currentPasteTarget(layout, target, paste.point);
+        } else {
+          this.currentTarget(layout, target.identity, target.node, command.targetGuard);
+        }
         if ((command.params as Params).x !== undefined && (command.params as Params).y !== undefined) {
           const point = [Math.floor((command.params as Params).x!), Math.floor((command.params as Params).y!)];
           const occlusion = analyzeOcclusion(layout, target.identity, point);
@@ -680,6 +687,27 @@ export class NativeExecutor implements ActPort {
         this.targetFact(actual, field) !== this.targetFact(expected, field)) { throw new NativeTargetChanged('captured native target facts changed'); }
     }
   }
+  // A paste point was computed from an earlier merged screen sample. Re-check
+  // the admitted node in the fresh pre-dispatch screen layout: its identity
+  // must be unique, every admitted fact including geometry and visibility
+  // must remain equal, and the point must still fall inside it.
+  private currentPasteTarget(layout: LayoutSnapshot, target: CapturedTarget, point: NativePoint): void {
+    const indices: Array<number> = [];
+    for (let index = 0; index < layout.identities.length; index++) {
+      if (sameLayoutIdentity(target.identity, layout.identities[index])) { indices.push(index); }
+    }
+    if (indices.length !== 1) { throw new NativeTargetChanged('paste target identity changed before dispatch'); }
+    const actual = layout.nodes[indices[0]];
+    this.currentTargetFacts(actual, target.node, { kind: 'snapshot' });
+    if (actual.focused !== true || actual.editable !== true || actual.enabled !== true || actual.visible !== true) {
+      throw new NativeTargetChanged('paste target state changed before dispatch');
+    }
+    const bounds = actual.bounds;
+    if (bounds.length !== 4 || point.x < bounds[0] || point.x >= bounds[2] ||
+        point.y < bounds[1] || point.y >= bounds[3]) {
+      throw new NativeTargetChanged('paste dispatch point outside target bounds');
+    }
+  }
   private targetFact(node: UINode, field: string): string | undefined {
     switch (field) {
       case 'id': return JSON.stringify(node.id);
@@ -799,7 +827,7 @@ export class NativeExecutor implements ActPort {
     validateNativeTargetIdentity(match, identity);
   }
   private async dispatchCurrent(command: NativeCommand, task: ExecutionTask, frame: NodeFrame, action: () => Promise<void>,
-    coordinateTargets?: Array<CapturedTarget>, input?: DispatchInput): Promise<void> {
+    coordinateTargets?: Array<CapturedTarget>, input?: DispatchInput, paste?: PasteTarget): Promise<void> {
     const started = actNow(); const timing = new ActStageTimer();
     let sdkStarted = false; let sdkCompleted = false; let completed = false; let failedStage: string | undefined;
     let sizeReadStartMs: number | undefined; let sizeReadEndMs: number | undefined;
@@ -838,7 +866,7 @@ export class NativeExecutor implements ActPort {
         await this.focusedKeyState(command, task, frame, false);
       }
       if (coordinateTargets !== undefined && coordinateTargets.length > 0) {
-        timing.start('coordinateGuard'); await this.admitCoordinates(coordinateTargets, command);
+        timing.start('coordinateGuard'); await this.admitCoordinates(coordinateTargets, command, task, paste);
         coordinateTargetsAdmitted = true;
       }
       timing.start('displaySize'); sizeReadStartMs = actNow();
@@ -961,7 +989,7 @@ export class NativeExecutor implements ActPort {
         const paste = await this.pasteTarget(captured, command, task, editor);
         const point = paste.point;
         await this.dispatchCurrent(command, task, frame, () => this.driver.pasteFocusedText(text, point),
-          [paste.target], { api: 'Driver.inputText', coordinateSpace: 'display_px', points: [[point.x, point.y]] });
+          [paste.target], { api: 'Driver.inputText', coordinateSpace: 'display_px', points: [[point.x, point.y]] }, paste);
       } else {
         await this.dispatchCurrent(command, task, frame, () => this.driver.inputFocusedText(text, task.deadline),
           undefined, { api: 'uitest.uiInput.text', coordinateSpace: 'focused_editor' });

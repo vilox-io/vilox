@@ -46,6 +46,13 @@ enum NativeReadDiagnostic {
 struct NativeObservationResponse {
     let status: Int
     let body: Data
+    let method: NativeReadMethod
+
+    init(status: Int, body: Data, method: NativeReadMethod) {
+        self.status = status
+        self.body = body
+        self.method = method
+    }
 
     static func capture(method: NativeReadMethod = .observe, _ observe: () throws -> [String: Any]) -> NativeObservationResponse {
         let value: [String: Any]
@@ -63,11 +70,16 @@ struct NativeObservationResponse {
         guard JSONSerialization.isValidJSONObject(value) else { return failed(.encodingFailed, method: method) }
         do {
             return NativeObservationResponse(status: 200,
-                body: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]))
+                body: try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]),
+                method: method)
         } catch {
             NativeReadDiagnostic.record(error, method: method, stage: .encoding)
             return failed(.encodingFailed, method: method)
         }
+    }
+
+    func withXCTestIssue() -> NativeObservationResponse {
+        return Self.failed(.captureFailed, method: method)
     }
 
     private static func failed(_ failure: NativeObservationFailure, method: NativeReadMethod) -> NativeObservationResponse {
@@ -75,7 +87,8 @@ struct NativeObservationResponse {
         // not need the encoder whose failure it may be reporting.
         let conflict = failure == .sessionStopping || failure == .captureChanged
         return NativeObservationResponse(status: conflict ? 409 : 500,
-            body: Data("{\"code\":\"\(failure.rawValue)\",\"method\":\"\(method.rawValue)\"}".utf8))
+            body: Data("{\"code\":\"\(failure.rawValue)\",\"method\":\"\(method.rawValue)\"}".utf8),
+            method: method)
     }
 
     var httpBytes: Data {

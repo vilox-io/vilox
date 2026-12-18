@@ -78,12 +78,15 @@
 
 NSErrorDomain const ViloxNativeErrorDomain = @"dev.vilox.mobile.native";
 
-NSString *const ViloxCommandIssueKey = @"ViloxCommandIssue";
-
-static NSString *ViloxCurrentCommandIssue(void) {
-    id value = NSThread.currentThread.threadDictionary[ViloxCommandIssueKey];
-    return [value isKindOfClass:NSString.class] && [value length] > 0 ? value : nil;
-}
+// Swift owns the per-thread owner stack and per-operation issue records. The
+// Objective-C boundary only asks about the current owner; it never clears a
+// shared flag or steals another queue's issue.
+@interface ViloxIssueBridge : NSObject
++ (BOOL)currentHasOwner;
++ (BOOL)currentHasIssues;
++ (BOOL)currentWasDispatched;
++ (BOOL)markCurrentDispatched;
+@end
 
 static NSError *ViloxNativeError(NSString *reason, ViloxNativeErrorCode code) {
     // Native exception messages can contain typed secrets or element values.
@@ -152,17 +155,41 @@ typedef void (*ViloxPerformWithInteractionOptions)(id, SEL, unsigned int, void (
 // event loop became idle. XCTest's interaction options are scoped to this
 // block; bit 0 skips its pre-event wait and bit 1 skips its post-event wait.
 // Input admission still uses the explicit quiescence read outside this scope.
-static void ViloxPerformLifecyclePrimitive(XCUIApplication *app, void (NS_NOESCAPE ^primitive)(void), NSError **error) {
+// The dispatch mark is set only after the private primitive is proven usable.
+static BOOL ViloxPerformLifecyclePrimitive(XCUIApplication *app, void (NS_NOESCAPE ^primitive)(void), NSError **error) {
     SEL selector = NSSelectorFromString(@"_performWithInteractionOptions:block:");
     NSMethodSignature *signature = [app methodSignatureForSelector:selector];
     if (![app respondsToSelector:selector] || signature.numberOfArguments != 4 ||
         strcmp([signature getArgumentTypeAtIndex:2], @encode(unsigned int)) != 0 ||
         [signature getArgumentTypeAtIndex:3][0] != '@') {
         if (error) *error = ViloxEventError(@"XCTest lifecycle interaction control unavailable");
-        return;
+        return NO;
     }
+    if (![ViloxIssueBridge currentHasOwner]) {
+        if (error) *error = ViloxEventError(@"XCTest lifecycle operation owner unavailable");
+        return NO;
+    }
+    if (![ViloxIssueBridge markCurrentDispatched]) return NO;
     unsigned int options = 1u | 2u;
     ((ViloxPerformWithInteractionOptions)objc_msgSend)(app, selector, options, primitive);
+    return YES;
+}
+
+// A lifecycle primitive that was never invoked has no effect. Keep an owner
+// issue as this operation's fixed rejection; a missing or already-settled
+// owner is a fixed local failure, never an unowned dispatch.
+static NSDictionary *ViloxLifecycleDispatchRejected(NSError *interactionError, NSError **error,
+                                                     BOOL *primitiveUnavailable) {
+    if (interactionError) {
+        if (primitiveUnavailable) *primitiveUnavailable = YES;
+        if (error) *error = interactionError;
+        return nil;
+    }
+    if ([ViloxIssueBridge currentHasIssues]) {
+        return @{@"dispatched": @NO, @"confirmed": @NO, @"issue": @YES};
+    }
+    if (error) *error = ViloxEventError(@"XCTest lifecycle operation owner unavailable");
+    return nil;
 }
 
 // Only this module's fixed literal stages are marked. SDK errors and their
@@ -2365,12 +2392,17 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
 }
 
 + (XCUIScreenshot *)mainScreenScreenshotWithError:(NSError **)error {
+    if (![ViloxIssueBridge currentHasOwner]) {
+        if (error) *error = ViloxEventError(@"XCTest screenshot operation owner unavailable");
+        return nil;
+    }
+    if ([ViloxIssueBridge currentHasIssues]) {
+        if (error) *error = ViloxEventError(@"XCTest screenshot blocked by an operation issue");
+        return nil;
+    }
     @try {
-        [NSThread.currentThread.threadDictionary removeObjectForKey:ViloxCommandIssueKey];
         XCUIScreenshot *shot = XCUIScreen.mainScreen.screenshot;
-        NSString *issue = ViloxCurrentCommandIssue();
-        [NSThread.currentThread.threadDictionary removeObjectForKey:ViloxCommandIssueKey];
-        if (issue) {
+        if ([ViloxIssueBridge currentHasIssues]) {
             if (error) *error = ViloxEventError(@"XCTest screenshot recorded a test issue");
             return nil;
         }
@@ -2446,6 +2478,14 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     BOOL targeted = matchingIndices != nil;
     ViloxCaptureTiming timing = {.started = mach_absolute_time()};
     @try {
+        if (![ViloxIssueBridge currentHasOwner]) {
+            if (error) *error = ViloxEventError(@"XCTest sample operation owner unavailable");
+            return nil;
+        }
+        if ([ViloxIssueBridge currentHasIssues]) {
+            if (error) *error = ViloxEventError(@"XCTest sample blocked by an operation issue");
+            return nil;
+        }
         if (targeted && (bindTargets || !includeVisibility || wantsText ||
                          [fields containsObject:@"keyboardVisible"] || [fields containsObject:@"clickable"])) {
             ViloxCaptureReject(error, @"XCTest candidate targeted read plan invalid"); return nil;
@@ -2757,6 +2797,10 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         // App. Use the same target-frame basis as complete tree capture.
         NSUInteger pixelWidth = (NSUInteger)llround([geometry[@"width"] doubleValue] * screen.scale);
         NSUInteger pixelHeight = (NSUInteger)llround([geometry[@"height"] doubleValue] * screen.scale);
+        if ([ViloxIssueBridge currentHasIssues]) {
+            if (error) *error = ViloxEventError(@"XCTest sample recorded a test issue");
+            return nil;
+        }
         ViloxCaptureComplete(&timing);
         NSMutableDictionary *result = [@{@"geometry": geometry, @"nodes": nodes,
                  @"width": @(pixelWidth), @"height": @(pixelHeight)} mutableCopy];
@@ -2782,6 +2826,14 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         ? ViloxHierarchyComplete : ViloxHierarchyReadiness;
     ViloxCaptureTiming timing = {.started = mach_absolute_time()};
     @try {
+        if (![ViloxIssueBridge currentHasOwner]) {
+            if (error) *error = ViloxEventError(@"XCTest capture operation owner unavailable");
+            return nil;
+        }
+        if ([ViloxIssueBridge currentHasIssues]) {
+            if (error) *error = ViloxEventError(@"XCTest capture blocked by an operation issue");
+            return nil;
+        }
         BOOL foreground = app.state == XCUIApplicationStateRunningForeground;
         // A tree capture already resolves a genuine application snapshot.
         // app.frame would resolve that same query again, so take its size from
@@ -2934,6 +2986,10 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             }
         }
         uint64_t encodeStarted = mach_absolute_time();
+        if ([ViloxIssueBridge currentHasIssues]) {
+            if (error) *error = ViloxEventError(@"XCTest capture recorded a test issue");
+            return nil;
+        }
         NSData *png = wantsPixels ? (display == original ? shot.PNGRepresentation : UIImagePNGRepresentation(display)) : [NSData data];
         double encodeMs = ViloxCaptureMilliseconds(encodeStarted, mach_absolute_time());
         return @{@"geometry": geometry, @"nodes": nodes, @"targets": elements, @"nativeIdentities": nativeIdentities,
@@ -3490,12 +3546,14 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
     BOOL exceptionCaught = NO;
     uint64_t exceptionAt = 0;
     BOOL primitiveUnavailable = NO;
-    NSString *issue = nil;
     @try {
-        // The mailbox is per-thread evidence of this operation alone. Issues
-        // are consumed (or logged and dropped) by the operation that recorded
-        // them; nothing older may be attributed to this transition.
-        [NSThread.currentThread.threadDictionary removeObjectForKey:ViloxCommandIssueKey];
+        if (![ViloxIssueBridge currentHasOwner]) {
+            if (error) *error = ViloxEventError(@"XCTest lifecycle operation owner unavailable");
+            return nil;
+        }
+        if ([ViloxIssueBridge currentHasIssues]) {
+            return @{@"dispatched": @NO, @"confirmed": @NO, @"issue": @YES};
+        }
         XCUIApplicationState finalState;
         XCUIApplicationState expectedState;
         id terminatingProcess = nil;
@@ -3504,16 +3562,13 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         if ([operation isEqualToString:@"launch"]) {
             invoking = YES;
             if (started) primitive.started = mach_absolute_time();
-            ViloxPerformLifecyclePrimitive(app, ^{ [app launch]; }, &interactionError);
-            if (started) primitive.finished = mach_absolute_time();
-            if (interactionError) {
+            BOOL dispatched = ViloxPerformLifecyclePrimitive(app, ^{ [app launch]; }, &interactionError);
+            if (started && dispatched) primitive.finished = mach_absolute_time();
+            if (!dispatched) {
                 invoking = NO;
-                primitiveUnavailable = YES;
-                if (error) *error = interactionError;
-                return nil;
+                return ViloxLifecycleDispatchRejected(interactionError, error, &primitiveUnavailable);
             }
-            issue = ViloxCurrentCommandIssue();
-            if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
+            if ([ViloxIssueBridge currentHasIssues]) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": @YES};
             expectedState = XCUIApplicationStateRunningForeground;
         } else if ([operation isEqualToString:@"activateApp"]) {
             invoking = YES;
@@ -3521,16 +3576,13 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             // Management activation preserves an existing process. XCTest
             // starts a stopped App itself; this is not the background-resume
             // primitive, which requires that the original App stayed alive.
-            ViloxPerformLifecyclePrimitive(app, ^{ [app activate]; }, &interactionError);
-            if (started) primitive.finished = mach_absolute_time();
-            if (interactionError) {
+            BOOL dispatched = ViloxPerformLifecyclePrimitive(app, ^{ [app activate]; }, &interactionError);
+            if (started && dispatched) primitive.finished = mach_absolute_time();
+            if (!dispatched) {
                 invoking = NO;
-                primitiveUnavailable = YES;
-                if (error) *error = interactionError;
-                return nil;
+                return ViloxLifecycleDispatchRejected(interactionError, error, &primitiveUnavailable);
             }
-            issue = ViloxCurrentCommandIssue();
-            if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
+            if ([ViloxIssueBridge currentHasIssues]) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": @YES};
             expectedState = XCUIApplicationStateRunningForeground;
         } else if ([operation isEqualToString:@"terminate"]) {
             // The application object can move on to a new, suspended process
@@ -3546,18 +3598,16 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
                     }
                 }
             }
+            if ([ViloxIssueBridge currentHasIssues]) return @{@"dispatched": @NO, @"confirmed": @NO, @"issue": @YES};
             invoking = YES;
             if (started) primitive.started = mach_absolute_time();
-            ViloxPerformLifecyclePrimitive(app, ^{ [app terminate]; }, &interactionError);
-            if (started) primitive.finished = mach_absolute_time();
-            if (interactionError) {
+            BOOL dispatched = ViloxPerformLifecyclePrimitive(app, ^{ [app terminate]; }, &interactionError);
+            if (started && dispatched) primitive.finished = mach_absolute_time();
+            if (!dispatched) {
                 invoking = NO;
-                primitiveUnavailable = YES;
-                if (error) *error = interactionError;
-                return nil;
+                return ViloxLifecycleDispatchRejected(interactionError, error, &primitiveUnavailable);
             }
-            issue = ViloxCurrentCommandIssue();
-            if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
+            if ([ViloxIssueBridge currentHasIssues]) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": @YES};
             expectedState = XCUIApplicationStateNotRunning;
         } else if ([operation isEqualToString:@"background"]) {
             invoking = YES;
@@ -3565,35 +3615,35 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             // event. Current XCTest may return from Home with the App still
             // foreground; activate the system desktop through its lifecycle API.
             XCUIApplication *springboard = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.apple.springboard"];
-            ViloxPerformLifecyclePrimitive(springboard, ^{ [springboard activate]; }, &interactionError);
-            if (interactionError) {
+            if (started) primitive.started = mach_absolute_time();
+            BOOL dispatched = ViloxPerformLifecyclePrimitive(springboard, ^{ [springboard activate]; }, &interactionError);
+            if (started && dispatched) primitive.finished = mach_absolute_time();
+            if (!dispatched) {
                 invoking = NO;
-                primitiveUnavailable = YES;
-                if (error) *error = interactionError;
-                return nil;
+                return ViloxLifecycleDispatchRejected(interactionError, error, &primitiveUnavailable);
             }
             completed = YES;
-            issue = ViloxCurrentCommandIssue();
-            if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
+            if ([ViloxIssueBridge currentHasIssues]) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": @YES};
             finalState = app.state;
+            if ([ViloxIssueBridge currentHasIssues]) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": @YES};
             BOOL confirmed = finalState == XCUIApplicationStateRunningBackground || finalState == XCUIApplicationStateRunningBackgroundSuspended;
             NSLog(@"Vilox native diagnostic: background_desktop state=%ld confirmed=%d", (long)finalState, confirmed);
             return @{@"dispatched": @YES, @"confirmed": @(confirmed)};
         } else if ([operation isEqualToString:@"activate"]) {
             finalState = app.state;
+            if ([ViloxIssueBridge currentHasIssues]) return @{@"dispatched": @NO, @"confirmed": @NO, @"issue": @YES};
             if (finalState != XCUIApplicationStateRunningBackground && finalState != XCUIApplicationStateRunningBackgroundSuspended) {
                 return @{@"dispatched": @NO, @"confirmed": @NO};
             }
             invoking = YES;
-            ViloxPerformLifecyclePrimitive(app, ^{ [app activate]; }, &interactionError);
-            if (interactionError) {
+            if (started) primitive.started = mach_absolute_time();
+            BOOL dispatched = ViloxPerformLifecyclePrimitive(app, ^{ [app activate]; }, &interactionError);
+            if (started && dispatched) primitive.finished = mach_absolute_time();
+            if (!dispatched) {
                 invoking = NO;
-                primitiveUnavailable = YES;
-                if (error) *error = interactionError;
-                return nil;
+                return ViloxLifecycleDispatchRejected(interactionError, error, &primitiveUnavailable);
             }
-            issue = ViloxCurrentCommandIssue();
-            if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
+            if ([ViloxIssueBridge currentHasIssues]) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": @YES};
             expectedState = XCUIApplicationStateRunningForeground;
         } else {
             return @{@"dispatched": @NO, @"confirmed": @NO};
@@ -3602,6 +3652,7 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         if (started) initialState.started = mach_absolute_time();
         finalState = app.state;
         if (started) initialState.finished = mach_absolute_time();
+        if ([ViloxIssueBridge currentHasIssues]) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": @YES};
         BOOL confirmed = finalState == expectedState;
         if (terminatingPID > 0 && finalState == XCUIApplicationStateRunningBackgroundSuspended &&
             ![terminatingProcess running]) {
@@ -3627,13 +3678,15 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
             if (started) finalStateRead.finished = mach_absolute_time();
             confirmed = confirmed && finalState == expectedState;
         }
-        issue = ViloxCurrentCommandIssue();
-        if (issue) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": issue};
+        if ([ViloxIssueBridge currentHasIssues]) return @{@"dispatched": @YES, @"confirmed": @NO, @"issue": @YES};
         NSLog(@"Vilox native diagnostic: event=lifecycle_state operation=%@ after=%ld confirmed=%d", operation, (long)finalState, confirmed);
         return @{@"dispatched": @YES, @"confirmed": @(confirmed)};
     } @catch (NSException *exception) {
         if (started) exceptionAt = mach_absolute_time();
         exceptionCaught = YES;
+        if ([ViloxIssueBridge currentHasIssues]) {
+            return @{@"dispatched": @([ViloxIssueBridge currentWasDispatched]), @"confirmed": @NO, @"issue": @YES};
+        }
         // The synchronous native primitive already returned. A failed state
         // readback must not erase its completion and strand the input lane.
         if (completed) return @{@"dispatched": @YES, @"confirmed": @NO};

@@ -5,7 +5,6 @@
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSErrorDomain const ViloxNativeErrorDomain;
-FOUNDATION_EXPORT NSString *const ViloxCommandIssueKey;
 typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
     ViloxNativeErrorCodeFailure = 1,
     ViloxNativeErrorCodeCaptureChanged = 2,
@@ -81,11 +80,10 @@ typedef NS_ENUM(NSInteger, ViloxNativeErrorCode) {
 // XCUIScreen.screenshot reports daemon failures — the documented case is a
 // timed-out screenshot request — only by recording a test issue, while the
 // image it returns cannot be distinguished from a live frame. This is the
-// sole acquisition point: it resets the calling thread's intercepted-issue
-// mailbox before the request and converts an intercepted issue, an unusable
-// image or an Objective-C exception into an NSError the operation maps onto
-// its own failure result. The runner never lets the recording reach XCTest,
-// so one slow daemon never costs the whole session.
+// sole acquisition point. It rejects the frame when the current operation
+// owner has an intercepted issue, converts an unusable image or an
+// Objective-C exception into an NSError, and never lets a recorded issue
+// reach XCTest's verdict. No XCTest-sanitized human text crosses this boundary.
 + (nullable XCUIScreenshot *)mainScreenScreenshotWithError:(NSError **)error;
 
 // System-owned alerts are hosted by SpringBoard even when the tested App

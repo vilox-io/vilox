@@ -71,12 +71,146 @@ func SupportsRunnerRecovery(d contracts.Device) bool {
 	return d.Platform == "ios"
 }
 
+var errRunnerRecoveryPanicked = errors.New("runner recovery panicked")
+
+type runnerRecoveryPhase uint8
+
+const (
+	runnerRecoveryRunning runnerRecoveryPhase = iota
+	runnerRecoveryAwaitingLeader
+	runnerRecoveryCompleted
+)
+
+type runnerRecoveryFlight struct {
+	signal              chan struct{}
+	cleared             chan struct{}
+	phase               runnerRecoveryPhase
+	device              contracts.Device
+	err                 error
+	allowLeaderTakeover bool
+	waiters             int
+}
+
+type runnerRecoveryState struct {
+	registry *AgentRegistry
+	deviceID string
+	mu       sync.Mutex
+	flight   *runnerRecoveryFlight
+}
+
+type runnerRecoveryRole uint8
+
+const (
+	runnerRecoveryLeader runnerRecoveryRole = iota
+	runnerRecoveryWaiter
+	runnerRecoveryWaitClear
+)
+
+func (r *AgentRegistry) recoveryState(deviceID string) *runnerRecoveryState {
+	candidate := &runnerRecoveryState{registry: r, deviceID: deviceID}
+	actual, _ := r.recovering.LoadOrStore(deviceID, candidate)
+	return actual.(*runnerRecoveryState)
+}
+
+func (r *AgentRegistry) joinRecovery(deviceID string) (*runnerRecoveryState, *runnerRecoveryFlight, runnerRecoveryRole) {
+	for {
+		state := r.recoveryState(deviceID)
+		state.mu.Lock()
+		if state.flight == nil {
+			current, loaded := r.recovering.Load(deviceID)
+			if !loaded || current != state {
+				state.mu.Unlock()
+				continue
+			}
+			flight := &runnerRecoveryFlight{
+				signal:  make(chan struct{}),
+				cleared: make(chan struct{}),
+				phase:   runnerRecoveryRunning,
+			}
+			state.flight = flight
+			state.mu.Unlock()
+			return state, flight, runnerRecoveryLeader
+		}
+		flight := state.flight
+		if flight.phase == runnerRecoveryCompleted {
+			state.mu.Unlock()
+			return state, flight, runnerRecoveryWaitClear
+		}
+		flight.waiters++
+		state.mu.Unlock()
+		return state, flight, runnerRecoveryWaiter
+	}
+}
+
+func (s *runnerRecoveryState) handOffCanceled(flight *runnerRecoveryFlight) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flight != flight || flight.phase != runnerRecoveryRunning || flight.waiters == 0 {
+		return false
+	}
+	previousSignal := flight.signal
+	flight.phase = runnerRecoveryAwaitingLeader
+	flight.allowLeaderTakeover = true
+	flight.signal = make(chan struct{})
+	close(previousSignal)
+	return true
+}
+
+func (s *runnerRecoveryState) complete(flight *runnerRecoveryFlight, device contracts.Device, err error) {
+	s.mu.Lock()
+	flight.device = device
+	flight.err = err
+	flight.phase = runnerRecoveryCompleted
+	close(flight.signal)
+	s.retireLocked(flight)
+	s.mu.Unlock()
+}
+
+func (s *runnerRecoveryState) consume(flight *runnerRecoveryFlight) (contracts.Device, error) {
+	s.mu.Lock()
+	device, err := flight.device, flight.err
+	flight.waiters--
+	s.retireLocked(flight)
+	s.mu.Unlock()
+	return device, err
+}
+
+func (s *runnerRecoveryState) cancelWait(flight *runnerRecoveryFlight) {
+	s.mu.Lock()
+	flight.waiters--
+	if flight.phase == runnerRecoveryAwaitingLeader && flight.waiters == 0 {
+		flight.phase = runnerRecoveryCompleted
+		close(flight.signal)
+	}
+	s.retireLocked(flight)
+	s.mu.Unlock()
+}
+
+func (s *runnerRecoveryState) retireLocked(flight *runnerRecoveryFlight) {
+	if flight.phase != runnerRecoveryCompleted || flight.waiters != 0 || s.flight != flight {
+		return
+	}
+	s.flight = nil
+	s.registry.recovering.CompareAndDelete(s.deviceID, s)
+	close(flight.cleared)
+}
+
 // recoverRunner rebuilds the runner once per device when the transport proves
 // it dead. The singleflight per device keeps concurrent callers — an in-flight
 // case, a Studio observer, a capture probe — from each starting their own
-// preparation for the same death. Exactly one recovery is attempted per death;
-// a caller whose retry still fails receives the real error rather than another
-// rebuild, so a genuinely unrecoverable device surfaces instead of looping.
+// preparation for the same death. Lookup, result publication, removal and
+// wakeup are one state transition: a replacement flight cannot start until
+// every joined waiter has captured this flight's result, so waiters cannot be
+// handed a session that a later recovery already replaced. A subsequent death
+// starts a fresh flight once the completed one has been retired.
+//
+// Waiters stop waiting on their own context cancellation or deadline, and check
+// the context again after the flight completes. If a leader fails because its
+// own context ended, active waiters may take over once; a second failure
+// propagates instead of retrying indefinitely. A leader panic wakes waiters
+// with an error, clears the flight and still propagates the panic. A caller
+// whose retry still fails receives the real error rather than another rebuild,
+// so a genuinely unrecoverable device surfaces instead of looping.
 //
 // A cell inside a run calls this while its batch owns the device write lease.
 // The idle-device preparer cannot take a second hold and refuses with
@@ -93,15 +227,94 @@ func (r *AgentRegistry) recoverRunner(ctx context.Context, d contracts.Device, c
 		return contracts.Device{}, cause
 	}
 	slog.WarnContext(ctx, "runner_death_detected", "deviceId", d.DeviceID, "preparationId", d.PreparationID, "causes", FailureCauses(cause))
-	lock, _ := r.recovering.LoadOrStore(d.DeviceID, &sync.Mutex{})
-	flight := lock.(*sync.Mutex)
-	flight.Lock()
+	for {
+		state, flight, role := r.joinRecovery(d.DeviceID)
+		switch role {
+		case runnerRecoveryLeader:
+			return r.leadRunnerRecovery(ctx, d, cause, state, flight, reprepare, true)
+		case runnerRecoveryWaitClear:
+			select {
+			case <-ctx.Done():
+				return contracts.Device{}, ctx.Err()
+			case <-flight.cleared:
+			}
+			if err := ctx.Err(); err != nil {
+				return contracts.Device{}, err
+			}
+		case runnerRecoveryWaiter:
+			return r.waitRunnerRecovery(ctx, d, cause, state, flight, reprepare)
+		}
+	}
+}
+
+func (r *AgentRegistry) waitRunnerRecovery(
+	ctx context.Context,
+	d contracts.Device,
+	cause error,
+	state *runnerRecoveryState,
+	flight *runnerRecoveryFlight,
+	reprepare RunnerDeathRepreparer,
+) (contracts.Device, error) {
+	for {
+		state.mu.Lock()
+		if flight.phase == runnerRecoveryCompleted {
+			state.mu.Unlock()
+			device, err := state.consume(flight)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return contracts.Device{}, ctxErr
+			}
+			if err != nil {
+				slog.WarnContext(ctx, "reprepare_failed", "deviceId", d.DeviceID, "causes", FailureCauses(err))
+				if errors.Is(err, occupy.ErrBusy) {
+					return contracts.Device{}, cause
+				}
+				return contracts.Device{}, err
+			}
+			slog.InfoContext(ctx, "reprepare_succeeded", "deviceId", d.DeviceID, "preparationId", device.PreparationID)
+			return device, nil
+		}
+		if flight.phase == runnerRecoveryAwaitingLeader && flight.allowLeaderTakeover && ctx.Err() == nil {
+			flight.allowLeaderTakeover = false
+			flight.phase = runnerRecoveryRunning
+			flight.waiters--
+			state.mu.Unlock()
+			return r.leadRunnerRecovery(ctx, d, cause, state, flight, reprepare, false)
+		}
+		signal := flight.signal
+		state.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			state.cancelWait(flight)
+			return contracts.Device{}, ctx.Err()
+		case <-signal:
+		}
+	}
+}
+
+func (r *AgentRegistry) leadRunnerRecovery(
+	ctx context.Context,
+	d contracts.Device,
+	cause error,
+	state *runnerRecoveryState,
+	flight *runnerRecoveryFlight,
+	reprepare RunnerDeathRepreparer,
+	canHandOff bool,
+) (contracts.Device, error) {
+	completed := false
 	defer func() {
-		flight.Unlock()
-		r.recovering.Delete(d.DeviceID)
+		if !completed {
+			state.complete(flight, contracts.Device{}, errRunnerRecoveryPanicked)
+		}
 	}()
 	slog.InfoContext(ctx, "reprepare_started", "deviceId", d.DeviceID)
 	device, err := reprepare(ctx, d.DeviceID)
+	if err != nil && canHandOff && recoveryLeaderCanceled(ctx, err) && state.handOffCanceled(flight) {
+		completed = true
+		slog.WarnContext(ctx, "reprepare_failed", "deviceId", d.DeviceID, "causes", FailureCauses(err))
+		return contracts.Device{}, err
+	}
+	state.complete(flight, device, err)
+	completed = true
 	if err != nil {
 		slog.WarnContext(ctx, "reprepare_failed", "deviceId", d.DeviceID, "causes", FailureCauses(err))
 		if errors.Is(err, occupy.ErrBusy) {
@@ -111,6 +324,17 @@ func (r *AgentRegistry) recoverRunner(ctx context.Context, d contracts.Device, c
 	}
 	slog.InfoContext(ctx, "reprepare_succeeded", "deviceId", d.DeviceID, "preparationId", device.PreparationID)
 	return device, nil
+}
+
+func recoveryLeaderCanceled(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	ctxErr := ctx.Err()
+	if ctxErr == nil {
+		return false
+	}
+	return errors.Is(err, ctxErr) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // retryIdempotent reruns one read-only transport operation after a runner

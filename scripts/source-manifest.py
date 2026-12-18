@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Hash authoritative source without local evidence or caches.
 
-A Git checkout uses the index, working tree and Git ignore rules. A frozen
-release snapshot has no .git and uses the explicit source scope and filters.
+A Git checkout requires a clean index and working tree, enumerates only tracked
+files, and rejects non-ignored untracked files in the declared source scope.
+A frozen release snapshot has no .git and uses the explicit source scope and
+filters.
 """
 from pathlib import Path
 import hashlib
@@ -20,6 +22,7 @@ ROOT_FILES = (
     '.gitignore', '.mcp.json', 'CHANGELOG.md', 'CONTRIBUTING.md', 'go.mod', 'go.sum', 'LICENSE',
     'Makefile', 'NOTICE', 'README.md', 'README.zh-CN.md', 'SECURITY.md',
 )
+SOURCE_PATHS = (*ROOT_FILES, *SOURCE_ROOTS)
 IGNORED = {
     'node_modules', '.toolchains', '.checks', 'dist', 'target', 'build',
     '.gradle', '.idea', '.kotlin', '.hvigor', '.build', '.cxx', 'oh_modules', '__pycache__', '.git', '.vilox', 'runs',
@@ -84,20 +87,84 @@ def _git_output(root, *arguments):
     return result.stdout
 
 
-def _git_sources(root):
+def _git_top(root):
     top = Path(os.fsdecode(_git_output(root, 'rev-parse', '--show-toplevel').rstrip(b'\r\n'))).resolve()
     if top != root:
         raise SystemExit(f'{root} is not the Git checkout top level')
+
+
+def _git_names(root, *arguments):
+    raw = _git_output(root, *arguments)
+    return sorted({Path(os.fsdecode(entry)).as_posix() for entry in raw.split(b'\0') if entry})
+
+
+def _untracked_source_paths(root):
+    raw = _git_output(
+        root,
+        'ls-files',
+        '-z',
+        '--others',
+        '--exclude-standard',
+        '--',
+        *SOURCE_PATHS,
+    )
+    found = set()
+    for entry in raw.split(b'\0'):
+        if not entry:
+            continue
+        relative = Path(os.fsdecode(entry))
+        if _in_scope(relative) and not _ignored(relative):
+            found.add(relative.as_posix())
+    return sorted(found)
+
+
+def untracked_source_files(root=ROOT):
+    """Return non-ignored untracked files in the declared source scope."""
+    root = _normalize_root(root)
+    _git_top(root)
+    return _untracked_source_paths(root)
+
+
+def _git_sources(root):
+    _git_top(root)
+    problems = []
+    staged = _git_names(
+        root,
+        'diff',
+        '--cached',
+        '--name-only',
+        '-z',
+        'HEAD',
+        '--',
+        *SOURCE_PATHS,
+    )
+    if staged:
+        problems.append('staged changes: ' + ', '.join(staged))
+    unstaged = _git_names(
+        root,
+        'diff',
+        '--name-only',
+        '-z',
+        '--',
+        *SOURCE_PATHS,
+    )
+    if unstaged:
+        problems.append('working-tree changes: ' + ', '.join(unstaged))
+    untracked = _untracked_source_paths(root)
+    if untracked:
+        problems.append('untracked files: ' + ', '.join(untracked))
+    if problems:
+        raise SystemExit(
+            'Git source checkout is not clean, refusing to hash local changes:\n  '
+            + '\n  '.join(problems)
+        )
     raw = _git_output(
         root,
         'ls-files',
         '-z',
         '--cached',
-        '--others',
-        '--exclude-standard',
         '--',
-        *ROOT_FILES,
-        *SOURCE_ROOTS,
+        *SOURCE_PATHS,
     )
     found = {}
     for entry in raw.split(b'\0'):

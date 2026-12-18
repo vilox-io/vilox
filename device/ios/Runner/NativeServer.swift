@@ -460,7 +460,7 @@ final class NativeServer {
         DispatchQueue.main.async {
           let dequeued = DispatchTime.now().uptimeNanoseconds
           if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.queue duration_ns=%llu", request.traceId, dequeued - started) }
-          let task = current.session.beginAct(action, fingerprint: fingerprint) { result in
+          let task = current.session.beginAct(action, fingerprint: fingerprint, trace: request.traceId) { result in
             if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.act duration_ns=%llu", request.traceId, DispatchTime.now().uptimeNanoseconds - dequeued) }
             do { self.respond(connection, value: try self.object(result)) }
             catch { connection.connection.cancel() }
@@ -565,6 +565,8 @@ final class NativeServer {
     let sequence = try required(request.params, "sequence")
     let queuedAt = DispatchTime.now().uptimeNanoseconds
     let deadline = ExecutionSession.deadline(started: receivedAt, timeoutMs: command.timeoutMs)
+    let issueKind: XCTestIssueKind =
+      ["launch", "activate", "terminate", "background"].contains(command.operation) ? .lifecycle : .command
     if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.enqueued", request.traceId) }
     // XCTest reads are synchronous on this queue. Transport abandonment does
     // not finish their SDK work; admission must run behind that actual work,
@@ -572,7 +574,8 @@ final class NativeServer {
     DispatchQueue.main.async {
       let started = DispatchTime.now().uptimeNanoseconds
       if !request.traceId.isEmpty { NSLog("Vilox execution_timing requestId=%@ stage=native.queue duration_ns=%llu", request.traceId, started - queuedAt) }
-      switch current.session.begin(requestId: requestId, sessionId: sessionId, sequence: sequence, deadline: deadline) {
+      switch current.session.begin(requestId: requestId, sessionId: sessionId, sequence: sequence,
+                                   deadline: deadline, trace: request.traceId, kind: issueKind) {
       case .rejected(let reply):
         do { self.respond(connection, value: try self.object(reply)) }
         catch { connection.connection.cancel() }
@@ -613,7 +616,8 @@ final class NativeServer {
       // Admit this read behind that actual work, without freeing its slot early.
       guard read.beginRead() else { return }
       let task: ExecutionSession.Task
-      do { task = try current.session.beginRead(sessionId: required(request.params, "sessionId")) }
+      do { task = try current.session.beginRead(sessionId: required(request.params, "sessionId"),
+                                                 trace: request.traceId) }
       catch let error as ExecutionSession.Failure {
         guard read.beginResponse() else { return }
         self.respond(connection, value: ["code": self.observationCode(error),
@@ -638,26 +642,28 @@ final class NativeServer {
       }
       let candidate = request.path == "/v2/candidate"
       let method: NativeReadMethod = request.path == "/v2/app-context" ? .appContext : candidate ? .candidate : .observe
-      let response = NativeObservationResponse.capture(method: method) {
-        if method == .appContext {
-          let value = try current.executor.appContext(followForeground: request.params["followForeground"] as? Bool ?? false)
-          try self.validator.validate("NativeAppContext", value)
-          return value
+      let response = current.session.withIssueOwner(task) {
+        let captured = NativeObservationResponse.capture(method: method) {
+          if method == .appContext {
+            let value = try current.executor.appContext(followForeground: request.params["followForeground"] as? Bool ?? false)
+            try self.validator.validate("NativeAppContext", value)
+            return value
+          }
+          if candidate {
+            guard let fields = request.params["fields"] as? [String],
+                  let selectors = request.params["selectors"] as? [[String: Any]] else { throw ViloxError.invalid("candidate requirements required") }
+            let value = try current.executor.candidate(fields: fields, selectors: selectors, followForeground: request.params["followForeground"] as? Bool ?? false, current: read.checkReading)
+            try self.validator.validate("NativeCandidate", value)
+            return value
+          }
+          return try current.executor.observe(projection: required(request.params, "projection"),
+                                              fields: Set(request.params["fields"] as? [String] ?? []),
+                                              followForeground: request.params["followForeground"] as? Bool ?? false)
         }
-        if candidate {
-          guard let fields = request.params["fields"] as? [String],
-                let selectors = request.params["selectors"] as? [[String: Any]] else { throw ViloxError.invalid("candidate requirements required") }
-          let value = try current.executor.candidate(fields: fields, selectors: selectors, followForeground: request.params["followForeground"] as? Bool ?? false, current: read.checkReading)
-          try self.validator.validate("NativeCandidate", value)
-          return value
-        }
-        return try current.executor.observe(projection: required(request.params, "projection"),
-                                            fields: Set(request.params["fields"] as? [String] ?? []),
-                                            followForeground: request.params["followForeground"] as? Bool ?? false)
+        // The SDK and serialization have returned. Release XCTest and map any
+        // issue recorded by this read before response bytes can admit the next read.
+        return current.session.finishRead(task, response: captured) ?? captured
       }
-      // The SDK and serialization have returned. Release XCTest before any
-      // response bytes can admit the caller's next read on the control queue.
-      current.session.finishRead(task)
       guard read.beginResponse() else { return }
       self.sendObservation(connection, response: response, completion: read.finish)
     }
@@ -794,6 +800,7 @@ private final class MJPEGStreamer {
   private var clients: [ObjectIdentifier: MJPEGClient] = [:]
   private var running = false
   private var epoch = 0
+  private var frameSequence: UInt64 = 0
 
   func add(_ connection: NWConnection, fps: Int, maxSide: Int) {
     queue.async {
@@ -847,7 +854,19 @@ private final class MJPEGStreamer {
     // and the next interval captures again. The acquisition boundary converts
     // screenshot daemon failures — including the recorded-issue timeout —
     // into an error instead of letting them reach XCTest's verdict.
-    if let screenshot = try? ViloxNativeEvents.mainScreenScreenshot() {
+    frameSequence &+= 1
+    let owner = XCTestIssueRegistry.shared.beginOwner(
+      kind: .mjpegFrame, trace: "mjpeg:\(token):\(frameSequence)")
+    let screenshot: XCUIScreenshot?
+    do {
+      screenshot = try XCTestIssueRegistry.shared.withOwner(owner) {
+        try ViloxNativeEvents.mainScreenScreenshot()
+      }
+    } catch {
+      screenshot = nil
+    }
+    let settlement = XCTestIssueRegistry.shared.settle(owner)
+    if !settlement.hasIssues, let screenshot {
       let image = screenshot.image
       for client in clients.values where client.due(started) {
         if let jpeg = client.scaledJPEG(image) { client.enqueue(jpeg) }

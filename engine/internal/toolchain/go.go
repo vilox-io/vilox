@@ -15,13 +15,13 @@ import (
 	"strings"
 )
 
-const goArchiveID = "go1.23.4"
+const goArchiveID = "go1.26.0"
 
 var goSHA256 = map[string]string{
-	"darwin/amd64": "6700067389a53a1607d30aa8d6e01d198230397029faa0b109e89bc871ab5a0e",
-	"darwin/arm64": "87d2bb0ad4fe24d2a0685a55df321e0efe4296419a9b3de03369dbe60b8acd3a",
-	"linux/amd64":  "6924efde5de86fe277676e929dc9917d466efa02fb934197bc2eba35d5680971",
-	"linux/arm64":  "16e5017863a7f6071363782b1b8042eb12c6ca4f4cd71528b2123f0a1275b13e",
+	"darwin/amd64": "1ca28b7703cbea05a65b2a1d92d6b308610ef92f8824578a0874f2e60c9d5a22",
+	"darwin/arm64": "b1640525dfe68f066d56f200bef7bf4dce955a1a893bd061de6754c211431023",
+	"linux/amd64":  "aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235",
+	"linux/arm64":  "bd03b743eb6eb4193ea3c3fd3956546bf0e3ca5b7076c8226334afe6b75704cd",
 }
 
 func ManagedGoPath() (string, error) {

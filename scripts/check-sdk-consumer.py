@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Verify an independent author consumes the candidate or published Go SDK."""
+"""Verify an independent author consumes the candidate or published Go SDK.
+
+Candidate archives include only tracked files from a clean Git checkout.
+"""
 from pathlib import Path
 import argparse
 import base64
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -12,6 +16,11 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
+SOURCE_MANIFEST_SPEC = importlib.util.spec_from_file_location(
+    'vilox_source_manifest_for_sdk_check', ROOT / 'scripts/source-manifest.py'
+)
+SOURCE_MANIFEST = importlib.util.module_from_spec(SOURCE_MANIFEST_SPEC)
+SOURCE_MANIFEST_SPEC.loader.exec_module(SOURCE_MANIFEST)
 MODULE_PATH = 'github.com/vilox-io/vilox'
 PUBLIC_PROXY = 'https://proxy.golang.org'
 PUBLIC_SUMDB = 'sum.golang.org'
@@ -76,7 +85,26 @@ def git_paths(source, *arguments):
     return [part for part in result.stdout.split(b'\0') if part]
 
 
+def validate_candidate_checkout(source):
+    untracked = SOURCE_MANIFEST.untracked_source_files(source)
+    if untracked:
+        raise SystemExit('Candidate source roots contain untracked files: ' + ', '.join(untracked))
+    staged = sorted(
+        Path(os.fsdecode(path)).as_posix()
+        for path in git_paths(source, 'diff', '--cached', '--name-only', '-z', 'HEAD', '--')
+    )
+    if staged:
+        raise SystemExit('Candidate source has staged changes to tracked files: ' + ', '.join(staged))
+    unstaged = sorted(
+        Path(os.fsdecode(path)).as_posix()
+        for path in git_paths(source, 'diff', '--name-only', '-z', '--')
+    )
+    if unstaged:
+        raise SystemExit('Candidate source has working-tree changes to tracked files: ' + ', '.join(unstaged))
+
+
 def candidate_files(source):
+    validate_candidate_checkout(source)
     selected = {}
     symlinks = set()
     tracked = git_paths(
@@ -105,23 +133,6 @@ def candidate_files(source):
             continue
         if not path.is_file():
             raise SystemExit('Candidate file is not regular: ' + relative.as_posix())
-        if not path.resolve().is_relative_to(source):
-            raise SystemExit('Candidate file resolves outside checkout: ' + relative.as_posix())
-        selected[relative.as_posix()] = relative
-
-    untracked = git_paths(
-        source, 'ls-files', '-z', '--others', '--exclude-standard'
-    )
-    for raw_path in untracked:
-        relative = Path(os.fsdecode(raw_path))
-        path = source / relative
-        if not os.path.lexists(path):
-            continue
-        if path.is_symlink():
-            symlinks.add(relative.as_posix())
-            continue
-        if not path.is_file():
-            continue
         if not path.resolve().is_relative_to(source):
             raise SystemExit('Candidate file resolves outside checkout: ' + relative.as_posix())
         selected[relative.as_posix()] = relative

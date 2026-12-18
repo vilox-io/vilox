@@ -45,17 +45,36 @@ browser. Set `VILOX_VERSION` to install a specific published release, or
 `VILOX_BIN` to choose the launcher directory. To run the current source tree,
 [build from source](#build-from-source).
 
+### Go and managed tools
+
+**Go 1.26+** is required to install source-built Go plugins (including the
+community `json-tools` plugin) and to author plugins. `vilox status` reports
+whether required tools are usable. `vilox status --fix` checks for missing or
+incompatible tools and installs only what needs repair into Vilox-managed
+locations: Go `go1.26.0`, Android Platform-Tools (`adb`), and OpenHarmony
+`hdc` toolchains, and it triggers the Xcode Command Line Tools installation.
+Downloads require network access. Explicit SDK locations you configured are not
+replaced.
+
 ## Quickstart
 
 To follow the separate Lab example, choose **one platform**, install its tools
-on the Mac, and start one simulator. The tool and image requirements below also
-apply to Vilox's executors.
+on the Mac, and start one simulator. The simulator versions below are the
+starting baselines for this quickstart, the Lab example, and the own-app
+walkthrough in this README. They are not a claim that every older OS release is
+supported.
 
 | Platform | Local tools | Simulator for Lab |
 | --- | --- | --- |
 | Android | SDK Platform Tools (`adb`), Build Tools (`aapt2`, `apksigner`), JDK 17 (`keytool`) | Android Studio → Device Manager, API 26+ |
 | iOS | Xcode with `xcrun simctl` and an installed simulator runtime | Xcode → Open Developer Tool → Simulator, iOS 17+ |
 | HarmonyOS | DevEco Studio and OpenHarmony SDK `hdc` | DevEco Device Manager, API 22+. Complete keyboard setup on first boot. |
+
+The mobile executor packages have their own minimums: Android API 24+, iOS 16+,
+and HarmonyOS API 22+. The Lab apps declare Android API 26+, iOS 16+, and
+HarmonyOS API 20+; those are the sample apps' own minimums, not the quickstart
+baseline. Your own app must also satisfy its own deployment target and SDK
+settings.
 
 Run `vilox device list` and look for `"kind": "simulator"`. If the target is missing,
 check `failures` and the [SDK paths](docs/devices.md#工具发现), including
@@ -85,6 +104,8 @@ upgrades and restarts, and Vilox does not recreate it.
 ### Turn an exploration into a test
 
 After running the Lab example, open **设置 → AI 模型** in that workspace.
+Follow the [AI model connection guide](docs/connecting-ai-model.en.md)
+for provider endpoints, API-key storage, role bindings, and capability probing.
 Start with one connection for planning and device actions. For image checks,
 choose a model that accepts images. In Studio, select the simulator and try this task.
 
@@ -95,15 +116,28 @@ Open **审阅用例** in the conversation. Select the observation after the edit
 and enter `Nickname: Vilox` as the expected text for `lab-login-nickname-echo`.
 Review the generated TypeScript, including how the app returns to the home
 screen before each attempt. Choose **保存并检查**, then **验证并查看运行**
-to replay it twice. Inspect each attempt in the report.
+to replay it twice. Inspect each attempt in the report. If **验证能力** or
+exploration fails, see [AI models and exploration troubleshooting](docs/connecting-ai-model.en.md#troubleshoot-exploration-failures).
 
 ## Use your own app
 
-For your first test, use an Android emulator and a debug APK. In Studio, switch
-to or create a workspace from the workspace menu in the upper-left corner. When
-creating one, choose **托管工作区** (Managed workspace) to let Vilox create the
-directory, or **已有目录** (Existing directory) to register a local project in
-place.
+For your first test, choose **one simulator platform** and build a debug artifact
+for that platform. The rest of the walkthrough is shared.
+
+| Platform | Simulator artifact | Workspace package or bundle ID | `app install --path` |
+| --- | --- | --- | --- |
+| Android | Debug APK (`app-debug.apk`) | Android package ID, for example `com.example.app` | Workspace-relative APK file |
+| iOS | Simulator `.app` directory (`Example.app`), not an `.ipa` | Bundle ID, for example `com.example.app` | Workspace-relative `.app` directory |
+| HarmonyOS | Unsigned debug HAP from DevEco (`entry-default-unsigned.hap`) | HarmonyOS bundle name, for example `com.example.app` | Workspace-relative HAP file |
+
+The simulator install path does not require physical-device signing material.
+Physical devices use the per-platform preparation and signing flows described
+under [Physical devices](#physical-devices).
+
+In Studio, switch to or create a workspace from the workspace menu in the
+upper-left corner. When creating one, choose **托管工作区** (Managed workspace)
+to let Vilox create the directory, or **已有目录** (Existing directory) to
+register a local project in place.
 
 Open **设置 → 工作区与应用** (Settings → Workspaces & apps) to manage a
 workspace and its applications. A workspace can have a primary application
@@ -126,27 +160,57 @@ them to it.
 
 Alternatively, use the CLI walkthrough below. It registers a workspace and uses
 the returned `workspaceId` to select that workspace for subsequent commands.
-In one terminal, copy the APK into a new workspace directory. Replace the source
-path below.
+First create the workspace directory and register it. Then copy the artifact for
+your chosen platform into that directory and update the matching platform
+mapping.
 
 ```sh
 mkdir -p "$HOME/vilox-demo/cases"
-cp /absolute/path/to/app-debug.apk "$HOME/vilox-demo/app-debug.apk"
 vilox workspace create --root "$HOME/vilox-demo" --name demo --app-id demo
 vilox device list
 ```
 
 Use the returned `workspaceId` for `WORKSPACE_ID` and the emulator's `deviceId`
-for every `DEVICE_ID`. Replace `com.example.app` with the APK's package name.
+for every `DEVICE_ID`. Choose the matching block below; replace the source path
+and `com.example.app` with the artifact's actual package or bundle ID.
 `--workspace` and `VILOX_WORKSPACE` select the workspace for workspace-scoped
 commands. `appId` identifies a logical application inside the workspace and is
 separate from the platform package IDs.
 
+**Android simulator**
+
 ```sh
+cp /absolute/path/to/app-debug.apk "$HOME/vilox-demo/app-debug.apk"
 export VILOX_WORKSPACE=WORKSPACE_ID
 vilox workspace update --apps '{"android":"com.example.app"}'
 vilox device prepare --device-id DEVICE_ID
+vilox app install --device-id DEVICE_ID --path app-debug.apk
 ```
+
+**iOS simulator**
+
+```sh
+cp -R /absolute/path/to/Example.app "$HOME/vilox-demo/Example.app"
+export VILOX_WORKSPACE=WORKSPACE_ID
+vilox workspace update --apps '{"ios":"com.example.app"}'
+vilox device prepare --device-id DEVICE_ID
+vilox app install --device-id DEVICE_ID --path Example.app
+```
+
+**HarmonyOS simulator**
+
+```sh
+cp /absolute/path/to/entry-default-unsigned.hap "$HOME/vilox-demo/app.hap"
+export VILOX_WORKSPACE=WORKSPACE_ID
+vilox workspace update --apps '{"harmony":"com.example.app"}'
+vilox device prepare --device-id DEVICE_ID
+vilox app install --device-id DEVICE_ID --path app.hap
+```
+
+When preparation returns `"ok": true`, the `app install` command installs the
+artifact from its workspace-relative path. If preparation fails, check `reason`
+and the [troubleshooting guide](docs/troubleshooting.md). For physical devices,
+follow the matching [signing setup](docs/device-signing-setup.md).
 
 To add another logical application without creating a workspace, replace the
 sample ID, name, and package ID below and pass the full `applications` list.
@@ -158,15 +222,9 @@ vilox --workspace WORKSPACE_ID workspace update \
   --applications '[{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}]'
 ```
 
-When preparation returns `"ok": true`, install the APK by its workspace-relative
-path.
-
-```sh
-vilox app install --device-id DEVICE_ID --path app-debug.apk
-```
-
 Save this as `$HOME/vilox-demo/cases/example.vilox.ts`. Replace `Home` with
-the exact text of a unique label visible on launch.
+the exact text of a unique label visible on launch. The same case works on all
+three platforms.
 
 ```ts
 import { expect, test } from '@vilox/test';
@@ -177,6 +235,10 @@ test('Shows the home screen', { timeoutMs: 60000 }, async ctx => {
   await expect(ctx.ui.getByText('Home'), 'Home screen text').toBeVisible();
 });
 ```
+
+On HarmonyOS, `ctx.app.launch()` uses the installed bundle's default launch
+entry. If your app requires a specific ability, pass
+`await ctx.app.launch({ abilityName: 'EntryAbility' });`.
 
 Check the file with `vilox case check --path cases/example.vilox.ts`.
 When it returns `"ok": true`, run the test.
@@ -302,7 +364,7 @@ a case. In this Lab run the iOS Simulator displays `REST: Mock item`.
 
 ## Documentation
 
-- [Step-by-step tutorial](docs/quickstart.en.md) · [操作教程（简体中文）](docs/quickstart.md) · [Record and write cases](docs/writing-cases.md) · [Capture and Mock](docs/capture-and-mock.md) · [All guides](docs/index.md)
+- [Step-by-step tutorial](docs/quickstart.en.md) · [操作教程（简体中文）](docs/quickstart.md) · [Connect an AI model](docs/connecting-ai-model.en.md) · [Record and write cases](docs/writing-cases.md) · [Capture and Mock](docs/capture-and-mock.md) · [All guides](docs/index.md)
 - [CLI and MCP](docs/cli-and-mcp.md) · [API reference](contracts/generated/operations.md) · [Repository layout](docs/repository-layout.md)
 - [Troubleshooting](docs/troubleshooting.md) · [GitHub Issues](https://github.com/vilox-io/vilox/issues)
 
@@ -315,6 +377,17 @@ Go plugins build independent executables with the [Go plugin SDK](sdk/plugin/REA
 from the repository-root module `github.com/vilox-io/vilox`, using the single
 product release tag `vX.Y.Z`. Engine is the local host that manages devices,
 sessions, capture and Mock, extension processes, and run evidence.
+
+Authoring a plugin requires **Go 1.26+**. The author flow is `vilox plugin
+create`, `GOWORK=off go mod tidy`, `GOWORK=off go mod vendor`, `vilox plugin
+check .`, and `vilox plugin build .`. Source plugins are rebuilt offline with
+`CGO_ENABLED=0`, `GOFLAGS=-mod=vendor`, `GOWORK=off`, `GOPROXY=off`, and
+`GOTOOLCHAIN=local`, so the package must include `go.mod`, `go.sum`, and
+`vendor/` (including `vendor/modules.txt`). `go mod tidy` and `go mod vendor`
+need access to the dependencies; a fresh 0.4.0 scaffold pins
+`github.com/vilox-io/vilox v0.4.0`, which cannot be resolved from the public
+module proxy until `v0.4.0` is released. See [Plugins](docs/plugins.md) and the
+[extension model](docs/extension-model.md#author-workflow) for details.
 
 The [extension model](docs/extension-model.md) defines an extension source as
 one repository and ref that provides plugins, cases, and resources, along with
@@ -351,7 +424,7 @@ and point your shell and MCP host at the launcher. For
 ## Build from source
 
 Building the full runtime on Apple silicon requires all three platform
-toolchains. Install Go 1.26, Python 3.12+, JDK 17, Xcode with the iOS and
+toolchains. Install Go 1.26+, Python 3.12+, JDK 17, Xcode with the iOS and
 iOS Simulator SDKs, Android SDK Platform 36, Build Tools 36.0.0, Platform
 Tools, and DevEco Studio with an OpenHarmony SDK. For a custom SDK location,
 set `OHOS_BASE_SDK_HOME` to the SDK root or its API version directory.

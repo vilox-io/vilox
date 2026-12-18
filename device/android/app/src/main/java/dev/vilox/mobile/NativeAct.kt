@@ -137,6 +137,16 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 preflightCode = completion.preflightCode
             }
         }
+        // Retrying is safe only with positive evidence that no contact was
+        // dispatched. A missing or partial diagnostic record cannot prove the
+        // swipe was not applied, so it must retain its terminal failure.
+        fun inputNotDispatched(completion: InputCompletion): Boolean {
+            if (completion.status == "completed" || completion.effect != "not_applied" || completion.partial) return false
+            val diagnostics = completion.diagnostics ?: return false
+            return diagnostics.mutationsStarted == 0L && diagnostics.acceptedEvents == 0L &&
+                diagnostics.completedTouchContacts == 0L && !diagnostics.contactOpen && !diagnostics.keysOpen &&
+                diagnostics.cleanupConfirmed && diagnostics.effect == "not_applied"
+        }
         fun diagnostics() = NativeActDiagnostics(phase = phase, failureOrigin = failureOrigin,
             exceptionType = exceptionType, preflightCode = preflightCode,
             scrollInputAttempts = scrollInputAttempts, scrollInputsCompleted = scrollInputsCompleted,
@@ -697,9 +707,44 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                 if (kind == "scrollUntil") {
                     var swipes = 0L
                     var searchFrame = frame
+                    var pendingScrollFailure: NativeActAbort? = null
+                    var recordPendingScrollFailure: (() -> Unit)? = null
+                    fun notePendingScrollFailure(error: NativeActAbort, record: () -> Unit) {
+                        if (pendingScrollFailure == null) {
+                            pendingScrollFailure = error
+                            recordPendingScrollFailure = record
+                        }
+                    }
+                    fun failAfterDeadline(fallback: NativeActAbort): Nothing {
+                        val pending = pendingScrollFailure
+                        if (pending != null) {
+                            recordPendingScrollFailure?.invoke()
+                            throw pending
+                        }
+                        throw fallback
+                    }
+                    fun failPendingOnTimeout(error: NativeActAbort): Nothing {
+                        if (error.code == "TIMEOUT" && pendingScrollFailure != null) failAfterDeadline(error)
+                        throw error
+                    }
+                    fun carrierIdentity(target: ActTarget): Any {
+                        val ref = target.ref ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+                        return target.frame.identities[ref] ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+                    }
+                    fun movesAway(target: ActTarget): Boolean {
+                        val covered = coveredScrollTarget ?: return false
+                        val region = requireNotNull(target.bounds)
+                        return when (request.action.direction) {
+                            "up" -> covered.bottom <= region.top
+                            "down" -> covered.top >= region.bottom
+                            "left" -> covered.right <= region.left
+                            "right" -> covered.left >= region.right
+                            else -> false
+                        }
+                    }
                     while (true) {
-                        check()
-                        val visibility = scrollVisibility(searchFrame)
+                        try { check() } catch (error: NativeActAbort) { failPendingOnTimeout(error) }
+                        val visibility = try { scrollVisibility(searchFrame) } catch (error: NativeActAbort) { failPendingOnTimeout(error) }
                         searchFrame = visibility.frame
                         if (visibility.visible) break
                         if (request.action.maxSwipes != null && swipes >= request.action.maxSwipes) throw NativeActAbort("SCROLL_EXHAUSTED")
@@ -724,22 +769,16 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                         // The destination is already in the viewport. A swipe away from
                         // the reachable region would discard it, so wait for the cover
                         // to change. A swipe toward the region (e.g. above an IME) is valid.
-                        val covered = coveredScrollTarget
-                        val region = requireNotNull(chosen!!.bounds)
-                        val movesAway = covered != null && when (request.action.direction) {
-                            "up" -> covered.bottom <= region.top
-                            "down" -> covered.top >= region.bottom
-                            "left" -> covered.right <= region.left
-                            "right" -> covered.left >= region.right
-                            else -> false
-                        }
-                        if (movesAway) {
+                        if (movesAway(chosen!!)) {
                             readiness("target_covered", searchFrame, first = chosen)
                             try {
                                 driver.awaitChange(searchFrame.generation, deadline, ::check)
                                 searchFrame = sample(true)
                             } catch (error: NativeActAbort) {
-                                if (error.code == "TIMEOUT") throw NativeActAbort("TARGET_COVERED")
+                                if (error.code == "TIMEOUT") {
+                                    if (pendingScrollFailure != null) failAfterDeadline(error)
+                                    throw NativeActAbort("TARGET_COVERED")
+                                }
                                 throw error
                             }
                             continue
@@ -773,35 +812,133 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                                     if (settled.visible) break
                                 }
                             } catch (error: NativeActAbort) {
-                                if (error.code == "TIMEOUT") throw NativeActAbort("SCROLL_NO_PROGRESS")
+                                if (error.code == "TIMEOUT") {
+                                    if (pendingScrollFailure != null) failAfterDeadline(error)
+                                    throw NativeActAbort("SCROLL_NO_PROGRESS")
+                                }
                                 throw error
                             }
                             break
                         }
-                        val inputCapture = searchFrame.captureSeq
                         val cycleStarted = SystemClock.elapsedRealtimeNanos()
+                        var inputCapture = searchFrame.captureSeq
                         var checkNs: Long? = null; var inputNs: Long? = null; var sampleNs: Long? = null
                         var inputStatus: String? = null
                         var nextCapture: String? = null
                         var stageStarted = cycleStarted
+                        // The scrollUntil live guard can observe the carrier itself moving
+                        // (for example while a cold-start splash window exits) before the
+                        // swipe injected any contact. Re-sample and re-admit that selector
+                        // inside the original deadline, without sleeping or replaying a
+                        // swipe that may have dispatched.
+                        fun recoverScrollCarrier(expected: ActTarget): Ready {
+                            val identity = if (inputTarget === request.target) request.targetIdentity else null
+                            val expectedIdentity = carrierIdentity(expected)
+                            try {
+                                val observed = sample(true, waitForForeground = true)
+                                val resolved = ready(observed, inputTarget!!, true, waitForForeground = true,
+                                    stabilize = false, identity = identity)
+                                resolved.target?.let { recovered ->
+                                    if (carrierIdentity(recovered) != expectedIdentity) {
+                                        throw NativeActAbort("NATIVE_ACT_TARGET_MISMATCH")
+                                    }
+                                    // Compare the retried swipe with the carrier immediately
+                                    // before it. Refresh that baseline after recovery so the
+                                    // movement that forced the retry neither resets a
+                                    // motionless-swipe streak nor passes as scroll progress.
+                                    val previous = scrollBaseline?.region
+                                    val recoveredRef = recovered.ref
+                                    val sameCarrier = previous != null && recoveredRef != null &&
+                                        previous.ref == recoveredRef &&
+                                        previous.frame.identities[recoveredRef] == recovered.frame.identities[recoveredRef]
+                                    if (previous != null && !sameCarrier) noNewObservationRounds = 0
+                                    scrollBaseline = scrollObservation(recovered)
+                                }
+                                return resolved
+                            } catch (error: NativeActAbort) {
+                                if (error.code == "TIMEOUT" && pendingScrollFailure != null) failAfterDeadline(error)
+                                throw error
+                            } catch (error: CaptureUnavailable) {
+                                if (pendingScrollFailure != null) failAfterDeadline(NativeActAbort("TIMEOUT"))
+                                throw error
+                            }
+                        }
+                        fun retryUnsentSwipe(origin: String, error: NativeActAbort, record: () -> Unit): Boolean {
+                            notePendingScrollFailure(error, record)
+                            readiness("live_guard_changed", searchFrame, first = chosen)
+                            Log.i("ViloxTiming", JSONObject().put("event", "act_preinput_changed")
+                                .put("actionId", request.actionId).put("sessionId", request.sessionId)
+                                .put("phase", phase).put("reason", error.code).put("origin", origin)
+                                .put("captureSeq", searchFrame.captureSeq).toString())
+                            val expected = chosen ?: throw NativeActAbort("TARGET_FACT_UNAVAILABLE")
+                            val resolved = recoverScrollCarrier(expected)
+                            chosen = resolved.target; searchFrame = resolved.frame
+                            targetInfo = chosen?.info(); inputCapture = searchFrame.captureSeq
+                            return chosen != null && !movesAway(chosen!!)
+                        }
                         try {
-                            try { driver.check(chosen!!, ::check) }
-                            catch (error: Exception) { recordFailure("scroll_cycle_check", error); throw error }
-                            finally { checkNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
-                            scrollInputAttempts++
-                            stageStarted = SystemClock.elapsedRealtimeNanos()
-                            val settled = try { driver.input(request.action, chosen, null, ::check) }
-                                catch (error: Exception) { recordFailure("scroll_cycle_input", error); throw error }
-                                finally { inputNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
-                            recordInput(settled, "scroll_cycle_input")
-                            inputStatus = settled.status
-                            if (settled.effect != "not_applied") effect = settled.effect
-                            if (settled.status != "completed") throw NativeActAbort(inputFailure(settled))
-                            scrollInputsCompleted++
-                            swipes++
-                            stageStarted = SystemClock.elapsedRealtimeNanos()
-                            try { searchFrame = sample(true); nextCapture = searchFrame.captureSeq }
-                            finally { sampleNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
+                            while (true) {
+                                try { check() } catch (error: NativeActAbort) {
+                                    if (error.code == "TIMEOUT" && pendingScrollFailure != null) failAfterDeadline(error)
+                                    recordFailure("scroll_cycle_check", error)
+                                    throw error
+                                }
+                                val checkedAt = SystemClock.elapsedRealtimeNanos()
+                                var checkFailure: NativeActAbort? = null
+                                try { driver.check(chosen!!, ::check) }
+                                catch (error: NativeActAbort) {
+                                    if (error.code == "TARGET_NOT_STABLE") checkFailure = error
+                                    else if (error.code == "TIMEOUT" && pendingScrollFailure != null) failAfterDeadline(error)
+                                    else { recordFailure("scroll_cycle_check", error); throw error }
+                                } catch (error: CaptureUnavailable) {
+                                    if (pendingScrollFailure != null) failAfterDeadline(NativeActAbort("TIMEOUT"))
+                                    recordFailure("scroll_cycle_check", error); throw error
+                                } catch (error: Exception) {
+                                    recordFailure("scroll_cycle_check", error); throw error
+                                } finally { checkNs = SystemClock.elapsedRealtimeNanos() - checkedAt }
+                                val guardFailure = checkFailure
+                                if (guardFailure != null) {
+                                    if (retryUnsentSwipe("scroll_cycle_check", guardFailure) {
+                                            recordFailure("scroll_cycle_check", guardFailure)
+                                        }) continue
+                                    break
+                                }
+                                scrollInputAttempts++
+                                stageStarted = SystemClock.elapsedRealtimeNanos()
+                                var settled: InputCompletion? = null
+                                try { settled = driver.input(request.action, chosen, null, ::check) }
+                                catch (error: NativeActAbort) {
+                                    if (error.code == "TIMEOUT" && pendingScrollFailure != null) failAfterDeadline(error)
+                                    recordFailure("scroll_cycle_input", error); throw error
+                                } catch (error: CaptureUnavailable) {
+                                    if (pendingScrollFailure != null) failAfterDeadline(NativeActAbort("TIMEOUT"))
+                                    recordFailure("scroll_cycle_input", error); throw error
+                                } catch (error: Exception) {
+                                    recordFailure("scroll_cycle_input", error); throw error
+                                } finally { inputNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
+                                val completion = settled ?: error("scrollUntil input returned no completion")
+                                if (completion.code == "TARGET_NOT_STABLE" && inputNotDispatched(completion)) {
+                                    inputStatus = completion.status
+                                    if (retryUnsentSwipe("scroll_cycle_input", NativeActAbort("TARGET_NOT_STABLE")) {
+                                            recordInput(completion, "scroll_cycle_input")
+                                        }) continue
+                                    break
+                                }
+                                if (pendingScrollFailure != null && completion.code == "TIMEOUT" &&
+                                    inputNotDispatched(completion)) failAfterDeadline(NativeActAbort("TIMEOUT"))
+                                recordInput(completion, "scroll_cycle_input")
+                                inputStatus = completion.status
+                                if (completion.effect != "not_applied") effect = completion.effect
+                                if (completion.status != "completed") throw NativeActAbort(inputFailure(completion))
+                                pendingScrollFailure = null
+                                recordPendingScrollFailure = null
+                                scrollInputsCompleted++
+                                swipes++
+                                stageStarted = SystemClock.elapsedRealtimeNanos()
+                                try { searchFrame = sample(true); nextCapture = searchFrame.captureSeq }
+                                finally { sampleNs = SystemClock.elapsedRealtimeNanos() - stageStarted }
+                                break
+                            }
                         } finally {
                             // Guard, input (including SDK completion), and the
                             // next sample are disjoint costs of this real swipe.

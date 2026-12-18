@@ -84,6 +84,10 @@ jobs:
           gh --version
           go version
           python3 --version
+      # clean:false preserves ignored .toolchains. Restore tracked files only,
+      # so untracked directories such as lab/ stay untouched.
+      - name: Restore tracked build leftovers
+        run: git restore --source=HEAD --staged --worktree -- .
       - name: Gate
         run: |
           python3 scripts/check-layout.py
@@ -107,10 +111,6 @@ jobs:
           go vet ./...
       - name: Check independent SDK consumption
         run: python3 scripts/check-sdk-consumer.py
-      - name: Record candidate source
-        run: |
-          mkdir -p dist
-          python3 scripts/source-manifest.py dist/source-manifest.json
       - name: Prepare pinned toolchains
         run: |
           export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -120,6 +120,14 @@ jobs:
           python3 third_party/scrcpy/build.py \
             --gradle third_party/scrcpy/source/gradlew \
             --android-sdk "$ANDROID_HOME"
+      # build.py rewrites the tracked provenance receipt. Restore the pinned
+      # committed copy before recording the manifest and packaging it.
+      - name: Restore pinned third-party provenance
+        run: git restore --source=HEAD --staged --worktree -- third_party/scrcpy/artifact.json
+      - name: Record candidate source
+        run: |
+          mkdir -p dist
+          python3 scripts/source-manifest.py dist/source-manifest.json
       - name: Build payload
         run: |
           python3 packaging/plugin.py build \

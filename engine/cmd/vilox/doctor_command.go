@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/internal/client"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
@@ -63,7 +64,7 @@ var doctorToolFixes = map[string]string{
 	"simctl": "运行 vilox status --fix 触发 Xcode Command Line Tools 安装",
 	"adb":    "运行 vilox status --fix 自动安装 Android Platform-Tools，或设置 ANDROID_HOME",
 	"hdc":    "运行 vilox status --fix 安装受管 OpenHarmony toolchains；若已设置 OHOS_BASE_SDK_HOME，它必须指向含 toolchains/hdc 的 OpenHarmony SDK 根目录",
-	"go":     "运行 vilox status --fix 自动安装受管 Go 工具链，或自行安装 Go 1.21+",
+	"go":     "运行 vilox status --fix 自动安装受管 Go 1.26.0 工具链，或自行安装 Go 1.26.0+",
 }
 
 func statusCommand(root, socket string, args []string) int {
@@ -128,6 +129,9 @@ func doctorApplyToolFixes(ctx context.Context, checks []doctorCheck) []doctorChe
 	if unavailable["tool.go"] {
 		fmt.Fprintln(os.Stderr, "补齐 Go 工具链")
 		path, err := toolchain.EnsureGo(ctx, os.Stderr)
+		if err == nil {
+			_, err = extensions.ProbeGoToolchain(ctx, path)
+		}
 		fixes = append(fixes, doctorFixResult("fix.go", path, err))
 	}
 	if unavailable["tool.xcrun"] || unavailable["tool.simctl"] {
@@ -234,48 +238,7 @@ func doctorProbeTool(ctx context.Context, name string) (string, string, error) {
 }
 
 func doctorProbeGo(ctx context.Context) (string, string, error) {
-	candidates := make([]string, 0, 2)
-	if path, err := exec.LookPath("go"); err == nil {
-		candidates = append(candidates, path)
-	}
-	if path, err := toolchain.ManagedGoPath(); err == nil && (len(candidates) == 0 || candidates[0] != path) {
-		candidates = append(candidates, path)
-	}
-	if len(candidates) == 0 {
-		return "", "", fmt.Errorf("未安装 Go 1.21+")
-	}
-	var lastErr error
-	for _, path := range candidates {
-		commandCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		output, err := exec.CommandContext(commandCtx, path, "version").CombinedOutput()
-		cancel()
-		if err != nil {
-			lastErr = fmt.Errorf("%s 执行失败", path)
-			continue
-		}
-		if !doctorSupportedGoVersion(string(output)) {
-			lastErr = fmt.Errorf("%s 版本低于 Go 1.21", path)
-			continue
-		}
-		return path, doctorVersion("go", string(output)), nil
-	}
-	return "", "", lastErr
-}
-
-func doctorSupportedGoVersion(output string) bool {
-	for _, field := range strings.Fields(output) {
-		if !strings.HasPrefix(field, "go") {
-			continue
-		}
-		parts := strings.SplitN(strings.TrimPrefix(field, "go"), ".", 3)
-		if len(parts) < 2 {
-			continue
-		}
-		major, majorErr := strconv.Atoi(parts[0])
-		minor, minorErr := strconv.Atoi(parts[1])
-		return majorErr == nil && minorErr == nil && (major > 1 || major == 1 && minor >= 21)
-	}
-	return false
+	return extensions.SelectGoToolchain(ctx)
 }
 
 func doctorExecutable(name string) (string, error) {
@@ -316,12 +279,6 @@ func doctorVersion(name, output string) string {
 	case "adb":
 		if version := pick("Version "); version != "" {
 			return version
-		}
-	case "go":
-		for _, field := range strings.Fields(output) {
-			if strings.HasPrefix(field, "go1.") || strings.HasPrefix(field, "go2.") {
-				return field
-			}
 		}
 	}
 	for _, line := range lines {

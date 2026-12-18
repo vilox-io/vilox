@@ -6,20 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	goversion "go/version"
 	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
+	"time"
 
+	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/localipc"
 	"github.com/vilox-io/vilox/engine/internal/toolchain"
 )
 
-var goVersionPattern = regexp.MustCompile(`^go([0-9]+)\.([0-9]+)(?:\.[0-9]+)?$`)
+const GoToolchainMinimumVersion = "go1.26.0"
 
 func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress func(phase, detail string)) (string, error) {
 	sourceSnapshot, err := os.MkdirTemp("", "vilox-plugin-source-")
@@ -41,7 +42,7 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 		return "", err
 	}
 
-	goPath, err := findGoForPlugin()
+	goPath, err := findGoForPlugin(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -144,33 +145,105 @@ func readGoBuildManifest(sourceDir string) (Manifest, error) {
 	return manifest, nil
 }
 
-func findGoForPlugin() (string, error) {
-	goPath, err := exec.LookPath("go")
-	if err == nil {
-		return goPath, nil
+func ParseGoToolchainVersion(output string) (string, bool) {
+	for _, field := range strings.Fields(output) {
+		if goversion.IsValid(field) {
+			return field, true
+		}
 	}
-	goPath, err = toolchain.ManagedGoPath()
+	return "", false
+}
+
+func GoToolchainVersionSupported(output string) bool {
+	parsed, ok := ParseGoToolchainVersion(output)
+	return ok && supportedParsedGoVersion(parsed)
+}
+
+func supportedParsedGoVersion(parsed string) bool {
+	return goversion.Compare(parsed, GoToolchainMinimumVersion) >= 0
+}
+
+func ProbeGoToolchain(ctx context.Context, goPath string) (string, error) {
+	if _, err := os.Stat(goPath); errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("%s 不存在", goPath)
+	}
+	commandCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	command := exec.CommandContext(commandCtx, goPath, "version")
+	command.Env = envvars.Merge(os.Environ(), map[string]string{"GOTOOLCHAIN": "local"}, nil)
+	output, err := command.Output()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if errors.Is(commandCtx.Err(), context.DeadlineExceeded) {
+		return "", fmt.Errorf("%s 执行 go version 超时", goPath)
+	}
 	if err != nil {
+		return "", fmt.Errorf("%s 执行 go version 失败", goPath)
+	}
+	parsed, ok := ParseGoToolchainVersion(string(output))
+	if !ok {
+		return "", fmt.Errorf("%s 输出的 Go 版本无法识别", goPath)
+	}
+	if !supportedParsedGoVersion(parsed) {
+		return "", fmt.Errorf("%s 版本为 %s，低于 Go %s", goPath, parsed, goToolchainMinimumText())
+	}
+	return parsed, nil
+}
+
+func SelectGoToolchain(ctx context.Context) (string, string, error) {
+	candidates := make([]string, 0, 2)
+	if path, err := exec.LookPath("go"); err == nil {
+		candidates = append(candidates, path)
+	}
+	managedPath, managedErr := toolchain.ManagedGoPath()
+	if managedErr == nil && (len(candidates) == 0 || filepath.Clean(candidates[0]) != filepath.Clean(managedPath)) {
+		candidates = append(candidates, managedPath)
+	}
+	if len(candidates) == 0 {
+		if managedErr != nil {
+			return "", "", fmt.Errorf("未找到 Go %s 工具链：%v", goToolchainMinimumText(), managedErr)
+		}
+		return "", "", fmt.Errorf("未安装 Go %s 或更高版本", goToolchainMinimumText())
+	}
+	failures := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		parsed, err := ProbeGoToolchain(ctx, candidate)
+		if err == nil {
+			return candidate, parsed, nil
+		}
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		failures = append(failures, err.Error())
+	}
+	if managedErr != nil {
+		failures = append(failures, managedErr.Error())
+	}
+	return "", "", fmt.Errorf("未找到可用的 Go %s 工具链：%s", goToolchainMinimumText(), strings.Join(failures, "；"))
+}
+
+func goToolchainMinimumText() string {
+	return strings.TrimPrefix(GoToolchainMinimumVersion, "go")
+}
+
+func findGoForPlugin(ctx context.Context) (string, error) {
+	goPath, _, err := SelectGoToolchain(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", goToolchainMissing()
 	}
 	return goPath, nil
 }
 
 func supportedGoVersion(output string) bool {
-	for _, field := range strings.Fields(output) {
-		match := goVersionPattern.FindStringSubmatch(field)
-		if match == nil {
-			continue
-		}
-		major, majorErr := strconv.Atoi(match[1])
-		minor, minorErr := strconv.Atoi(match[2])
-		return majorErr == nil && minorErr == nil && (major > 1 || major == 1 && minor >= 21)
-	}
-	return false
+	return GoToolchainVersionSupported(output)
 }
 
 func goToolchainMissing() error {
-	return errors.New("PLUGIN_GO_TOOLCHAIN_MISSING: Go 1.21 or newer is required; run `vilox status --fix`")
+	return errors.New("PLUGIN_GO_TOOLCHAIN_MISSING: Go " + goToolchainMinimumText() + " or newer is required; run `vilox status --fix`")
 }
 
 func executableRegular(path string) bool {
