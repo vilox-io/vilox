@@ -41,7 +41,7 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 		fmt.Fprintf(&imports, "import { apply as %s } from %q;\n", name, local.Module)
 		localSteps[local.ObservationID] = name
 	}
-	steps, err := actionDraftSteps(session, request.Checks, localSteps)
+	steps, provenance, err := actionDraftSteps(session, request.Checks, localSteps)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +68,9 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 		}
 		source = "import { launch } from " + string(module) + ";\n" + source
 	}
-	return map[string]any{"source": imports.String() + source, "verified": false, "checkCount": len(request.Checks)}, nil
+	return map[string]any{
+		"source": imports.String() + source, "verified": false, "checkCount": len(request.Checks), "provenance": provenance,
+	}, nil
 }
 
 type draftCheck struct {
@@ -76,6 +78,37 @@ type draftCheck struct {
 	NodeRef       int    `json:"nodeRef"`
 	Condition     string `json:"condition,omitempty"`
 	Expected      any    `json:"expected"`
+}
+
+type draftProvenance struct {
+	SessionID    string                       `json:"sessionId"`
+	Actions      []draftActionProvenance      `json:"actions"`
+	Observations []draftObservationProvenance `json:"observations"`
+	Checks       []draftCheckProvenance       `json:"checks"`
+}
+
+type draftActionProvenance struct {
+	Step          int    `json:"step"`
+	Operation     string `json:"operation"`
+	CallID        string `json:"callId"`
+	ObservationID string `json:"observationId,omitempty"`
+	NodeRef       int    `json:"nodeRef,omitempty"`
+}
+
+type draftObservationProvenance struct {
+	ObservationID string   `json:"observationId"`
+	Method        string   `json:"method"`
+	EvidenceRefs  []string `json:"evidenceRefs"`
+}
+
+type draftCheckProvenance struct {
+	Step          int      `json:"step"`
+	ObligationID  string   `json:"obligationId"`
+	Condition     string   `json:"condition"`
+	ObservationID string   `json:"observationId"`
+	NodeRef       int      `json:"nodeRef,omitempty"`
+	AuthorSource  string   `json:"authorSource"`
+	EvidenceRefs  []string `json:"evidenceRefs"`
 }
 
 func normalizeDraftCheck(check draftCheck) (draftCheck, error) {
@@ -91,18 +124,36 @@ func normalizeDraftCheck(check draftCheck) (draftCheck, error) {
 		if _, ok := check.Expected.(bool); !ok {
 			return draftCheck{}, errors.New("AGENT_DRAFT_CHECK_EXPECTED_INVALID")
 		}
+	case "visual":
+		expected, ok := check.Expected.(string)
+		if !ok || strings.TrimSpace(expected) == "" {
+			return draftCheck{}, errors.New("AGENT_DRAFT_CHECK_EXPECTED_INVALID")
+		}
 	default:
 		return draftCheck{}, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
 	}
 	return check, nil
 }
 
-func actionDraftSteps(session Session, checks []draftCheck, localSteps map[string]string) ([]recording.Step, error) {
+func draftEvidenceRefs(refs []EvidenceRef) []string {
+	out := make([]string, 0, len(refs))
+	seen := make(map[string]bool, len(refs))
+	for _, ref := range refs {
+		if ref.Ref == "" || seen[ref.Ref] {
+			continue
+		}
+		seen[ref.Ref] = true
+		out = append(out, ref.Ref)
+	}
+	return out
+}
+
+func actionDraftSteps(session Session, checks []draftCheck, localSteps map[string]string) ([]recording.Step, draftProvenance, error) {
 	byObservation := make(map[string][]draftCheck)
 	for _, check := range checks {
 		normalized, err := normalizeDraftCheck(check)
 		if err != nil {
-			return nil, err
+			return nil, draftProvenance{}, err
 		}
 		if normalized.ObservationID == "" {
 			switch {
@@ -114,8 +165,55 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 		}
 		byObservation[normalized.ObservationID] = append(byObservation[normalized.ObservationID], normalized)
 	}
+	provenance := draftProvenance{
+		SessionID:    session.ID,
+		Actions:      []draftActionProvenance{},
+		Observations: []draftObservationProvenance{},
+		Checks:       []draftCheckProvenance{},
+	}
+	observations := make(map[string]draftObservationProvenance)
+	for _, call := range session.Calls {
+		if call.Status != "done" || call.Method != "device.observe" && call.Method != "web.observe" {
+			continue
+		}
+		observations[call.ID] = draftObservationProvenance{
+			ObservationID: call.ID,
+			Method:        call.Method,
+			EvidenceRefs:  draftEvidenceRefs(call.Evidence),
+		}
+	}
+	seenObservations := make(map[string]bool)
+	addObservation := func(id string) []string {
+		item, ok := observations[id]
+		if id == "" || !ok {
+			return []string{}
+		}
+		if !seenObservations[id] {
+			seenObservations[id] = true
+			provenance.Observations = append(provenance.Observations, item)
+		}
+		return item.EvidenceRefs
+	}
 	actions, assertions := 0, 0
 	steps := make([]recording.Step, 0, len(session.Calls))
+	appendAction := func(step recording.Step, callID, observationID string, nodeRef int) {
+		stepIndex := len(steps)
+		steps = append(steps, step)
+		addObservation(observationID)
+		provenance.Actions = append(provenance.Actions, draftActionProvenance{
+			Step: stepIndex, Operation: step.Operation, CallID: callID,
+			ObservationID: observationID, NodeRef: nodeRef,
+		})
+	}
+	appendCheck := func(step recording.Step, check draftCheck, obligationID string, evidenceRefs []string) {
+		stepIndex := len(steps)
+		steps = append(steps, step)
+		provenance.Checks = append(provenance.Checks, draftCheckProvenance{
+			Step: stepIndex, ObligationID: obligationID, Condition: check.Condition,
+			ObservationID: check.ObservationID, NodeRef: check.NodeRef,
+			AuthorSource: "author", EvidenceRefs: evidenceRefs,
+		})
+	}
 	localInputObservations := make(map[string]int)
 	for _, call := range session.Calls {
 		if call.Method != "agent.localInput" || call.Status != "done" {
@@ -123,16 +221,16 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 		}
 		observationID := stringValue(decode(call.Params)["observationId"])
 		if observationID == "" {
-			return nil, errors.New("AGENT_DRAFT_LOCAL_INPUT_UNRESOLVED")
+			return nil, draftProvenance{}, errors.New("AGENT_DRAFT_LOCAL_INPUT_UNRESOLVED")
 		}
 		localInputObservations[observationID]++
 		if localInputObservations[observationID] > 1 {
-			return nil, errors.New("AGENT_DRAFT_LOCAL_INPUT_AMBIGUOUS")
+			return nil, draftProvenance{}, errors.New("AGENT_DRAFT_LOCAL_INPUT_AMBIGUOUS")
 		}
 	}
 	for observationID := range localInputObservations {
 		if _, ok := localSteps[observationID]; !ok {
-			return nil, errors.New("AGENT_DRAFT_LOCAL_INPUT_UNRESOLVED")
+			return nil, draftProvenance{}, errors.New("AGENT_DRAFT_LOCAL_INPUT_UNRESOLVED")
 		}
 	}
 	for index, call := range session.Calls {
@@ -148,14 +246,25 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 			if index > 0 && call.Method == "device.observe" && decode(call.Params)["waitForChange"] == true {
 				if layer := disappearedLayer(session.Calls[index-1], call); layer != "" {
 					if selector := confirmedTransition(session.Calls, index, byObservation); selector != nil {
-						steps = append(steps, recording.Step{Operation: "waitVisible", Params: map[string]any{"selector": selector}})
+						appendAction(recording.Step{Operation: "waitVisible", Params: map[string]any{"selector": selector}}, call.ID, call.ID, 0)
 					}
-					steps = append(steps, recording.Step{Operation: "waitHidden", Params: map[string]any{
+					appendAction(recording.Step{Operation: "waitHidden", Params: map[string]any{
 						"selector": map[string]any{"id": layer},
-					}})
+					}}, call.ID, call.ID, 0)
 				}
 			}
 			for _, check := range byObservation[call.ID] {
+				if check.Condition == "visual" {
+					assertions++
+					obligationID := fmt.Sprintf("check%d", assertions)
+					evidenceRefs := addObservation(call.ID)
+					appendCheck(recording.Step{Operation: "agent.check", Params: map[string]any{
+						"expectation": check.Expected, "obligationId": obligationID,
+					}}, draftCheck{
+						ObservationID: call.ID, Condition: "visual", Expected: check.Expected,
+					}, obligationID, evidenceRefs)
+					continue
+				}
 				var target *observedText
 				for index := range call.Observed {
 					if call.Observed[index].Ref == check.NodeRef {
@@ -164,69 +273,72 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 					}
 				}
 				if target == nil || target.ID == "" {
-					return nil, errors.New("AGENT_DRAFT_CHECK_TARGET_INVALID")
+					return nil, draftProvenance{}, errors.New("AGENT_DRAFT_CHECK_TARGET_INVALID")
 				}
 				if call.Method == "web.observe" && check.Condition != "text" {
-					return nil, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
+					return nil, draftProvenance{}, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
 				}
 				switch check.Condition {
 				case "text":
 					if target.Editable || target.Text == "" {
-						return nil, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
+						return nil, draftProvenance{}, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
 					}
 				case "inputValue":
 					if !target.Editable {
-						return nil, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
+						return nil, draftProvenance{}, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
 					}
 				case "checked":
 					if target.Checked == nil {
-						return nil, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
+						return nil, draftProvenance{}, errors.New("AGENT_DRAFT_CHECK_CONDITION_UNSUPPORTED")
 					}
 				}
 				assertions++
+				obligationID := fmt.Sprintf("check%d", assertions)
+				evidenceRefs := addObservation(call.ID)
 				if call.Method == "web.observe" {
 					web := decode(call.Params)
-					steps = append(steps, recording.Step{Operation: "web.assert", Params: map[string]any{
+					appendCheck(recording.Step{Operation: "web.assert", Params: map[string]any{
 						"url": web["url"], "fragment": web["fragment"], "rootPath": web["rootPath"], "title": web["title"],
 						"selector": map[string]any{"steps": []any{map[string]any{"kind": "css", "value": "#" + escapeCSSIdentifier(target.ID)}}},
-						"expected": check.Expected, "obligationId": fmt.Sprintf("check%d", assertions),
-					}})
+						"expected": check.Expected, "obligationId": obligationID,
+					}}, check, obligationID, evidenceRefs)
 					continue
 				}
 				selector := map[string]any{"id": target.ID}
 				if check.Condition == "text" {
 					selector = target.textSelector("")
 				}
-				steps = append(steps, recording.Step{Operation: "assert", Params: map[string]any{
+				appendCheck(recording.Step{Operation: "assert", Params: map[string]any{
 					"selector": selector, "condition": check.Condition,
-					"expected": check.Expected, "obligationId": fmt.Sprintf("check%d", assertions),
-				}})
+					"expected": check.Expected, "obligationId": obligationID,
+				}}, check, obligationID, evidenceRefs)
 			}
 			delete(byObservation, call.ID)
 			if localInputObservations[call.ID] == 0 {
 				if name, ok := localSteps[call.ID]; ok {
-					steps = append(steps, recording.Step{Operation: "raw", Source: "await " + name + "(context)"})
+					appendAction(recording.Step{Operation: "raw", Source: "await " + name + "(context)"}, call.ID, call.ID, 0)
 					delete(localSteps, call.ID)
 				}
 			}
 			continue
 		case "agent.localInput":
-			observationID := stringValue(decode(call.Params)["observationId"])
+			params := decode(call.Params)
+			observationID := stringValue(params["observationId"])
 			name, ok := localSteps[observationID]
 			if !ok || observationID == "" {
-				return nil, errors.New("AGENT_DRAFT_LOCAL_INPUT_UNRESOLVED")
+				return nil, draftProvenance{}, errors.New("AGENT_DRAFT_LOCAL_INPUT_UNRESOLVED")
 			}
-			steps = append(steps, recording.Step{Operation: "raw", Source: "await " + name + "(context)"})
+			appendAction(recording.Step{Operation: "raw", Source: "await " + name + "(context)"}, call.ID, observationID, intParam(params["nodeRef"]))
 			delete(localSteps, observationID)
 			actions++
 			continue
 		case "web.click", "web.fill", "web.scroll":
 			web, decodeErr := draftParams(call.Params)
 			if decodeErr != nil {
-				return nil, decodeErr
+				return nil, draftProvenance{}, decodeErr
 			}
 			if draftSensitive(web) {
-				return nil, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
+				return nil, draftProvenance{}, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
 			}
 			step = recording.Step{Operation: call.Method, Params: web}
 		case "device.act":
@@ -240,18 +352,19 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, draftProvenance{}, err
 		}
-		steps = append(steps, step)
+		params := decode(call.Params)
+		appendAction(step, call.ID, stringValue(params["observationId"]), intParam(params["nodeRef"]))
 		actions++
 	}
 	if len(byObservation) > 0 || len(localSteps) > 0 {
-		return nil, errors.New("AGENT_DRAFT_OBSERVATION_UNKNOWN")
+		return nil, draftProvenance{}, errors.New("AGENT_DRAFT_OBSERVATION_UNKNOWN")
 	}
 	if actions == 0 {
-		return nil, errors.New("AGENT_DRAFT_NO_ACTIONS")
+		return nil, draftProvenance{}, errors.New("AGENT_DRAFT_NO_ACTIONS")
 	}
-	return steps, nil
+	return steps, provenance, nil
 }
 
 // A caption shown on an action container in the compact view still belongs
@@ -295,7 +408,7 @@ func confirmedTransition(calls []ToolCall, index int, checks map[string][]draftC
 		}
 	}
 	for _, node := range readback.Observed {
-		if node.Text == "" || changed[node.ID] != node.Text {
+		if node.Text == "" || sensitiveText(node.Text) || changed[node.ID] != node.Text {
 			continue
 		}
 		for _, check := range checks[readback.ID] {

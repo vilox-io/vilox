@@ -102,6 +102,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		runID, err := s.Orchestrator.StartFiles(ctx, ws, orchestrator.RunRequest{
 			Cases: stringsParam(x, "cases"), Devices: stringsParam(x, "deviceIds"), Kind: str(x, "kind"),
 			AppID: str(x, "appId"), Repeat: repeat, Order: str(x, "order"), Seed: seed, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
+			RequireDevicesIdle: boolean(x, "requireDevicesIdle"),
 		})
 		if err != nil {
 			return nil, err

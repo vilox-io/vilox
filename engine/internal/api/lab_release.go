@@ -277,7 +277,7 @@ func prepareLabPlatform(ctx context.Context, staging, releaseBase string, entry 
 	if err != nil {
 		return labPreparedPlatform{}, nil, err
 	}
-	caseData, err := validateLabExtractedWorkspace(workspaceRoot, entry)
+	caseData, configBlock, err := validateLabExtractedWorkspace(workspaceRoot, entry)
 	if err != nil {
 		return labPreparedPlatform{}, nil, err
 	}
@@ -289,6 +289,7 @@ func prepareLabPlatform(ctx context.Context, staging, releaseBase string, entry 
 			ArchiveSHA256: entry.Archive.SHA256,
 		},
 		artifactPath: filepath.Join(workspaceRoot, filepath.FromSlash(entry.Artifact)),
+		configBlock:  configBlock,
 	}, caseData, nil
 }
 
@@ -453,39 +454,47 @@ func extractLabArchive(ctx context.Context, archivePath, destination, rootName s
 	return rootPath, nil
 }
 
-func validateLabExtractedWorkspace(root string, entry labReleasePlatform) ([]byte, error) {
+func validateLabExtractedWorkspace(root string, entry labReleasePlatform) ([]byte, string, error) {
 	invalid := errors.New("LAB_WORKSPACE_INVALID")
 	rootInfo, err := os.Lstat(root)
 	if err != nil || rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
-		return nil, invalid
+		return nil, "", invalid
 	}
 	rawExample, present, err := readLabRegularFile(root, labExampleManifest, maxLabReleaseMetadataBytes)
 	if err != nil || !present {
-		return nil, invalid
+		return nil, "", invalid
 	}
 	var example labExampleDocument
 	if err := decodeLabJSON(rawExample, &example); err != nil {
-		return nil, invalid
+		return nil, "", invalid
 	}
 	if strings.TrimSpace(example.Name) == "" || example.Case != labExampleCase ||
 		len(example.Apps) != 1 || example.Apps[entry.Platform] != entry.AppID {
-		return nil, invalid
+		return nil, "", invalid
 	}
 	config, present, err := readLabRegularFile(root, labExampleConfig, maxLabConfigBytes)
 	if err != nil || !present || len(bytes.TrimSpace(config)) == 0 {
-		return nil, invalid
+		return nil, "", invalid
+	}
+	configBlock, blockFound, err := extractLabConfigPlatformBlock(config, entry.Platform)
+	if err != nil || !blockFound {
+		return nil, "", invalid
+	}
+	fields, fieldsFound, err := parseLabConfigPlatform(config, entry.Platform)
+	if err != nil || !fieldsFound || fields.AppID != entry.AppID || fields.Artifact != entry.Artifact {
+		return nil, "", invalid
 	}
 	caseData, present, err := readLabRegularFile(root, labExampleCase, maxLabCaseBytes)
 	if err != nil || !present || len(bytes.TrimSpace(caseData)) == 0 {
-		return nil, invalid
+		return nil, "", invalid
 	}
 	if !labArtifactHasContent(root, entry.Platform, entry.Artifact) {
-		return nil, invalid
+		return nil, "", invalid
 	}
 	if err := validateLabArchiveLayout(root, entry); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return caseData, nil
+	return caseData, configBlock, nil
 }
 
 func validateLabArchiveLayout(root string, entry labReleasePlatform) error {

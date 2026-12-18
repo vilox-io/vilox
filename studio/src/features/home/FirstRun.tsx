@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import { useStudio } from "../../StudioContext";
 import { deviceName, deviceStatus, platformLabel } from "../../device-display";
-import { localizeDeviceReason } from "../../device-state";
+import { deviceErrorMessage, localizeDeviceReason } from "../../device-state";
 import type { MethodResult } from "../../generated/protocol";
 import { isRunActive, runNeedsAttention } from "../../run-submission";
 import {
@@ -133,6 +133,66 @@ function blockedSimulatorLabel(device: DeviceView, busyDeviceIds: Set<string>) {
   return simulatorStatus(device).label;
 }
 
+function simulatorUnavailableMessage(
+  platform: Platform,
+  devices: DeviceView[],
+  busyDeviceIds: Set<string>,
+) {
+  const label = platformLabel(platform);
+  const simulators = devices.filter(device => device.platform === platform && device.kind === "simulator");
+  if (simulators.length === 0) return `${label} 模拟器尚未启动，请启动后重试`;
+  const priority = (device: DeviceView) => {
+    const blocked = blockedSimulatorLabel(device, busyDeviceIds);
+    if (blocked === "模拟器正在运行任务") return 0;
+    if (blocked === "模拟器占用中") return 1;
+    if (blocked === "模拟器离线") return 2;
+    if (blocked === "模拟器出错") return 3;
+    return 4;
+  };
+  const device = [...simulators].sort((left, right) => priority(left) - priority(right))[0];
+  const blocked = blockedSimulatorLabel(device, busyDeviceIds);
+  if (blocked === "模拟器正在运行任务") {
+    return `${label} 模拟器正在运行任务，请等待当前任务结束后再试`;
+  }
+  if (blocked === "模拟器占用中") {
+    const detail = deviceStatus(device).detail.replace(/。$/, "");
+    return `${label} 模拟器占用中：${detail}`;
+  }
+  if (blocked === "模拟器离线") return `${label} 模拟器已离线，请重新启动后重试`;
+  if (blocked === "模拟器出错") return `${label} 模拟器出错，请先处理设备状态后再试`;
+  return `${label} 模拟器当前不可用，请先处理设备状态后再试`;
+}
+
+function stoppedSimulatorSummary(
+  platforms: Platform[],
+  devices: DeviceView[],
+  busyDeviceIds: Set<string>,
+) {
+  const absent = platforms.filter(platform =>
+    !devices.some(device => device.platform === platform && device.kind === "simulator"));
+  const blocked = platforms.filter(platform => !absent.includes(platform));
+  const parts: string[] = [];
+  if (absent.length > 0) parts.push(`${joinPlatformNames(absent)} 模拟器尚未启动`);
+  for (const platform of blocked) {
+    parts.push(simulatorUnavailableMessage(platform, devices, busyDeviceIds));
+  }
+  return parts.join("；");
+}
+
+function selectTargets(
+  platforms: Platform[],
+  devices: DeviceView[],
+  busyDeviceIds: Set<string>,
+  choices: DeviceChoices,
+) {
+  return platforms.flatMap(platform => {
+    const candidates = selectableSimulators(devices, platform, busyDeviceIds);
+    const chosen = candidates.find(device => device.deviceId === choices[platform])
+      ?? preferredSimulator(candidates);
+    return chosen ? [{ platform, device: chosen }] : [];
+  });
+}
+
 function messageOf(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
 }
@@ -161,6 +221,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     devicesStatus,
     deviceFailures,
     refreshDevices,
+    refreshRuns,
     installLab,
     runs,
     openRun,
@@ -196,6 +257,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
   }, [devices, runs]);
 
   const installedPlatforms = installedPlatformsFrom(workspaceInfo?.apps);
+  const sourceVersion = workspaceInfo?.exampleVersion?.trim();
   const busyDeviceIds = busyDeviceSet(runs);
   const lastRun = runs.find(run => run.cases.includes(exampleCase));
   const attentionRun = runs.find(run => run.cases.includes(exampleCase) && runNeedsAttention(run));
@@ -337,10 +399,11 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     }
     if (devicesStatus === "error") return "读取设备列表失败，请点击「重新检测设备」。";
     if (missingSimulatorPlatforms.length > 0) {
+      const summary = stoppedSimulatorSummary(missingSimulatorPlatforms, devices, busyDeviceIds);
       if (installStop) {
-        return `${joinPlatformNames(missingSimulatorPlatforms)} 模拟器尚未启动，安装完成后已停止，未提交运行。请启动后点击「重新检测设备」。`;
+        return `${summary}。安装完成后已停止，未提交运行。请处理设备后点击「重新检测设备」。`;
       }
-      return `${joinPlatformNames(missingSimulatorPlatforms)} 模拟器尚未启动，请先启动对应模拟器，再点击「重新检测设备」。`;
+      return `${summary}。请先处理对应模拟器，再点击「重新检测设备」。`;
     }
     if (targetsToPrepare.length > 0) {
       return selectedPlatforms.length > 1
@@ -350,6 +413,16 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     return selectedPlatforms.length > 1
       ? `所选 ${selectedPlatforms.length} 台模拟器均已就绪，将一次提交多设备并发运行。`
       : "模拟器已就绪，将直接运行示例。";
+  }
+
+  async function readFreshState(sourceWorkspace: string) {
+    const [latestDevices, latestRuns] = await Promise.all([refreshDevices(), refreshRuns()]);
+    if (!stillActive(sourceWorkspace)) return undefined;
+    if (!latestDevices || !latestRuns) {
+      setActionError("无法读取最新设备与运行状态，未提交运行。请稍后重试。");
+      return undefined;
+    }
+    return { devices: latestDevices, runs: latestRuns };
   }
 
   async function recheckDevices() {
@@ -366,114 +439,136 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     }
   }
 
-  async function prepareAndRun(targets: SelectedTarget[]) {
-    if (!online || targets.length === 0) return;
-    const sourceWorkspace = workspace;
-    setActionError("");
-    setInstallStop(undefined);
-    setStudioError("");
+  async function prepareAndStart(targets: SelectedTarget[], sourceWorkspace: string) {
     const needsWork = targets.filter(target => needsPreparation(target.device));
-    let stage: "preparing" | "starting" = needsWork.length > 0 ? "preparing" : "starting";
-    try {
-      if (needsWork.length > 0) {
-        setPhase({ kind: "preparing", count: needsWork.length });
-        const results = await Promise.allSettled(needsWork.map(async target => {
-          const result = await prepareDevice(sourceWorkspace, target.device.deviceId) as MethodResult<"device.prepare">;
-          if (result?.ok !== true) {
-            throw new Error(result?.reason || "执行器未就绪");
-          }
-        }));
-        if (!stillActive(sourceWorkspace)) return;
-        const failures = results.flatMap((result, index) => {
-          if (result.status === "fulfilled") return [];
-          const target = needsWork[index];
-          return [
-            `${platformLabel(target.platform)} 模拟器准备失败，${localizeDeviceReason(messageOf(result.reason), target.device)}`,
-          ];
-        });
-        if (failures.length > 0) {
-          setActionError(failures.join("；"));
-          return;
+    let verified = targets;
+    if (needsWork.length > 0) {
+      setPhase({ kind: "preparing", count: needsWork.length });
+      const results = await Promise.allSettled(needsWork.map(async target => {
+        const result = await prepareDevice(sourceWorkspace, target.device.deviceId) as MethodResult<"device.prepare">;
+        if (result?.ok !== true) {
+          throw new Error(result?.reason || "执行器未就绪");
         }
-      }
+      }));
       if (!stillActive(sourceWorkspace)) return;
-      stage = "starting";
-      setPhase({ kind: "starting", count: targets.length });
+      const failures = results.flatMap((result, index) => {
+        if (result.status === "fulfilled") return [];
+        const target = needsWork[index];
+        return [
+          `${platformLabel(target.platform)} 模拟器准备失败，${localizeDeviceReason(messageOf(result.reason), target.device)}`,
+        ];
+      });
+      if (failures.length > 0) {
+        setActionError(failures.join("；"));
+        return;
+      }
+      setPhase({ kind: "refreshing" });
+      const fresh = await readFreshState(sourceWorkspace);
+      if (!fresh) return;
+      const latestBusyIds = busyDeviceSet(fresh.runs);
+      const unavailable: string[] = [];
+      const rechecked: SelectedTarget[] = [];
+      for (const target of targets) {
+        const latest = fresh.devices.find(device => device.deviceId === target.device.deviceId);
+        if (!latest) {
+          unavailable.push(`${platformLabel(target.platform)} 模拟器已离线或断开，请重新启动后重试`);
+          continue;
+        }
+        if (latestBusyIds.has(latest.deviceId) || !availableSimulator(latest)) {
+          unavailable.push(simulatorUnavailableMessage(target.platform, [latest], latestBusyIds));
+          continue;
+        }
+        if (needsPreparation(latest)) {
+          unavailable.push(`${platformLabel(target.platform)} 模拟器执行器仍未就绪，请重新准备后再试`);
+          continue;
+        }
+        rechecked.push({ platform: target.platform, device: latest });
+      }
+      if (unavailable.length > 0) {
+        setActionError(`${unavailable.join("；")}。未提交运行。`);
+        return;
+      }
+      verified = rechecked;
+    }
+    setPhase({ kind: "starting", count: verified.length });
+    try {
       const run = await caseApi.runStart(
         sourceWorkspace,
         exampleCase,
-        targets.map(target => target.device.deviceId),
+        verified.map(target => target.device.deviceId),
+        { requireDevicesIdle: true },
       );
       if (!run?.runId) throw new Error("引擎未返回运行编号");
       if (stillActive(sourceWorkspace)) openRun(run.runId);
     } catch (reason) {
       if (!stillActive(sourceWorkspace)) return;
-      setActionError(stage === "preparing"
-        ? messageOf(reason)
-        : `启动示例失败，${localizeDeviceReason(messageOf(reason))}`);
-    } finally {
-      if (mounted.current) setPhase(undefined);
+      setActionError(`启动示例失败，${deviceErrorMessage(reason, undefined, messageOf(reason))}`);
     }
   }
 
   async function handlePrimary() {
     if (!online || working || selectedPlatforms.length === 0 || discovering) return;
     const sourceWorkspace = workspace;
+    const selected = selectedPlatforms;
     setActionError("");
     setInstallStop(undefined);
-    if (missingSelected.length > 0) {
-      const missing = missingSelected;
-      const selected = selectedPlatforms;
-      setStudioError("");
-      setPhase({ kind: "installing", platforms: missing });
-      try {
+    setStudioError("");
+    try {
+      if (missingSelected.length > 0) {
+        const missing = missingSelected;
+        setPhase({ kind: "installing", platforms: missing });
         const result = await installLab(missing, sourceWorkspace);
         if (!result || !stillActive(sourceWorkspace)) return;
         if (result.workspace.workspaceId !== sourceWorkspace) {
           navigate("overview", { workspaceId: result.workspace.workspaceId });
           return;
         }
-        const latestDevices = await refreshDevices();
-        if (!stillActive(sourceWorkspace) || !latestDevices) return;
-        const nextBusyIds = busyDeviceSet(runs);
-        const nextChoices = reconcileChoices(deviceChoices, latestDevices, nextBusyIds);
+        setPhase({ kind: "refreshing" });
+        const fresh = await readFreshState(sourceWorkspace);
+        if (!fresh) return;
+        const nextBusyIds = busyDeviceSet(fresh.runs);
+        const nextChoices = reconcileChoices(deviceChoices, fresh.devices, nextBusyIds);
         setDeviceChoices(nextChoices);
+        const targets = selectTargets(selected, fresh.devices, nextBusyIds, nextChoices);
         const absent = selected.filter(platform =>
-          selectableSimulators(latestDevices, platform, nextBusyIds).length === 0);
+          !targets.some(target => target.platform === platform));
         if (absent.length > 0) {
           setInstallStop({ installed: missing, simulators: absent });
           return;
         }
-        const targets = selected.flatMap(platform => {
-          const candidates = selectableSimulators(latestDevices, platform, nextBusyIds);
-          const chosen = candidates.find(device => device.deviceId === nextChoices[platform])
-            ?? preferredSimulator(candidates);
-          return chosen ? [{ platform, device: chosen }] : [];
-        });
-        if (targets.length !== selected.length) {
-          setInstallStop({
-            installed: missing,
-            simulators: selected.filter(platform =>
-              !targets.some(target => target.platform === platform)),
-          });
-          return;
-        }
-        await prepareAndRun(targets);
-      } catch (reason) {
-        if (stillActive(sourceWorkspace)) {
-          setActionError(`安装或运行失败，${localizeDeviceReason(messageOf(reason))}`);
-        }
-      } finally {
-        if (mounted.current) setPhase(undefined);
+        await prepareAndStart(targets, sourceWorkspace);
+        return;
       }
-      return;
+      if (devicesStatus === "error" || missingSimulatorPlatforms.length > 0) {
+        await recheckDevices();
+        return;
+      }
+      setPhase({ kind: "refreshing" });
+      const fresh = await readFreshState(sourceWorkspace);
+      if (!fresh) return;
+      const nextBusyIds = busyDeviceSet(fresh.runs);
+      const nextChoices = reconcileChoices(deviceChoices, fresh.devices, nextBusyIds);
+      setDeviceChoices(nextChoices);
+      const unavailable = selected.filter(platform =>
+        selectableSimulators(fresh.devices, platform, nextBusyIds).length === 0);
+      if (unavailable.length > 0) {
+        setActionError(`${unavailable.map(platform =>
+          simulatorUnavailableMessage(platform, fresh.devices, nextBusyIds)).join("；")}。未提交运行。`);
+        return;
+      }
+      const targets = selectTargets(selected, fresh.devices, nextBusyIds, nextChoices);
+      if (targets.length !== selected.length) {
+        setActionError("未能为全部所选平台确定可用模拟器，未提交运行。");
+        return;
+      }
+      await prepareAndStart(targets, sourceWorkspace);
+    } catch (reason) {
+      if (stillActive(sourceWorkspace)) {
+        setActionError(`运行示例失败，${deviceErrorMessage(reason, undefined, messageOf(reason))}`);
+      }
+    } finally {
+      if (mounted.current) setPhase(undefined);
     }
-    if (devicesStatus === "error" || missingSimulatorPlatforms.length > 0) {
-      await recheckDevices();
-      return;
-    }
-    if (readyTargets.length !== selectedPlatforms.length) return;
-    await prepareAndRun(readyTargets);
   }
 
   const failures = deviceFailures.filter(item =>
@@ -513,6 +608,10 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
             <div className="first-run-target-row">
               <dt>用例</dt>
               <dd><code>{exampleCase}</code></dd>
+            </div>
+            <div className="first-run-target-row">
+              <dt>来源版本</dt>
+              <dd>{sourceVersion ? `v${sourceVersion}` : "未知"}</dd>
             </div>
           </dl>
 
@@ -649,7 +748,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
               tone="warn"
               action={<Button size="sm" onClick={showDevices}>查看设备</Button>}
             >
-              {joinPlatformNames(installStop.installed)} 已安装；{joinPlatformNames(missingSimulatorPlatforms)} 模拟器尚未启动，已停止，未提交运行。启动后点击「重新检测设备」。
+              {joinPlatformNames(installStop.installed)} 已安装；{stoppedSimulatorSummary(missingSimulatorPlatforms, devices, busyDeviceIds)}。已停止，未提交运行。请处理设备后点击「重新检测设备」。
             </Banner>
           )}
           {actionError && <Banner tone="err">{actionError}</Banner>}

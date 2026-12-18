@@ -12,6 +12,8 @@ export class ExecutionTask {
   readonly requestId?: string;
   readonly sequence?: string;
   inFlight: boolean = false;
+  effectUncertain: boolean = false;
+  cleanupAttempted: boolean = false;
   completedEffects: number = 0;
   deadline?: number;
   constructor(requestId?: string, sequence?: string) { this.requestId = requestId; this.sequence = sequence; }
@@ -58,8 +60,26 @@ export class ExecutionSession {
     // A dispatched SDK promise owns this lane until it actually settles. The
     // deadline closes later admission; racing it here would abandon the wait
     // while the platform call continued, allowing a concurrent UiTest call.
-    await action();
-    task.inFlight = false; task.completedEffects++;
+    let pending: Promise<void>;
+    try {
+      pending = action();
+    } catch (error) {
+      // A synchronous throw happened before an SDK promise was returned, so
+      // no dispatched effect can be inferred. The promise state is settled.
+      task.inFlight = false;
+      throw error as Error;
+    }
+    try {
+      await pending;
+    } catch (error) {
+      // The promise settled with an error. Its effect may still have happened
+      // unknown, but no SDK call remains in flight and cleanup may run.
+      task.effectUncertain = true;
+      throw error as Error;
+    } finally {
+      task.inFlight = false;
+    }
+    task.completedEffects++;
     this.check(task);
   }
   finish(task: ExecutionTask): void {

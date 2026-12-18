@@ -899,34 +899,76 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}
+	input.FinishedAt = store.Now()
+	input.CertaintyMode = "native_rpc"
+	input.Execution = reply
 	switch reply.Status {
 	case "completed":
+		if nativeCompletionUnsettled(reply) {
+			code := reply.Code
+			if !nativeCompletionCodeUnsettled(code) {
+				code = "NATIVE_ACTION_INTERRUPTED"
+			}
+			input.Settlement = "interrupted"
+			input.Partial = true
+			input.ErrorCode = code
+			return stepOutcome{Target: target, Value: input, Err: errors.New(code)}
+		}
 		input.Settlement = "settled_ok"
-		input.FinishedAt = store.Now()
-		input.CertaintyMode = "native_rpc"
-		input.Execution = reply
 		return stepOutcome{Target: target, Value: input}
 	case "rejected":
 		code := reply.Code
 		if code == "" {
 			code = "NATIVE_ACTION_REJECTED"
 		}
-		return stepOutcome{Target: target, Err: errors.New(code)}
+		input.Settlement = "rejected_before_effect"
+		input.Partial = reply.Partial
+		if reply.Partial {
+			input.Settlement = "interrupted"
+		}
+		input.ErrorCode = code
+		return stepOutcome{Target: target, Value: input, Err: errors.New(code)}
 	case "failed":
 		code := reply.Code
 		if code == "" {
 			code = "NATIVE_ACTION_FAILED"
 		}
-		return stepOutcome{Target: target, Err: errors.New(code)}
+		input.Settlement = "settled_error"
+		input.Partial = reply.Partial
+		input.ErrorCode = code
+		return stepOutcome{Target: target, Value: input, Err: errors.New(code)}
 	case "interrupted":
 		code := reply.Code
 		if code == "" {
 			code = "NATIVE_ACTION_INTERRUPTED"
 		}
-		return stepOutcome{Target: target, Err: errors.New(code)}
+		input.Settlement = "interrupted"
+		input.Partial = reply.Partial
+		input.ErrorCode = code
+		return stepOutcome{Target: target, Value: input, Err: errors.New(code)}
 	default:
-		return stepOutcome{Target: target, Err: errors.New("NATIVE_ACTION_FAILED")}
+		input.Settlement = "settled_error"
+		input.Partial = reply.Partial
+		input.ErrorCode = "NATIVE_ACTION_FAILED"
+		return stepOutcome{Target: target, Value: input, Err: errors.New("NATIVE_ACTION_FAILED")}
 	}
+}
+
+// A device may report completed while still flagging an unconfirmed mutation
+// or partial dispatch. Only a settled completion may claim settled_ok.
+func nativeCompletionUnsettled(reply contracts.NativeExecutionReply) bool {
+	return reply.Partial || nativeCompletionCodeUnsettled(reply.Code)
+}
+
+func nativeCompletionCodeUnsettled(code string) bool {
+	if strings.HasSuffix(code, "_UNCONFIRMED") {
+		return true
+	}
+	switch code {
+	case "SDK_COMPLETION_UNAVAILABLE", "EXECUTION_TIMEOUT", "EXECUTION_SESSION_STOPPING", "NATIVE_SESSION_STOPPING":
+		return true
+	}
+	return false
 }
 
 func (c *cellRun) nextSequence() (string, error) {

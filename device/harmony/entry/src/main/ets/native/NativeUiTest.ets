@@ -8,6 +8,7 @@ import { executionStage } from './ExecutionTiming';
 import deviceInfo from '@ohos.deviceInfo';
 import { ComponentChanges, componentSubscriptionTimeout } from './ComponentChanges';
 import { EditorLayoutReader } from './EditorLayout';
+import { UiTestLane, UiTestLease } from './UiTestLane';
 
 interface BridgeReply {
   layout?: Object; screenshot?: string; reply?: ApiReply;
@@ -20,7 +21,7 @@ interface ComponentCallback { api: string; this: string; args: Array<ComponentEv
 interface ApiReply { result?: Object; exception?: Object; }
 interface Point { x: number; y: number; }
 interface WindowFilter { focused: boolean; bundleName?: string; }
-interface UiTestObjects { driver: string; temporary: Array<string>; observer: string; changes: ComponentChanges; }
+interface UiTestObjects { driver: string; temporary: Array<string>; observer: string; changes: ComponentChanges; lane: UiTestLane; }
 
 export class NativeReadAbandoned extends Error {
   constructor() { super('native read connection abandoned'); }
@@ -37,7 +38,7 @@ export class NativeUiTest implements UiTestBackend {
   constructor(preparationId: string, editor: EditorLayoutReader, objects?: UiTestObjects, readCurrent?: () => void) {
     if (!/^prepare_[0-9a-f]{32}$/.test(preparationId)) { throw new Error('UiTest preparationId invalid'); }
     this.preparationId = preparationId;
-    this.objects = objects === undefined ? { driver: '', temporary: [], observer: '', changes: new ComponentChanges() } : objects;
+    this.objects = objects === undefined ? { driver: '', temporary: [], observer: '', changes: new ComponentChanges(), lane: new UiTestLane() } : objects;
     this.readCurrent = readCurrent; this.editor = editor;
   }
   // Observation gets a local facade, not a second native driver or AAMS
@@ -45,6 +46,18 @@ export class NativeUiTest implements UiTestBackend {
   accessibilityScope(): AccessibilityScope { return AccessibilityScope.App; }
   forObservation(current: () => void): NativeUiTest {
     return new NativeUiTest(this.preparationId, this.editor, this.objects, current);
+  }
+  acquireOperation(deadline?: number): Promise<UiTestLease> {
+    return this.objects.lane.acquire(deadline);
+  }
+  async previewScreenshot(): Promise<ArrayBuffer | undefined> {
+    const lease = this.objects.lane.tryPreview();
+    if (lease === undefined) { return undefined; }
+    try {
+      return await this.screenshot();
+    } finally {
+      lease.release();
+    }
   }
   private async request(route: string, caller: string, args?: Array<Object>): Promise<BridgeReply> {
     const finished = executionStage(this.preparationId, 'bridge.' + route);
@@ -90,6 +103,15 @@ export class NativeUiTest implements UiTestBackend {
     return this.objects.driver;
   }
   async cleanup(drain: boolean = false): Promise<void> {
+    const lease = await this.objects.lane.acquire();
+    try {
+      await this.cleanupOwned(drain);
+    } finally {
+      lease.release();
+    }
+  }
+  async cleanupOwned(drain: boolean = false): Promise<void> {
+    if (!this.objects.lane.exclusiveHeld()) { throw new Error('native cleanup requires exclusive lane ownership'); }
     this.editor.confirmSettled();
     // A missing/failed read reply may leave no returned handles while the
     // synchronous bridge is still executing. Observation requires its real

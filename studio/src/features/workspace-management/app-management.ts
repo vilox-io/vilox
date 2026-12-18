@@ -41,6 +41,10 @@ export function hasPrimaryApplication(workspace: WorkspaceView) {
     || Object.values(workspace.apps ?? {}).some(value => Boolean(value?.trim()));
 }
 
+export function isManagedLabWorkspace(workspace: WorkspaceView) {
+  return workspace.managed === true && Boolean(workspace.exampleCase);
+}
+
 export function listWorkspaceApplications(workspace: WorkspaceView): WorkspaceApplication[] {
   const applications: WorkspaceApplication[] = [];
   if (hasPrimaryApplication(workspace)) {
@@ -134,9 +138,9 @@ export function friendlyError(reason: unknown, fallback: string) {
   const code = errorCode(reason);
   const raw = rawMessage(reason).trim();
   const text = `${code} ${raw}`;
-  if (text.includes("EXAMPLE_MANIFEST_UNAVAILABLE")) return "无法读取 example.json，请填写包含该文件的解压目录。";
-  if (/EXAMPLE_MANIFEST_INVALID|EXAMPLE_WORKSPACE_INCOMPLETE|EXAMPLE_FILE_TYPE_INVALID|CASE_PATH_INVALID/.test(text)) {
-    return "示例配置无效或文件不完整，请重新解压对应平台的示例包。";
+  if (text.includes("CASE_PATH_REQUIRED")) return "请填写工作区内的用例路径，例如 cases/first-run.vilox.ts。";
+  if (text.includes("CASE_PATH_INVALID")) {
+    return "用例路径无效，请使用工作区内的相对路径，并确认文件以 .vilox.ts 结尾（例如 cases/first-run.vilox.ts）。";
   }
   if (text.includes("WORKSPACE_NAME_REQUIRED")) return "请填写工作区名称。";
   if (text.includes("APPLICATION_ID_INVALID")) {
@@ -148,6 +152,12 @@ export function friendlyError(reason: unknown, fallback: string) {
   if (text.includes("APPLICATION_DUPLICATE")) return "应用标识已被当前工作区中的其他应用使用。";
   if (text.includes("APPLICATION_TARGET_INVALID")) return "平台或包名格式无效，请检查三端包名和目标平台。";
   if (text.includes("APPLICATION_NOT_FOUND")) return "该应用已不存在，请刷新后重试。";
+  if (text.includes("LAB_APPLICATION_MANAGED")) {
+    return "Lab 示例的主应用标识与平台映射由示例安装管理；请通过「添加平台」更新，不要手动修改。";
+  }
+  if (text.includes("WORKSPACE_EXAMPLE_UNSUPPORTED")) {
+    return "创建空工作区不再附带示例；请使用首页的 Lab 示例安装。";
+  }
   if (text.includes("APP_ID_INVALID")) return "包名格式无效，请检查三端包名。";
   if (text.includes("WORKSPACE_ROOT_OVERLAP")) return "该目录已被其他工作区接入，或与已有目录重叠。";
   if (text.includes("WORKSPACE_ROOT_REQUIRED")) return "请填写可用的项目目录。";

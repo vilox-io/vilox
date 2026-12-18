@@ -33,8 +33,14 @@ type EvidenceSink interface {
 	Put(ctx context.Context, workspace, kind string, body []byte) (contracts.EvidenceItem, error)
 }
 
+type PluginReview struct {
+	Version        string
+	Summary        string
+	RequiresDecide bool
+}
+
 type Service struct {
-	ReviewPlugin        func(ctx context.Context, workspace, pluginID, actionID string) (version, summary string, err error)
+	ReviewPlugin        func(ctx context.Context, workspace, pluginID, actionID string) (PluginReview, error)
 	WebCall             func(ctx context.Context, workspace, owner, deviceID, app, method string, params map[string]any) (any, error)
 	WebPort             func(ctx context.Context, workspace, deviceID, app string) (int, error)
 	ReleaseWeb          func(ctx context.Context, workspace, owner, deviceID string) error

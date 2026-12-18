@@ -43,6 +43,7 @@ type labPreparedPlatform struct {
 	platform     string
 	entry        labInstalledPlatform
 	artifactPath string
+	configBlock  string
 }
 
 type labInstallRequest struct {
@@ -157,12 +158,12 @@ func (s *Server) labInstall(ctx context.Context, p authz.Principal, r contracts.
 	if fetchVersion == "" && existingVersion != "" {
 		fetchVersion = existingVersion
 	}
-	// Adding a platform keeps the installed Lab release version. Asking for
-	// a different version replaces every installed platform so one Lab never
-	// reports a version that only some of its platforms use.
-	forceAll := initial.found && (!initial.recordFound || (request.version != "" && request.version != existingVersion))
+	// Adding a platform keeps the installed Lab release version and existing
+	// platforms. An explicit different version replaces every installed
+	// platform so a recorded Lab never reports a mixed version.
+	wholeUpdate := initial.found && request.version != "" && (!initial.recordFound || request.version != existingVersion)
 	targets := append([]string{}, request.platforms...)
-	if forceAll {
+	if wholeUpdate {
 		for _, platform := range canonicalLabPlatforms(initial.platforms) {
 			found := false
 			for _, target := range targets {
@@ -180,24 +181,26 @@ func (s *Server) labInstall(ctx context.Context, p authz.Principal, r contracts.
 	var needed []string
 	for _, platform := range targets {
 		entry := initial.platforms[platform]
-		if !forceAll && initial.found && casePresent &&
+		if !wholeUpdate && initial.found && casePresent &&
 			labInstalledPlatformReady(initial.workspace.Root, platform, entry) {
 			continue
 		}
 		needed = append(needed, platform)
 	}
-	if len(needed) == 0 && initial.found && initial.recordFound {
-		return contracts.LabInstallResult{
-			Workspace: initial.workspace,
-			Version:   initial.record.Version,
-			Tag:       initial.record.Tag,
-			Platforms: canonicalLabPlatforms(initial.platforms),
-		}, nil
+	if len(needed) == 0 && initial.found {
+		version, tag := "", ""
+		if initial.recordFound {
+			version, tag = initial.record.Version, initial.record.Tag
+		}
+		projected, changed := projectLabWorkspace(initial.workspace, initial.platforms, version)
+		if !changed {
+			return labInstallResult(projected, initial.platforms, version, tag), nil
+		}
 	}
 	var release labReleaseMetadata
 	var releaseBase string
 	releaseFetched := false
-	if len(needed) > 0 || !initial.recordFound {
+	if len(needed) > 0 {
 		release, releaseBase, err = fetchLabRelease(ctx, fetchVersion)
 		if err != nil {
 			return contracts.LabInstallResult{}, err
@@ -244,6 +247,15 @@ func (s *Server) labInstall(ctx context.Context, p authz.Principal, r contracts.
 	return result, nil
 }
 
+func labInstallResult(workspace contracts.Workspace, entries map[string]labInstalledPlatform, version, tag string) contracts.LabInstallResult {
+	return contracts.LabInstallResult{
+		Workspace: workspace,
+		Version:   version,
+		Tag:       tag,
+		Platforms: canonicalLabPlatforms(entries),
+	}
+}
+
 func labPlatformEntries(platforms []string) map[string]labInstalledPlatform {
 	entries := make(map[string]labInstalledPlatform, len(platforms))
 	for _, platform := range platforms {
@@ -255,7 +267,7 @@ func labPlatformEntries(platforms []string) map[string]labInstalledPlatform {
 func (s *Server) loadLabWorkspaceState(ctx context.Context, p authz.Principal, workspaceID string) (labWorkspaceState, error) {
 	var state labWorkspaceState
 	if workspaceID != "" {
-		workspace, err := s.workspace(ctx, workspaceID)
+		workspace, err := s.storedWorkspace(ctx, workspaceID)
 		if err != nil {
 			return state, err
 		}
@@ -380,8 +392,7 @@ func (s *Server) commitLabInstall(
 	}
 
 	var updated contracts.Workspace
-	var record labInstallRecord
-	var entries map[string]labInstalledPlatform
+	var result contracts.LabInstallResult
 	var backupDir string
 	commit := func() error {
 		if err := ctx.Err(); err != nil {
@@ -409,16 +420,9 @@ func (s *Server) commitLabInstall(
 				}
 			}
 		}
-		entries = map[string]labInstalledPlatform{}
-		if recordFound {
-			for platform, entry := range existingRecord.Platforms {
-				entries[platform] = entry
-			}
-		}
-		for platform, entry := range discoverLabBundledPlatforms(state.workspace.Root, state.workspace.Apps) {
-			if _, exists := entries[platform]; !exists {
-				entries[platform] = entry
-			}
+		entries := map[string]labInstalledPlatform{}
+		for platform, entry := range state.platforms {
+			entries[platform] = entry
 		}
 		for _, item := range prepared {
 			entries[item.platform] = item.entry
@@ -426,51 +430,99 @@ func (s *Server) commitLabInstall(
 		if len(entries) == 0 {
 			return errors.New("LAB_INSTALL_EMPTY")
 		}
-		var version, tag string
-		switch {
-		case len(prepared) > 0:
-			version, tag = release.Version, release.Tag
-		case recordFound:
+		wholeUpdate := request.version != "" && len(prepared) > 0 &&
+			(!recordFound || request.version != existingRecord.Version)
+
+		version, tag := "", ""
+		if recordFound {
 			version, tag = existingRecord.Version, existingRecord.Tag
-		case releaseFetched:
-			version, tag = release.Version, release.Tag
-		default:
-			return errors.New("LAB_INSTALL_VERSION_UNAVAILABLE")
 		}
-		record = labInstallRecord{
-			Version:   version,
-			Tag:       tag,
-			Case:      labExampleCase,
-			Platforms: entries,
+		writeRecord := false
+		if len(prepared) > 0 {
+			switch {
+			case wholeUpdate:
+				version, tag = release.Version, release.Tag
+				writeRecord = true
+			case recordFound:
+				if releaseFetched && release.Version != existingRecord.Version {
+					return errors.New("LAB_INSTALL_CHANGED")
+				}
+				writeRecord = true
+			case len(state.platforms) == 0:
+				version, tag = release.Version, release.Tag
+				writeRecord = true
+			}
 		}
-		updated = state.workspace
-		updated.Apps = labApps(entries)
-		updated.ExampleCase = labExampleCase
+		updated, _ = projectLabWorkspace(state.workspace, entries, version)
 		if err := validateWorkspace(updated); err != nil {
 			return err
 		}
-		exampleBytes, err := renderLabExample(updated.Name, entries)
-		if err != nil {
-			return err
-		}
-		configBytes, err := renderLabConfig(entries)
-		if err != nil {
-			return err
-		}
-		recordBytes, err := renderLabInstallRecord(record)
-		if err != nil {
-			return err
+
+		var exampleBytes, configBytes, caseBytes, recordBytes []byte
+		if len(prepared) > 0 {
+			existingExample, examplePresent, err := readLabRegularFile(state.workspace.Root, labExampleManifest, maxLabReleaseMetadataBytes)
+			if err != nil {
+				return fmt.Errorf("LAB_EXAMPLE_MANIFEST_INVALID: %w", err)
+			}
+			mergedExample, exampleChanged, err := mergeLabExampleUpdate(existingExample, examplePresent, updated.Name, entries, prepared)
+			if err != nil {
+				return err
+			}
+			if exampleChanged {
+				exampleBytes = mergedExample
+			}
+			existingConfig, configPresent, err := readLabRegularFile(state.workspace.Root, labExampleConfig, maxLabConfigBytes)
+			if err != nil {
+				return fmt.Errorf("LAB_CONFIG_INVALID: %w", err)
+			}
+			if !configPresent {
+				existingConfig = nil
+			}
+			mergedConfig, configChanged, err := mergeLabConfig(existingConfig, entries, prepared)
+			if err != nil {
+				return err
+			}
+			if configChanged {
+				configBytes = mergedConfig
+			}
+			if caseData != nil {
+				existingCase, caseFound, err := readLabRegularFile(state.workspace.Root, labExampleCase, maxLabCaseBytes)
+				if err != nil {
+					return fmt.Errorf("LAB_CASE_INVALID: %w", err)
+				}
+				if !caseFound || len(bytes.TrimSpace(existingCase)) == 0 ||
+					(wholeUpdate && !bytes.Equal(existingCase, caseData)) {
+					caseBytes = caseData
+				}
+			}
+
+			// A legacy Lab without a marker keeps its existing platforms without
+			// claiming they came from this release. Only a clean install or an
+			// explicit whole-Lab version update writes a record.
+			if writeRecord {
+				record := labInstallRecord{
+					Version:   version,
+					Tag:       tag,
+					Case:      labExampleCase,
+					Platforms: entries,
+				}
+				recordBytes, err = renderLabInstallRecord(record)
+				if err != nil {
+					return err
+				}
+			}
 		}
 		backupDir, err = s.applyLabWorkspaceUpdate(
 			ctx,
 			state.workspace,
 			updated,
 			prepared,
-			caseData,
+			caseBytes,
 			exampleBytes,
 			configBytes,
 			recordBytes,
 		)
+		result = labInstallResult(updated, entries, version, tag)
 		return err
 	}
 	if s.Orchestrator != nil {
@@ -481,12 +533,7 @@ func (s *Server) commitLabInstall(
 	if err != nil {
 		return contracts.LabInstallResult{}, backupDir, err
 	}
-	return contracts.LabInstallResult{
-		Workspace: updated,
-		Version:   record.Version,
-		Tag:       record.Tag,
-		Platforms: canonicalLabPlatforms(entries),
-	}, backupDir, nil
+	return result, backupDir, nil
 }
 
 func (s *Server) createLabWorkspaceLocked(
@@ -512,11 +559,15 @@ func (s *Server) createLabWorkspaceLocked(
 		Case:      labExampleCase,
 		Platforms: entries,
 	}
-	exampleBytes, err := renderLabExample(labWorkspaceName, entries)
+	exampleBytes, _, err := mergeLabExampleUpdate(nil, false, labWorkspaceName, entries, nil)
 	if err != nil {
 		return contracts.LabInstallResult{}, "", err
 	}
-	configBytes, err := renderLabConfig(entries)
+	blocks := map[string]string{}
+	for _, item := range prepared {
+		blocks[item.platform] = item.configBlock
+	}
+	configBytes, err := renderLabConfig(entries, blocks)
 	if err != nil {
 		return contracts.LabInstallResult{}, "", err
 	}
@@ -551,11 +602,11 @@ func (s *Server) createLabWorkspaceLocked(
 	if err != nil {
 		return contracts.LabInstallResult{}, "", err
 	}
-	workspace, err := putWorkspace(ctx, s.Store, map[string]any{
+	workspace, err := putWorkspaceWithVersion(ctx, s.Store, map[string]any{
 		"name":  labWorkspaceName,
 		"appId": labApplicationID,
 		"apps":  labApps(entries),
-	}, resolved, true, labExampleCase)
+	}, resolved, true, labExampleCase, release.Version)
 	if err != nil {
 		return contracts.LabInstallResult{}, "", err
 	}
@@ -613,6 +664,25 @@ func (s *Server) applyLabWorkspaceUpdate(
 	prepared []labPreparedPlatform,
 	caseData, exampleBytes, configBytes, recordBytes []byte,
 ) (string, error) {
+	targets := []string{}
+	for _, item := range prepared {
+		targets = append(targets, item.entry.Artifact)
+	}
+	if caseData != nil {
+		targets = append(targets, labExampleCase)
+	}
+	if exampleBytes != nil {
+		targets = append(targets, labExampleManifest)
+	}
+	if configBytes != nil {
+		targets = append(targets, labExampleConfig)
+	}
+	if recordBytes != nil {
+		targets = append(targets, labInstallRecordPath)
+	}
+	if len(targets) == 0 {
+		return "", s.Store.Put(ctx, "workspace", updated.WorkspaceID, updated.WorkspaceID, updated)
+	}
 	managed := managedWorkspaceRoot(s.Store.Root)
 	if err := os.MkdirAll(managed, 0700); err != nil {
 		return "", err
@@ -624,14 +694,6 @@ func (s *Server) applyLabWorkspaceUpdate(
 	if err := os.Chmod(backupDir, 0700); err != nil {
 		return "", errors.Join(err, os.RemoveAll(backupDir))
 	}
-	targets := []string{}
-	for _, item := range prepared {
-		targets = append(targets, item.entry.Artifact)
-	}
-	if caseData != nil {
-		targets = append(targets, labExampleCase)
-	}
-	targets = append(targets, labExampleManifest, labExampleConfig, labInstallRecordPath)
 	for _, relative := range targets {
 		if err := validateLabTargetParents(workspace.Root, relative); err != nil {
 			return "", errors.Join(err, os.RemoveAll(backupDir))
@@ -704,16 +766,23 @@ func (s *Server) applyLabWorkspaceUpdate(
 			return fail(err)
 		}
 	}
-	for _, file := range []struct {
+	type labWriteFile struct {
 		name string
 		data []byte
 		dir  os.FileMode
 		mode os.FileMode
-	}{
-		{labExampleManifest, exampleBytes, 0755, 0644},
-		{labExampleConfig, configBytes, 0755, 0644},
-		{labInstallRecordPath, recordBytes, 0700, 0600},
-	} {
+	}
+	files := []labWriteFile{}
+	if exampleBytes != nil {
+		files = append(files, labWriteFile{labExampleManifest, exampleBytes, 0755, 0644})
+	}
+	if configBytes != nil {
+		files = append(files, labWriteFile{labExampleConfig, configBytes, 0755, 0644})
+	}
+	if recordBytes != nil {
+		files = append(files, labWriteFile{labInstallRecordPath, recordBytes, 0700, 0600})
+	}
+	for _, file := range files {
 		if err := ensureLabDirectoryTracked(workspace.Root, path.Dir(file.name), file.dir, &created); err != nil {
 			return fail(err)
 		}

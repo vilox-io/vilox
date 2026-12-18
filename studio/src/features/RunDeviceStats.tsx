@@ -384,8 +384,12 @@ function DeviceFocusSection({
             <dd>{stats.executionMs !== undefined ? formatDuration(stats.executionMs) : "—"}</dd>
           </div>
           <div>
-            <dt>AI 等待</dt>
+            <dt>AI 并发占用</dt>
             <dd>{stats.aiTiming?.inFlight ? "等待响应" : stats.aiTiming ? formatDuration(stats.aiTiming.durationMs) : "—"}</dd>
+          </div>
+          <div>
+            <dt>AI 调用累计</dt>
+            <dd>{stats.aiTiming ? formatDuration(stats.aiTiming.cumulativeMs) : "—"}</dd>
           </div>
           <div>
             <dt>AI 请求</dt>

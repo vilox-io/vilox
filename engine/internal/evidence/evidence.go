@@ -4,19 +4,35 @@
 package evidence
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/redact"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
+
+const (
+	modelEvidenceScreenshot      = "screenshot"
+	modelEvidenceTree            = "tree"
+	modelEvidenceNetworkFlow     = "network_flow"
+	modelEvidenceBackendResponse = "backend_response"
+	modelOmitted                 = "[omitted]"
+	modelDepthLimit              = 32
+)
+
+var modelRedactionLimits = redact.Limits{MaxDepth: modelDepthLimit}
 
 type record struct {
 	item      contracts.EvidenceItem
@@ -83,7 +99,15 @@ func (s *Store) ReadOwned(ctx context.Context, id, workspace string) ([]byte, co
 }
 
 func (s *Store) ReadModelOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, error) {
-	return s.ReadOwned(ctx, id, workspace)
+	body, item, err := s.ReadOwned(ctx, id, workspace)
+	if err != nil {
+		return nil, contracts.EvidenceItem{}, err
+	}
+	sanitized, err := SanitizeModelPayload(item.Kind, body)
+	if err != nil {
+		return nil, contracts.EvidenceItem{}, err
+	}
+	return sanitized, item, nil
 }
 
 // Delete removes one transient item. Run reports keep their own copies under
@@ -93,4 +117,373 @@ func (s *Store) Delete(id string) {
 	delete(s.items, id)
 	s.mu.Unlock()
 	_ = os.Remove(filepath.Join(s.root, id+".bin"))
+}
+
+// SanitizeModelPayload enforces the evidence kinds and redaction boundary used
+// whenever stored bytes enter a model prompt. Raw evidence remains untouched in
+// the store so local reports keep their original hashes and diagnostic detail.
+func SanitizeModelPayload(kind string, body []byte) ([]byte, error) {
+	switch kind {
+	case "request_body", "response_body":
+		return nil, errors.New("MODEL_EVIDENCE_POLICY_DENIED")
+	case modelEvidenceScreenshot:
+		return append([]byte(nil), body...), nil
+	case modelEvidenceTree, modelEvidenceNetworkFlow:
+		return sanitizeStructuredEvidence(kind, body)
+	case modelEvidenceBackendResponse:
+		return sanitizeBackendResponse(body)
+	default:
+		return nil, errors.New("MODEL_EVIDENCE_KIND_DENIED")
+	}
+}
+
+func sanitizeStructuredEvidence(kind string, body []byte) ([]byte, error) {
+	value, err := decodeModelEvidenceJSON(body)
+	if err != nil {
+		return nil, errors.New("MODEL_EVIDENCE_INVALID")
+	}
+	switch value.(type) {
+	case map[string]any, []any:
+	default:
+		return nil, errors.New("MODEL_EVIDENCE_INVALID")
+	}
+	encoded, err := json.Marshal(sanitizeEvidenceValue(value, kind, 0))
+	if err != nil {
+		return nil, errors.New("MODEL_EVIDENCE_INVALID")
+	}
+	return encoded, nil
+}
+
+func sanitizeBackendResponse(body []byte) ([]byte, error) {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return []byte{}, nil
+	}
+	if value, err := decodeModelEvidenceJSON(body); err == nil {
+		encoded, err := json.Marshal(sanitizeEvidenceValue(value, modelEvidenceBackendResponse, 0))
+		if err != nil {
+			return nil, errors.New("MODEL_EVIDENCE_INVALID")
+		}
+		return encoded, nil
+	}
+	return []byte(redact.RedactText(string(body))), nil
+}
+
+func decodeModelEvidenceJSON(body []byte) (any, error) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return nil, errors.New("trailing JSON value")
+	}
+	return value, nil
+}
+
+func modelField(fields map[string]any, normalized string) (any, bool) {
+	for key, value := range fields {
+		if redact.NormalizeKey(key) == normalized {
+			return value, true
+		}
+	}
+	return nil, false
+}
+
+func modelString(fields map[string]any, normalized string) string {
+	value, _ := modelField(fields, normalized)
+	text, _ := value.(string)
+	return text
+}
+
+func modelBool(fields map[string]any, normalized string) bool {
+	value, _ := modelField(fields, normalized)
+	flag, _ := value.(bool)
+	return flag
+}
+
+func isModelProtectedNode(fields map[string]any) bool {
+	for _, marker := range []string{"protected", "sensitive", "secure"} {
+		if modelBool(fields, marker) {
+			return true
+		}
+	}
+	protection := strings.ToLower(strings.TrimSpace(modelString(fields, "inputprotection")))
+	if protection == "protected" {
+		return true
+	}
+	if protection != "" && protection != "unknown" {
+		return false
+	}
+	return modelBool(fields, "editable")
+}
+
+func protectedNodeContent(name string) bool {
+	switch name {
+	case "text", "label", "hint", "placeholder", "children", "value":
+		return true
+	}
+	return false
+}
+
+func backendBodyField(name string) bool {
+	switch name {
+	case "body", "bodybase64", "rawbody", "requestbody", "requestbodybase64", "responsebody", "responsebodybase64":
+		return true
+	}
+	return false
+}
+
+func networkBodyField(name string) bool {
+	if strings.HasPrefix(name, "raw") || strings.HasSuffix(name, "raw") {
+		return true
+	}
+	switch name {
+	case "decoded", "encoded", "data":
+		return true
+	}
+	for _, suffix := range []string{
+		"body", "base64", "payload", "payloads", "content", "contents",
+		"bodybytes", "bodydata", "bodyform", "bodyjson", "bodyparams", "bodytext", "bodyxml",
+		"payloadbytes", "payloaddata", "contentbytes", "contentdata",
+		"requestbytes", "responsebytes", "requestdata", "responsedata",
+		"wire", "wirebytes",
+	} {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func networkHeaderField(name string) bool {
+	return strings.HasSuffix(name, "header") || strings.HasSuffix(name, "headers")
+}
+
+func networkQueryField(name string) bool {
+	if strings.HasSuffix(name, "query") || strings.HasSuffix(name, "querystring") ||
+		strings.HasSuffix(name, "querystrings") || strings.HasSuffix(name, "queryparams") ||
+		strings.HasSuffix(name, "queryparameters") || strings.HasSuffix(name, "params") {
+		return true
+	}
+	switch name {
+	case "query", "querystring", "querystrings", "queryparams", "queryparameters", "params":
+		return true
+	}
+	return false
+}
+
+func networkContentField(name string) bool {
+	if networkBodyField(name) || networkHeaderField(name) || networkQueryField(name) {
+		return true
+	}
+	if strings.HasSuffix(name, "trailer") || strings.HasSuffix(name, "trailers") ||
+		strings.HasSuffix(name, "cookie") || strings.HasSuffix(name, "cookies") ||
+		strings.HasSuffix(name, "values") || strings.HasSuffix(name, "sections") ||
+		strings.HasSuffix(name, "fields") {
+		return true
+	}
+	switch name {
+	case "trailer", "trailers", "cookie", "cookies", "setcookie", "setcookies",
+		"values", "sections", "fields", "formdata":
+		return true
+	}
+	return false
+}
+
+func isNetworkPresenceFlag(name string) bool {
+	var trimmed string
+	switch {
+	case strings.HasPrefix(name, "has"):
+		trimmed = strings.TrimPrefix(name, "has")
+	case strings.HasPrefix(name, "is"):
+		trimmed = strings.TrimPrefix(name, "is")
+	default:
+		return false
+	}
+	switch trimmed {
+	case "body", "header", "headers", "trailer", "trailers", "query", "querystring",
+		"queryparams", "queryparameters", "cookie", "cookies", "raw", "payload",
+		"content", "data", "encoded", "decoded":
+		return true
+	}
+	return false
+}
+
+func isNetworkDiagnosticValue(name string, value any) bool {
+	switch value.(type) {
+	case bool:
+		if isNetworkPresenceFlag(name) {
+			return true
+		}
+		switch name {
+		case "requestbodybase64", "responsebodybase64":
+			return true
+		}
+	case json.Number, float64, int, int64:
+		for _, suffix := range []string{"bytes", "count", "length", "size"} {
+			if strings.HasSuffix(name, suffix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sanitizeEvidenceValue(value any, kind string, depth int) any {
+	if depth > modelDepthLimit {
+		return redact.DepthTruncated
+	}
+	switch typed := value.(type) {
+	case map[string]any:
+		return sanitizeEvidenceMap(typed, kind, depth)
+	case []any:
+		out := make([]any, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, sanitizeEvidenceValue(item, kind, depth+1))
+		}
+		return out
+	case string:
+		return redact.RedactText(typed)
+	default:
+		return value
+	}
+}
+
+func sanitizeEvidenceMap(fields map[string]any, kind string, depth int) map[string]any {
+	protected := kind == modelEvidenceTree && isModelProtectedNode(fields)
+	out := make(map[string]any, len(fields))
+	for key, item := range fields {
+		name := redact.NormalizeKey(key)
+		if protected && protectedNodeContent(name) {
+			continue
+		}
+		if kind == modelEvidenceBackendResponse && backendBodyField(name) {
+			out[key] = modelOmitted
+			continue
+		}
+		if kind == modelEvidenceNetworkFlow && networkContentField(name) && !isNetworkDiagnosticValue(name, item) {
+			continue
+		}
+		if result, handled := redact.SanitizeFieldValue(key, item, modelRedactionLimits, depth+1); handled {
+			out[key] = result
+			continue
+		}
+		out[key] = sanitizeEvidenceValue(item, kind, depth+1)
+	}
+	if kind == modelEvidenceNetworkFlow {
+		addNetworkDiagnostics(fields, out)
+	}
+	return out
+}
+
+func addNetworkDiagnostics(fields, out map[string]any) {
+	var headerCount, queryCount, fieldCount, sectionCount int
+	var headers, query, values, sections, body, hasBody bool
+	for key, item := range fields {
+		name := redact.NormalizeKey(key)
+		if isNetworkDiagnosticValue(name, item) {
+			continue
+		}
+		switch {
+		case networkHeaderField(name):
+			headers = true
+			if count, ok := modelCount(item); ok {
+				headerCount += count
+			}
+		case networkQueryField(name):
+			query = true
+			if count, ok := modelCount(item); ok {
+				queryCount += count
+			}
+		case name == "values" || strings.HasSuffix(name, "values"):
+			values = true
+			if count, ok := modelCount(item); ok {
+				fieldCount += count
+			}
+		case name == "sections" || strings.HasSuffix(name, "sections"):
+			sections = true
+			if count, ok := modelCount(item); ok {
+				sectionCount += count
+			}
+		case networkBodyField(name):
+			body = true
+			if !isEmptyModelValue(item) {
+				hasBody = true
+			}
+		}
+	}
+	if headers {
+		if _, exists := modelField(out, "headercount"); !exists {
+			out["headerCount"] = headerCount
+		}
+	}
+	if query {
+		if _, exists := modelField(out, "querycount"); !exists {
+			out["queryCount"] = queryCount
+		}
+	}
+	if values {
+		if _, exists := modelField(out, "fieldcount"); !exists {
+			out["fieldCount"] = fieldCount
+		}
+	}
+	if sections {
+		if _, exists := modelField(out, "sectioncount"); !exists {
+			out["sectionCount"] = sectionCount
+		}
+	}
+	if body {
+		if _, exists := modelField(out, "hasbody"); !exists {
+			out["hasBody"] = hasBody
+		}
+	}
+	for _, name := range []string{"url", "urlpreview"} {
+		raw, ok := modelField(fields, name)
+		if !ok {
+			continue
+		}
+		text, ok := raw.(string)
+		if !ok {
+			break
+		}
+		clean, host, path := redact.SanitizeURL(text, false)
+		if _, exists := modelField(out, "url"); !exists {
+			out["url"] = clean
+		}
+		if _, exists := modelField(out, "host"); !exists && host != "" {
+			out["host"] = redact.RedactText(host)
+		}
+		if _, exists := modelField(out, "path"); !exists && path != "" {
+			out["path"] = redact.RedactText(path)
+		}
+		break
+	}
+}
+
+func modelCount(value any) (int, bool) {
+	switch typed := value.(type) {
+	case map[string]any:
+		return len(typed), true
+	case []any:
+		return len(typed), true
+	default:
+		return 0, false
+	}
+}
+
+func isEmptyModelValue(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return true
+	case string:
+		return typed == ""
+	case map[string]any:
+		return len(typed) == 0
+	case []any:
+		return len(typed) == 0
+	default:
+		return false
+	}
 }

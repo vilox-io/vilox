@@ -34,6 +34,7 @@ type Orchestrator struct {
 	StartBatchLogs func(ctx context.Context, deviceID string) BatchLogSession
 	runMu          sync.Mutex
 	closing        bool
+	runAdmissions  map[string]int
 	stepTraces     sync.Map
 	appCommits     sync.Map
 	fileRuns       sync.Map
@@ -65,7 +66,13 @@ type BatchLogSession interface {
 func (o *Orchestrator) SetModel(g *model.Gateway) { o.Model = g }
 
 func New(s *store.Store, a *authority.Authority, e *evidence.Store, n *netplane.Netplane, w *workersup.Supervisor) *Orchestrator {
-	o := &Orchestrator{Store: s, Authority: a, Evidence: e, Net: n, Workers: w, deviceQueues: map[string]*deviceQueue{}, queueStop: make(chan struct{}), observations: map[string]authority.RunObservation{}}
+	o := &Orchestrator{
+		Store: s, Authority: a, Evidence: e, Net: n, Workers: w,
+		deviceQueues:  map[string]*deviceQueue{},
+		queueStop:     make(chan struct{}),
+		observations:  map[string]authority.RunObservation{},
+		runAdmissions: map[string]int{},
+	}
 	a.SetRunObservationProvider(o.latestRunObservation)
 	return o
 }
@@ -105,7 +112,8 @@ func (o *Orchestrator) WorkspaceBusy(workspace string) bool {
 }
 
 // WorkspaceExclusive serializes a workspace file change against run admission
-// and refuses to proceed while a live run still owns the workspace.
+// and refuses to proceed while a run is collecting files or a live run still
+// owns the workspace.
 func (o *Orchestrator) WorkspaceExclusive(workspace string, mutate func() error) error {
 	o.runMu.Lock()
 	defer o.runMu.Unlock()
@@ -119,7 +127,53 @@ func (o *Orchestrator) RemoveWorkspaceExclusive(workspace string, remove func() 
 	return o.WorkspaceExclusive(workspace, remove)
 }
 
+// workspaceAdmission reserves a workspace while a run collects and validates
+// its files. File-changing operations refuse while the reservation is active;
+// run registration replaces it with the registered fileRun.
+type workspaceAdmission struct {
+	o         *Orchestrator
+	workspace string
+	active    bool
+}
+
+// beginWorkspaceAdmission reads the workspace and registers its reservation
+// under the same lock, so a file change cannot land between the read and the
+// reservation.
+func (o *Orchestrator) beginWorkspaceAdmission(ctx context.Context, workspace string) (*workspaceAdmission, contracts.Workspace, error) {
+	o.runMu.Lock()
+	defer o.runMu.Unlock()
+	w, err := o.Workspace(ctx, workspace)
+	if err != nil {
+		return nil, contracts.Workspace{}, err
+	}
+	o.runAdmissions[workspace]++
+	return &workspaceAdmission{o: o, workspace: workspace, active: true}, w, nil
+}
+
+// releaseLocked drops this admission from the busy set. The caller holds
+// o.runMu and has already registered the fileRun when promoting.
+func (a *workspaceAdmission) releaseLocked() {
+	if !a.active {
+		return
+	}
+	a.active = false
+	if count := a.o.runAdmissions[a.workspace]; count > 1 {
+		a.o.runAdmissions[a.workspace] = count - 1
+	} else {
+		delete(a.o.runAdmissions, a.workspace)
+	}
+}
+
+func (a *workspaceAdmission) release() {
+	a.o.runMu.Lock()
+	defer a.o.runMu.Unlock()
+	a.releaseLocked()
+}
+
 func (o *Orchestrator) workspaceBusyLocked(workspace string) bool {
+	if o.runAdmissions[workspace] > 0 {
+		return true
+	}
 	busy := false
 	o.fileRuns.Range(func(_, value any) bool {
 		if value.(*fileRun).workspace == workspace {

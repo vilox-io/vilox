@@ -1,3 +1,5 @@
+import { UiTestLease } from './UiTestLane';
+
 export interface NativePoint { x: number; y: number; }
 export interface NativeWindowFilter { focused: boolean; bundleName?: string; }
 export interface NativeWindowHandle {
@@ -33,7 +35,10 @@ export enum ComponentLookupStage {
 export interface UiTestBackend {
   accessibilityScope(): AccessibilityScope;
   forObservation(current: () => void): UiTestBackend;
+  acquireOperation(deadline?: number): Promise<UiTestLease>;
   cleanup(drain?: boolean): Promise<void>;
+  cleanupOwned(drain?: boolean): Promise<void>;
+  previewScreenshot(): Promise<ArrayBuffer | undefined>;
   // Opaque wake markers. Their value only proves that a later sample is fresh;
   // it is not an external version or proof field.
   changeToken(): Promise<string | undefined>;

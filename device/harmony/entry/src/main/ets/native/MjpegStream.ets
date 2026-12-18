@@ -135,9 +135,11 @@ export class MjpegStream {
       return;
     }
     const started = Date.now();
-    // A screenshot and input share the official UiTest lane. DirectUiTest
-    // rejects the concurrent call, so this frame is simply dropped.
-    this.driver.screenshot().then(async (png: ArrayBuffer): Promise<void> => {
+    // Preview captures only while no operation holds or awaits the UiTest lane.
+    // Pending operations drop this frame instead of competing with their SDK
+    // calls and cleanup.
+    this.driver.previewScreenshot().then(async (png: ArrayBuffer | undefined): Promise<void> => {
+      if (png === undefined) { return; }
       // One screenshot per cycle; each receiver gets its requested maxSide.
       for (const client of Array.from(this.clients.values())) {
         if (!client.due(started)) { continue; }
@@ -147,7 +149,7 @@ export class MjpegStream {
         });
       }
     }).catch((): void => {
-      // Input owns the lane; drop this screenshot and keep the stream alive.
+      // A failed or paused preview frame is dropped; the stream stays alive.
     }).finally((): void => {
       if (token === this.epoch && this.running) {
         setTimeout((): void => this.capture(token), 1000 / 15);

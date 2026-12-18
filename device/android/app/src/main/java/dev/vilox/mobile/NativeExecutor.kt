@@ -42,6 +42,24 @@ internal fun nativeActSupport(sdk: Int): JSONObject = JSONObject()
     .put("verifyKinds", org.json.JSONArray(listOf("none", "valueEquals", "gone", "appears")))
     .put("captureKinds", org.json.JSONArray(listOf("none", "afterScreenshot", "afterTreeDiff")))
 
+internal data class ExecuteOutcome(val status: String, val code: String, val partial: Boolean)
+
+internal fun executeCompletionOutcome(
+    completion: InputCompletion,
+    append: Boolean,
+    appendAfter: String?,
+    appendBaseline: String?,
+): ExecuteOutcome {
+    if (append && completion.status == "completed" && (appendAfter == null || appendAfter == appendBaseline)) {
+        return ExecuteOutcome("failed", "TEXT_MUTATION_UNCONFIRMED", true)
+    }
+    return ExecuteOutcome(
+        if (completion.status == "interrupted") "failed" else completion.status,
+        completion.code,
+        completion.partial,
+    )
+}
+
 /** Operation selection is separate from capture and from the owned event sequence. */
 internal class NativeExecutor(private val ui: UiAutomation, private val session: ExecutionSession, private val systemApps: List<String>, private val context: Context, private val userId: Int, commandScript: String) {
     private data class InputGeometryFact(val phase: String, val time: Long, val index: Int,
@@ -135,7 +153,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         val cadence = mutableListOf<PressCadenceFact>()
         pressCadence = cadence
         activeAct = request
-        return try { NativeAct(scoped).run(request, check) }
+        return try { NativeAct(scoped).run(request, check, task.deadlineMs) }
         finally {
             pointerTiming = null
             pressCadence = null
@@ -1019,11 +1037,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 .put("readbackErrorType", appendReadbackError ?: JSONObject.NULL)
                 .toString())
         }
-        val mutationUnconfirmed = appendNode != null && completion.status == "completed" &&
-            (appendAfter == null || appendAfter == appendBaseline)
-        val code = if (mutationUnconfirmed) "TEXT_MUTATION_UNCONFIRMED" else completion.code
-        return session.finish(admitted, if (completion.status == "interrupted") "failed" else completion.status,
-            code, completion.partial)
+        val outcome = executeCompletionOutcome(completion, appendNode != null, appendAfter, appendBaseline)
+        return session.finish(admitted, outcome.status, outcome.code, outcome.partial)
     }
 
     private fun awaitForeground(task: ExecutionSession.Task, accepts: (String) -> Boolean): String? {

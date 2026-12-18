@@ -282,6 +282,10 @@ func (s *Service) Step(ctx context.Context, workspace string, params map[string]
 	return s.step(ctx, workspace, id)
 }
 
+func (s Session) liveDecision() bool {
+	return s.modelCapability() == model.DecideCapability
+}
+
 func (s *Service) step(ctx context.Context, workspace, id string) (Session, error) {
 	if err := ctx.Err(); err != nil {
 		return Session{}, err
@@ -314,8 +318,9 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		return session, nil
 	}
 	ctx = model.WithMainConnection(ctx, session.MainConnectionID)
+	capability := session.modelCapability()
 	respond := s.Generate
-	if session.Screen != nil || session.Web != nil {
+	if capability == model.DecideCapability {
 		respond = s.Decide
 	}
 	if respond == nil {
@@ -324,18 +329,20 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
 		return session, errors.New(session.Error)
 	}
+	live := session.liveDecision()
 	instructions := systemPrompt
-	if session.LiveOnly {
+	if live {
 		instructions = livePrompt
 	}
 	var modelInfo *promptModelInfo
-	if !session.LiveOnly {
+	if !live {
 		modelInfo = s.promptModelInfo(ctx, workspace, session)
 	}
 	if session.webToolsAllowed() {
 		instructions += "\n" + webToolPrompt
 	}
-	output, err := respond(s.recordCalls(ctx, &session, session.Step+1, ""), workspace, session.ID, instructions, loopPrompt(session, modelInfo))
+	instructions += "\n" + capabilityPrompt(capability)
+	output, err := respond(s.recordCalls(ctx, &session, session.Step+1, ""), workspace, session.ID, instructions, loopPrompt(session, capability, modelInfo))
 	if ctx.Err() != nil {
 		return Session{}, ctx.Err()
 	}
@@ -370,7 +377,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	session.Step++
 	switch reply.Type {
 	case ActionTool:
-		return s.performTool(ctx, session, reply)
+		return s.performTool(ctx, session, capability, reply)
 	case ActionAsk:
 		s.appendMessage(&session, MessageAssistant, reply.Text, map[string]any{"reason": reply.Reason})
 		session.Status = StatusWaitingUser
@@ -502,14 +509,10 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 	return session, nil
 }
 
-func (s *Service) performTool(ctx context.Context, session Session, reply Action) (Session, error) {
+func (s *Service) performTool(ctx context.Context, session Session, capability string, reply Action) (Session, error) {
 	method := strings.TrimSpace(reply.Method)
-	if !session.allowedTool(method) {
-		session.Status = StatusFailed
-		session.Error = "AGENT_TOOL_NOT_ALLOWED"
-		s.appendMessage(&session, MessageSystem, "模型选择了白名单外工具。", map[string]any{"method": method})
-		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error, "method": method})
-		return session, errors.New(session.Error)
+	if !session.allowedTool(capability, method) {
+		return s.rejectTool(ctx, session, capability, method)
 	}
 	params := map[string]any{}
 	if len(reply.Params) > 0 {
@@ -551,16 +554,26 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 		delete(params, "arguments")
 		delete(params, "abilityName")
 	}
-	if session.LiveOnly {
+	if session.liveDecision() {
 		// Bind to the exact session snapshot that produced this decision.
 		// Explicit conflicting targets still go through the normal checks.
-		if _, supplied := params["deviceId"]; !supplied {
-			params["deviceId"] = session.Target.DeviceID
+		deviceID := session.Target.DeviceID
+		if deviceID == "" && session.Screen != nil {
+			deviceID = session.Screen.DeviceID
+		}
+		if _, supplied := params["deviceId"]; !supplied && deviceID != "" {
+			params["deviceId"] = deviceID
 		}
 		if _, supplied := params["appId"]; !supplied && (method == "app.launch" || method == "app.stop") {
-			params["appId"] = session.Target.App
+			app := stringValue(session.Target.App)
+			if app == "" && session.Screen != nil {
+				app = session.Screen.AppID
+			}
+			if app != "" {
+				params["appId"] = app
+			}
 		}
-		if _, supplied := params["observationId"]; !supplied && method == "device.act" && session.Screen != nil {
+		if _, supplied := params["observationId"]; !supplied && method == "device.act" && session.Screen != nil && session.Screen.ObservationID != "" {
 			params["observationId"] = session.Screen.ObservationID
 		}
 	}
@@ -628,18 +641,25 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error, "method": method})
 		return session, err
 	}
+	var pluginReview PluginReview
+	if method == "plugin.invoke" {
+		review, err := s.ReviewPlugin(ctx, session.WorkspaceID, stringValue(params["pluginId"]), stringValue(params["action"]))
+		if err != nil {
+			session.Status = StatusFailed
+			session.Error = err.Error()
+			return session, s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
+		}
+		if review.RequiresDecide && capability != model.DecideCapability {
+			return s.rejectTool(ctx, session, capability, method)
+		}
+		pluginReview = review
+	}
 	if kind, reason := RiskApproval(method, encoded); kind != "" {
 		if method == "plugin.invoke" {
-			version, summary, err := s.ReviewPlugin(ctx, session.WorkspaceID, stringValue(params["pluginId"]), stringValue(params["action"]))
-			if err != nil {
-				session.Status = StatusFailed
-				session.Error = err.Error()
-				return session, s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
-			}
 			delete(params, "confirm")
-			params["expectedVersion"] = version
+			params["expectedVersion"] = pluginReview.Version
 			encoded = encode(params)
-			reason = summary
+			reason = pluginReview.Summary
 		}
 		approval := &Approval{ID: store.ID("approval"), Kind: kind, Reason: reason, Method: method, Params: encoded, CreatedAt: store.Now()}
 		session.Pending = approval
@@ -649,6 +669,14 @@ func (s *Service) performTool(ctx context.Context, session Session, reply Action
 		return session, err
 	}
 	return s.executeTool(ctx, session, method, params)
+}
+
+func (s *Service) rejectTool(ctx context.Context, session Session, capability, method string) (Session, error) {
+	session.Status = StatusFailed
+	session.Error = "AGENT_TOOL_NOT_ALLOWED"
+	s.appendMessage(&session, MessageSystem, "模型选择了当前角色不可用的工具。", map[string]any{"method": method, "capability": capability})
+	_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error, "method": method, "capability": capability})
+	return session, errors.New(session.Error)
 }
 
 // A rejected parameter or selector decision never reached the device. Record
@@ -693,7 +721,7 @@ func rejectedActionTarget(params map[string]any) map[string]any {
 	}
 	if action == "tap" || action == "longPress" {
 		if text, ok := params["targetText"].(string); ok && text != "" {
-			target["targetText"] = redactSensitiveText(screenText(text))
+			target["targetText"] = screenText(text)
 		}
 	}
 	if action == "scroll" {
@@ -736,6 +764,7 @@ func (s *Service) executeTool(ctx context.Context, session Session, method strin
 }
 
 func (s *Service) executeToolWithReadback(ctx context.Context, session Session, method string, params map[string]any, stopReadback func()) (Session, error) {
+	live := session.liveDecision() || liveObservationRequired(ctx)
 	finishReadback := func() {
 		if stopReadback != nil {
 			stopReadback()
@@ -957,18 +986,22 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	}
 	// Read back the live state before asking the model to decide again.
 	// Recording the action first keeps a failed observation from replaying it.
+	readbackCtx := ctx
+	if live {
+		readbackCtx = requireLiveObservation(ctx)
+	}
 	if method == "web.click" && params["readback"] == "native" {
-		return s.executeTool(ctx, session, "device.observe", map[string]any{"deviceId": session.Target.DeviceID, "tree": true})
+		return s.executeTool(readbackCtx, session, "device.observe", map[string]any{"deviceId": session.Target.DeviceID, "tree": true})
 	}
 	if isWebInput(method) {
-		return s.executeTool(ctx, session, "web.observe", map[string]any{"deviceId": session.Target.DeviceID, "rootPath": params["rootPath"]})
+		return s.executeTool(readbackCtx, session, "web.observe", map[string]any{"deviceId": session.Target.DeviceID, "rootPath": params["rootPath"]})
 	}
 	if method == "device.act" || method == "app.launch" || (method == "web.observe" && session.Web == nil) {
 		readback := map[string]any{"deviceId": params["deviceId"], "tree": true}
 		if launchWatch != nil {
-			return s.executeToolWithReadback(ctx, session, "device.observe", readback, launchWatch)
+			return s.executeToolWithReadback(readbackCtx, session, "device.observe", readback, launchWatch)
 		}
-		return s.executeTool(ctx, session, "device.observe", readback)
+		return s.executeTool(readbackCtx, session, "device.observe", readback)
 	}
 	return s.step(ctx, session.WorkspaceID, session.ID)
 }

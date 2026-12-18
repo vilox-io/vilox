@@ -33,8 +33,18 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	ws := r.WorkspaceID
 	switch r.Method {
 	case "workspace.list":
-		return s.allowedWorkspaces(ctx, p)
+		workspaces, err := s.allowedWorkspaces(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		for index := range workspaces {
+			workspaces[index] = projectWorkspaceExampleVersion(workspaces[index])
+		}
+		return workspaces, nil
 	case "workspace.create":
+		if _, exists := x["example"]; exists {
+			return nil, errors.New("WORKSPACE_EXAMPLE_UNSUPPORTED: workspace.create no longer accepts example; use lab.install to install the managed Lab")
+		}
 		s.mutation.Lock()
 		defer s.mutation.Unlock()
 		if str(x, "root") != "" {
@@ -193,9 +203,25 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		if target == "" {
 			target = ws
 		}
-		w, e := s.workspace(ctx, target)
+		w, e := s.storedWorkspace(ctx, target)
 		if e != nil {
 			return nil, e
+		}
+		labWorkspace := isLabWorkspace(w)
+		var labEntries map[string]labInstalledPlatform
+		labVersion := ""
+		if labWorkspace {
+			state, err := s.loadLabWorkspaceState(ctx, p, target)
+			if err != nil {
+				return nil, err
+			}
+			if err := validateLabWorkspaceUpdate(x, state.platforms); err != nil {
+				return nil, err
+			}
+			labEntries = state.platforms
+			if state.recordFound {
+				labVersion = state.record.Version
+			}
 		}
 		if x["name"] != nil {
 			w.Name = str(x, "name")
@@ -225,6 +251,11 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 			w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{}
 			environmentChanged = true
 		}
+		if labWorkspace {
+			w, _ = projectLabWorkspace(w, labEntries, labVersion)
+		} else {
+			w.ExampleVersion = ""
+		}
 		if err := validateWorkspace(w); err != nil {
 			return nil, err
 		}
@@ -240,6 +271,40 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
+}
+
+func isLabWorkspace(workspace contracts.Workspace) bool {
+	return workspace.Managed && workspace.ExampleCase != ""
+}
+
+func validateLabWorkspaceUpdate(x map[string]any, entries map[string]labInstalledPlatform) error {
+	managed := errors.New("LAB_APPLICATION_MANAGED: managed Lab application ID and platform mappings are owned by lab.install")
+	if raw, exists := x["appId"]; exists && raw != nil {
+		appID, ok := raw.(string)
+		if !ok || appID != labApplicationID {
+			return managed
+		}
+	}
+	if raw, exists := x["apps"]; exists && raw != nil {
+		apps, err := decodeParams[map[string]string](raw)
+		if err != nil {
+			return err
+		}
+		for _, platform := range labPlatformOrder {
+			entry, installed := entries[platform]
+			value, present := apps[platform]
+			if installed {
+				if !present || value != entry.AppID {
+					return managed
+				}
+				continue
+			}
+			if present && strings.TrimSpace(value) != "" {
+				return managed
+			}
+		}
+	}
+	return nil
 }
 
 // resolveWorkspaceRoot canonicalizes a caller-supplied external workspace
@@ -352,6 +417,10 @@ func createManagedWorkspace(ctx context.Context, db *store.Store, x map[string]a
 }
 
 func putWorkspace(ctx context.Context, db *store.Store, x map[string]any, root string, managed bool, exampleCase string) (contracts.Workspace, error) {
+	return putWorkspaceWithVersion(ctx, db, x, root, managed, exampleCase, "")
+}
+
+func putWorkspaceWithVersion(ctx context.Context, db *store.Store, x map[string]any, root string, managed bool, exampleCase, exampleVersion string) (contracts.Workspace, error) {
 	apps, e := decodeParams[map[string]string](x["apps"])
 	if e != nil {
 		return contracts.Workspace{}, e
@@ -364,6 +433,7 @@ func putWorkspace(ctx context.Context, db *store.Store, x map[string]any, root s
 		Managed:        managed,
 		Apps:           apps,
 		ExampleCase:    exampleCase,
+		ExampleVersion: exampleVersion,
 		AllowedApps:    map[string][]string{},
 		BackendOrigins: stringsParam(x, "backendOrigins"),
 		Policy: map[string]any{
@@ -425,6 +495,14 @@ func putWorkspace(ctx context.Context, db *store.Store, x map[string]any, root s
 }
 
 func (s *Server) workspace(ctx context.Context, id string) (contracts.Workspace, error) {
+	workspace, err := s.storedWorkspace(ctx, id)
+	if err != nil {
+		return workspace, err
+	}
+	return projectWorkspaceExampleVersion(workspace), nil
+}
+
+func (s *Server) storedWorkspace(ctx context.Context, id string) (contracts.Workspace, error) {
 	var workspace contracts.Workspace
 	_, err := s.Store.Get(ctx, "workspace", id, &workspace)
 	return workspace, err

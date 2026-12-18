@@ -3,6 +3,7 @@ import { Badge } from "../../ui";
 import {
   applicationKey,
   DEVICE_KINDS,
+  isManagedLabWorkspace,
   listWorkspaceApplications,
   PLATFORMS,
 } from "./app-management";
@@ -45,6 +46,7 @@ export function ApplicationTargetsView({
 
 export function WorkspaceApplicationSummary({ workspace }: { workspace: WorkspaceView }) {
   const applications = listWorkspaceApplications(workspace);
+  const labManaged = isManagedLabWorkspace(workspace);
   return (
     <div className="wm-workspace-apps" aria-label={`${workspace.name} 的应用`}>
       <div className="wm-workspace-apps-head">
@@ -60,6 +62,9 @@ export function WorkspaceApplicationSummary({ workspace }: { workspace: Workspac
                 <Badge tone={application.kind === "primary" ? "info" : "muted"}>
                   {application.kind === "primary" ? "主应用" : "附加应用"}
                 </Badge>
+                {labManaged && application.kind === "primary" && (
+                  <Badge tone="muted" title="由 Lab 安装自动维护">只读映射</Badge>
+                )}
                 {application.id ? (
                   <code className="wm-logical-id" title={`应用标识：${application.id}`}>{application.id}</code>
                 ) : (

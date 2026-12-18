@@ -144,7 +144,12 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 				if item.Editable && node.InputProtection == "public" && utf8.RuneCountInString(node.Text) > 120 {
 					value := []rune(node.Text)
 					item.LengthUTF16 = len(utf16.Encode(value))
-					item.TextTail = string(value[len(value)-12:])
+					clean := []rune(redactSensitiveText(node.Text))
+					if len(clean) > 12 {
+						item.TextTail = string(clean[len(clean)-12:])
+					} else {
+						item.TextTail = string(clean)
+					}
 				}
 				if node.Label != nil {
 					item.Label = screenText(*node.Label)
@@ -234,7 +239,7 @@ func actionCaption(children []contracts.UINode) *contracts.UINode {
 }
 
 func screenText(text string) string {
-	runes := []rune(strings.TrimSpace(text))
+	runes := []rune(redactSensitiveText(strings.TrimSpace(text)))
 	if len(runes) > 120 {
 		return string(runes[:120]) + "…"
 	}
@@ -262,11 +267,11 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 	}
 	var target map[string]any
 	switch {
-	case n.Text != "" && !n.Editable && !strings.HasSuffix(n.Text, "…"):
+	case n.Text != "" && !n.Editable && !strings.HasSuffix(n.Text, "…") && !sensitiveText(n.Text):
 		target = map[string]any{"text": n.Text}
 	case n.ID != "":
 		target = map[string]any{"id": n.ID}
-	case n.Label != "" && !strings.HasSuffix(n.Label, "…"):
+	case n.Label != "" && !strings.HasSuffix(n.Label, "…") && !sensitiveText(n.Label):
 		target = map[string]any{"label": n.Label}
 	default:
 		return nil, errors.New("AGENT_NODE_NEEDS_ANCHOR")
@@ -443,17 +448,35 @@ func (s *liveScreen) modelView() *modelScreen {
 		ValuesRedacted: s.ValuesRedacted,
 	}
 	for index, node := range s.Nodes {
-		if node.InputProtection != "protected" && node.InputProtection != "unknown" {
-			view.Nodes[index] = node
+		if node.modelProtected() {
+			protection := node.InputProtection
+			if protection != "protected" && protection != "unknown" {
+				if node.Protected {
+					protection = "protected"
+				} else {
+					protection = "unknown"
+				}
+			}
+			view.Nodes[index] = redactedScreenNode{
+				Ref:             node.Ref,
+				Protected:       node.Protected || protection == "protected",
+				InputProtection: protection,
+			}
 			continue
 		}
-		view.Nodes[index] = redactedScreenNode{
-			Ref:             node.Ref,
-			Protected:       node.Protected,
-			InputProtection: node.InputProtection,
-		}
+		node.Text = screenText(node.Text)
+		node.Label = screenText(node.Label)
+		node.TextTail = redactSensitiveText(node.TextTail)
+		view.Nodes[index] = node
 	}
 	return view
+}
+
+func (n screenNode) modelProtected() bool {
+	if n.Protected || n.InputProtection == "protected" || n.InputProtection == "unknown" {
+		return true
+	}
+	return n.InputProtection == "" && n.Editable
 }
 
 // Keep repeated input compact in the tool trace. Both execution and draft
@@ -548,7 +571,7 @@ func (s *liveScreen) observedText() []observedText {
 	}
 	var values []observedText
 	for _, node := range s.Nodes {
-		if node.ID == "" || counts[node.ID] != 1 || node.Protected {
+		if node.ID == "" || counts[node.ID] != 1 || node.modelProtected() {
 			continue
 		}
 		if !node.Editable && node.Text == "" && node.Checked == nil {

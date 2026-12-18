@@ -2,7 +2,7 @@ import util from '@ohos.util';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeAppContext,
   NativeActRequest, NativeActResult } from '../protocol/Generated';
-import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure } from './ExecutionSession';
+import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { Bootstrap } from './Connection';
 import { NativeExecutor, Capture } from './NativeExecutor';
 import { UiTestBackend } from './UiTestBackend';
@@ -10,6 +10,7 @@ import { NativeObservationFailure, ObservationFailureCode, CaptureStage, nativeS
 import { actNow } from './NativeAct';
 import { runtimeBootIdentity } from './RuntimeBoot';
 import { EditorLayoutReader } from './EditorLayout';
+import { UiTestLease, UiTestLaneTimeout } from './UiTestLane';
 
 // Owns one execution session and one SDK lane for its entire lifetime. HTTP
 // connections own no mutable UI state and cannot turn EOF into cancellation.
@@ -45,6 +46,14 @@ export class NativeRuntime {
       throw new ExecutionAdmissionFailure('HARMONY_TEST_OBSERVER_UNAVAILABLE');
     }
   }
+  private async acquireLane(deadline?: number): Promise<UiTestLease> {
+    try {
+      return await this.driver.acquireOperation(deadline);
+    } catch (error) {
+      if (error instanceof UiTestLaneTimeout) { throw new ExecutionAdmissionFailure('TIMEOUT'); }
+      throw error as Error;
+    }
+  }
   async hello(deviceId: string, verifySDK: boolean = false): Promise<NativeHello> {
     if (deviceId !== this.config.deviceId) { throw new ExecutionAdmissionFailure('NATIVE_DEVICE_CHANGED'); }
     if (verifySDK) {
@@ -70,7 +79,12 @@ export class NativeRuntime {
       // Keep the stopped session until its original SDK observer has
       // qualified; opening cannot repair a dead observer.
       await this.qualifySDK();
-      await this.executor.close();
+      const lease = await this.acquireLane();
+      try {
+        await this.executor.close();
+      } finally {
+        lease.release();
+      }
       this.session = new ExecutionSession(util.generateRandomUUID(true));
       this.executor = new NativeExecutor(this.session, this.driver, this.output, this.editor);
       return await this.hello(this.config.deviceId);
@@ -93,16 +107,27 @@ export class NativeRuntime {
       return this.actResult(request, code === 'NATIVE_SESSION_CHANGED' ? 'SESSION_CHANGED' : code === 'NATIVE_SESSION_BUSY' ?
         'SESSION_BUSY' : 'SESSION_STOPPING');
     }
+    let lease: UiTestLease | undefined;
+    let executed = false;
     // Admission settles in this finally whatever the executor or cleanup does.
     try {
       let result: NativeActResult;
-      try { result = await this.executor.act(request, task); }
-      catch (error) {
-        result = this.actResult(request, task.inFlight ? 'INJECTION_UNCONFIRMED' : 'INJECTION_FAILED');
-        result.effect = task.inFlight ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';
+      try {
+        lease = await this.acquireLane(task.deadline);
+        this.session.check(task);
+        executed = true;
+        result = await this.executor.act(request, task);
       }
-      if (!task.inFlight) {
-        try { await this.driver.cleanup(true); }
+      catch (error) {
+        const timedOut = error instanceof ExecutionAdmissionFailure && error.code === 'TIMEOUT';
+        const stopped = error instanceof ExecutionStopped || this.session.status().state === 'stopping';
+        result = this.actResult(request, task.effectUncertain ? 'INJECTION_UNCONFIRMED' :
+          stopped ? 'CANCELLED' : timedOut ? 'TIMEOUT' : 'INJECTION_FAILED');
+        result.effect = task.effectUncertain ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';
+      }
+      if (executed && !task.inFlight && !task.cleanupAttempted) {
+        task.cleanupAttempted = true;
+        try { await this.driver.cleanupOwned(true); }
         catch (error) {
           // Cleanup uncertainty cannot erase a settled SDK input completion.
           if (result.failure === undefined) { result.failure = 'CAPTURE_FAILED'; }
@@ -111,7 +136,10 @@ export class NativeRuntime {
       if (result.failure === undefined && this.session.status().state === 'stopping') { result.failure = 'CANCELLED'; }
       if (result.failure === undefined && task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
       return result;
-    } finally { this.session.finish(task); }
+    } finally {
+      try { this.session.finish(task); }
+      finally { if (lease !== undefined) { lease.release(); } }
+    }
   }
   async execute(command: NativeCommand): Promise<NativeExecutionReply> {
     let task: ExecutionTask;
@@ -123,22 +151,31 @@ export class NativeRuntime {
       const code = error instanceof ExecutionAdmissionFailure ? error.code : 'NATIVE_REQUEST_INVALID';
       return this.session.reply(command, 'rejected', code);
     }
+    let lease: UiTestLease | undefined;
+    let executed = false;
     // Admission settles in this finally whatever the executor or cleanup does.
     try {
       let result: NativeExecutionReply;
-      try { this.session.check(task); result = await this.executor.execute(command, task); }
+      try {
+        this.session.check(task);
+        lease = await this.acquireLane(task.deadline);
+        this.session.check(task);
+        executed = true;
+        result = await this.executor.execute(command, task);
+      }
       catch (error) {
-        const uncertain = task.inFlight;
+        const uncertain = task.effectUncertain;
         const timedOut = error instanceof ExecutionAdmissionFailure && error.code === 'TIMEOUT';
-        const stopped = this.session.status().state === 'stopping';
+        const stopped = error instanceof ExecutionStopped || this.session.status().state === 'stopping';
         result = this.session.reply(command, uncertain || stopped ? 'interrupted' : task.completedEffects > 0 ? 'failed' : 'rejected',
           uncertain ? 'NATIVE_SDK_COMPLETION_UNCONFIRMED' : stopped ? 'NATIVE_SESSION_STOPPING' : timedOut ? 'TIMEOUT' : 'NATIVE_OPERATION_FAILED', task.completedEffects > 0);
       }
-      if (!task.inFlight) {
-        try { await this.driver.cleanup(true); }
+      if (executed && !task.inFlight && !task.cleanupAttempted) {
+        task.cleanupAttempted = true;
+        try { await this.driver.cleanupOwned(true); }
         catch (error) {
           result = this.session.reply(command, task.completedEffects > 0 ? 'failed' : 'interrupted',
-            'NATIVE_CLEANUP_UNCONFIRMED', task.completedEffects > 0);
+            task.effectUncertain ? 'NATIVE_SDK_COMPLETION_UNCONFIRMED' : 'NATIVE_CLEANUP_UNCONFIRMED', task.completedEffects > 0);
         }
       }
       if (this.session.status().state === 'stopping' && result.status !== 'interrupted') {
@@ -148,7 +185,10 @@ export class NativeRuntime {
         result = this.session.reply(command, task.completedEffects > 0 ? 'failed' : 'rejected', 'TIMEOUT', task.completedEffects > 0);
       }
       return result;
-    } finally { this.session.finish(task); }
+    } finally {
+      try { this.session.finish(task); }
+      finally { if (lease !== undefined) { lease.release(); } }
+    }
   }
   private async read<T>(id: string, action: (current: () => void) => Promise<T>, current?: () => void): Promise<T> {
     let task: ExecutionTask;
@@ -159,16 +199,19 @@ export class NativeRuntime {
         ObservationFailureCode.Busy : ObservationFailureCode.SessionStopping;
       throw new NativeObservationFailure(code);
     }
-    const check = (): void => { this.session.check(task); if (current) { current(); } };
+    let lease: UiTestLease | undefined;
     // Admission settles in this finally whatever the read or cleanup does.
     try {
+      lease = await this.acquireLane();
+      const check = (): void => { this.session.check(task); if (current) { current(); } };
       let result: T | undefined;
       let failure: Object | undefined;
       try { result = await action(check); }
       catch (error) {
         failure = this.session.status().state === 'stopping' ? new NativeObservationFailure(ObservationFailureCode.SessionStopping) : error as Object;
       }
-      try { await this.driver.cleanup(true); }
+      task.cleanupAttempted = true;
+      try { await this.driver.cleanupOwned(true); }
       catch (error) {
         if (failure instanceof NativeObservationFailure) { failure.recordStage(CaptureStage.Cleanup, error); }
         else { failure = new NativeObservationFailure(ObservationFailureCode.CaptureFailed, CaptureStage.Cleanup, error); }
@@ -177,7 +220,10 @@ export class NativeRuntime {
         if (failure !== undefined) { throw failure as Error; }
         check(); this.executor.commitRead(); return result as T;
       } finally { this.executor.discardRead(); }
-    } finally { this.session.finish(task); }
+    } finally {
+      try { this.session.finish(task); }
+      finally { if (lease !== undefined) { lease.release(); } }
+    }
   }
   async observe(id: string, projection: string, current?: () => void): Promise<Capture> {
     return this.read(id, (check: () => void) => this.executor.observe(projection, check), current);

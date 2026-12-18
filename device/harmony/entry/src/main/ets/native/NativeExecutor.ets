@@ -208,7 +208,8 @@ export class NativeExecutor implements ActPort {
       // A frame contains copied facts, never SDK window handles. Release those
       // handles before another local sample, including a long missing-target wait.
       timing.start('cleanup');
-      try { await this.driver.cleanup(true); }
+      task.cleanupAttempted = true;
+      try { await this.driver.cleanupOwned(true); }
       catch (error) {
         outcome = 'cleanup_failed'; failedStage = timing.current(); timing.start('failureDiagnostic');
         phase = 'cleanup'; readAPI = 'BackendObjectsCleaner'; failed(error as Object, 'cleanup_exception');
@@ -259,11 +260,10 @@ export class NativeExecutor implements ActPort {
       this.actFrame = undefined;
       this.actTargetIdentity = undefined;
       try {
-        if (!task.inFlight) {
-          timing.start('cleanup');
-          try { await this.driver.cleanup(true); }
-          catch (error) { replyReturned = false; failedStage = 'cleanup'; throw new ActFailure('CAPTURE_FAILED'); }
-        }
+        timing.start('cleanup');
+        task.cleanupAttempted = true;
+        try { await this.driver.cleanupOwned(true); }
+        catch (error) { replyReturned = false; failedStage = 'cleanup'; throw new ActFailure('CAPTURE_FAILED'); }
       } finally {
         timing.stop();
         const ended = actNow();
@@ -737,7 +737,7 @@ export class NativeExecutor implements ActPort {
     return this.session.reply(command, result.status, result.code, task.completedEffects > 0 && result.status !== 'completed');
   }
   async close(): Promise<void> {
-    await this.driver.cleanup(true);
+    await this.driver.cleanupOwned(true);
     this.frames = []; this.discardRead();
   }
   private completion(status: string, code: string): OperationCompletion {
@@ -890,12 +890,22 @@ export class NativeExecutor implements ActPort {
         await this.validateActTargetIdentity(command, task, frame, timing);
       }
       timing.start('stepAdmission');
-      await this.session.step(task, async (): Promise<void> => {
-        diagnostic('sdk_call_admitted');
-        sdkStarted = true; sdkStartMs = actNow(); timing.start('sdk');
-        try { await action(); sdkCompleted = true; }
-        catch (error) { sdkCode = nativeSDKCode(error as Object); failedStage = 'sdk'; throw error as Error; }
-        finally { sdkEndMs = actNow(); timing.start('stepSettlement'); }
+      await this.session.step(task, (): Promise<void> => {
+        const callStarted = actNow();
+        let pending: Promise<void>;
+        try {
+          pending = action();
+        } catch (error) {
+          sdkCode = nativeSDKCode(error as Object); failedStage = 'sdk';
+          throw error as Error;
+        }
+        sdkStarted = true; sdkStartMs = callStarted; timing.start('sdk'); diagnostic('sdk_call_admitted');
+        return pending.then((): void => {
+          sdkCompleted = true; sdkEndMs = actNow(); timing.start('stepSettlement');
+        }).catch((error: Object): void => {
+          sdkCode = nativeSDKCode(error); failedStage = 'sdk'; sdkEndMs = actNow(); timing.start('stepSettlement');
+          throw error as Error;
+        });
       });
       completed = true;
     } finally {
@@ -1168,17 +1178,18 @@ export class NativeExecutor implements ActPort {
     const p = command.params as Params;
     const launch: AbilityLaunch = { app: p.app, abilityName: expected?.abilityName ?? p.abilityName, arguments: p.arguments };
     try {
-      await this.session.step(task, async () => {
+      await this.session.step(task, (): Promise<void> => {
         this.lifecycleDiagnostic(command, 'aa_start_dispatch');
-        await this.editor.launch(launch, task.deadline!, (): void => this.session.check(task));
-        this.lifecycleDiagnostic(command, 'aa_start_api_completed');
+        return this.editor.launch(launch, task.deadline!, (): void => this.session.check(task)).then((): void => {
+          this.lifecycleDiagnostic(command, 'aa_start_api_completed');
+        });
       });
     } catch (error) {
-      if (!task.inFlight) { throw error as Error; }
+      if (!task.effectUncertain) { throw error as Error; }
       this.diagnostic('VILOX_ABILITY_START_FAILURE ' + JSON.stringify({ requestId: command.requestId,
         stage: error instanceof EditorLayoutFailure ? error.stage : 'launch', sdkCode: nativeSDKCode(error as Object) }));
       this.editor.confirmSettled();
-      task.inFlight = false;
+      task.effectUncertain = false;
       this.session.check(task);
       return this.completion('failed', 'aa_start_completed_error');
     }

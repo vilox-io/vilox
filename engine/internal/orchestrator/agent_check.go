@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"strings"
+	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/model"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
@@ -35,7 +38,7 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		if err != nil {
 			switch errs.CodeOf(err) {
 			case "AGENT_PROTECTED_SCREEN":
-				return unverifiedAgentCheck(c, assertion, id, "protected input", err.Error())
+				return protectedAgentCheck(c, assertion, id, "protected input", err.Error())
 			case "AGENT_OBSERVATION_SCREENSHOT_UNAVAILABLE":
 				return unverifiedAgentCheck(c, assertion, id, "screenshot unavailable", err.Error())
 			}
@@ -43,19 +46,25 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 			return stepOutcome{Assertion: assertion, Target: id, Err: err}
 		}
 	} else {
-		observation, _, err := c.observeCombined(ctx)
+		started := time.Now()
+		raw, err := c.readFrame(ctx, contracts.ObserveCombined, providers.CaptureOptions{})
+		// Refuse protected or unclassified editable content before validation,
+		// publishing, or storing any captured pixels/tree.
+		if contracts.HasProtectedInput(raw.Tree) {
+			return protectedAgentCheck(c, assertion, id, "protected input", "AGENT_PROTECTED_SCREEN")
+		}
 		if err != nil {
 			return unverifiedAgentCheck(c, assertion, id, "screen unavailable", "SCREENSHOT_UNAVAILABLE: "+err.Error())
 		}
-		if contracts.HasProtectedInput(observation.Tree) {
-			return unverifiedAgentCheck(c, assertion, id, "protected input", "AGENT_PROTECTED_SCREEN")
+		observed, err = c.recordObservation(raw, started)
+		if err != nil {
+			return unverifiedAgentCheck(c, assertion, id, "screen unavailable", "SCREENSHOT_UNAVAILABLE: "+err.Error())
 		}
-		if observation.ScreenshotRef != "" {
-			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observation.ScreenshotRef})
+		if observed.ScreenshotRef != "" {
+			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observed.ScreenshotRef})
 		}
-		observed = observation
-		if observation.TreeRef != "" {
-			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observation.TreeRef})
+		if observed.TreeRef != "" {
+			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: observed.TreeRef})
 		}
 		if len(refs) == 0 {
 			return unverifiedAgentCheck(c, assertion, id, "no observation evidence", "MODEL_EVIDENCE_EMPTY")
@@ -72,7 +81,7 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	config, err := o.Model.Start(ctx, c.workspaceID, model.VisionCapability)
 	if err != nil {
 		assertion.Actual = "model unavailable: " + err.Error()
-		outcome.Unverified = err.Error()
+		outcome.Unverified = modelUnavailableCode(err)
 		outcome.Value = typedCheckResult(c, id, "visual", "model_review", "model-review", "unverified")
 		return outcome
 	}
@@ -105,9 +114,9 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		}
 	}
 	if err != nil {
-		if modelReviewUnavailable(err) {
-			assertion.Actual = "model unavailable: " + err.Error()
-			outcome.Unverified = err.Error()
+		if code, ok := modelReviewUnavailableCode(err); ok {
+			assertion.Actual = "model review unavailable: " + err.Error()
+			outcome.Unverified = code
 			outcome.Value = typedCheckResult(c, id, "visual", "model_review", "model-review", "unverified")
 			return outcome
 		}
@@ -121,17 +130,44 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	if explanation != "" {
 		assertion.Actual += ": " + explanation
 	}
+	decisionRefs := decisionEvidenceRefs(decision)
 	switch status {
 	case "pass":
-		outcome.Value = typedCheckResult(c, id, "visual", "model_review", "model-review", "pass")
+		outcome.Value = agentCheckResult(c, id, "pass", decisionRefs)
 	case "fail":
-		outcome.Err = errors.New("ASSERTION_FAILED: " + explanation)
+		result := agentCheckResult(c, id, "fail", decisionRefs)
+		outcome.Value = result
+		outcome.Err = failedCheckResultError{
+			err:    errors.New("ASSERTION_FAILED: " + explanation),
+			result: result,
+		}
 	default:
 		outcome.Unverified = "ASSERTION_UNVERIFIED: " + explanation
-		outcome.Value = typedCheckResult(c, id, "visual", "model_review", "model-review", "unverified")
+		outcome.Value = agentCheckResult(c, id, "unverified", decisionRefs)
 	}
 	return outcome
 }
+
+// protectedAgentCheck marks the policy refusal so recordStep neither captures
+// the protected screen again nor reports the intentional omission as an
+// evidence error.
+func protectedAgentCheck(c *cellRun, assertion *rundir.Assertion, target, actual, reason string) stepOutcome {
+	outcome := unverifiedAgentCheck(c, assertion, target, actual, reason)
+	outcome.SkipEvidence = true
+	return outcome
+}
+
+// failedCheckResultError keeps the typed failed CheckResult on the operation
+// error path, so the API and Worker error envelope can carry it while
+// ASSERTION_FAILED remains the canonical rejection code.
+type failedCheckResultError struct {
+	err    error
+	result contracts.CheckResult
+}
+
+func (e failedCheckResultError) Error() string    { return e.err.Error() }
+func (e failedCheckResultError) Unwrap() error    { return e.err }
+func (e failedCheckResultError) OutcomeData() any { return e.result }
 
 func unverifiedAgentCheck(c *cellRun, assertion *rundir.Assertion, target, actual, reason string) stepOutcome {
 	assertion.Actual = actual
@@ -143,17 +179,68 @@ func unverifiedAgentCheck(c *cellRun, assertion *rundir.Assertion, target, actua
 	}
 }
 
-// modelReviewUnavailable reports whether Review failed before it could produce
-// a judgment. Protocol, response-format and evidence-contract errors stay
-// failures with their exact code.
-func modelReviewUnavailable(err error) bool {
-	switch errs.CodeOf(err) {
-	case "MODEL_REQUEST_FAILED", "MODEL_REQUEST_TIMEOUT", "MODEL_REQUEST_CANCELED",
-		"MODEL_PROVIDER_REJECTED", "MODEL_API_KEY_ENV_EMPTY", "MODEL_GATEWAY_CLOSED",
-		"MODEL_LOCAL_RESOLUTION_FAILED":
-		return true
+func agentCheckResult(c *cellRun, id, status string, refs []string) contracts.CheckResult {
+	value := typedCheckResult(c, id, "visual", "model_review", "model-review", status)
+	if len(refs) != 0 {
+		value.EvidenceRefs = append([]string(nil), refs...)
 	}
-	return false
+	return value
+}
+
+func decisionEvidenceRefs(decision map[string]any) []string {
+	var raw []any
+	switch value := decision["evidenceRefs"].(type) {
+	case []any:
+		raw = value
+	case []string:
+		out := make([]string, 0, len(value))
+		seen := map[string]bool{}
+		for _, id := range value {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	out := make([]string, 0, len(raw))
+	seen := map[string]bool{}
+	for _, item := range raw {
+		id, ok := item.(string)
+		if ok && id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func modelUnavailableCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "MODEL_REQUEST_TIMEOUT"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "MODEL_REQUEST_CANCELED"
+	}
+	if code := errs.CodeOf(err); code != "" {
+		return code
+	}
+	return err.Error()
+}
+
+// modelReviewUnavailableCode classifies model protocol, response and
+// evidence-contract failures as an unavailable review, preserving the exact
+// code so callers can distinguish them without turning them into assertion
+// failures or passes.
+func modelReviewUnavailableCode(err error) (string, bool) {
+	code := modelUnavailableCode(err)
+	if code == "MODEL_REQUEST_CANCELED" || code == "MODEL_REQUEST_TIMEOUT" || strings.HasPrefix(code, "MODEL_") {
+		return code, true
+	}
+	return "", false
 }
 
 // boundReviewReferences resolves author-selected observation ids into the
@@ -169,10 +256,14 @@ func (c *cellRun) boundReviewReferences(params map[string]any, expectation strin
 		if err != nil {
 			return nil, "", contracts.Observation{}, err
 		}
+		refs := []model.ReviewReference{{Role: "current", EvidenceID: current.ScreenshotRef}}
+		if current.TreeRef != "" {
+			refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: current.TreeRef})
+		}
 		goal := "Evaluate this fixed author expectation against the supplied CURRENT observation. " +
 			"For pass or fail cite the CURRENT screenshot ref; unavailable or ambiguous evidence remains unverified. " +
 			"Expectation: " + expectation
-		return []model.ReviewReference{{Role: "current", EvidenceID: current.ScreenshotRef}}, goal, current, nil
+		return refs, goal, current, nil
 	}
 	current, err := c.agentObservation(input.Observations.Current.ObservationID)
 	if err != nil {
@@ -193,10 +284,17 @@ func (c *cellRun) boundReviewReferences(params map[string]any, expectation strin
 		"; REFERENCE " + reference.StudioStart + " to " + reference.StudioEnd + ". " +
 		"For pass or fail cite both screenshot refs; unavailable or ambiguous comparison remains unverified. " +
 		"Engine-resolved observation roles: " + string(roleJSON) + ". Expectation: " + expectation
-	return []model.ReviewReference{
+	refs := []model.ReviewReference{
 		{Role: "current", EvidenceID: current.ScreenshotRef},
 		{Role: "reference", EvidenceID: reference.ScreenshotRef},
-	}, goal, current, nil
+	}
+	if current.TreeRef != "" {
+		refs = append(refs, model.ReviewReference{Role: "current", EvidenceID: current.TreeRef})
+	}
+	if reference.TreeRef != "" {
+		refs = append(refs, model.ReviewReference{Role: "reference", EvidenceID: reference.TreeRef})
+	}
+	return refs, goal, current, nil
 }
 
 func (c *cellRun) agentObservation(id string) (contracts.Observation, error) {

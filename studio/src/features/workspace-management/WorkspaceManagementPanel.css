@@ -188,6 +188,21 @@
   gap: var(--s1);
 }
 
+.wm-readonly-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 8px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .ui-button--ghost.wm-danger-icon:hover:not(:disabled) {
   background: var(--err-soft);
   color: var(--err);
@@ -439,6 +454,48 @@
 
 .wm-callout code {
   color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.wm-readonly-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+
+.wm-readonly-note svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--info);
+}
+
+.wm-readonly-dialog {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.wm-readonly-fields {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+}
+
+.wm-readonly-fields > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.wm-readonly-fields dt {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.wm-readonly-fields dd {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 

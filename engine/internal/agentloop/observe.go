@@ -7,6 +7,8 @@ import (
 	"errors"
 	"reflect"
 	"time"
+
+	"github.com/vilox-io/vilox/engine/internal/model"
 )
 
 func (s *Service) preserveObservation(ctx context.Context, workspace, method string, result any) (any, []EvidenceRef) {
@@ -44,15 +46,28 @@ func (s *Service) describeObservation(ctx context.Context, session Session, resu
 	if session.Screen.Protected || session.Screen.ValuesRedacted {
 		return errors.New("AGENT_PROTECTED_SCREEN")
 	}
+	object, ok := result.(map[string]any)
+	if !ok {
+		return errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
+	}
 	for _, ref := range refs {
 		if ref.Kind != "screenshot" {
 			continue
 		}
-		description, err := s.DescribeScreen(ctx, session.WorkspaceID, session.ID, ref.Ref, question)
+		raw, err := s.DescribeScreen(ctx, session.WorkspaceID, session.ID, ref.Ref, question)
 		if err != nil {
 			return err
 		}
-		result.(map[string]any)["description"] = description
+		grounding, err := model.ParseScreenGrounding(raw, ref.Ref)
+		if err != nil {
+			return err
+		}
+		object["description"] = grounding.Description
+		structured := map[string]any{"evidenceRef": grounding.EvidenceRef}
+		if len(grounding.Regions) > 0 {
+			structured["regions"] = grounding.Regions
+		}
+		object["grounding"] = structured
 		return nil
 	}
 	return errors.New("SCREENSHOT_UNAVAILABLE")
@@ -100,6 +115,17 @@ func sameObservedScreen(current, previous *liveScreen) bool {
 		reflect.DeepEqual(current.Nodes, previous.Nodes)
 }
 
+type liveObservationKey struct{}
+
+func requireLiveObservation(ctx context.Context) context.Context {
+	return context.WithValue(ctx, liveObservationKey{}, true)
+}
+
+func liveObservationRequired(ctx context.Context) bool {
+	required, _ := ctx.Value(liveObservationKey{}).(bool)
+	return required
+}
+
 func (s *Service) callTool(ctx context.Context, session Session, method string, params map[string]any) (any, error) {
 	if method == "device.act" {
 		if err := expandRepeatedInput(params); err != nil {
@@ -134,7 +160,7 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 			return value, err
 		}
 		view, _ := value.(map[string]any)
-		if session.LiveOnly && (view["source"] != "live" || view["stale"] == true) {
+		if (session.liveDecision() || liveObservationRequired(ctx)) && (view["source"] != "live" || view["stale"] != false) {
 			return nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
 		}
 		switch {

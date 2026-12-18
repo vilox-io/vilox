@@ -14,6 +14,7 @@ import {
   useExplorationDraft,
   type ExplorationSession,
 } from "../cases/AiTaskDrawer";
+import { explorationDraftUsesVision } from "./exploration-draft";
 import { DeviceChoices } from "../cases/DeviceChoices";
 import "../cases/cases.css";
 
@@ -312,8 +313,44 @@ export function DraftReview({
     }
   }
 
+  async function startVisualReview() {
+    if (!workspace || !studio.online || !savedPath || !check?.ok || !selectedDevices.length ||
+        saving || checking || qualifying) return;
+    const target = savedPath;
+    const devices = [...selectedDevices];
+    const context = contextRef.current;
+    const visit = ++actionVisit.current;
+    setQualifying(true);
+    setError("");
+    try {
+      const result = await call("run.start", workspace, {
+        cases: [target],
+        deviceIds: devices,
+        kind: "run",
+        requireDevicesIdle: true,
+      });
+      if (context !== contextRef.current || visit !== actionVisit.current) return;
+      const runId = result && typeof result === "object" &&
+        typeof (result as Record<string, unknown>).runId === "string"
+        ? ((result as Record<string, unknown>).runId as string).trim()
+        : "";
+      if (!runId) throw new Error("验证运行 ID 无效");
+      toast("运行已开始", "ok");
+      if (studio.workspace === workspace) void studio.refreshRuns();
+      studio.navigate("runs", { workspaceId: workspace, runId });
+      onClose();
+    } catch (cause) {
+      if (context !== contextRef.current || visit !== actionVisit.current) return;
+      setError(messageOf(cause, "启动视觉审查失败"));
+    } finally {
+      if (context === contextRef.current && visit === actionVisit.current) setQualifying(false);
+    }
+  }
+
   const busy = saving || checking || qualifying;
   const pathIssue = casePathError(path);
+  const includesVision = explorationDraftUsesVision(explorationDraft.preview) ||
+    explorationChecks.draftChecks.some(item => item.condition === "visual");
   const launchFixtureIssue = session?.hasLaunch ? launchFixtureError(launchFixture) : "";
   const localStepIssue = explorationChecks.localStepIssue;
   const draftDisabledReason = !studio.online
@@ -361,8 +398,8 @@ export function DraftReview({
                 icon={<ShieldCheck size={16} strokeWidth={1.75} />}
                 disabled={!studio.online || !selectedDevices.length || busy}
                 disabledReason={qualifyDisabledReason}
-                onClick={() => void qualifyCase()}
-              >{qualifying ? "启动中…" : "验证并查看运行"}</Button>
+                onClick={() => void (includesVision ? startVisualReview() : qualifyCase())}
+              >{qualifying ? "启动中…" : includesVision ? "运行并审查视觉" : "验证并查看运行"}</Button>
             ) : (
               <Button
                 variant="primary"
@@ -498,11 +535,15 @@ export function DraftReview({
                 {check?.ok && savedPath && (
                   <section style={{ display: "grid", gap: 12, paddingTop: 16, borderTop: "1px solid var(--border)" }}>
                     <div className="case-plan-head">
-                      <strong>在设备上验证</strong>
-                      <span className="case-muted-line">每台设备连跑两次</span>
+                      <strong>{includesVision ? "运行并执行视觉审查" : "在设备上验证"}</strong>
+                      <span className="case-muted-line">
+                        {includesVision ? "普通运行 · 每台设备一次" : "每台设备连跑两次"}
+                      </span>
                     </div>
                     <p className="case-muted-line">
-                      验证会重置状态后连续运行两次，最近一次验证全部通过才算已验证。
+                      {includesVision
+                        ? "此草稿包含显式视觉检查。模型会审阅运行时的当前画面；模型不可用或证据不足时该项保持未验证，其余确定性断言独立判定。"
+                        : "验证会重置状态后连续运行两次，最近一次验证全部通过才算已验证。"}
                     </p>
                     {studio.devicesStatus === "loading" && !studio.devices.length
                       ? <Skeleton lines={3} />

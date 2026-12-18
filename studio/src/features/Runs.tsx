@@ -1349,7 +1349,10 @@ function RunDetail({
           {cell.aiTiming && cell.aiTiming.requests > 0 && !isRunActive(cell.status) && (
             <div className="s4-detail-timing">
               <span>自动化 {formatDuration(cell.automationMs)}</span>
-              <span>AI 等待 {formatDuration(cell.aiTiming.durationMs)}</span>
+              <span>AI 并发占用 {formatDuration(cell.aiTiming.durationMs)}</span>
+              {cell.aiTiming.cumulativeMs !== cell.aiTiming.durationMs && (
+                <span>AI 调用累计 {formatDuration(cell.aiTiming.cumulativeMs)}</span>
+              )}
               <span>{cell.aiTiming.requests} 次审查{cell.aiTiming.failures ? ` · ${cell.aiTiming.failures} 次请求失败` : ""}</span>
             </div>
           )}
@@ -2453,7 +2456,8 @@ export default function RunsPage() {
                 { label: "实际总耗时", value: formatDuration(runDuration(statsRun, selectedResult)) },
                 ...(loaded?.timingSummary && !isRunActive(statsRun.status) ? [
                   { label: "自动化 · 设备累计", value: formatDuration(loaded.timingSummary.automationMs) },
-                  { label: "AI 等待 · 设备累计", value: formatDuration(loaded.timingSummary.aiTiming.durationMs) },
+                  { label: "AI 并发占用", value: formatDuration(loaded.timingSummary.aiTiming.durationMs) },
+                  { label: "AI 调用累计", value: formatDuration(loaded.timingSummary.aiTiming.cumulativeMs) },
                 ] : []),
               ]}
             />

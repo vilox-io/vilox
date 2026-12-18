@@ -172,7 +172,7 @@ func (s *Service) webOperation(ctx context.Context, session *Session, method str
 			continue
 		}
 		titles = append(titles, screenText(target.Title))
-		if title == "" || title == target.Title {
+		if title == "" || title == target.Title || title == screenText(target.Title) {
 			matches = append(matches, target)
 		}
 	}
@@ -253,10 +253,13 @@ func webAddressView(value string) (string, string) {
 	parsed.RawQuery = query.Encode()
 	parsed.ForceQuery = false
 	fragment := ""
-	if parsed.Fragment != "" && !strings.ContainsAny(parsed.Fragment, "?=&") && !sensitiveKey(parsed.Fragment) {
+	if parsed.Fragment != "" && !strings.ContainsAny(parsed.Fragment, "?=&") &&
+		!sensitiveKey(parsed.Fragment) && !sensitiveText(parsed.Fragment) {
 		fragment = parsed.EscapedFragment()
 	}
 	parsed.Fragment, parsed.RawFragment = "", ""
+	parsed.Path = redactSensitiveText(parsed.Path)
+	parsed.RawPath = ""
 	return parsed.String(), fragment
 }
 

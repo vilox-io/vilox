@@ -72,7 +72,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
     private data class SelectionTrace(val frame: ActFrame, val matchCount: Int, val nodeRef: String?)
     private data class ScrollFact(val identity: Any, val bounds: TouchRect, val values: List<String?>)
     private data class ScrollObservation(val region: ActTarget, val facts: Set<ScrollFact>, val completedInputs: Long)
-    fun run(requested: NativeActRequest, current: () -> Unit): NativeActResult {
+    fun run(requested: NativeActRequest, current: () -> Unit, requestDeadline: Long? = null): NativeActResult {
         // Schema defaults describe semantic input durations; JSON validation
         // does not populate omitted fields. Normalize once before the driver.
         val request = requested.copy(action = when (requested.action.kind) {
@@ -81,7 +81,7 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
             else -> requested.action
         })
         val start = now()
-        val deadline = if (request.timeoutMs > Long.MAX_VALUE - start) Long.MAX_VALUE else start + request.timeoutMs
+        val deadline = requestDeadline ?: if (request.timeoutMs > Long.MAX_VALUE - start) Long.MAX_VALUE else start + request.timeoutMs
         var resolveMs = 0L; var waitMs = 0L; var actMs = 0L; var verifyMs = 0L
         var effect = "not_applied"
         var targetInfo: NativeActTargetInfo? = null
@@ -1019,6 +1019,10 @@ internal class NativeAct(private val driver: ActDriver, private val now: () -> L
                     }
                 }
             } finally { actMs = now() - acting }
+            // The final blocking injection may cross the action deadline or a
+            // session stop. The effect is already recorded, so report that
+            // failure with its applied/unknown evidence before verify/capture.
+            check()
             val verifying = now()
             phase = "verify"; phaseStarted = verifying
             try {

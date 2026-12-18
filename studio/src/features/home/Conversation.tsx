@@ -146,6 +146,46 @@ function textValue(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+interface GroundingRegion {
+  label: string;
+  box?: [number, number, number, number];
+}
+
+function groundingBox(value: unknown): [number, number, number, number] | undefined {
+  if (!Array.isArray(value) || value.length !== 4) return undefined;
+  if (!value.every(item => typeof item === "number" && Number.isFinite(item))) return undefined;
+  return [value[0], value[1], value[2], value[3]];
+}
+
+function groundingRegions(value: unknown): GroundingRegion[] {
+  if (!Array.isArray(value)) return [];
+  const regions: GroundingRegion[] = [];
+  for (const raw of value) {
+    if (!isRecord(raw)) continue;
+    const label = textValue(raw.label);
+    if (!label) continue;
+    const box = groundingBox(raw.box);
+    regions.push({ label, ...(box ? { box } : {}) });
+  }
+  return regions;
+}
+
+function observationGrounding(result: Record<string, unknown> | undefined) {
+  let description = textValue(result?.description);
+  const grounding = isRecord(result?.grounding) ? result.grounding : undefined;
+  let regions = groundingRegions(grounding?.regions);
+  if (regions.length === 0) regions = groundingRegions(result?.regions);
+  if (!grounding && regions.length === 0 && description) {
+    const legacy = parseRecord(description);
+    if (legacy && typeof legacy.description === "string"
+      && typeof legacy.evidenceRef === "string" && legacy.evidenceRef.trim()) {
+      description = textValue(legacy.description) ?? description;
+      regions = groundingRegions(legacy.regions);
+    }
+  }
+  return { description, regions };
+}
+
 function shortTimestamp(value?: string) {
   if (!value) return "";
   const date = new Date(value);
@@ -269,7 +309,7 @@ function observationView(entry: HomeToolEntry) {
   const origin = isWeb ? "网页" : "原生";
   const question = textValue(params?.visualQuestion);
   const waitForChange = params?.waitForChange === true;
-  const description = textValue(result?.description);
+  const { description, regions } = observationGrounding(result);
   const rawSource = textValue(result?.source);
   const stale = typeof result?.stale === "boolean" ? result.stale : undefined;
   const isRetained = rawSource === "run-evidence" || stale === true;
@@ -323,6 +363,7 @@ function observationView(entry: HomeToolEntry) {
     stale,
     question,
     description,
+    regions,
     progress,
     truncated,
     missingDescription: Boolean(entry.status === "ok" && result && !truncated && question && !description),
@@ -566,6 +607,27 @@ function ObservationEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRu
           <div className="home-observation-block">
             <span>观察结果</span>
             <p>{view.description}</p>
+          </div>
+        )}
+        {view.regions.length > 0 && (
+          <div className="home-observation-block">
+            <span>定位区域</span>
+            <ul className="home-grounding-regions">
+              {view.regions.map((region, index) => {
+                const box = region.box;
+                const boxLabel = box ? box.map(value => Math.round(value)).join(", ") : undefined;
+                return (
+                  <li key={`${region.label}:${index}`}>
+                    <span className="home-grounding-label">{region.label}</span>
+                    {boxLabel && (
+                      <code className="home-grounding-box" title={box ? `[${box.join(", ")}]` : undefined}>
+                        {boxLabel}
+                      </code>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
         {view.truncated && <p className="home-observation-empty">原始结果已截断，证据引用仍可查看。</p>}

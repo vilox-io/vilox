@@ -2,6 +2,7 @@ package dev.vilox.mobile
 
 import android.app.UiAutomation
 import android.content.Context
+import android.os.SystemClock
 import dev.vilox.mobile.protocol.PROTOCOL_VERSION
 import dev.vilox.mobile.protocol.NativeActRequest
 import dev.vilox.mobile.protocol.NativeActResult
@@ -24,10 +25,14 @@ internal class NativeRuntime(
     }
     @Volatile private var session = ExecutionSession(config.deviceId)
     private var executor = createExecutor(session)
+    private var closing = false
 
     fun stopSession() { synchronized(lifecycle) { session.stop() } }
 
     private inline fun <reified T> encoded(value: T): JSONObject = JSONObject(Json.encodeToString(value))
+
+    private fun deadlineAt(receivedAtMs: Long, timeoutMs: Long): Long =
+        if (timeoutMs > Long.MAX_VALUE - receivedAtMs) Long.MAX_VALUE else receivedAtMs + timeoutMs
 
     private fun hello(): JSONObject = JSONObject().put("protocolVersion", PROTOCOL_VERSION)
         .put("deviceId", config.deviceId).put("platform", "android")
@@ -35,6 +40,7 @@ internal class NativeRuntime(
 
     private fun verifySdk(expectedSessionId: String? = null) {
         val (current, native, task) = synchronized(lifecycle) {
+            check(!closing) { "EXECUTION_SESSION_STOPPING" }
             if (expectedSessionId != null) require(expectedSessionId == session.id) { "EXECUTION_SESSION_CHANGED" }
             Triple(session, executor, session.beginQualification())
         }
@@ -48,6 +54,7 @@ internal class NativeRuntime(
 
     fun request(path: String, payload: JSONObject, readCurrent: () -> Unit = {}): JSONObject {
         val started = System.nanoTime()
+        val receivedAtMs = SystemClock.uptimeMillis()
         try {
         when (path) {
             "/v2/hello" -> {
@@ -58,6 +65,7 @@ internal class NativeRuntime(
             "/v2/session/status", "/v2/session/stop", "/v2/session/open" -> {
                 if (path == "/v2/session/open") {
                     synchronized(lifecycle) {
+                        check(!closing) { "EXECUTION_SESSION_STOPPING" }
                         require(payload.getString("sessionId") == session.id) { "EXECUTION_SESSION_CHANGED" }
                         check(session.status().state == "stopped") { "EXECUTION_SESSION_NOT_STOPPED" }
                     }
@@ -69,6 +77,7 @@ internal class NativeRuntime(
                         "/v2/session/status" -> encoded(session.status())
                         "/v2/session/stop" -> encoded(session.stop())
                         else -> {
+                            check(!closing) { "EXECUTION_SESSION_STOPPING" }
                             check(session.status().state == "stopped") { "EXECUTION_SESSION_NOT_STOPPED" }
                             executor.close()
                             val replacement = ExecutionSession(config.deviceId)
@@ -82,8 +91,7 @@ internal class NativeRuntime(
             }
             "/v2/execute" -> {
                 val timeoutMs = payload.getLong("timeoutMs")
-                val startedMs = started / 1_000_000
-                val deadlineMs = if (timeoutMs > Long.MAX_VALUE - startedMs) Long.MAX_VALUE else startedMs + timeoutMs
+                val deadlineMs = deadlineAt(receivedAtMs, timeoutMs)
                 val (native, admission) = synchronized(lifecycle) {
                     Pair(executor, session.begin(payload.getString("requestId"),
                         payload.getString("sessionId"), deadlineMs))
@@ -95,8 +103,9 @@ internal class NativeRuntime(
             }
             "/v2/act" -> {
                 val request = Json.decodeFromString<NativeActRequest>(payload.toString())
+                val deadlineMs = deadlineAt(receivedAtMs, request.timeoutMs)
                 val (current, native, admission) = synchronized(lifecycle) {
-                    Triple(session, executor, session.begin(request.actionId, request.sessionId))
+                    Triple(session, executor, session.begin(request.actionId, request.sessionId, deadlineMs))
                 }
                 val result = when (admission) {
                     is ExecutionSession.Admission.Rejected -> NativeActResult(request.actionId, request.sessionId,
@@ -164,9 +173,15 @@ internal class NativeRuntime(
         }
     }
 
-    /** Closing a running SDK call is never presented as completed cleanup. */
-    fun close() = synchronized(lifecycle) {
-        if (session.stop().state == "stopped") executor.close()
+    /** Closing stops admission and runs executor cleanup once the active task releases. */
+    fun close() {
+        synchronized(lifecycle) {
+            if (!closing) {
+                closing = true
+                val current = executor
+                session.close { current.close() }
+            }
+        }
     }
 }
 

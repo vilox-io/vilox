@@ -111,7 +111,7 @@ func (s *Service) verifyLabInstall(ctx context.Context, workspace string, result
 	}
 	installed, _ := receipt["workspace"].(map[string]any)
 	workspaceID := stringValue(installed["workspaceId"])
-	if workspaceID == "" || strings.TrimSpace(stringValue(installed["exampleCase"])) == "" {
+	if workspaceID == "" || workspaceID != workspace || strings.TrimSpace(stringValue(installed["exampleCase"])) == "" {
 		return mismatch
 	}
 	raw, err := s.Call(ctx, workspace, "workspace.list", map[string]any{})

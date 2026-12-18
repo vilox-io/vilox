@@ -31,34 +31,32 @@ type Settings struct {
 }
 
 type connectionView struct {
-	WorkspaceID        string `json:"workspaceId"`
-	ConnectionID       string `json:"connectionId"`
-	Provider           string `json:"provider"`
-	Protocol           string `json:"protocol"`
-	ExperimentalImages bool   `json:"experimentalImages,omitempty"`
-	ReasoningEffort    string `json:"reasoningEffort,omitempty"`
-	OutputTokenLimit   int64  `json:"outputTokenLimit,omitempty"`
-	Endpoint           string `json:"endpoint"`
-	Model              string `json:"model"`
-	APIKeyEnv          string `json:"apiKeyEnv,omitempty"`
-	APIKeySet          bool   `json:"apiKeySet"`
+	WorkspaceID      string `json:"workspaceId"`
+	ConnectionID     string `json:"connectionId"`
+	Provider         string `json:"provider"`
+	Protocol         string `json:"protocol"`
+	ReasoningEffort  string `json:"reasoningEffort,omitempty"`
+	OutputTokenLimit int64  `json:"outputTokenLimit,omitempty"`
+	Endpoint         string `json:"endpoint"`
+	Model            string `json:"model"`
+	APIKeyEnv        string `json:"apiKeyEnv,omitempty"`
+	APIKeySet        bool   `json:"apiKeySet"`
 }
 
 func (s Settings) MarshalJSON() ([]byte, error) {
 	connections := make([]connectionView, len(s.Connections))
 	for index, connection := range s.Connections {
 		connections[index] = connectionView{
-			WorkspaceID:        connection.WorkspaceID,
-			ConnectionID:       connection.ConnectionID,
-			Provider:           connection.Provider,
-			Protocol:           connection.Protocol,
-			ExperimentalImages: connection.ExperimentalImages,
-			ReasoningEffort:    connection.ReasoningEffort,
-			OutputTokenLimit:   connection.OutputTokenLimit,
-			Endpoint:           connection.Endpoint,
-			Model:              connection.Model,
-			APIKeyEnv:          connection.APIKeyEnv,
-			APIKeySet:          connection.APIKey != "" || s.envKeys[connection.APIKeyEnv],
+			WorkspaceID:      connection.WorkspaceID,
+			ConnectionID:     connection.ConnectionID,
+			Provider:         connection.Provider,
+			Protocol:         connection.Protocol,
+			ReasoningEffort:  connection.ReasoningEffort,
+			OutputTokenLimit: connection.OutputTokenLimit,
+			Endpoint:         connection.Endpoint,
+			Model:            connection.Model,
+			APIKeyEnv:        connection.APIKeyEnv,
+			APIKeySet:        connection.APIKey != "" || s.envKeys[connection.APIKeyEnv],
 		}
 	}
 	return json.Marshal(struct {

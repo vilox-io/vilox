@@ -11,6 +11,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
@@ -90,22 +91,11 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 					s.Orchestrator.WatchLaunchDialogs(watchCtx, ws, device, provider)
 				})
 			}
-			dispatchWorkspace := ws
-			if method == "lab.install" {
-				dispatchWorkspace = ""
-				if _, present := params["workspaceId"]; !present && ws != "" {
-					if workspace, err := s.workspace(callCtx, ws); err == nil &&
-						workspace.Managed && workspace.ExampleCase != "" {
-						next := make(map[string]any, len(params)+1)
-						for key, value := range params {
-							next[key] = value
-						}
-						next["workspaceId"] = ws
-						params = next
-					}
-				}
-			}
-			return s.dispatch(callCtx, p, contracts.APIRequest{Method: method, WorkspaceID: dispatchWorkspace, RequestID: r.RequestID, Params: params})
+			// Agent tools stay inside the session workspace. A normal project
+			// session therefore cannot fall back to global Lab selection or
+			// creation through lab.install; labOperation enforces that the
+			// bound workspace is a managed Lab.
+			return s.dispatch(callCtx, p, contracts.APIRequest{Method: method, WorkspaceID: ws, RequestID: r.RequestID, Params: params})
 		},
 		Generate: s.Model.GenerateJSON,
 		Decide:   s.Model.DecideJSON,
@@ -193,26 +183,32 @@ func backgroundSession(session agentloop.Session) map[string]any {
 	}
 }
 
-func (s *Server) reviewPluginAction(ctx context.Context, workspace, pluginID, actionID string) (string, string, error) {
+func (s *Server) reviewPluginAction(ctx context.Context, workspace, pluginID, actionID string) (agentloop.PluginReview, error) {
 	manager := extensions.Manager{WorkspaceStore: s.Store, Root: s.Store.Root, WorkspaceID: workspace}
 	plugins, err := manager.ListForScope(ctx, workspace)
 	if err != nil {
-		return "", "", err
+		return agentloop.PluginReview{}, err
 	}
 	for _, plugin := range plugins {
 		if plugin.ID != pluginID {
 			continue
 		}
 		if !plugin.Enabled {
-			return "", "", errors.New("PLUGIN_DISABLED")
+			return agentloop.PluginReview{}, errors.New("PLUGIN_DISABLED")
 		}
 		for _, action := range plugin.Actions {
 			if action.ID == actionID {
 				summary := fmt.Sprintf("调用 %s %s 的「%s」 (%s · %s)", plugin.Name, plugin.Version, action.Name, action.ID, action.Effect)
-				return plugin.Version, summary, nil
+				return agentloop.PluginReview{
+					Version: plugin.Version,
+					Summary: summary,
+					RequiresDecide: extensions.ActionWriteLevel(action.Effect) ||
+						len(action.DeviceEndpoints) > 0 ||
+						orchestrator.ActionDeclaresDevice(action.Input),
+				}, nil
 			}
 		}
-		return "", "", errors.New("PLUGIN_ACTION_NOT_FOUND")
+		return agentloop.PluginReview{}, errors.New("PLUGIN_ACTION_NOT_FOUND")
 	}
-	return "", "", errors.New("PLUGIN_NOT_FOUND")
+	return agentloop.PluginReview{}, errors.New("PLUGIN_NOT_FOUND")
 }

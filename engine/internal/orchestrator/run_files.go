@@ -20,12 +20,15 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
+	"github.com/vilox-io/vilox/engine/internal/occupy"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/resources"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -33,21 +36,151 @@ import (
 )
 
 type RunRequest struct {
-	AppID       string
-	Cases       []string
-	Devices     []string
-	Cells       []rundir.CellRef
-	App         RunApp
-	Commits     map[string]rundir.Commit
-	Kind        string
-	Repeat      int
-	Order       string
-	Seed        *int64
-	Project     string
-	Scene       map[string]any
-	RerunOf     string
-	Environment map[string]any
-	Mode        string
+	AppID              string
+	Cases              []string
+	Devices            []string
+	RequireDevicesIdle bool
+	Cells              []rundir.CellRef
+	App                RunApp
+	Commits            map[string]rundir.Commit
+	Kind               string
+	Repeat             int
+	Order              string
+	Seed               *int64
+	Project            string
+	Scene              map[string]any
+	RerunOf            string
+	Environment        map[string]any
+	Mode               string
+}
+
+type deviceAdmissionData struct {
+	DeviceID   string `json:"deviceId"`
+	Platform   string `json:"platform,omitempty"`
+	Reason     string `json:"reason"`
+	OccupiedBy string `json:"occupiedBy,omitempty"`
+}
+
+type deviceAdmissionError struct {
+	code  string
+	data  deviceAdmissionData
+	cause error
+}
+
+func (e *deviceAdmissionError) Error() string {
+	detail := fmt.Sprintf("device %s is %s", e.data.DeviceID, e.data.Reason)
+	if e.data.OccupiedBy != "" {
+		detail = fmt.Sprintf("device %s is busy (held by %s)", e.data.DeviceID, e.data.OccupiedBy)
+	}
+	return e.code + ": " + detail
+}
+
+func (e *deviceAdmissionError) OutcomeData() any { return e.data }
+func (e *deviceAdmissionError) Unwrap() error    { return e.cause }
+
+// runDeviceAdmission holds the device write claims of a strict run.start until
+// the run is registered and enqueued. The preparation fences are released once
+// every selected device has been verified under its write claim.
+type runDeviceAdmission struct {
+	locks    []*sync.Mutex
+	releases []func()
+}
+
+func (a *runDeviceAdmission) releaseLocks() {
+	for i := len(a.locks) - 1; i >= 0; i-- {
+		a.locks[i].Unlock()
+	}
+	a.locks = nil
+}
+
+func (a *runDeviceAdmission) release() {
+	for i := len(a.releases) - 1; i >= 0; i-- {
+		a.releases[i]()
+	}
+	a.releases = nil
+	a.releaseLocks()
+}
+
+// admitIdleDevices is called with o.runMu held. It locks the preparation
+// fences in sorted order, takes each device's write claim, and resolves the
+// live device again under those locks so a preparation, run, or disconnect
+// cannot slip between the readiness check and the claim.
+func (o *Orchestrator) admitIdleDevices(ctx context.Context, ids []string, known []contracts.Device) ([]contracts.Device, *runDeviceAdmission, error) {
+	platforms := make(map[string]string, len(known))
+	for _, device := range known {
+		platforms[device.DeviceID] = device.Platform
+	}
+	ordered := append([]string(nil), ids...)
+	sort.Strings(ordered)
+	admission := &runDeviceAdmission{}
+	for _, id := range ordered {
+		lock := o.Authority.PrepareLock(id)
+		lock.Lock()
+		admission.locks = append(admission.locks, lock)
+	}
+	admitted := make(map[string]contracts.Device, len(ordered))
+	for _, id := range ordered {
+		release, err := o.Authority.AcquireDevice(id, "run.start")
+		if err != nil {
+			admission.release()
+			if errors.Is(err, occupy.ErrBusy) {
+				return nil, nil, &deviceAdmissionError{
+					code: "DEVICE_BUSY",
+					data: deviceAdmissionData{
+						DeviceID:   id,
+						Platform:   platforms[id],
+						Reason:     "busy",
+						OccupiedBy: o.Authority.OccupiedBy(id),
+					},
+					cause: err,
+				}
+			}
+			return nil, nil, err
+		}
+		admission.releases = append(admission.releases, release)
+		device, err := o.Authority.LiveDevice(ctx, id)
+		if err != nil {
+			admission.release()
+			if errors.Is(err, authority.ErrDeviceNotFound) {
+				return nil, nil, &deviceAdmissionError{
+					code: "DEVICE_NOT_FOUND",
+					data: deviceAdmissionData{
+						DeviceID: id,
+						Platform: platforms[id],
+						Reason:   "offline",
+					},
+					cause: err,
+				}
+			}
+			return nil, nil, err
+		}
+		if err := o.requireDeviceKind(ctx, device); err != nil {
+			admission.release()
+			return nil, nil, err
+		}
+		if o.Providers[device.Platform] == nil {
+			admission.release()
+			return nil, nil, errors.New("PROVIDER_UNAVAILABLE")
+		}
+		if device.SessionID == "" {
+			admission.release()
+			return nil, nil, &deviceAdmissionError{
+				code: "DEVICE_NOT_PREPARED",
+				data: deviceAdmissionData{
+					DeviceID: device.DeviceID,
+					Platform: device.Platform,
+					Reason:   "unready",
+				},
+			}
+		}
+		admitted[id] = device
+	}
+	admission.releaseLocks()
+	devices := make([]contracts.Device, 0, len(ids))
+	for _, id := range ids {
+		devices = append(devices, admitted[id])
+	}
+	return devices, admission, nil
 }
 
 type RunApp struct {
@@ -126,10 +259,18 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if order != "random" && request.Seed != nil {
 		return "", errors.New("RUN_SEED_REQUIRES_RANDOM_ORDER")
 	}
-	w, err := o.Workspace(ctx, workspace)
+	seenDevices := map[string]bool{}
+	for _, id := range request.Devices {
+		if seenDevices[id] {
+			return "", errors.New("RUN_DEVICE_DUPLICATE")
+		}
+		seenDevices[id] = true
+	}
+	admission, w, err := o.beginWorkspaceAdmission(ctx, workspace)
 	if err != nil {
 		return "", err
 	}
+	defer admission.release()
 	mode := request.Mode
 	if mode == "" {
 		mode = "reproduce"
@@ -227,14 +368,16 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		Platform: request.App.Platform, Source: request.App.Source,
 		Build: request.App.Build, Commit: request.App.Commit, Path: request.App.Path,
 	}
-	seenDevices := map[string]bool{}
 	for _, id := range request.Devices {
-		if seenDevices[id] {
-			return "", errors.New("RUN_DEVICE_DUPLICATE")
-		}
-		seenDevices[id] = true
 		device, err := o.Authority.LiveDevice(ctx, id)
 		if err != nil {
+			if request.RequireDevicesIdle && errors.Is(err, authority.ErrDeviceNotFound) {
+				return "", &deviceAdmissionError{
+					code:  "DEVICE_NOT_FOUND",
+					data:  deviceAdmissionData{DeviceID: id, Reason: "offline"},
+					cause: err,
+				}
+			}
 			return "", err
 		}
 		if err = o.requireDeviceKind(ctx, device); err != nil {
@@ -330,13 +473,31 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		o.runMu.Unlock()
 		return "", err
 	}
+	var deviceAdmission *runDeviceAdmission
+	if request.RequireDevicesIdle {
+		admitted, claims, admitErr := o.admitIdleDevices(ctx, request.Devices, devices)
+		if admitErr != nil {
+			o.runMu.Unlock()
+			return "", admitErr
+		}
+		devices = admitted
+		deviceAdmission = claims
+		plan.Snapshot = o.runSnapshot(devices, definition)
+	}
 	run, err := rundir.Create(w.Root, plan)
 	if err != nil {
+		if deviceAdmission != nil {
+			deviceAdmission.release()
+		}
 		o.runMu.Unlock()
 		return "", err
 	}
 	state := o.registerFileRun(workspace, run, definition)
+	admission.releaseLocked()
 	o.runMu.Unlock()
+	if deviceAdmission != nil {
+		defer deviceAdmission.release()
+	}
 	if err = rundir.WriteBindings(run, bindings); err == nil {
 		err = archiveRunInputs(ctx, collectRoot, run, entries, definition)
 	}
@@ -396,6 +557,9 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		return run.ID(), state.finish(rundir.StatusCancelled)
 	}
 	o.enqueueCells(batches)
+	if deviceAdmission != nil {
+		deviceAdmission.release()
+	}
 	o.runMu.Unlock()
 	definitionOwned = false
 	return run.ID(), nil

@@ -125,14 +125,18 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
     private fun closeContacts(): Boolean {
         var confirmed = true
         contact?.let { active ->
+            val established = effectStarted
             try {
                 if (!injectOwned(active.copy(action = "cancel", time = 0))) confirmed = false
             } catch (error: Exception) { recordFailure(error); confirmed = false }
+            finally { effectStarted = established }
         }
         for (key in keys.values.toList()) {
+            val established = effectStarted
             try {
                 if (!injectOwned(key.copy(action = "up", repeatCount = 0))) confirmed = false
             } catch (error: Exception) { recordFailure(error); confirmed = false }
+            finally { effectStarted = established }
         }
         return confirmed && contact == null && keys.isEmpty()
     }
@@ -145,7 +149,7 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
         try { returned = body(this) }
         catch (error: ExecutionSession.Stopped) { recordFailure(error); stopped = true }
         catch (error: NativeActAbort) { recordFailure(error); aborted = error.code }
-        catch (error: Exception) { recordFailure(error); completionUnavailable = true }
+        catch (error: Exception) { recordFailure(error); if (mutationsStarted > 0) completionUnavailable = true }
         finally {
             cleanupConfirmed = closeContacts()
             closed = true
@@ -164,7 +168,11 @@ class InputSequence(private val sink: InputSink, private val checkActive: () -> 
             status == "completed" -> "SDK_COMPLETED"
             else -> "SDK_OR_READBACK_FAILED"
         }
-        val effect = if (effectStarted) "applied" else "not_applied"
+        val effect = when {
+            effectStarted -> "applied"
+            mutationsStarted > 0 && (completionUnavailable || !cleanupConfirmed) -> "unknown"
+            else -> "not_applied"
+        }
         val diagnostics = NativeActInputDiagnostics(mutationsStarted.toLong(), acceptedEvents.toLong(),
             contactOpen, keys.isNotEmpty(), completedTouchContacts.toLong(), cleanupConfirmed, status, code, effect)
         return InputCompletion(status, code, status != "completed" && mutationsStarted > 0, effect,

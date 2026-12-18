@@ -48,7 +48,7 @@ export interface StudioController {
   runs: RunSummary[];
   allRuns: ApplicationRun[];
   resolveApp: (text: string) => WorkspaceView | undefined;
-  refreshRuns: () => Promise<void>;
+  refreshRuns: () => Promise<RunSummary[] | undefined>;
   openRun: (runId: string) => void;
   subscribeEngineEvents: (listener: (event: EngineEvent) => void) => () => void;
 
@@ -194,7 +194,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (!requestedWorkspace) navigation.syncWorkspace(workspace);
   }, [navigation, requestedWorkspace, workspace, online, workspaces.length]);
   const [devices, setDevices] = useState<DeviceView[]>([]);
-  const devicesRef = useRef<DeviceView[]>([]);
   const [devicesStatus, setDevicesStatus] = useState<StudioController["devicesStatus"]>("loading");
   const [deviceFailures, setDeviceFailures] = useState<DeviceDiscoveryFailure[]>([]);
   const allRuns = useMemo(() => runRows.filter(run => run.workspaceId === workspace), [runRows, workspace]);
@@ -215,6 +214,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const workspacesRef = useRef(workspaces);
   const workspaceRequest = useRef(0);
   const deviceRequest = useRef(0);
+  const deviceLatest = useRef<{
+    request: number;
+    promise: Promise<DeviceView[] | undefined>;
+  } | undefined>(undefined);
+  const runLatest = useRef<{
+    request: number;
+    workspace: string;
+    promise: Promise<RunSummary[] | undefined>;
+  } | undefined>(undefined);
   const mount = useRef(0);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
   const eventCursor = useRef("0");
@@ -249,7 +257,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setConnection("offline");
       workspacesRef.current = [];
       setWorkspaces([]);
-      devicesRef.current = [];
       setDevices([]);
       setDeviceFailures([]);
       setAllRuns([]);
@@ -271,45 +278,71 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     foreground?: boolean;
   }): Promise<DeviceView[] | undefined> => {
     const request = ++deviceRequest.current;
-    const current = () => request === deviceRequest.current;
     if (options?.foreground) setDevicesStatus("loading");
-    try {
-      const value = await call("device.list", "", {});
-      if (!current()) return devicesRef.current;
-      const list = value.devices as DeviceView[];
-      devicesRef.current = list;
-      setDevices(list);
-      setDeviceFailures(value.failures ?? []);
-      setDevicesStatus("ready");
-      return list;
-    } catch (reason) {
-      if (!current()) return devicesRef.current;
-      setDevicesStatus("error");
-      if (options?.reportError) setError(messageOf(reason));
-      return undefined;
-    }
-  }, []);
-
-  const refreshRuns = useCallback(async () => {
-    if (!online || !workspace) return;
-    const request = ++runRequest.current;
-    try {
-      const rows = await call("run.list", workspace, {});
-      if (request === runRequest.current) {
-        setAllRuns(rows.map(row => ({
-          ...row, workspaceId: workspace, appName: row.appName || workspaceInfo?.name || "",
-        })));
+    const promise = (async () => {
+      try {
+        const value = await call("device.list", "", {});
+        if (request === deviceRequest.current) {
+          const list = value.devices as DeviceView[];
+          setDevices(list);
+          setDeviceFailures(value.failures ?? []);
+          setDevicesStatus("ready");
+          return list;
+        }
+      } catch (reason) {
+        if (request === deviceRequest.current) {
+          setDevicesStatus("error");
+          if (options?.reportError) setError(messageOf(reason));
+          return undefined;
+        }
       }
-    } catch (reason) {
-      if (request === runRequest.current) setError(messageOf(reason));
-    }
-  }, [online, workspace, workspaceInfo]);
+      const latest = deviceLatest.current;
+      if (latest && latest.request > request && latest.request === deviceRequest.current) {
+        return await latest.promise;
+      }
+      return undefined;
+    })();
+    deviceLatest.current = { request, promise };
+    return await promise;
+  }, [setError]);
+
+  const refreshRuns = useCallback(async (): Promise<RunSummary[] | undefined> => {
+    if (!online || !workspace) return undefined;
+    const sourceWorkspace = workspace;
+    const workspaceName = workspaceInfo?.name ?? "";
+    const request = ++runRequest.current;
+    const promise = (async () => {
+      try {
+        const rows = await call("run.list", sourceWorkspace, {}) as RunSummary[];
+        if (request === runRequest.current) {
+          setAllRuns(rows.map(row => ({
+            ...row, workspaceId: sourceWorkspace, appName: row.appName || workspaceName,
+          })));
+          return rows;
+        }
+      } catch (reason) {
+        if (request === runRequest.current) {
+          setError(messageOf(reason));
+          return undefined;
+        }
+      }
+      const latest = runLatest.current;
+      if (latest
+        && latest.request > request
+        && latest.request === runRequest.current
+        && latest.workspace === sourceWorkspace) {
+        return await latest.promise;
+      }
+      return undefined;
+    })();
+    runLatest.current = { request, workspace: sourceWorkspace, promise };
+    return await promise;
+  }, [online, workspace, workspaceInfo, setError]);
 
   useEffect(() => {
     if (!online) {
       deviceRequest.current++;
       runRequest.current++;
-      devicesRef.current = [];
       setDevices([]);
       setDevicesStatus("loading");
       setDeviceFailures([]);

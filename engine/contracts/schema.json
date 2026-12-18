@@ -91,6 +91,168 @@
       ],
       "additionalProperties": false
     },
+    "AgentDraftActionProvenance": {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Zero-based index of the generated replay step inside the test body."
+        },
+        "operation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Recording operation derived from the source call."
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Recorded session call that generated this step."
+        },
+        "observationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Recorded observation used by this step, when applicable."
+        },
+        "nodeRef": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Observed node ref for a node-targeted action."
+        }
+      },
+      "required": [
+        "step",
+        "operation",
+        "callId"
+      ],
+      "additionalProperties": false
+    },
+    "AgentDraftCheckProvenance": {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Zero-based index of the generated assertion or agent.check step."
+        },
+        "obligationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable obligation id emitted into the generated assertion or agent.check call."
+        },
+        "condition": {
+          "type": "string",
+          "enum": [
+            "text",
+            "inputValue",
+            "checked",
+            "visual"
+          ],
+          "description": "Explicit author condition. Visual checks run on context.agent.check and remain model-reviewed."
+        },
+        "observationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Recorded observation the explicit author expectation refers to."
+        },
+        "nodeRef": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Observed node ref for a node-targeted check. Omitted for visual checks."
+        },
+        "authorSource": {
+          "type": "string",
+          "const": "author",
+          "description": "Marks the expectation as explicitly supplied by the author. No check is inferred from model output or recorded actions."
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Durable evidence references recorded on the observation. Raw screenshots and model responses are never copied."
+        }
+      },
+      "required": [
+        "step",
+        "obligationId",
+        "condition",
+        "observationId",
+        "authorSource",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "AgentDraftObservationProvenance": {
+      "type": "object",
+      "properties": {
+        "observationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Recorded observation id referenced by generated steps or checks."
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "device.observe",
+            "web.observe"
+          ]
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Durable evidence references recorded with the observation. Raw screenshots and trees are never embedded."
+        }
+      },
+      "required": [
+        "observationId",
+        "method",
+        "evidenceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "AgentDraftProvenance": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Source agent loop session id."
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentDraftActionProvenance"
+          },
+          "description": "Generated action, wait and local-step replay steps with their source calls and observations."
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentDraftObservationProvenance"
+          },
+          "description": "Recorded observations referenced by generated steps or checks."
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentDraftCheckProvenance"
+          },
+          "description": "Explicit author checks emitted into the draft, in generated obligation order."
+        }
+      },
+      "required": [
+        "sessionId",
+        "actions",
+        "observations",
+        "checks"
+      ],
+      "additionalProperties": false
+    },
     "AppInventory": {
       "type": "object",
       "properties": {
@@ -5113,7 +5275,7 @@
         "slowestCaseId"
       ],
       "additionalProperties": false,
-      "description": "Nearest-rank percentiles of completed attempt durations excluding model waits. Includes passed, failed and unverified attempts."
+      "description": "Nearest-rank percentiles of completed attempt durations excluding each attempt's concurrent model-wait occupancy. Includes passed, failed and unverified attempts."
     },
     "Capability": {
       "type": "object",
@@ -6517,7 +6679,7 @@
         "skipped",
         "cancelled"
       ],
-      "description": "Per-device matrix-cell counts and execution wall clock. Counts use aggregate matrix cells; unverified is counted separately and included in finished. The interval spans all raw attempts."
+      "description": "Per-device matrix-cell counts and execution wall clock. Counts use aggregate matrix cells; unverified is counted separately and included in finished. The interval spans all raw attempts. aiTiming.durationMs is concurrent model occupancy on this device and cumulativeMs is the sum of its completed reviews."
     },
     "DeviceSummary": {
       "type": "object",
@@ -9158,9 +9320,7 @@
           "enum": [
             "openai",
             "anthropic",
-            "typesafe",
-            "local",
-            "rapidocr"
+            "local"
           ]
         },
         "endpoint": {
@@ -9196,14 +9356,8 @@
           "enum": [
             "openai-responses",
             "chat-completions",
-            "anthropic-messages",
-            "openai-decisions",
-            "typesafe-systemone",
-            "rapidocr-api"
+            "anthropic-messages"
           ]
-        },
-        "experimentalImages": {
-          "type": "boolean"
         },
         "reasoningEffort": {
           "type": "string",
@@ -9234,29 +9388,6 @@
         "apiKeySet"
       ],
       "allOf": [
-        {
-          "if": {
-            "properties": {
-              "protocol": {
-                "enum": [
-                  "openai-decisions",
-                  "typesafe-systemone",
-                  "rapidocr-api"
-                ]
-              }
-            },
-            "required": [
-              "protocol"
-            ]
-          },
-          "then": {
-            "not": {
-              "required": [
-                "reasoningEffort"
-              ]
-            }
-          }
-        },
         {
           "if": {
             "properties": {
@@ -9330,7 +9461,7 @@
         },
         "errorCode": {
           "type": "string",
-          "description": "Gateway model.call error classification when the probe request failed, or MODEL_PROBE_RESPONSE_MISMATCH when a returned response did not satisfy the synthetic sample."
+          "description": "Gateway model.call error classification when the probe request failed, or a redacted synthetic-sample classification: MODEL_PROBE_RESPONSE_UNPARSEABLE (not one valid JSON value), MODEL_PROBE_RESPONSE_SHAPE_INVALID (wrong object shape or field types), MODEL_PROBE_RESPONSE_MISMATCH (valid shape, wrong semantic answer), MODEL_PROBE_REGION_COORDINATES_INVALID (non-finite, out-of-range, reversed or empty region box), or MODEL_PROBE_REGION_BELOW_THRESHOLD (valid box below the required overlap). Messages never include raw model text or coordinates."
         },
         "httpStatus": {
           "type": "integer",
@@ -16016,47 +16147,89 @@
         "inFlight": {
           "type": "integer",
           "minimum": 0,
-          "description": "Active reviews. Duration and latency samples include only completed calls."
+          "description": "Active model reviews not yet completed. Completed timing measures include only finished reviews."
         },
         "durationMs": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Concurrent wall-clock model occupancy in this scope: the length of the union of completed review intervals. Overlapping and adjacent waits count once."
+        },
+        "cumulativeMs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Cumulative completed model call time in this scope: the sum of all review interval durations. Concurrent calls and devices add up, so this can exceed durationMs and a run's wall time."
         },
         "requests": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Completed model review requests in this scope."
         },
         "failures": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Completed review requests that failed at the provider or response boundary. Valid negative verdicts are not failures."
         },
         "samplesMs": {
           "type": "array",
           "items": {
             "type": "integer",
             "minimum": 0
-          }
+          },
+          "description": "Individual completed review wait durations in milliseconds, including failed requests."
+        },
+        "intervals": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewTimingInterval"
+          },
+          "description": "Completed model review wait intervals in this scope, sorted by startedAt. durationMs is the union of these intervals and cumulativeMs is their sum."
         },
         "p50Ms": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Nearest-rank 50th percentile of individual review wait durations in samplesMs."
         },
         "p95Ms": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Nearest-rank 95th percentile of individual review wait durations in samplesMs."
         },
         "maxMs": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Longest individual review wait duration in samplesMs."
         }
       },
       "required": [
         "durationMs",
+        "cumulativeMs",
         "requests",
-        "failures"
+        "failures",
+        "intervals"
       ],
       "additionalProperties": false,
-      "description": "Measured model review waits. Concurrent waits within an attempt count once in durationMs. Failures exclude valid negative verdicts. Samples include failed calls."
+      "description": "Measured model review waits. durationMs is concurrent wall-clock occupancy from the union of review intervals; cumulativeMs is the sum of completed call durations. Failures exclude valid negative verdicts. Samples include failed calls."
+    },
+    "ReviewTimingInterval": {
+      "type": "object",
+      "properties": {
+        "startedAt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "RFC3339 start of one completed model review wait."
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Measured wait duration in milliseconds. The interval spans [startedAt, startedAt + durationMs]."
+        }
+      },
+      "required": [
+        "startedAt",
+        "durationMs"
+      ],
+      "additionalProperties": false,
+      "description": "One completed model review wait used to compute cumulative and concurrent timing."
     },
     "Run": {
       "type": "object",
@@ -16301,7 +16474,7 @@
           "type": "integer",
           "minimum": 0,
           "x-preserve-presence": true,
-          "description": "Duration of this attempt excluding measured model waits."
+          "description": "Attempt wall time excluding the concurrent union of model waits in that attempt. Equals durationMs - aiTiming.durationMs; aiTiming.cumulativeMs is not subtracted."
         },
         "caseId": {
           "type": "string"
@@ -17023,14 +17196,17 @@
       "properties": {
         "wallMs": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "End-to-end run wall time in milliseconds."
         },
         "automationMs": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Cumulative non-model device work across devices: each device's batch wall time minus that device's concurrent model-wait occupancy, summed across devices. Parallel devices add up, so this can exceed wallMs."
         },
         "aiTiming": {
-          "$ref": "#/$defs/ReviewTiming"
+          "$ref": "#/$defs/ReviewTiming",
+          "description": "Model timing across all devices. durationMs is concurrent model-wall occupancy across the run; cumulativeMs is cumulative model call time across devices."
         }
       },
       "required": [
@@ -17039,7 +17215,7 @@
         "aiTiming"
       ],
       "additionalProperties": false,
-      "description": "Elapsed wall time and cumulative automation and AI time across devices. Device contributions overlap in parallel runs."
+      "description": "End-to-end wall time, cumulative device automation work, and cross-device model timing. Concurrent model occupancy is distinct from cumulative call time and may be less than the sum of device waits."
     },
     "RuntimeSelection": {
       "type": "object",
@@ -18302,7 +18478,11 @@
         },
         "exampleCase": {
           "type": "string",
-          "description": "Workspace-relative entry of the bundled example. Set by the Engine when provisioning the example workspace."
+          "description": "Workspace-relative entry case of the managed Lab workspace's example, used to identify or provision the Lab example."
+        },
+        "exampleVersion": {
+          "type": "string",
+          "description": "Source Lab release version recorded in the managed Lab workspace's .vilox/lab-install.json, projected by the Engine. Omitted when the workspace has no install record."
         },
         "apps": {
           "type": "object",
@@ -19629,6 +19809,10 @@
               "type": "string"
             }
           },
+          "requireDevicesIdle": {
+            "type": "boolean",
+            "description": "When true, reject before creating or queueing the run unless every selected device is live, prepared, and idle. Omitted or false keeps normal per-device queueing. Busy, missing, and unprepared devices fail with DEVICE_BUSY, DEVICE_NOT_FOUND, or DEVICE_NOT_PREPARED and structured data identifying the device."
+          },
           "kind": {
             "type": "string",
             "description": "run or qualify; qualify is the model-free double run behind case.qualify."
@@ -19690,7 +19874,7 @@
       "workspace": "required",
       "cli": "run start",
       "mcp": "vilox_run",
-      "description": "Start a run of cases on devices.",
+      "description": "Start a run of cases on devices. With requireDevicesIdle, occupied, offline, or unprepared devices reject the request before a run is created or queued.",
       "mcpPolicy": "run",
       "result": {
         "type": "object",
@@ -21841,7 +22025,7 @@
           },
           "checks": {
             "type": "array",
-            "description": "Author-provided expectations at a recorded observation. Defaults to text and the current screen. Native inputValue expects a string and checked expects a boolean.",
+            "description": "Author-provided expectations at a recorded observation. Defaults to text and the current screen. Native inputValue expects a string and checked expects a boolean. Visual requires a non-empty author expectation string, accepts no node target, emits context.agent.check for model review and remains unverified until run.",
             "items": {
               "type": "object",
               "properties": {
@@ -21858,7 +22042,8 @@
                   "enum": [
                     "text",
                     "inputValue",
-                    "checked"
+                    "checked",
+                    "visual"
                   ]
                 },
                 "expected": {
@@ -21873,9 +22058,31 @@
                 }
               },
               "required": [
-                "nodeRef",
                 "expected"
               ],
+              "if": {
+                "properties": {
+                  "condition": {
+                    "const": "visual"
+                  }
+                },
+                "required": [
+                  "condition"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "expected": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "else": {
+                "required": [
+                  "nodeRef"
+                ]
+              },
               "additionalProperties": false
             }
           }
@@ -21888,7 +22095,7 @@
       "workspace": "required",
       "cli": "agent draft",
       "mcp": "vilox_agent",
-      "description": "Preview TypeScript from recorded actions and explicit user checks without writing or executing a case.",
+      "description": "Preview TypeScript from recorded actions and explicit author checks, including auditable provenance, without writing or executing a case. Visual checks emit context.agent.check for model review; previews stay verified=false.",
       "mcpPolicy": "view",
       "result": {
         "type": "object",
@@ -21903,12 +22110,16 @@
           "checkCount": {
             "type": "integer",
             "minimum": 0
+          },
+          "provenance": {
+            "$ref": "#/$defs/AgentDraftProvenance"
           }
         },
         "required": [
           "source",
           "verified",
-          "checkCount"
+          "checkCount",
+          "provenance"
         ],
         "additionalProperties": false
       }

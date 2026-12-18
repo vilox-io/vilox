@@ -525,6 +525,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         if (deviceId) target.deviceId = deviceId;
         if (app) target.app = app;
         if (Object.keys(target).length > 0) params.target = target;
+        if (deviceId && app) params.liveOnly = true;
       }
       const created = await call("agent.create", context.workspaceId, params) as AgentSession;
       if (!created.id) throw new Error("AGENT_SESSION_ID_MISSING");

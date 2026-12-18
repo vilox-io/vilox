@@ -5,6 +5,18 @@ import { call } from "../../bridge";
 import { caseApi, taskPointNeedsConfirmation, taskPlanPoints } from "./api";
 import { TaskExpectation } from "./TaskExpectations";
 import { CodeView } from "./CodeView";
+import {
+  buildExplorationDraftRequest,
+  parseExplorationDraft,
+  type ExplorationCheck,
+  type ExplorationCheckCondition,
+  type ExplorationCheckInput,
+  type ExplorationDraft,
+  type ExplorationObservationChoice,
+  type ExplorationVisualCheckInput,
+} from "../home/exploration-draft";
+
+export type { ExplorationCheck, ExplorationCheckCondition, ExplorationDraft } from "../home/exploration-draft";
 
 const statusLabels: Record<string, string> = {
   planned: "已计划",
@@ -22,8 +34,6 @@ export interface ExplorationNode {
 
 export type ExplorationObservationSource = "native" | "web";
 
-export type ExplorationCheckCondition = "text" | "inputValue" | "checked";
-
 export interface ExplorationObservation {
   observationId: string;
   source: ExplorationObservationSource;
@@ -38,28 +48,9 @@ export interface ExplorationSession {
   hasLaunch: boolean;
 }
 
-export interface ExplorationCheckInput {
-  selected: boolean;
-  expected?: string;
-  expectedChecked?: boolean;
-}
-
-export interface ExplorationCheck {
-  observationId: string;
-  nodeRef: number;
-  condition?: ExplorationCheckCondition;
-  expected: string | boolean;
-}
-
 export interface ExplorationLocalStep {
   observationId: string;
   module: string;
-}
-
-export interface ExplorationDraft {
-  source: string;
-  verified: false;
-  checkCount: number;
 }
 
 export function explorationNodeCondition(
@@ -165,29 +156,13 @@ export function parseExplorationSessions(raw: unknown): ExplorationSession[] {
   return sessions;
 }
 
-function parseExplorationDraft(raw: unknown): ExplorationDraft {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error("动作草稿结果格式无效");
-  }
-  const result = raw as Record<string, unknown>;
-  if (typeof result.source !== "string" || !result.source.trim() ||
-      result.verified !== false || !Number.isInteger(result.checkCount) ||
-      (result.checkCount as number) < 0) {
-    throw new Error("动作草稿结果格式无效");
-  }
-  return {
-    source: result.source,
-    verified: false,
-    checkCount: result.checkCount as number,
-  };
-}
-
 export interface ExplorationChecksController {
   observations: ExplorationObservation[];
   selectedObservationId: string;
   selectedObservationIndex: number;
   nodes: ExplorationNode[];
   checkInputs: Record<string, Record<number, ExplorationCheckInput>>;
+  visualChecks: Record<string, ExplorationVisualCheckInput[]>;
   localStepInputs: Record<string, string>;
   draftChecks: ExplorationCheck[];
   draftLocalSteps: ExplorationLocalStep[];
@@ -197,6 +172,9 @@ export interface ExplorationChecksController {
   setNodeSelected: (observationId: string, nodeRef: number, selected: boolean) => void;
   setNodeExpected: (observationId: string, nodeRef: number, expected?: string) => void;
   setNodeCheckedExpected: (observationId: string, nodeRef: number, expected: boolean) => void;
+  addVisualCheck: (observationId: string) => void;
+  setVisualCheckExpected: (observationId: string, id: string, expected: string) => void;
+  removeVisualCheck: (observationId: string, id: string) => void;
   setLocalStepModule: (observationId: string, module: string) => void;
   clear: () => void;
 }
@@ -209,7 +187,9 @@ export function useExplorationChecks(
   const sessionId = session?.id ?? "";
   const [selectedObservationId, setSelectedObservationId] = useState("");
   const [checkInputs, setCheckInputs] = useState<Record<string, Record<number, ExplorationCheckInput>>>({});
+  const [visualChecks, setVisualChecks] = useState<Record<string, ExplorationVisualCheckInput[]>>({});
   const [localStepInputs, setLocalStepInputs] = useState<Record<string, string>>({});
+  const visualCheckSequence = useRef(0);
   const previousSessionId = useRef(sessionId);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -235,32 +215,15 @@ export function useExplorationChecks(
     : -1;
   const currentObservationId = selectedObservation?.observationId ?? "";
   const nodes = selectedObservation?.nodes ?? [];
-  const draftChecks: ExplorationCheck[] = [];
-  const draftLocalSteps: ExplorationLocalStep[] = [];
+  const selectedVisualChecks = visualChecks[currentObservationId] ?? [];
+  const { checks: draftChecks, localSteps: draftLocalSteps, hasUnfilledCheck } = buildExplorationDraftRequest(
+    observations,
+    checkInputs,
+    visualChecks,
+    localStepInputs,
+  );
   let localStepIssue = "";
-  let selectedChecks = 0;
-  for (const observation of observations) {
-    const module = localStepInputs[observation.observationId]?.trim() ?? "";
-    if (module) {
-      if (!localStepIssue) localStepIssue = localStepPathError(module);
-      draftLocalSteps.push({ observationId: observation.observationId, module });
-    }
-    for (const node of observation.nodes) {
-      const input = checkInputs[observation.observationId]?.[node.ref];
-      if (!input?.selected) continue;
-      selectedChecks++;
-      const condition = explorationNodeCondition(observation, node);
-      const expected = condition === "checked" ? input.expectedChecked : input.expected;
-      if (expected === undefined) continue;
-      draftChecks.push({
-        observationId: observation.observationId,
-        nodeRef: node.ref,
-        condition,
-        expected,
-      });
-    }
-  }
-  const hasUnfilledCheck = selectedChecks !== draftChecks.length;
+  for (const step of draftLocalSteps) localStepIssue ||= localStepPathError(step.module);
 
   function selectObservation(observationId: string) {
     if (observationId === currentObservationId) return;
@@ -319,6 +282,32 @@ export function useExplorationChecks(
     });
   }
 
+  function addVisualCheck(observationId: string) {
+    if (!observationId) return;
+    onChangeRef.current?.();
+    const id = `visual-${++visualCheckSequence.current}`;
+    setVisualChecks(current => ({
+      ...current,
+      [observationId]: [...(current[observationId] ?? []), { id, expectation: "" }],
+    }));
+  }
+
+  function setVisualCheckExpected(observationId: string, id: string, expectation: string) {
+    onChangeRef.current?.();
+    setVisualChecks(current => ({
+      ...current,
+      [observationId]: (current[observationId] ?? []).map(item => item.id === id ? { ...item, expectation } : item),
+    }));
+  }
+
+  function removeVisualCheck(observationId: string, id: string) {
+    onChangeRef.current?.();
+    setVisualChecks(current => ({
+      ...current,
+      [observationId]: (current[observationId] ?? []).filter(item => item.id !== id),
+    }));
+  }
+
   function setLocalStepModule(observationId: string, module: string) {
     onChangeRef.current?.();
     setLocalStepInputs(current => ({
@@ -329,7 +318,9 @@ export function useExplorationChecks(
 
   function clear() {
     setCheckInputs({});
+    setVisualChecks({});
     setLocalStepInputs({});
+    visualCheckSequence.current = 0;
   }
 
   return {
@@ -338,6 +329,7 @@ export function useExplorationChecks(
     selectedObservationIndex,
     nodes,
     checkInputs,
+    visualChecks,
     localStepInputs,
     draftChecks,
     draftLocalSteps,
@@ -347,6 +339,9 @@ export function useExplorationChecks(
     setNodeSelected,
     setNodeExpected,
     setNodeCheckedExpected,
+    addVisualCheck,
+    setVisualCheckExpected,
+    removeVisualCheck,
     setLocalStepModule,
     clear,
   };
@@ -369,6 +364,7 @@ export function ExplorationCheckEditor({
   const localInputRequired = selectedObservation?.localInput === true;
   const localStepModule = checks.localStepInputs[checks.selectedObservationId] ?? "";
   const localStepIssue = localStepPathError(localStepModule);
+  const selectedVisualChecks = checks.visualChecks[checks.selectedObservationId] ?? [];
   return (
     <>
       <Field label="检查时点">
@@ -494,6 +490,41 @@ export function ExplorationCheckEditor({
             : "该观察点没有可检查的节点，可切换其他时点或直接预览已记录动作。"}
         </p>
       )}
+      <div className="case-visual-checks">
+        <div className="case-plan-head">
+          <strong>显式视觉检查</strong>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled || !checks.selectedObservationId}
+            onClick={() => checks.addVisualCheck(checks.selectedObservationId)}
+          >＋ 添加视觉检查</Button>
+        </div>
+        <p className="case-muted-line">
+          写下希望模型针对该时点画面判断的事实，例如“视频正在播放且进度在推进”。视觉检查由模型审阅，模型不可用时保持未验证。
+        </p>
+        {selectedVisualChecks.map((check, index) => (
+          <div key={check.id} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Input
+              size="sm"
+              value={check.expectation}
+              disabled={disabled}
+              placeholder={index === 0 ? "例如：视频正在播放且进度在推进" : "视觉检查预期"}
+              aria-label={`观察 ${checks.selectedObservationIndex + 1} 的第 ${index + 1} 项视觉预期`}
+              autoComplete="off"
+              style={{ flex: 1, minWidth: 0 }}
+              onChange={event => checks.setVisualCheckExpected(checks.selectedObservationId, check.id, event.target.value)}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={disabled}
+              aria-label={`移除第 ${index + 1} 项视觉检查`}
+              onClick={() => checks.removeVisualCheck(checks.selectedObservationId, check.id)}
+            >移除</Button>
+          </div>
+        ))}
+      </div>
       <details className="case-raw-plan" key={checks.selectedObservationId}>
         <summary>
           本机步骤{localInputRequired ? "（本机输入必需）" : "（可选）"}{localStepIssue ? " · 路径无效" : localStepModule.trim() ? " · 已填写" : ""}
@@ -525,6 +556,72 @@ export function ExplorationCheckEditor({
   );
 }
 
+const draftConditionLabels: Record<ExplorationCheckCondition, string> = {
+  text: "文本",
+  inputValue: "输入值",
+  checked: "选中状态",
+  visual: "视觉审查",
+};
+
+export function shortExplorationRef(value: string) {
+  return value.length > 14 ? `${value.slice(0, 6)}…${value.slice(-5)}` : value;
+}
+
+export function ExplorationDraftProvenance({
+  draft,
+}: {
+  draft: ExplorationDraft;
+}) {
+  const provenance = draft.provenance;
+  return (
+    <details className="case-raw-plan">
+      <summary>预期来源 · {provenance.checks.length} 项检查 · {provenance.actions.length} 个动作</summary>
+      <div className="case-drawer-stack">
+        <p className="case-muted-line">
+          预期由作者在探索会话 <code>{shortExplorationRef(provenance.sessionId)}</code> 中显式设置。动作和观察只提供来源，不会自动形成断言。
+        </p>
+        {provenance.checks.length > 0 && (
+          <ul className="case-plan-points">
+            {provenance.checks.map(check => (
+              <li key={`${check.step}-${check.obligationId}`}>
+                <div className="case-plan-point-head">
+                  <span>步骤 {check.step + 1} · {draftConditionLabels[check.condition]}</span>
+                  <code>{check.obligationId}</code>
+                </div>
+                <div className="case-plan-meta" style={{ overflowWrap: "anywhere" }}>
+                  <span>作者预期 · 观察 {shortExplorationRef(check.observationId)}</span>
+                  <span>证据 {check.evidenceRefs.length > 0 ? check.evidenceRefs.map(shortExplorationRef).join(" · ") : "无"}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+        {provenance.actions.length > 0 && (
+          <details className="case-raw-plan">
+            <summary>动作与调用来源 · {provenance.actions.length} 步</summary>
+            <ul className="case-plan-points">
+              {provenance.actions.map(action => (
+                <li key={`${action.step}-${action.callId}`}>
+                  <div className="case-plan-point-head">
+                    <span>步骤 {action.step + 1} · {action.operation}</span>
+                    <code>{shortExplorationRef(action.callId)}</code>
+                  </div>
+                  {(action.observationId || action.nodeRef !== undefined) && (
+                    <div className="case-plan-meta">
+                      {action.observationId && <span>观察 {shortExplorationRef(action.observationId)}</span>}
+                      {action.nodeRef !== undefined && <span>节点 #{action.nodeRef}</span>}
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </details>
+  );
+}
+
 export function ExplorationDraftPreview({
   draft,
   source = draft.source,
@@ -540,14 +637,21 @@ export function ExplorationDraftPreview({
   ariaLabel?: string;
   height?: number;
 }) {
+  const includesVision = draft.provenance.checks.some(check => check.condition === "visual");
   return (
     <>
       <div className="case-plan-head">
         <strong>动作草稿预览</strong>
         <Badge tone="muted">未验证</Badge>
+        {includesVision && <Badge tone="info">含视觉审查</Badge>}
         <span className="case-muted-line">{draft.checkCount} 项显式检查</span>
       </div>
-      <p className="case-warning-text">草稿尚未回放验证，检查预期仅来自上方设置。</p>
+      <p className={includesVision ? "case-muted-line" : "case-warning-text"}>
+        {includesVision
+          ? "草稿尚未验证。视觉检查由模型审阅当前画面，结果可能通过、失败或未验证；其余检查仍按各自断言判定。"
+          : "草稿尚未回放验证，检查预期仅来自上方设置。"}
+      </p>
+      <ExplorationDraftProvenance draft={draft} />
       <div style={{ height }}>
         <CodeView value={source} readOnly={!editable} onChange={onChange} ariaLabel={ariaLabel} />
       </div>

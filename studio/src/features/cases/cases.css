@@ -832,6 +832,13 @@
   gap: 8px;
 }
 
+.case-visual-checks {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
 .case-plan-points {
   display: grid;
   gap: 8px;

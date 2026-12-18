@@ -1,9 +1,10 @@
-import { AppWindow, Pencil, Plus, Trash2 } from "lucide-react";
+import { AppWindow, Lock, Pencil, Plus, Trash2 } from "lucide-react";
 import type { WorkspaceView } from "../../studio-state";
 import { Badge, Button } from "../../ui";
 import {
   applicationKey,
   hasPrimaryApplication,
+  isManagedLabWorkspace,
   listWorkspaceApplications,
   type WorkspaceApplication,
 } from "./app-management";
@@ -25,7 +26,8 @@ export function WorkspaceApplicationList({
   onRemove: (application: WorkspaceApplication) => void;
 }) {
   const applications = listWorkspaceApplications(workspace);
-  const configurePrimaryButton = onConfigurePrimary && !hasPrimaryApplication(workspace) ? (
+  const labManaged = isManagedLabWorkspace(workspace);
+  const configurePrimaryButton = onConfigurePrimary && !labManaged && !hasPrimaryApplication(workspace) ? (
     <Button
       variant="secondary"
       size="sm"
@@ -65,10 +67,19 @@ export function WorkspaceApplicationList({
           </div>
         )}
       </div>
-      {workspace.exampleCase && (
+      {workspace.exampleCase && !labManaged && (
         <p className="wm-callout">
           这是示例工作区。测试自己的 App 时，可在此添加应用并配置包名，或通过左上角工作区菜单新建工作区。
         </p>
+      )}
+      {labManaged && (
+        <div className="wm-callout wm-readonly-note" role="note">
+          <Lock size={15} strokeWidth={1.8} aria-hidden="true" />
+          <span>
+            托管 Lab 的主应用「{workspace.name}」、应用标识和各平台映射由 Lab 安装自动维护，不能在这里编辑。
+            需要安装或更新平台时，请回到 Lab 首页操作；这里仍可添加自己的附加应用。
+          </span>
+        </div>
       )}
       {applications.length === 0 ? (
         <div className="wm-empty">
@@ -111,16 +122,26 @@ export function WorkspaceApplicationList({
                   </div>
                 </div>
                 <div className="wm-card-actions">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    icon={<Pencil size={14} strokeWidth={1.8} />}
-                    disabled={!online}
-                    disabledReason={online ? undefined : "引擎未连接"}
-                    onClick={() => onEdit(application)}
-                  >
-                    {application.kind === "primary" ? "编辑主应用" : "编辑"}
-                  </Button>
+                  {labManaged && application.kind === "primary" ? (
+                    <span
+                      className="wm-readonly-action"
+                      title="托管 Lab 的主应用映射由 Lab 安装自动维护"
+                    >
+                      <Lock size={13} strokeWidth={1.8} aria-hidden="true" />
+                      主应用映射只读
+                    </span>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      icon={<Pencil size={14} strokeWidth={1.8} />}
+                      disabled={!online}
+                      disabledReason={online ? undefined : "引擎未连接"}
+                      onClick={() => onEdit(application)}
+                    >
+                      {application.kind === "primary" ? "编辑主应用" : "编辑"}
+                    </Button>
+                  )}
                   {application.kind === "additional" && (
                     <Button
                       size="sm"

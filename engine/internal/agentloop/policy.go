@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/vilox-io/vilox/engine/internal/model"
 )
 
 // Values name changes that need a preview. Queries and operations with
@@ -36,6 +38,18 @@ var toolWhitelist = map[string]string{
 	"context.sources":  "", "context.search": "", "context.read": "",
 	"task.plan": "", "task.start": "", "task.get": "", "task.list": "",
 	"agent.history": "",
+}
+
+// decideOnlyTools change live device or WebView state, mutate device trust,
+// or start execution on devices. Generate may inspect and plan, but only
+// decide may drive these operations.
+var decideOnlyTools = map[string]bool{
+	"web.observe": true, "web.click": true, "web.fill": true, "web.scroll": true,
+	"device.act": true, "device.prepare": true,
+	"app.install": true, "app.launch": true, "app.stop": true, "app.uninstall": true,
+	"capture.start": true, "capture.stop": true, "capture.ca": true, "capture.clear": true,
+	"case.qualify": true, "run.start": true, "run.cancel": true, "run.rerun": true,
+	"task.start": true,
 }
 
 func ValidateToolParams(method string, params map[string]any) error {
@@ -96,8 +110,30 @@ func ValidateToolParams(method string, params map[string]any) error {
 	return nil
 }
 
-func (s Session) allowedTool(method string) bool {
+// modelCapability names the explicit role used for the next model turn.
+// A live-only session is a device decision from its first step; a normal
+// session plans without a live view and hands off once a live screen or
+// WebView binding exists. A read-only library session always plans.
+func (s Session) modelCapability() string {
 	if s.Library {
+		return model.GenerateCapability
+	}
+	if s.LiveOnly || s.Screen != nil || s.Web != nil {
+		return model.DecideCapability
+	}
+	return model.GenerateCapability
+}
+
+// allowedTool is the single capability-aware allowlist used by both prompts
+// and tool dispatch. Unknown capabilities fail closed.
+func (s Session) allowedTool(capability, method string) bool {
+	if capability != model.GenerateCapability && capability != model.DecideCapability {
+		return false
+	}
+	if s.Library {
+		if capability != model.GenerateCapability {
+			return false
+		}
 		switch method {
 		case "run.list", "case.list", "case.history", "agent.history", "run.get", "run.triage", "case.read",
 			"workspace.list", "device.list", "engine.status", "engine.storageStatus", "model.get":
@@ -105,21 +141,26 @@ func (s Session) allowedTool(method string) bool {
 		}
 		return false
 	}
-	if !s.LiveOnly {
-		_, ok := toolWhitelist[method]
-		if strings.HasPrefix(method, "web.") {
-			return ok && s.webToolsAllowed()
-		}
-		return ok
+	if _, ok := toolWhitelist[method]; !ok {
+		return false
 	}
-	switch method {
-	case "device.observe", "device.act", "app.launch", "app.stop", "web.observe", "web.click", "web.fill", "web.scroll":
-		if strings.HasPrefix(method, "web.") && !s.webToolsAllowed() {
+	if strings.HasPrefix(method, "web.") && !s.webToolsAllowed() {
+		return false
+	}
+	if s.LiveOnly {
+		if capability != model.DecideCapability {
 			return false
 		}
-		return true
+		switch method {
+		case "device.observe", "device.act", "app.launch", "app.stop", "web.observe", "web.click", "web.fill", "web.scroll":
+			return true
+		}
+		return false
 	}
-	return false
+	if capability == model.GenerateCapability {
+		return !decideOnlyTools[method]
+	}
+	return true
 }
 
 func RiskApproval(method string, params json.RawMessage) (kind, reason string) {
@@ -174,9 +215,6 @@ func RiskApproval(method string, params json.RawMessage) (kind, reason string) {
 }
 
 func ValidateTarget(method string, target Target, params json.RawMessage) error {
-	if method == "lab.install" {
-		return nil
-	}
 	if target.WorkspaceID == "" {
 		return errors.New("AGENT_TARGET_WORKSPACE_REQUIRED")
 	}

@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "dee74298a543b2a89821df63e84e18a9e7746d92a20dc901f334d9fe7abee48a"
+const SchemaHash = "f1c3132fe3f7428f3caee85eccb75eebd109e674c7699e3ab03a8c0a77e6c2ad"
 const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -61,6 +61,33 @@ type AgentCheckObservationReference struct {
 type AgentCheckObservations struct {
 	Current   AgentCheckObservationReference `json:"current"`
 	Reference AgentCheckObservationReference `json:"reference"`
+}
+type AgentDraftActionProvenance struct {
+	Step          int64  `json:"step"`
+	Operation     string `json:"operation"`
+	CallID        string `json:"callId"`
+	ObservationID string `json:"observationId,omitempty,omitzero"`
+	NodeRef       int64  `json:"nodeRef,omitempty,omitzero"`
+}
+type AgentDraftCheckProvenance struct {
+	Step          int64    `json:"step"`
+	ObligationID  string   `json:"obligationId"`
+	Condition     string   `json:"condition"`
+	ObservationID string   `json:"observationId"`
+	NodeRef       int64    `json:"nodeRef,omitempty,omitzero"`
+	AuthorSource  string   `json:"authorSource"`
+	EvidenceRefs  []string `json:"evidenceRefs"`
+}
+type AgentDraftObservationProvenance struct {
+	ObservationID string   `json:"observationId"`
+	Method        string   `json:"method"`
+	EvidenceRefs  []string `json:"evidenceRefs"`
+}
+type AgentDraftProvenance struct {
+	SessionID    string                            `json:"sessionId"`
+	Actions      []AgentDraftActionProvenance      `json:"actions"`
+	Observations []AgentDraftObservationProvenance `json:"observations"`
+	Checks       []AgentDraftCheckProvenance       `json:"checks"`
 }
 type AppInventory struct {
 	DeviceID   string         `json:"deviceId"`
@@ -1476,18 +1503,17 @@ type ModelBindings struct {
 }
 type ModelCapabilityStatus = string
 type ModelConnection struct {
-	WorkspaceID        string            `json:"workspaceId,omitempty,omitzero"`
-	Provider           string            `json:"provider"`
-	Endpoint           string            `json:"endpoint"`
-	Model              string            `json:"model"`
-	APIKeyEnv          string            `json:"apiKeyEnv,omitempty,omitzero"`
-	APIKeySet          bool              `json:"apiKeySet"`
-	Headers            map[string]string `json:"headers,omitempty,omitzero"`
-	ConnectionID       string            `json:"connectionId"`
-	Protocol           string            `json:"protocol"`
-	ExperimentalImages bool              `json:"experimentalImages,omitempty,omitzero"`
-	ReasoningEffort    string            `json:"reasoningEffort,omitempty,omitzero"`
-	OutputTokenLimit   int64             `json:"outputTokenLimit,omitempty,omitzero"`
+	WorkspaceID      string            `json:"workspaceId,omitempty,omitzero"`
+	Provider         string            `json:"provider"`
+	Endpoint         string            `json:"endpoint"`
+	Model            string            `json:"model"`
+	APIKeyEnv        string            `json:"apiKeyEnv,omitempty,omitzero"`
+	APIKeySet        bool              `json:"apiKeySet"`
+	Headers          map[string]string `json:"headers,omitempty,omitzero"`
+	ConnectionID     string            `json:"connectionId"`
+	Protocol         string            `json:"protocol"`
+	ReasoningEffort  string            `json:"reasoningEffort,omitempty,omitzero"`
+	OutputTokenLimit int64             `json:"outputTokenLimit,omitempty,omitzero"`
 }
 type ModelProbeCheck struct {
 	Role         string                `json:"role"`
@@ -2289,14 +2315,20 @@ type ResourceInput struct {
 	Description string `json:"description,omitempty,omitzero"`
 }
 type ReviewTiming struct {
-	InFlight   int64   `json:"inFlight,omitempty,omitzero"`
-	DurationMs int64   `json:"durationMs"`
-	Requests   int64   `json:"requests"`
-	Failures   int64   `json:"failures"`
-	SamplesMs  []int64 `json:"samplesMs,omitempty,omitzero"`
-	P50Ms      int64   `json:"p50Ms,omitempty,omitzero"`
-	P95Ms      int64   `json:"p95Ms,omitempty,omitzero"`
-	MaxMs      int64   `json:"maxMs,omitempty,omitzero"`
+	InFlight     int64                  `json:"inFlight,omitempty,omitzero"`
+	DurationMs   int64                  `json:"durationMs"`
+	CumulativeMs int64                  `json:"cumulativeMs"`
+	Requests     int64                  `json:"requests"`
+	Failures     int64                  `json:"failures"`
+	SamplesMs    []int64                `json:"samplesMs,omitempty,omitzero"`
+	Intervals    []ReviewTimingInterval `json:"intervals"`
+	P50Ms        int64                  `json:"p50Ms,omitempty,omitzero"`
+	P95Ms        int64                  `json:"p95Ms,omitempty,omitzero"`
+	MaxMs        int64                  `json:"maxMs,omitempty,omitzero"`
+}
+type ReviewTimingInterval struct {
+	StartedAt  string `json:"startedAt"`
+	DurationMs int64  `json:"durationMs"`
 }
 type Run struct {
 	Kind               string               `json:"kind"`
@@ -2722,6 +2754,7 @@ type Workspace struct {
 	Name                        string                      `json:"name"`
 	Root                        string                      `json:"root"`
 	ExampleCase                 string                      `json:"exampleCase,omitempty,omitzero"`
+	ExampleVersion              string                      `json:"exampleVersion,omitempty,omitzero"`
 	Apps                        map[string]string           `json:"apps"`
 	Environment                 map[string]any              `json:"environment,omitempty,omitzero"`
 	AllowedApps                 map[string][]string         `json:"allowedApps,omitempty,omitzero"`
@@ -2792,7 +2825,7 @@ var Methods = map[string]MethodInfo{
 	"case.baseline":          {"run", true, false, "required", "case baseline", "vilox_case", "run", "Save a run screenshot as a case baseline.", "rpc", false},
 	"case.record.start":      {"control.manual", true, false, "required", "case record start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
 	"case.record.stop":       {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording and save the case file.", "rpc", false},
-	"run.start":              {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices.", "rpc", false},
+	"run.start":              {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices. With requireDevicesIdle, occupied, offline, or unprepared devices reject the request before a run is created or queued.", "rpc", false},
 	"run.list":               {"view", false, false, "optional", "run list", "vilox_run", "view", "List runs for one application or across all accessible applications.", "rpc", false},
 	"run.get":                {"view", false, false, "optional", "run get", "vilox_run", "view", "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.", "rpc", false},
 	"run.cancel":             {"run", true, false, "optional", "run cancel", "vilox_run", "run", "Cancel a run.", "rpc", false},
@@ -2848,7 +2881,7 @@ var Methods = map[string]MethodInfo{
 	"task.get":               {"view", false, false, "required", "task get", "vilox_task", "view", "Read a task.", "rpc", false},
 	"task.list":              {"view", false, false, "required", "task list", "vilox_task", "view", "List tasks.", "rpc", false},
 	"agent.create":           {"run", true, false, "required", "agent create", "vilox_agent", "run", "Create and advance a Vilox task-loop session for mobile testing and device operation.", "caller", false},
-	"agent.draft":            {"view", false, false, "required", "agent draft", "vilox_agent", "view", "Preview TypeScript from recorded actions and explicit user checks without writing or executing a case.", "rpc", false},
+	"agent.draft":            {"view", false, false, "required", "agent draft", "vilox_agent", "view", "Preview TypeScript from recorded actions and explicit author checks, including auditable provenance, without writing or executing a case. Visual checks emit context.agent.check for model review; previews stay verified=false.", "rpc", false},
 	"agent.get":              {"view", false, false, "optional", "agent get", "vilox_agent", "view", "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.", "rpc", false},
 	"agent.list":             {"view", false, false, "optional", "agent list", "vilox_agent", "view", "List conversations for one application or across all accessible applications.", "rpc", false},
 	"agent.demonstrate":      {"run", true, false, "optional", "agent demonstrate", "vilox_agent", "run", "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.", "caller", false},
@@ -2882,4 +2915,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "288bba505f50964bce53dd5f745080680782e00a428d24361c5ab15422a80f1c", "ios": "c084f42cc355c6589c02500ce039e874a31990bc00ca941d1454d17d857370ce", "harmony": "330a3fdbca08bc46fd956743b2d97d9d088c7a862aae75aa1f2db44c13da2e3a"}
+var NativeSourceHashes = map[string]string{"android": "aec7618a199c89a3db4fdf5a9b706065ccd7cdac819ffe7f5501891e550b70e6", "ios": "c084f42cc355c6589c02500ce039e874a31990bc00ca941d1454d17d857370ce", "harmony": "31f0057b152cc03f1e3315d8556a9300aad419a1b1d7e39cefe449f8a465a40d"}

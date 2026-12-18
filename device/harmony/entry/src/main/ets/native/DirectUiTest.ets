@@ -6,6 +6,7 @@ import { executionStage } from './ExecutionTiming';
 import { NativeReadAbandoned } from './NativeUiTest';
 import { ComponentChanges, componentSubscriptionTimeout } from './ComponentChanges';
 import { EditorLayoutReader } from './EditorLayout';
+import { UiTestLane, UiTestLease } from './UiTestLane';
 import { UiTestBackend, NativeComponentHandle, NativeWindowHandle, NativeWindowFilter,
   NativePoint, NativePointers, AccessibilityScope, LayoutReadPurpose, LayoutBasis, NativeLayoutRead,
   NativeComponentSelector, ComponentSelectorKind, NativeComponentBindingFacts, NativeResourceComponentFacts, NativeComponentRect } from './UiTestBackend';
@@ -14,16 +15,18 @@ class DirectSession {
   readonly driver: Driver = Driver.create();
   readonly ax: UiDriver = UiDriver.create();
   sequence: number = 0;
+  previewSequence: number = 0;
   active: number = 0;
   files: Array<string> = [];
   observer?: UIEventObserver;
   deferredRearms: Map<number, (error?: Object) => void> = new Map();
   readonly changes: ComponentChanges = new ComponentChanges();
+  readonly lane: UiTestLane = new UiTestLane();
 }
 
 // Both public typed facades share the SDK module's official session/controller.
 // UiDriver preserves the public numeric AX selector; Driver supplies complete
-// API26 capture and modern primitives. The NativeExecutor owns their one lane.
+// API26 capture and modern primitives. DirectSession owns their shared lane.
 export class DirectUiTest implements UiTestBackend {
   private cache: string;
   private preparationId: string;
@@ -39,6 +42,18 @@ export class DirectUiTest implements UiTestBackend {
   accessibilityScope(): AccessibilityScope { return AccessibilityScope.AllWindows; }
   forObservation(current: () => void): DirectUiTest {
     return new DirectUiTest(this.cache, this.preparationId, this.editor, this.session, current);
+  }
+  acquireOperation(deadline?: number): Promise<UiTestLease> {
+    return this.session.lane.acquire(deadline);
+  }
+  async previewScreenshot(): Promise<ArrayBuffer | undefined> {
+    const lease = this.session.lane.tryPreview();
+    if (lease === undefined) { return undefined; }
+    try {
+      return await this.previewCapture();
+    } finally {
+      lease.release();
+    }
   }
   async invoke<T>(api: string, action: () => Promise<T>): Promise<T> {
     if (this.current) { this.current(); }
@@ -79,6 +94,15 @@ export class DirectUiTest implements UiTestBackend {
     }
   }
   async cleanup(drain: boolean = false): Promise<void> {
+    const lease = await this.session.lane.acquire();
+    try {
+      await this.cleanupOwned(drain);
+    } finally {
+      lease.release();
+    }
+  }
+  async cleanupOwned(drain: boolean = false): Promise<void> {
+    if (!this.session.lane.exclusiveHeld()) { throw new Error('official UiTest cleanup requires exclusive lane ownership'); }
     // A direct call is awaited to its actual settlement, including abandoned
     // observations. No HTTP cleaner or timeout can stand in for that drain.
     if (this.session.active !== 0) { throw new Error('official UiTest call still active'); }
@@ -130,12 +154,23 @@ export class DirectUiTest implements UiTestBackend {
     this.session.files.splice(this.session.files.indexOf(path), 1);
   }
   private async capture(extension: string, maximum: number, action: (path: string) => Promise<boolean>): Promise<ArrayBuffer> {
-    if (this.current) { this.current(); }
     const path = this.cache + '/vilox-' + this.preparationId + '-' + String(++this.session.sequence) + extension;
+    return this.readCapture(path, extension, maximum, action, true);
+  }
+  private async previewCapture(): Promise<ArrayBuffer> {
+    // Preview files stay outside the operation cleanup ledger so cleanup can
+    // never unlink a live MJPEG capture.
+    const path = this.cache + '/vilox-preview-' + this.preparationId + '-' + String(++this.session.previewSequence) + '.png';
+    return this.readCapture(path, '.png', 16 * 1024 * 1024,
+      (path: string): Promise<boolean> => this.session.driver.screenCap(path, 0), false);
+  }
+  private async readCapture(path: string, extension: string, maximum: number,
+    action: (path: string) => Promise<boolean>, tracked: boolean): Promise<ArrayBuffer> {
+    if (this.current) { this.current(); }
     // This preparation's unique path is truncated before the SDK opens it;
     // an older, longer capture can never leave a readable trailing suffix.
     const created = fs.openSync(path, fs.OpenMode.CREATE | fs.OpenMode.TRUNC | fs.OpenMode.READ_WRITE);
-    this.session.files.push(path);
+    if (tracked) { this.session.files.push(path); }
     try {
       fs.closeSync(created);
       if (!await this.invoke(extension === '.json' ? 'Driver.dumpLayout' : 'Driver.screenCap', () => action(path))) {
@@ -161,7 +196,10 @@ export class DirectUiTest implements UiTestBackend {
       } finally { fs.closeSync(file); }
       if (this.current) { this.current(); }
       return bytes;
-    } finally { this.removeFile(path); }
+    } finally {
+      if (tracked) { this.removeFile(path); }
+      else { fs.unlinkSync(path); }
+    }
   }
   async layout(purpose: LayoutReadPurpose, deadline?: number): Promise<NativeLayoutRead> {
     if (purpose === LayoutReadPurpose.Editor) { return this.editor.read(deadline, this.current); }

@@ -771,7 +771,7 @@ export class NativeAct {
         let reply: NativeExecutionReply;
         try { reply = await this.port.performAct(operation, params, frame, task, admit, request.targetIdentity); }
         catch (error) {
-          if (error instanceof NativeTargetChanged && !task.inFlight) {
+          if (error instanceof NativeTargetChanged && !task.inFlight && !task.effectUncertain) {
             if (task.completedEffects !== effectsBeforeInput) { throw new ActFailure('VERIFY_FAILED'); }
             previousScrollObservation = undefined; noNewFactRounds = 0;
             resetStability();
@@ -795,12 +795,12 @@ export class NativeAct {
       const activeStage = timing?.current(); failedStage = activeStage === undefined ? lastWorkStage : activeStage;
       result.failure = error instanceof ActFailure ? error.code : error instanceof NativeSelectorUnavailable ? 'TARGET_FACT_UNAVAILABLE' :
         error instanceof NativeAPIFailure ? 'CAPTURE_FAILED' : stage === 'verify' ? 'VERIFY_FAILED' : stage === 'act' ? 'INJECTION_FAILED' : 'INVALID_REQUEST';
-      if (task.inFlight) { result.failure = 'INJECTION_UNCONFIRMED'; }
+      if (task.effectUncertain) { result.failure = 'INJECTION_UNCONFIRMED'; }
       else if (this.session.status().state === 'stopping') { result.failure = 'CANCELLED'; }
       else if (task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
     } finally {
       timing?.stop();
-      finishStage(); result.effect = task.inFlight ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';
+      finishStage(); result.effect = task.effectUncertain ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';
       if (lastScrollFrame !== undefined) {
         // Preserve the actual last predicate frame and decision, including on unknown input.
         lastScrollFrame.phase = 'terminal'; lastScrollFrame.inputCount = task.completedEffects;

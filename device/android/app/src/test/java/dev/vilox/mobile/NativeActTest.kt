@@ -192,4 +192,95 @@ class NativeActTest {
             assertEquals(0, driver.appliedInputs)
         }
     }
+
+    @Test
+    fun unknownEffectFromInterruptedInputMapsToInjectionUnconfirmed() {
+        val oldBounds = intArrayOf(42, 275, 1038, 401)
+        val driver = FakeDriver(
+            boundsFor = { oldBounds },
+            input = { _, _ ->
+                completion(
+                    status = "interrupted",
+                    code = "SDK_COMPLETION_UNAVAILABLE",
+                    effect = "unknown",
+                    partial = true,
+                    diagnostics = NativeActInputDiagnostics(
+                        mutationsStarted = 1,
+                        acceptedEvents = 0,
+                        contactOpen = false,
+                        keysOpen = false,
+                        completedTouchContacts = 0,
+                        cleanupConfirmed = false,
+                        status = "interrupted",
+                        code = "SDK_COMPLETION_UNAVAILABLE",
+                        effect = "unknown",
+                    ),
+                )
+            },
+        )
+
+        val result = NativeAct(driver, now = { driver.clock }).run(tapRequest(), current = {})
+
+        assertEquals("unknown", result.effect)
+        assertEquals("INJECTION_UNCONFIRMED", result.failure)
+    }
+
+    @Test
+    fun deadlineCrossedDuringFinalInjectionKeepsAppliedEffectAndTimesOut() {
+        val oldBounds = intArrayOf(42, 275, 1038, 401)
+        lateinit var driver: FakeDriver
+        driver = FakeDriver(
+            boundsFor = { oldBounds },
+            input = { index, _ ->
+                if (index == 0) {
+                    driver.clock = 1_001L
+                    completion(status = "completed", effect = "applied")
+                } else completion(status = "completed", effect = "applied")
+            },
+        )
+
+        val result = NativeAct(driver, now = { driver.clock }).run(tapRequest(timeoutMs = 1_000L), current = {})
+
+        assertEquals("applied", result.effect)
+        assertEquals("TIMEOUT", result.failure)
+        assertEquals(1, driver.inputCalls)
+    }
+
+    @Test
+    fun stopDuringFinalInjectionKeepsAppliedEffectAndCancels() {
+        val oldBounds = intArrayOf(42, 275, 1038, 401)
+        var stopping = false
+        val driver = FakeDriver(
+            boundsFor = { oldBounds },
+            input = { index, _ ->
+                if (index == 0) {
+                    stopping = true
+                    completion(status = "completed", effect = "applied")
+                } else completion(status = "completed", effect = "applied")
+            },
+        )
+        val current = { if (stopping) throw ExecutionSession.Stopped() }
+
+        val result = NativeAct(driver, now = { driver.clock }).run(tapRequest(), current = current)
+
+        assertEquals("applied", result.effect)
+        assertEquals("CANCELLED", result.failure)
+        assertEquals(1, driver.inputCalls)
+    }
+
+    @Test
+    fun suppliedTaskDeadlineOverridesRequestTimeout() {
+        val oldBounds = intArrayOf(42, 275, 1038, 401)
+        val driver = FakeDriver(
+            boundsFor = { oldBounds },
+            input = { _, _ -> completion(status = "completed", effect = "applied") },
+        )
+
+        val result = NativeAct(driver, now = { driver.clock }).run(
+            tapRequest(timeoutMs = 60_000L), current = {}, requestDeadline = 150L)
+
+        assertEquals("TIMEOUT", result.failure)
+        assertEquals("not_applied", result.effect)
+        assertEquals(0, driver.inputCalls)
+    }
 }

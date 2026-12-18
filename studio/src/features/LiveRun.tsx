@@ -63,7 +63,8 @@ export function RunStats({ run, result, cells, timing }: {
         { label: "实际总耗时", value: formatDuration(runDuration(run, result)) },
         ...(measured ? [
           { label: "自动化 · 设备累计", value: formatDuration(timing.automationMs) },
-          { label: "AI 等待 · 设备累计", value: formatDuration(timing.aiTiming.durationMs) },
+          { label: "AI 并发占用", value: formatDuration(timing.aiTiming.durationMs) },
+          { label: "AI 调用累计", value: formatDuration(timing.aiTiming.cumulativeMs) },
         ] : []),
       ]}
     />

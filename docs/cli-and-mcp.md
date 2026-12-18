@@ -88,7 +88,8 @@ Studio 的「运行 → 耗时」、CLI 的 `run get` 和 MCP 的 `vilox_run` �
 | 位置 | 口径 |
 | --- | --- |
 | `timingSummary.wallMs` | 从运行开始至收尾结束的实际时间。 |
-| `timingSummary.automationMs` 和 `aiTiming.durationMs` | 分别累计各设备的自动化执行和 AI 等待。并发时两项之和可超过整轮墙钟时间。 |
+| `timingSummary.automationMs` | 各设备批量耗时减去本机模型并发占用后的自动化执行累计。并行设备相加，因此可能超过整轮墙钟时间。 |
+| `aiTiming.durationMs`、`aiTiming.cumulativeMs` 与 `aiTiming.intervals` | 前者是已完成模型审查时间区间的并集，表示并发墙钟占用；后者是逐次调用耗时之和，并发调用重复计入；`intervals` 保留排序后的原始区间。 |
 | `deviceStats[]` | `batchDurationMs` 含准备和收尾，`durationMs` 覆盖首格到末格。`automationStats` 汇总通过和失败的每次尝试，给出样本数、P50、P95、最大值及最慢用例。 |
 | `timings[]` | 每设备各阶段的累计时间和可用的逐次分布。阶段可能重叠。 |
 | `result.cells[]` | 同一尝试的 `durationMs = automationMs + aiTiming.durationMs`。原始尝试保留重复执行的差异。 |
@@ -104,7 +105,7 @@ Studio 的「运行 → 耗时」、CLI 的 `run get` 和 MCP 的 `vilox_run` �
 
 `evidenceTiming.source` 标明证据来源。`operation` 使用操作所依据的观察，`postOperation` 在操作返回后另行采集，`checkedTree` 表示后续采集失败时保留了断言读取的树。检查 `evidenceError` 和文件引用可确认实际保存结果。补采画面只能说明补采时的状态。缺少来源字段的旧记录无法据此推断采集时机。
 
-AI 等待从证据组装完成后的模型调用开始，覆盖响应解析及格式校验。截图、界面树、证据准备与写盘归入自动化。模型判定业务失败时，断言失败，AI 服务调用仍算成功。服务拒绝、超时或无效输出计入 `aiTiming.failures`。服务返回 HTTP 错误时，步骤中的 `review.httpStatus` 记录状态码。执行中的 `aiTiming.inFlight` 表示尚未返回的请求数，完成后计入分布。同一次尝试的并发等待按时间区间并集扣除，单次延迟按独立样本统计。
+模型等待从证据组装完成后的调用开始，覆盖响应解析及格式校验。截图、界面树、证据准备与写盘归入自动化。模型判定业务失败时，断言失败，AI 服务调用仍算成功。服务拒绝、超时或无效输出计入 `aiTiming.failures`。服务返回 HTTP 错误时，步骤中的 `review.httpStatus` 记录状态码。执行中的 `aiTiming.inFlight` 表示尚未返回的请求数，完成后计入分布。单格、单设备和整轮都同时保留调用累计 `cumulativeMs` 与并发墙钟占用 `durationMs`：后者按时间区间并集计算，单次延迟按独立样本统计；自动化耗时只扣除并发占用 `durationMs`。
 
 完整导出包含 `result/timings.json`，单格导出只携带对应尝试和步骤。旧记录缺少计时字段时，AI 耗时未知。可用下列命令定位最慢的自动化尝试。
 

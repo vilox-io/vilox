@@ -210,6 +210,16 @@ func RenderStep(step Step) (string, error) {
 			return "await expect(" + locator + ", " + literal(id) + ").toEqual(" + literal(params["expected"]) + ");", nil
 		}
 		return "", errors.New("RECORDED_ASSERTION_UNSUPPORTED")
+	case "agent.check":
+		expectation, _ := params["expectation"].(string)
+		if strings.TrimSpace(expectation) == "" {
+			return "", errors.New("RECORDED_EXPECTATION_REQUIRED")
+		}
+		id, _ := params["obligationId"].(string)
+		if id == "" {
+			return "", errors.New("RECORDED_ASSERTION_ID_REQUIRED")
+		}
+		return "await context.agent.check(" + literal(expectation) + ", " + literal(id) + ");", nil
 	case "raw":
 		source, _ := params["source"].(string)
 		if strings.TrimSpace(source) == "" {
@@ -290,6 +300,9 @@ func ApplicationSource(title, appID string, steps []Step, packages ...string) (s
 		case "web.assert":
 			id, _ := step.Params["obligationId"].(string)
 			requires[id] = map[string]any{"source": "ui", "sourceStrength": "dom-tree"}
+		case "agent.check":
+			id, _ := step.Params["obligationId"].(string)
+			requires[id] = "visual"
 		}
 	}
 	application := ""

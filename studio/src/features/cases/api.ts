@@ -85,8 +85,17 @@ export const caseApi = {
     invoke("case.qualify", workspace, { path, deviceIds }) as Promise<{ runId: string }>,
   baseline: (workspace: string, path: string, runId: string, cellId: string, step: number, attempt: number) =>
     invoke("case.baseline", workspace, { path, runId, cellId, step, attempt }) as Promise<{ file: string }>,
-  runStart: (workspace: string, selector: string, deviceIds: string[]) =>
-    invoke("run.start", workspace, { cases: [selector], deviceIds }) as Promise<{ runId: string }>,
+  runStart: (
+    workspace: string,
+    selector: string,
+    deviceIds: string[],
+    options?: { requireDevicesIdle?: boolean },
+  ) =>
+    invoke("run.start", workspace, {
+      cases: [selector],
+      deviceIds,
+      ...(options?.requireDevicesIdle ? { requireDevicesIdle: true } : {}),
+    }) as Promise<{ runId: string }>,
   taskPlan: (workspace: string, text: string) =>
     invoke("task.plan", workspace, { text }) as Promise<TaskPlan>,
   taskStart: (

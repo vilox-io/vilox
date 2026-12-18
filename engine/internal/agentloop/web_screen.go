@@ -90,7 +90,7 @@ func compactWebScreen(id string, inspection contracts.WebInspection) *webScreen 
 			Editable:      element.Editable,
 			Checked:       element.Checked,
 			Focused:       element.Focused,
-			TextTruncated: shortened || !element.TextComplete,
+			TextTruncated: shortened || !element.TextComplete || sensitiveText(text),
 		})
 	}
 	return screen
@@ -160,7 +160,7 @@ func (s *webScreen) selector(ref int) (contracts.WebSelector, error) {
 			}
 		}
 		text := strings.TrimSpace(node.Text)
-		if !node.TextTruncated && text != "" {
+		if !node.TextTruncated && !sensitiveText(text) && text != "" {
 			matches := 0
 			for _, candidate := range s.Nodes {
 				if !candidate.TextTruncated && strings.TrimSpace(candidate.Text) == text {
@@ -174,7 +174,8 @@ func (s *webScreen) selector(ref int) (contracts.WebSelector, error) {
 			}
 		}
 	}
-	if node.ID != "" || (!node.TextTruncated && strings.TrimSpace(node.Text) != "") {
+	text := strings.TrimSpace(node.Text)
+	if node.ID != "" || (!node.TextTruncated && !sensitiveText(text) && text != "") {
 		return contracts.WebSelector{}, errors.New("AGENT_NODE_AMBIGUOUS")
 	}
 	return contracts.WebSelector{}, errors.New("AGENT_NODE_NEEDS_ANCHOR")
@@ -216,9 +217,21 @@ func (s *webScreen) modelView() *webScreen {
 	}
 	view := *s
 	view.Binding = contracts.WebBinding{URL: displayWebURL(s.Binding.URL)}
-	view.Nodes = append([]webNode{}, s.Nodes...)
+	view.Title = screenText(s.Title)
+	view.Nodes = make([]webNode, len(s.Nodes))
 	for i := range view.Nodes {
-		view.Nodes[i].FrameURL = displayWebURL(view.Nodes[i].FrameURL)
+		node := s.Nodes[i]
+		node.FrameURL = displayWebURL(node.FrameURL)
+		if node.Protected || node.Editable {
+			node.Text = ""
+		} else {
+			text := node.Text
+			node.Text = screenText(text)
+			if node.Text != text || sensitiveText(text) {
+				node.TextTruncated = true
+			}
+		}
+		view.Nodes[i] = node
 	}
 	return &view
 }

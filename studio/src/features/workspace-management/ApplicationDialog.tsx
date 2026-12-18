@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Lock } from "lucide-react";
 import { call } from "../../bridge";
 import type { Application } from "../../generated/protocol";
 import { deviceKindLabel } from "../../device-display";
 import type { WorkspaceView } from "../../studio-state";
 import { Button, Dialog, Field, Input } from "../../ui";
+import { ApplicationTargetsView } from "./ApplicationSummary";
 import {
   applicationKey,
   DEVICE_KINDS,
@@ -13,6 +14,7 @@ import {
   hasPrimaryApplication,
   idConflict,
   isApplicationId,
+  isManagedLabWorkspace,
   normalizedTargets,
   PLATFORMS,
   targetConflicts,
@@ -25,21 +27,68 @@ export type ApplicationDialogMode =
   | { kind: "primary"; workspace: WorkspaceView }
   | { kind: "additional"; workspace: WorkspaceView; application: Application };
 
-export function ApplicationDialog({
-  mode,
-  online,
-  onClose,
-  onSaved,
-  onOpenExisting,
-  refreshWorkspaces,
-}: {
+type ApplicationDialogProps = {
   mode: ApplicationDialogMode;
   online: boolean;
   onClose: () => void;
   onSaved: (message: string) => void;
   onOpenExisting: (workspace: WorkspaceView, application: WorkspaceApplication) => void;
   refreshWorkspaces: () => Promise<void>;
+};
+
+function LockedLabApplicationDialog({
+  workspace,
+  onClose,
+}: {
+  workspace: WorkspaceView;
+  onClose: () => void;
 }) {
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="主应用映射只读"
+      footer={<Button variant="secondary" onClick={onClose}>关闭</Button>}
+    >
+      <div className="wm-readonly-dialog">
+        <div className="wm-callout wm-readonly-note" role="note">
+          <Lock size={15} strokeWidth={1.8} aria-hidden="true" />
+          <span>
+            这是托管 Lab 工作区。主应用「{workspace.name}」的应用标识与各平台映射由 Lab 安装自动维护，
+            Studio 不允许手动修改。需要安装或更新平台时，请回到 Lab 首页操作。
+          </span>
+        </div>
+        <dl className="wm-readonly-fields">
+          <div>
+            <dt>应用名称</dt>
+            <dd>{workspace.name}</dd>
+          </div>
+          <div>
+            <dt>应用标识</dt>
+            <dd><code>{workspace.appId?.trim() || "—"}</code></dd>
+          </div>
+        </dl>
+        <ApplicationTargetsView targets={normalizedTargets(workspace.apps ?? {})} />
+      </div>
+    </Dialog>
+  );
+}
+
+export function ApplicationDialog(props: ApplicationDialogProps) {
+  if (props.mode.kind === "primary" && isManagedLabWorkspace(props.mode.workspace)) {
+    return <LockedLabApplicationDialog workspace={props.mode.workspace} onClose={props.onClose} />;
+  }
+  return <EditableApplicationDialog {...props} />;
+}
+
+function EditableApplicationDialog({
+  mode,
+  online,
+  onClose,
+  onSaved,
+  onOpenExisting,
+  refreshWorkspaces,
+}: ApplicationDialogProps) {
   const workspace = mode.workspace;
   const isAdd = mode.kind === "add";
   const isPrimary = mode.kind === "primary";

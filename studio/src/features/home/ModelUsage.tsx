@@ -1,6 +1,7 @@
 import { formatDuration } from "../../run-submission";
 import { Activity, ChevronRight, CircleAlert, Clock3 } from "lucide-react";
 import type { HomeModelCall, HomeModelCapability } from "./session";
+import { parseRFC3339Milliseconds, summarizeModelCallTiming } from "./model-usage-timing";
 import "./model-usage.css";
 
 const ROLE_LABELS: Record<HomeModelCapability, string> = {
@@ -15,9 +16,7 @@ function formatTokens(value: number) {
   return TOKEN_FORMAT.format(value);
 }
 
-function formatStartedAt(value: string) {
-  const millis = Date.parse(value);
-  if (Number.isNaN(millis)) return value;
+function formatStartedAt(millis: number) {
   const date = new Date(millis);
   const pad = (part: number) => String(part).padStart(2, "0");
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${String(date.getMilliseconds()).padStart(3, "0")}`;
@@ -58,10 +57,13 @@ function callTokenLabel(value?: number) {
 export function ModelUsage({ calls }: { calls: HomeModelCall[] }) {
   if (!calls.length) return null;
 
-  const totalDuration = calls.reduce(
-    (total, call) => total + (Number.isFinite(call.durationMs) && call.durationMs > 0 ? call.durationMs : 0),
-    0,
-  );
+  const timing = summarizeModelCallTiming(calls);
+  const cumulativeLabel = timing.cumulativeCount === 0
+    ? "调用累计耗时 未提供"
+    : `调用累计耗时 ${formatDuration(timing.cumulativeMs)}${timing.cumulativeCount < calls.length ? `（${timing.cumulativeCount}/${calls.length} 次有效）` : ""}`;
+  const concurrentLabel = timing.concurrentCount === 0
+    ? "模型并发占用 未提供"
+    : `模型并发占用 ${formatDuration(timing.concurrentMs)}${timing.concurrentCount < calls.length ? `（${timing.concurrentCount}/${calls.length} 次有效区间）` : ""}`;
   const inputTokens = aggregateTokens(calls, "inputTokens");
   const outputTokens = aggregateTokens(calls, "outputTokens");
   const tokenSummary = inputTokens.known === 0 && outputTokens.known === 0
@@ -78,9 +80,13 @@ export function ModelUsage({ calls }: { calls: HomeModelCall[] }) {
           模型用量
         </span>
         <span className="home-model-usage-stat">{calls.length} 次调用</span>
-        <span className="home-model-usage-stat">
+        <span className="home-model-usage-stat" title="各次已完成模型调用耗时之和，并发调用重复计入。">
           <Clock3 size={12} strokeWidth={1.75} aria-hidden="true" />
-          调用合计 {formatDuration(totalDuration)}
+          {cumulativeLabel}
+        </span>
+        <span className="home-model-usage-stat" title="按 [startedAt, startedAt + durationMs] 区间并集计算，重叠的并发调用只计一次。">
+          <Clock3 size={12} strokeWidth={1.75} aria-hidden="true" />
+          {concurrentLabel}
         </span>
         <span className="home-model-usage-stat">{tokenSummary}</span>
         {failureCount > 0 && (
@@ -93,7 +99,9 @@ export function ModelUsage({ calls }: { calls: HomeModelCall[] }) {
       <ol className="home-model-usage-list">
         {calls.map((call, index) => {
           const errorCode = call.errorCode?.trim();
-          const startedAt = formatStartedAt(call.startedAt);
+          const startedMillis = parseRFC3339Milliseconds(call.startedAt);
+          const startedAt = startedMillis === undefined ? undefined : formatStartedAt(startedMillis);
+          const durationValid = typeof call.durationMs === "number" && Number.isFinite(call.durationMs) && call.durationMs >= 0;
           const key = `${call.startedAt}-${call.capability}-${call.model}-${index}`;
           return (
             <li key={key} className={`home-model-call${errorCode ? " home-model-call--failed" : ""}`}>
@@ -102,7 +110,9 @@ export function ModelUsage({ calls }: { calls: HomeModelCall[] }) {
                 <strong className="home-model-call-model" title={call.model || undefined}>
                   {call.model || "未知模型"}
                 </strong>
-                <span className="home-model-call-duration">{formatDuration(call.durationMs)}</span>
+                <span className="home-model-call-duration" title={durationValid ? undefined : "耗时无效"}>
+                  {formatDuration(call.durationMs)}
+                </span>
               </div>
               <div className="home-model-call-meta">
                 {call.provider && <span>{call.provider}</span>}
@@ -110,10 +120,14 @@ export function ModelUsage({ calls }: { calls: HomeModelCall[] }) {
                 <span>
                   输入 {callTokenLabel(call.inputTokens)} · 输出 {callTokenLabel(call.outputTokens)}
                 </span>
-                {startedAt && (
+                {startedAt ? (
                   <time dateTime={call.startedAt || undefined} title={call.startedAt || undefined}>
                     {startedAt}
                   </time>
+                ) : call.startedAt ? (
+                  <span title={call.startedAt}>开始时间无效</span>
+                ) : (
+                  <span>开始时间未记录</span>
                 )}
               </div>
               {errorCode && (

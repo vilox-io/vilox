@@ -33,6 +33,9 @@ type stepOutcome struct {
 	Unverified      string
 	Observation     *contracts.Observation
 	RawObservation  *providers.RawObservation
+	// SkipEvidence records an intentional refusal to archive pixels or a tree.
+	// The omission is policy-required, so it is not reported as an evidence gap.
+	SkipEvidence bool
 	// CheckedUIObservation is the validated observation that satisfied a
 	// check.ui assertion. Unlike Observation, it does not replace the normal
 	// post-operation evidence capture; it only identifies the assertion input
@@ -101,7 +104,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		AttachmentType: outcome.AttachmentType,
 	}
 	finished := time.Now()
-	if status != rundir.StatusCancelled && (status == rundir.StatusFailed || status == rundir.StatusUnverified || outcome.Assertion != nil) {
+	if !outcome.SkipEvidence && status != rundir.StatusCancelled && (status == rundir.StatusFailed || status == rundir.StatusUnverified || outcome.Assertion != nil) {
 		operationMs := finished.Sub(started).Milliseconds()
 		c.saveStepEvidence(ctx, &step, outcome)
 		finished = time.Now()
