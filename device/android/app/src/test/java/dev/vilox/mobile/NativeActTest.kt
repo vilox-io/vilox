@@ -30,14 +30,14 @@ class NativeActTest {
             val bounds = boundsFor(index)
             val node = JSONObject()
                 .put("nodeId", "act:0")
-                .put("id", "lab-nav-login")
+                .put("id", "login-submit")
                 .put("class", "android.view.View")
                 .put("enabled", true)
                 .put("visible", true)
                 .put("bounds", JSONArray(bounds.toList()))
                 .put("children", JSONArray())
             return ActFrame(
-                app = "dev.vilox.lab",
+                app = "com.example.app",
                 width = 1080,
                 height = 2400,
                 windowId = 106,
@@ -83,8 +83,8 @@ class NativeActTest {
         actionId = "action-1",
         sessionId = "session-1",
         sequence = "207",
-        app = "dev.vilox.lab",
-        target = NativeActTarget(selector = Json.parseToJsonElement("""{"id":"lab-nav-login"}""")),
+        app = "com.example.app",
+        target = NativeActTarget(selector = Json.parseToJsonElement("""{"id":"login-submit"}""")),
         action = NativeActAction(kind = "tap"),
         timeoutMs = timeoutMs,
     )
