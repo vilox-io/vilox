@@ -156,7 +156,6 @@ export function iphoneDiagnostic(reason?: string, device?: DiagnosticDevice) {
     case "IOS_PROXY_USER_CONFIGURATION_PRESENT":
       return diagnosis("Wi-Fi 代理配置", "当前网络已有其他代理配置。", "在 Wi-Fi 详情中核对「配置代理」，确认原代理的用途后再决定是否切换。");
     case "IOS_PROXY_SAVE_UNCONFIRMED":
-    case "IOS_PROXY_WRITE_UNVERIFIED":
     case "IOS_PROXY_ROLLBACK_FAILED":
       return diagnosis("Wi-Fi 代理配置", "保存后的代理状态未能确认。", "先在 Wi-Fi 详情中核对代理模式、服务器和端口。若仍指向 Vilox，准备设备后在原抓包会话中停止抓包。");
     case "IOS_PROXY_MODE_STATE_UNAVAILABLE":
@@ -249,7 +248,6 @@ function harmonyDiagnostic(reason?: string, device?: DiagnosticDevice) {
     case "HARMONY_PROXY_VALUE_INVALID":
     case "HARMONY_PROXY_VALUE_MISMATCH":
     case "HARMONY_PROXY_VALUE_UNVERIFIED":
-    case "HARMONY_PROXY_SAVED_VALUE_MISMATCH":
       return diagnosis("WLAN 代理配置", "代理的主机名或端口未能写入或核对一致。", proxy);
     case "HARMONY_PROXY_NETWORK_UNVERIFIED":
       return diagnosis("恢复代理", "未能核实当前网络，代理状态无法确认。", reconnect);

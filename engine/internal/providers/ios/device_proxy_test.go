@@ -268,19 +268,6 @@ func TestConfigureProxyVisibilityTracksOwningCellNotCollapsedText(t *testing.T) 
 	}
 }
 
-func TestReadProxyDetailSummaryFromRealDetailShape(t *testing.T) {
-	cell := iosWithVisible(iosRoleNode("configure-cell", "cell", ""), true)
-	cell.Children = append(cell.Children,
-		iosRoleNode("chevron", "button", "chevron"),
-		iosRoleNode("configure-text", "generic", "配置代理"),
-		iosRoleNode("configure-value", "generic", "关闭"),
-	)
-	summary, ok := readProxyDetailSummary(iosObservation(cell))
-	if !ok || !summary.Off || summary.Manual {
-		t.Fatalf("expected off proxy summary, got %+v ok=%v", summary, ok)
-	}
-}
-
 func TestReadProxyUIStateManualConfigured(t *testing.T) {
 	manualSelected := true
 	serverEditable := true
@@ -571,11 +558,9 @@ func proxyDraftObservation(draft proxyUIState) providers.RawObservation {
 
 func testProxyEditor(submit func(proxyUIState) (string, error)) proxyEditor {
 	var draft, saved proxyUIState
-	editing := false
 	return proxyEditor{
 		fill: func(_ context.Context, target proxyUIState) error {
 			draft = target
-			editing = true
 			return nil
 		},
 		saveCommand: func() (contracts.NativeCommand, error) {
@@ -586,24 +571,11 @@ func testProxyEditor(submit func(proxyUIState) (string, error)) proxyEditor {
 			if effect == "applied" {
 				saved = draft
 				saved.ModeVisible = true
-				editing = false
 			}
 			return contracts.NativeExecutionReply{Act: &contracts.NativeActResult{Effect: effect}}, err
 		},
 		observe: func(context.Context) (providers.RawObservation, error) {
-			if editing {
-				return proxyDraftObservation(draft), nil
-			}
-			title := iosNode("title", saved.SSID)
-			title.TypeName = "staticText"
-			bar := iosNode("bar", "", title)
-			bar.TypeName, bar.ID = "navigationBar", saved.SSID
-			mode := "Manual"
-			if saved.Off {
-				mode = "Off"
-			}
-			row := iosRoleNode("proxy", "cell", "", iosNode("label", "Configure Proxy"), iosNode("mode", mode))
-			return iosObservation(bar, row), nil
+			return proxyDraftObservation(draft), nil
 		},
 		open: func(_ context.Context, _ string, edit func(proxyUIState) error) error {
 			return edit(saved)

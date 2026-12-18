@@ -25,9 +25,9 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 | Android 模拟器 | Engine 自动写入系统代理（`settings put global http_proxy`），并做 `adb reverse` 让设备回连 Mac | 无需手工填 |
 | Android 真机 | Engine 当前自动写入全局系统代理（`settings put global http_proxy`） | 通常无需手工填；但普通 App 可能不读取全局代理（Android 10+ 更常见的是读取 Wi-Fi 接入点级代理），抓不到流量时在 Wi-Fi 设置里手填 `proxy.address` |
 | iOS 模拟器 | 仅在抓包期间临时把 Mac 系统代理指向自己，结束恢复原值 | 无需手工填 |
-| iOS 真机 | Engine 通过已准备的 runner 驱动 设置 → 无线局域网 → 当前网络 → 配置代理，自动填写并保存。保存后核对代理模式，并由设备端探测经代理到 capture 的连通性。记录原状态，停止时仅在代理仍是本轮写入值时恢复 | 无需手工填 |
-| HarmonyOS 模拟器 | Engine 建立固定端口反向映射（`hdc rport`），并驱动系统 WLAN 设置写入代理，保存后读回地址和端口。抓包结束时仅在仍匹配时恢复原代理并撤销映射 | 无需手工填 |
-| HarmonyOS 真机 | Engine 驱动当前 WLAN 的代理设置，自动填写、保存并读回地址和端口。抓包结束时仅在仍匹配时恢复原代理 | 无需手工填 |
+| iOS 真机 | Engine 通过已准备的 runner 驱动 设置 → 无线局域网 → 当前网络 → 配置代理，自动填写并保存一次，再由设备端探测经代理到 capture 的连通性。记录原状态，停止时仅在代理仍是本轮写入值时恢复 | 无需手工填 |
+| HarmonyOS 模拟器 | Engine 建立固定端口反向映射（`hdc rport`），并驱动系统 WLAN 设置填写代理、保存一次。抓包结束时仅在仍匹配时恢复原代理并撤销映射 | 无需手工填 |
+| HarmonyOS 真机 | Engine 驱动当前 WLAN 的代理设置，自动填写并保存一次。抓包结束时仅在仍匹配时恢复原代理 | 无需手工填 |
 
 `vilox device list` 输出里每台设备的 `proxy.address` 和 `proxy.hint` 给出抓包地址和模式提示。除 Android 普通 App 不读取全局代理时需按地址在 Wi-Fi 设置里手填外，无需手工填写。运行中 Mac 系统代理被别的程序改走，Engine 报 `MAC_PROXY_TAKEN_OVER` 并停止抓包，不抢回。iOS 模拟器共用同一个 Mac 系统代理入口，同一时间只能抓一台；第二台会报 `CAPTURE_IOS_SIMULATOR_EXCLUSIVE`，需停止前一台或等其结束。
 

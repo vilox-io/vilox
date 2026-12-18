@@ -370,11 +370,11 @@ func (p *Provider) setOwnedProxyUIState(ctx context.Context, identity string, cu
 	if err := p.saveProxyState(identity, original); err != nil {
 		return err
 	}
-	effect, saveErr := editor.save(ctx, save, desired)
+	effect, saveErr := editor.save(ctx, save)
 	if effect == "not_applied" {
 		return errors.Join(saveErr, p.deleteProxyState(identity, original.SSID))
 	}
-	if saveErr == nil || effect != "applied" || errors.Is(saveErr, errProxyNetworkChanged) || errors.Is(saveErr, errProxyNetworkUnverified) {
+	if saveErr == nil || effect != "applied" {
 		return saveErr
 	}
 	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -426,7 +426,7 @@ func (p *Provider) restoreProxy(ctx context.Context, identity string, state devi
 	if err != nil {
 		return err
 	}
-	if _, err := editor.save(ctx, save, restore); err != nil {
+	if _, err := editor.save(ctx, save); err != nil {
 		return err
 	}
 	return p.deleteProxyState(identity, state.SSID)
@@ -701,10 +701,9 @@ func saveProxySelector() any {
 	// "gone" against request.target.selector, not verify.selector — and as
 	// soon as the user taps Save the button flips to enabled=false while the
 	// editor is still animating away. An enabled=true gate would therefore
-	// satisfy "gone" the instant the tap lands, before the editor has popped,
-	// and the post-save readback would race the detail page's materialization.
-	// Matching only role+text keeps the same node eligible across the
-	// enabled/disabled transition, so "gone" only fires when the button is
+	// satisfy "gone" the instant the tap lands, before the editor has finished
+	// dismissing. Matching only role+text keeps the same node eligible across
+	// the enabled/disabled transition, so "gone" only fires when the button is
 	// truly offscreen.
 	return map[string]any{"kind": "or", "locators": []any{
 		map[string]any{"role": "button", "text": "保存"},
@@ -781,53 +780,23 @@ func proxySaveEffect(reply contracts.NativeExecutionReply, err error) string {
 	return "unknown"
 }
 
-func (editor proxyEditor) save(ctx context.Context, command contracts.NativeCommand, desired proxyUIState) (string, error) {
+func (editor proxyEditor) save(ctx context.Context, command contracts.NativeCommand) (string, error) {
 	reply, err := editor.submit(ctx, command)
 	effect := proxySaveEffect(reply, err)
 	switch effect {
+	case "applied":
+		return effect, err
 	case "not_applied":
 		if err == nil {
 			err = errors.New("IOS_PROXY_NOT_APPLIED")
 		}
-	case "applied":
-		if err == nil {
-			err = editor.verifySaved(ctx, desired)
-		}
+		return effect, err
 	default:
 		if err != nil {
 			return "unknown", fmt.Errorf("IOS_PROXY_SAVE_UNCONFIRMED: %w", err)
 		}
 		return "unknown", errors.New("IOS_PROXY_SAVE_UNCONFIRMED")
 	}
-	return effect, err
-}
-
-func (editor proxyEditor) verifySaved(ctx context.Context, desired proxyUIState) error {
-	page, err := editor.observe(ctx)
-	if err != nil {
-		return err
-	}
-	if err := verifyProxyNetwork(page, desired.SSID, false); err != nil {
-		return err
-	}
-	// iOS pops back to the network detail page after Save. The detail row's
-	// mode caption is the only durable evidence — reading the editor's draft
-	// values here would mistake input delivery for a committed write. The
-	// caption read itself is the detail-page proof: it can only succeed when
-	// the 配置代理 row is present in the tree, which only happens on the
-	// detail page. networkDetailVisible is intentionally not used here —
-	// its visible-gated markers (IP 地址 etc.) may still be invisible during
-	// the pop transition even though the proxy row's virtualized text is
-	// already in the tree, and rejecting that frame would misdiagnose a
-	// successful write as unverified.
-	summary, ok := readProxyDetailSummary(page)
-	if !ok {
-		return errors.New("IOS_PROXY_WRITE_UNVERIFIED")
-	}
-	if summary.Off != desired.Off || summary.Manual != desired.Manual {
-		return errors.New("IOS_PROXY_NOT_APPLIED")
-	}
-	return nil
 }
 
 func flattenTree(nodes []contracts.UINode) []contracts.UINode {
@@ -1104,11 +1073,10 @@ func connectedNetworkDetailEntry(page providers.RawObservation) []float64 {
 }
 
 // configureProxyCell locates the cell owning the 配置代理 row. It is the
-// single matcher shared by the reveal loop and the post-save detail summary;
-// both must agree on which cell carries the proxy mode. The cell's static
-// text is empty — the label lives on a generic child — and in iOS 26 every
-// descendant exposes visible=false because XCTest hit-test is blocked by the
-// Home indicator, so admission cannot use any visible-gated text lookup.
+// reveal loop's row matcher. The cell's static text is empty — the label lives
+// on a generic child — and in iOS 26 every descendant exposes visible=false
+// because XCTest hit-test is blocked by the Home indicator, so admission
+// cannot use any visible-gated text lookup.
 func configureProxyCell(page providers.RawObservation) (contracts.UINode, bool) {
 	for _, node := range flattenTree(page.Tree) {
 		if node.Role == nil || *node.Role != "cell" {
@@ -1461,37 +1429,6 @@ func editableValueForLabel(nodes []contracts.UINode, labels ...string) string {
 		}
 	}
 	return ""
-}
-
-// readProxyDetailSummary reads the network detail row "配置代理 <mode>". After
-// Save iOS normally returns to that page; this summary is the durable evidence
-// because the edit page no longer exists.
-func readProxyDetailSummary(page providers.RawObservation) (proxyUIState, bool) {
-	cell, ok := configureProxyCell(page)
-	if !ok {
-		return proxyUIState{}, false
-	}
-	state := proxyUIState{ModeVisible: true}
-	// The mode caption is the same virtualized static text as the row label:
-	// visible=false in the a11y tree even when fully rendered. Identity comes
-	// from the owning cell (matched above); visibility of the caption itself
-	// plays no role in admission.
-	for _, child := range flattenTree(cell.Children) {
-		text := child.Text
-		if child.Label != nil && text == "" {
-			text = *child.Label
-		}
-		switch text {
-		case "关闭", "Off":
-			state.Off = true
-		case "手动", "Manual":
-			state.Manual = true
-		}
-	}
-	if state.Off || state.Manual {
-		return state, true
-	}
-	return proxyUIState{}, false
 }
 
 func editableText(node contracts.UINode) (bool, string) {

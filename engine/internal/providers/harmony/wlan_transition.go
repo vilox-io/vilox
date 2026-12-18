@@ -28,20 +28,21 @@ func (p *Provider) verifyWLANPhone(ctx context.Context, d contracts.Device) erro
 }
 
 // A failed settings dump during Save may be the first observation of the
-// WLAN change. The following readProxyOnWLAN proves the actual saved value.
-func (p *Provider) awaitWirelessSave(ctx context.Context, d contracts.Device, tapErr error, savedPage func([]wlanNode) bool) ([]wlanNode, error) {
+// WLAN change. finishWLANSave confirms the exact phone and republishes the
+// prepared forwards before the Save is treated as confirmed.
+func (p *Provider) awaitWirelessSave(ctx context.Context, d contracts.Device, tapErr error, savedPage func([]wlanNode) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, settingsScanTimeout)
 	defer cancel()
 	for {
 		nodes, readErr := p.settingsTreeClean(ctx, d)
 		if readErr != nil || tapErr != nil || savedPage(nodes) {
 			if err := p.finishWLANSave(ctx, d); err != nil {
-				return nil, errors.Join(err, tapErr, readErr)
+				return errors.Join(err, tapErr, readErr)
 			}
-			return nodes, nil
+			return nil
 		}
 		if err := sleepCtx(ctx, 700); err != nil {
-			return nil, err
+			return err
 		}
 	}
 }
