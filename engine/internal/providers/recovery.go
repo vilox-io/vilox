@@ -59,11 +59,16 @@ func RunnerDeathTransport(err error) bool {
 }
 
 // SupportsRunnerRecovery is the shared boundary for runner-death recovery.
-// iOS physical runners are the only carriers proven to die mid-preparation in
-// a way the authority can rebuild; other platforms must keep their original
-// transport failure rather than an unsupported recovery error.
+// iOS runners on both physical devices and simulators can die mid-preparation
+// in ways the authority can rebuild — process termination, a broken XCTest
+// daemon channel, or external test-lifecycle teardown. The recovery invariant
+// is platform-independent: an in-flight operation's effect is unknown after
+// the runner dies, the ended cell keeps its original failure, and only cells
+// that have not started may use the rebuilt session. Other platforms must
+// keep their original transport failure rather than an unsupported recovery
+// error.
 func SupportsRunnerRecovery(d contracts.Device) bool {
-	return d.Platform == "ios" && d.Kind == "physical"
+	return d.Platform == "ios"
 }
 
 // recoverRunner rebuilds the runner once per device when the transport proves
