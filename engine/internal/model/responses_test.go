@@ -115,8 +115,20 @@ func TestOpenAIResponsesBodyActionSchema(t *testing.T) {
 	if format["type"] != "json_schema" || format["name"] != "vilox_action" || format["strict"] != true {
 		t.Fatalf("text.format = %#v, want strict vilox_action json_schema", format)
 	}
-	if !reflect.DeepEqual(format["schema"], schema) {
-		t.Fatalf("text.format.schema changed: got %#v, want %#v", format["schema"], schema)
+	wantSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type":   map[string]any{"type": "string", "enum": []string{"tool", "done"}},
+			"params": map[string]any{"type": "string", "description": strictDynamicObjectHint},
+		},
+		"required":             []string{"params", "type"},
+		"additionalProperties": false,
+	}
+	if !reflect.DeepEqual(format["schema"], wantSchema) {
+		t.Fatalf("text.format.schema = %#v, want wire schema %#v", format["schema"], wantSchema)
+	}
+	if reflect.DeepEqual(format["schema"], schema) {
+		t.Fatalf("text.format.schema kept the internal schema with an open object: %#v", format["schema"])
 	}
 	if _, ok := body["response_format"]; ok {
 		t.Fatalf("Responses request used chat-completions response_format: %#v", body)
@@ -132,7 +144,7 @@ func TestOpenAIResponsesBodyActionSchema(t *testing.T) {
 	}
 	systemParts, _ := systemMessage["content"].([]any)
 	systemPart, _ := systemParts[0].(map[string]any)
-	if systemPart["type"] != "input_text" || systemPart["text"] != "json instructions" {
+	if systemPart["type"] != "input_text" || systemPart["text"] != "json instructions"+actionEncodingInstruction {
 		t.Fatalf("system part = %#v", systemPart)
 	}
 	user, _ := input[1].(map[string]any)

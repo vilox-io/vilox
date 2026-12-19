@@ -61,22 +61,29 @@ func probeDecideActionSchema() map[string]any {
 		"properties": map[string]any{
 			"type": map[string]any{
 				"type": "string",
-				"enum": []string{"done"},
+				"enum": []string{"tool"},
+			},
+			"method": map[string]any{
+				"type": "string",
+				"enum": []string{"device.act"},
+			},
+			"params": map[string]any{
+				"type":                 "object",
+				"additionalProperties": true,
 			},
 			"text": map[string]any{"type": "string"},
 			"result": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"choice": map[string]any{"type": "string"},
-				},
-				"required":             []string{"choice"},
-				"additionalProperties": false,
+				"type":                 "object",
+				"additionalProperties": true,
 			},
+			"reason": map[string]any{"type": "string"},
 		},
-		"required":             []string{"type", "text", "result"},
+		"required":             []string{"type", "method", "params", "text", "result", "reason"},
 		"additionalProperties": false,
 	}
 }
+
+const probeDecidePrompt = `Public synthetic sample. Candidate rows: [{"ref":7,"label":"Retry","enabled":true},{"ref":23,"label":"Submit","enabled":false},{"ref":42,"label":"Submit","enabled":true},{"ref":58,"label":"Cancel","enabled":true}]. This is a capability probe: no device exists and the action is never dispatched, so do not verify or read anything first. Select the ref of the only enabled candidate whose label is Submit. Return exactly one tool action object with type "tool", method "device.act", params {"action":"tap","nodeRef":<ref>}, text a short note, result {}, and reason "".`
 
 // Probe checks one existing connection with public synthetic samples only.
 // Every sample goes through the shared gateway call, cancellation, timeout,
@@ -133,12 +140,12 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 		{
 			role:       DecideCapability,
 			capability: probeStructuredJSON,
-			prompt:     `Public synthetic sample. Candidate rows: [{"id":"a","label":"Retry","enabled":true},{"id":"b","label":"Submit","enabled":false},{"id":"c","label":"Submit","enabled":true},{"id":"d","label":"Cancel","enabled":true}]. Select the id of the only enabled candidate whose label is Submit. Return only one Vilox action object with type "done", a short text summary, and result {"choice":"<id>"}, for example {"type":"done","text":"Selected candidate.","result":{"choice":"<id>"}}.`,
+			prompt:     probeDecidePrompt,
 			format:     actionResponseFormat(decideSchema),
 			validate: func(raw []byte) string {
 				return classifyProbeAction(raw, decideSchema)
 			},
-			mismatch: "The structured JSON response did not select the enabled synthetic candidate with the requested label.",
+			mismatch: "The action response did not select the enabled synthetic candidate.",
 		},
 		{
 			role:       VisionCapability,
@@ -208,7 +215,7 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 		if callErr != nil {
 			code := observation.errorCode
 			if code == "" {
-				code = modelFailureCode(callErr)
+				code = FailureCode(callErr)
 			}
 			check.Status = probeUnverified
 			check.ErrorCode = code
@@ -500,33 +507,39 @@ func classifyProbeStructuredGenerate(raw []byte) string {
 }
 
 func classifyProbeAction(raw []byte, schema map[string]any) string {
-	if !json.Valid(raw) {
-		return probeResponseUnparseable
-	}
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		return probeResponseShapeInvalid
-	}
 	var value map[string]any
-	if json.Unmarshal(trimmed, &value) != nil {
+	if len(trimmed) != 0 && trimmed[0] == '{' {
+		if err := contracts.DecodeJSON(trimmed, &value); err != nil {
+			return probeResponseUnparseable
+		}
+	} else {
+		if !json.Valid(trimmed) {
+			return probeResponseUnparseable
+		}
 		return probeResponseShapeInvalid
 	}
 	if err := contracts.ValidateJSONSchema(schema, value); err != nil {
 		return probeResponseShapeInvalid
 	}
 	actionType, _ := value["type"].(string)
-	if actionType != "done" {
+	method, _ := value["method"].(string)
+	if actionType != "tool" || method != "device.act" {
+		return probeResponseShapeInvalid
+	}
+	params, ok := value["params"].(map[string]any)
+	if !ok {
+		return probeResponseShapeInvalid
+	}
+	if len(params) != 2 {
 		return probeResponseShapeInvalid
 	}
 	result, ok := value["result"].(map[string]any)
-	if !ok {
+	if !ok || len(result) != 0 {
 		return probeResponseShapeInvalid
 	}
-	choice, ok := result["choice"].(string)
-	if !ok {
-		return probeResponseShapeInvalid
-	}
-	if choice != "c" {
+	ref, valid := contracts.JSONInteger(params["nodeRef"])
+	if params["action"] != "tap" || !valid || ref != 42 {
 		return probeResponseMismatch
 	}
 	return ""

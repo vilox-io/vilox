@@ -31,7 +31,7 @@ func TestProbeResponseClassification(t *testing.T) {
 		want     string
 	}{
 		{name: "generate verified", validate: classifyProbeStructuredGenerate, raw: `{"sum":42,"tags":["probe","json"]}`},
-		{name: "decide verified", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":"c"}}`},
+		{name: "decide verified", validate: validateAction, raw: probeTestDecideNative},
 		{name: "image input verified", validate: classifyProbeImageInput, raw: `{"left":" Blue ","right":" RED "}`},
 		{name: "image text verified", validate: classifyProbeImageText, raw: `{"text":" 4827 "}`},
 		{name: "region exact verified", validate: classifyProbeRegion, raw: `{"box":[562.5,437.5,812.5,687.5]}`},
@@ -52,16 +52,19 @@ func TestProbeResponseClassification(t *testing.T) {
 		{name: "generate wrong tags mismatch", validate: classifyProbeStructuredGenerate, raw: `{"sum":42,"tags":["json","probe"]}`, want: probeResponseMismatch},
 		{name: "generate extra tag mismatch", validate: classifyProbeStructuredGenerate, raw: `{"sum":42,"tags":["probe","json","extra"]}`, want: probeResponseMismatch},
 		{name: "decide legacy envelope shape invalid", validate: validateAction, raw: `{"choice":"c"}`, want: probeResponseShapeInvalid},
-		{name: "decide wrong action type shape invalid", validate: validateAction, raw: `{"type":"wait","text":"Selected candidate.","result":{"choice":"c"}}`, want: probeResponseShapeInvalid},
-		{name: "decide missing text shape invalid", validate: validateAction, raw: `{"type":"done","result":{"choice":"c"}}`, want: probeResponseShapeInvalid},
-		{name: "decide missing result shape invalid", validate: validateAction, raw: `{"type":"done","text":"c"}`, want: probeResponseShapeInvalid},
-		{name: "decide missing choice shape invalid", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{}}`, want: probeResponseShapeInvalid},
-		{name: "decide extra envelope field shape invalid", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":"c"},"extra":true}`, want: probeResponseShapeInvalid},
-		{name: "decide extra result field shape invalid", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":"c","extra":true}}`, want: probeResponseShapeInvalid},
-		{name: "decide fenced action unparseable", validate: validateAction, raw: "```json\n{\"type\":\"done\",\"text\":\"Selected candidate.\",\"result\":{\"choice\":\"c\"}}\n```", want: probeResponseUnparseable},
-		{name: "decide null choice shape invalid", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":null}}`, want: probeResponseShapeInvalid},
-		{name: "decide numeric choice shape invalid", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":3}}`, want: probeResponseShapeInvalid},
-		{name: "decide wrong choice mismatch", validate: validateAction, raw: `{"type":"done","text":"Selected candidate.","result":{"choice":"b"}}`, want: probeResponseMismatch},
+		{name: "decide wrong action type shape invalid", validate: validateAction, raw: `{"type":"done","method":"device.act","params":{"action":"tap","nodeRef":42},"text":"Selected.","result":{},"reason":""}`, want: probeResponseShapeInvalid},
+		{name: "decide missing text shape invalid", validate: validateAction, raw: `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":42},"result":{},"reason":""}`, want: probeResponseShapeInvalid},
+		{name: "decide missing result shape invalid", validate: validateAction, raw: `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":42},"text":"Selected.","reason":""}`, want: probeResponseShapeInvalid},
+		{name: "decide missing params shape invalid", validate: validateAction, raw: `{"type":"tool","method":"device.act","text":"Selected.","result":{},"reason":""}`, want: probeResponseShapeInvalid},
+		{name: "decide extra envelope field shape invalid", validate: validateAction, raw: `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":42},"text":"Selected.","result":{},"reason":"","extra":true}`, want: probeResponseShapeInvalid},
+		{name: "decide extra params field shape invalid", validate: validateAction, raw: `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":42,"extra":true},"text":"Selected.","result":{},"reason":""}`, want: probeResponseShapeInvalid},
+		{name: "decide non-empty result shape invalid", validate: validateAction, raw: `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":42},"text":"Selected.","result":{"choice":"c"},"reason":""}`, want: probeResponseShapeInvalid},
+		{name: "decide unknown method shape invalid", validate: validateAction, raw: `{"type":"tool","method":"device.explode","params":{"action":"tap","nodeRef":42},"text":"Selected.","result":{},"reason":""}`, want: probeResponseShapeInvalid},
+		{name: "decide fenced action unparseable", validate: validateAction, raw: "```json\n{\"type\":\"tool\",\"method\":\"device.act\",\"params\":{\"action\":\"tap\",\"nodeRef\":42},\"text\":\"Selected.\",\"result\":{},\"reason\":\"\"}\n```", want: probeResponseUnparseable},
+		{name: "decide string nodeRef mismatch", validate: validateAction, raw: `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":"42"},"text":"Selected.","result":{},"reason":""}`, want: probeResponseMismatch},
+		{name: "decide fractional nodeRef mismatch", validate: validateAction, raw: `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":42.5},"text":"Selected.","result":{},"reason":""}`, want: probeResponseMismatch},
+		{name: "decide wrong target mismatch", validate: validateAction, raw: `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":23},"text":"Selected.","result":{},"reason":""}`, want: probeResponseMismatch},
+		{name: "decide wrong action mismatch", validate: validateAction, raw: `{"type":"tool","method":"device.act","params":{"action":"type","nodeRef":42},"text":"Selected.","result":{},"reason":""}`, want: probeResponseMismatch},
 		{name: "image input null color shape invalid", validate: classifyProbeImageInput, raw: `{"left":null,"right":"red"}`, want: probeResponseShapeInvalid},
 		{name: "image input swapped colors mismatch", validate: classifyProbeImageInput, raw: `{"left":"red","right":"blue"}`, want: probeResponseMismatch},
 		{name: "image text numeric field shape invalid", validate: classifyProbeImageText, raw: `{"text":4827}`, want: probeResponseShapeInvalid},
@@ -238,14 +241,50 @@ func probeTestResponsesResponse(t *testing.T, content string) string {
 	return string(raw)
 }
 
+// probeTestDecideNative is the decide sample answer in the internal object
+// contract, which is what chat-completions models emit and what the gateway
+// hands to the probe on every protocol after decoding.
+const probeTestDecideNative = `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":42},"text":"Selected candidate.","result":{},"reason":""}`
+
+// probeTestWireDecide encodes a native decide answer into the strict
+// Responses wire form: dynamic object fields travel as serialized JSON text.
+func probeTestWireDecide(t *testing.T, native string) string {
+	t.Helper()
+	var envelope map[string]any
+	if err := json.Unmarshal([]byte(native), &envelope); err != nil {
+		t.Fatalf("decode native decide fixture: %v", err)
+	}
+	for _, field := range []string{"params", "result"} {
+		encoded, err := json.Marshal(envelope[field])
+		if err != nil {
+			t.Fatalf("encode wire field %s: %v", field, err)
+		}
+		envelope[field] = string(encoded)
+	}
+	wire, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatalf("encode wire decide fixture: %v", err)
+	}
+	return string(wire)
+}
+
 func probeTestVerifiedAnswers() []string {
+	return probeTestVerifiedAnswersForDecide(probeTestDecideNative)
+}
+
+func probeTestVerifiedAnswersForDecide(decide string) []string {
 	return []string{
 		`{"sum":42,"tags":["probe","json"]}`,
-		`{"type":"done","text":"Selected candidate.","result":{"choice":"c"}}`,
+		decide,
 		`{"left":"blue","right":"red"}`,
 		`{"text":"4827"}`,
 		`{"box":[562.5,437.5,812.5,687.5]}`,
 	}
+}
+
+func probeTestVerifiedWireAnswers(t *testing.T) []string {
+	t.Helper()
+	return probeTestVerifiedAnswersForDecide(probeTestWireDecide(t, probeTestDecideNative))
 }
 
 func probeTestAssertRole(t *testing.T, role string, got contracts.ModelProbeRole, wantStatus string) {
@@ -544,7 +583,7 @@ func TestProbeInFlightCancelStopsRemainingSamples(t *testing.T) {
 }
 
 func TestProbeOpenAIResponsesSendsStrictDecideSchema(t *testing.T) {
-	answers := probeTestVerifiedAnswers()
+	answers := probeTestVerifiedWireAnswers(t)
 	fake := newProbeTestServer(t, func(index int) (int, string) {
 		if index >= len(answers) {
 			return http.StatusInternalServerError, `{}`
@@ -595,18 +634,14 @@ func TestProbeOpenAIResponsesSendsStrictDecideSchema(t *testing.T) {
 			wantSchema := jsonMap(t, map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"type": map[string]any{"type": "string", "enum": []string{"done"}},
-					"text": map[string]any{"type": "string"},
-					"result": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"choice": map[string]any{"type": "string"},
-						},
-						"required":             []string{"choice"},
-						"additionalProperties": false,
-					},
+					"type":   map[string]any{"type": "string", "enum": []string{"tool"}},
+					"method": map[string]any{"type": "string", "enum": []string{"device.act"}},
+					"params": map[string]any{"type": "string", "description": strictDynamicObjectHint},
+					"text":   map[string]any{"type": "string"},
+					"result": map[string]any{"type": "string", "description": strictDynamicObjectHint},
+					"reason": map[string]any{"type": "string"},
 				},
-				"required":             []string{"type", "text", "result"},
+				"required":             []string{"method", "params", "reason", "result", "text", "type"},
 				"additionalProperties": false,
 			})
 			if !reflect.DeepEqual(format["schema"], wantSchema) {
@@ -658,7 +693,7 @@ func TestProbeChatCompletionsKeepsJSONObjectAndValidatesAction(t *testing.T) {
 
 func TestProbeOpenAIResponsesDecideRejectionStaysUnverifiedWithoutFallback(t *testing.T) {
 	const secret = "{{SECRET_zzc7nd2d}}"
-	answers := probeTestVerifiedAnswers()
+	answers := probeTestVerifiedWireAnswers(t)
 	fake := newProbeTestServer(t, func(index int) (int, string) {
 		if index == 1 {
 			return http.StatusUnprocessableEntity, `{"error":"` + secret + `"}`
@@ -708,40 +743,48 @@ func TestProbeOpenAIResponsesDecideActionEnvelopeOutcomes(t *testing.T) {
 		wantCode   string
 	}{
 		{
-			name: "valid action selects candidate c", content: `{"type":"done","text":"Selected candidate.","result":{"choice":"c"}}`,
+			name: "valid action taps the enabled candidate", content: probeTestWireDecide(t, probeTestDecideNative),
 			wantStatus: probeVerified,
 		},
 		{
 			name: "legacy probe envelope rejected", content: `{"choice":"c"}`,
-			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
 		},
 		{
-			name: "wrong action type", content: `{"type":"wait","text":"Selected candidate.","result":{"choice":"c"}}`,
-			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+			name: "wrong action type", content: probeTestWireDecide(t, `{"type":"done","method":"","params":{},"text":"Selected.","result":{},"reason":""}`),
+			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
 		},
 		{
-			name: "minimal old schema object rejected", content: `{"type":"done"}`,
-			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+			name: "minimal old schema object rejected", content: `{"type":"tool"}`,
+			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
 		},
 		{
-			name: "missing text", content: `{"type":"done","result":{"choice":"c"}}`,
-			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+			name: "missing text", content: probeTestWireDecide(t, `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":42},"result":{},"reason":""}`),
+			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
 		},
 		{
-			name: "missing result", content: `{"type":"done","text":"Selected candidate."}`,
-			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+			name: "missing result", content: probeTestWireDecide(t, `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":42},"text":"Selected.","reason":""}`),
+			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
 		},
 		{
-			name: "missing choice", content: `{"type":"done","text":"Selected candidate.","result":{}}`,
-			wantStatus: probeUnverified, wantCode: probeResponseShapeInvalid,
+			name: "params as native object rejected", content: probeTestDecideNative,
+			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
 		},
 		{
-			name: "wrong candidate", content: `{"type":"done","text":"Selected candidate.","result":{"choice":"b"}}`,
+			name: "params string not valid JSON rejected", content: `{"type":"tool","method":"device.act","params":"{not json","text":"Selected.","result":"{}","reason":""}`,
+			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
+		},
+		{
+			name: "params string encoding an array rejected", content: `{"type":"tool","method":"device.act","params":"[1,2]","text":"Selected.","result":"{}","reason":""}`,
+			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
+		},
+		{
+			name: "wrong target", content: probeTestWireDecide(t, `{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":23},"text":"Selected.","result":{},"reason":""}`),
 			wantStatus: probeUnverified, wantCode: probeResponseMismatch,
 		},
 		{
-			name: "fenced action", content: "```json\n{\"type\":\"done\",\"text\":\"Selected candidate.\",\"result\":{\"choice\":\"c\"}}\n```",
-			wantStatus: probeUnverified, wantCode: probeResponseUnparseable,
+			name: "fenced action", content: "```json\n{\"type\":\"tool\",\"method\":\"device.act\",\"params\":\"{}\",\"text\":\"Selected.\",\"result\":\"{}\",\"reason\":\"\"}\n```",
+			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
 		},
 	}
 	for _, tc := range cases {

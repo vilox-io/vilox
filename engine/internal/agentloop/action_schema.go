@@ -7,6 +7,10 @@ import "sort"
 // not drop method or params; non-tool actions represent unused fields with
 // empty strings and empty objects. Tool actions must still carry a non-empty
 // whitelisted method, which the Engine enforces on receipt.
+// The openai-responses strict wire cannot represent open objects, so the
+// model gateway encodes the dynamic params and result fields as JSON object
+// text on the wire only and decodes them back before returning. Keep this
+// envelope flat: dynamic objects nested deeper would not be decoded.
 func ActionSchema() map[string]any {
 	methods := []string{""}
 	for method := range toolWhitelist {

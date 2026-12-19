@@ -266,7 +266,7 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 		}
 		usage.record(record)
 		if callErr != nil {
-			record["errorCode"] = modelFailureCode(callErr)
+			record["errorCode"] = FailureCode(callErr)
 			var rejection *ProviderRejection
 			if errors.As(callErr, &rejection) {
 				record["httpStatus"] = rejection.Status
@@ -394,6 +394,13 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 	if text == "" {
 		return nil, errors.New("MODEL_RESPONSE_EMPTY")
 	}
+	if c.Protocol == "openai-responses" && format.kind == "json_schema" && format.schema != nil {
+		decoded, decodeErr := decodeActionWire([]byte(text), format)
+		if decodeErr != nil {
+			return nil, decodeErr
+		}
+		text = string(decoded)
+	}
 	return []byte(text), nil
 }
 
@@ -430,7 +437,8 @@ func (usage tokenUsage) record(record map[string]any) {
 	}
 }
 
-func modelFailureCode(err error) string {
+// FailureCode is shared by the request log, capability probe and session.
+func FailureCode(err error) string {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "MODEL_REQUEST_TIMEOUT"
 	}
@@ -441,28 +449,10 @@ func modelFailureCode(err error) string {
 	if errors.As(err, &rejection) {
 		return "MODEL_PROVIDER_REJECTED"
 	}
-	code, _, _ := strings.Cut(err.Error(), ":")
-	if validErrorCode(code) {
+	if code := errs.CodeOf(err); code != "" {
 		return code
 	}
 	return "MODEL_REQUEST_FAILED"
-}
-
-func validErrorCode(code string) bool {
-	if code == "" {
-		return false
-	}
-	for index := 0; index < len(code); index++ {
-		char := code[index]
-		if char >= 'A' && char <= 'Z' {
-			continue
-		}
-		if index > 0 && (char == '_' || char >= '0' && char <= '9') {
-			continue
-		}
-		return false
-	}
-	return true
 }
 
 // imageMediaType inspects only the encoded prefix so the image bytes

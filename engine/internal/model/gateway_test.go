@@ -775,12 +775,19 @@ func TestGatewayResponsesActionCallsUseStrictSchema(t *testing.T) {
 			"method": map[string]any{"type": "string", "enum": []string{"app.launch", "device.observe"}},
 			"params": map[string]any{"type": "object", "additionalProperties": true},
 			"text":   map[string]any{"type": "string"},
+			"result": map[string]any{"type": "object", "additionalProperties": true},
+			"reason": map[string]any{"type": "string"},
 		},
 		"required":             []string{"type"},
 		"additionalProperties": false,
 	}
+	// The wire answer carries params and result as serialized JSON object
+	// text. The params content exercises escaping, unicode, nesting, arrays,
+	// and an integer larger than float precision can represent exactly.
+	wireAnswer := `{"type":"tool","method":"device.observe","params":"{\"visualQuestion\":\"read \\\"probe\\\" π\",\"serial\":9007199254740993,\"ratio\":0.5,\"nested\":{\"keep\":\"yes\"},\"labels\":[\"Submit\",\"enabled\"]}","text":"observing","result":"{}","reason":""}`
+	wantNative := `{"method":"device.observe","params":{"labels":["Submit","enabled"],"nested":{"keep":"yes"},"ratio":0.5,"serial":9007199254740993,"visualQuestion":"read \"probe\" π"},"reason":"","result":{},"text":"observing","type":"tool"}`
 	server := newLoopbackModelServer(t, func(map[string]any) (int, string) {
-		return http.StatusOK, openAIResponsesResponse(`{"type":"done","text":"ok"}`)
+		return http.StatusOK, openAIResponsesResponse(wireAnswer)
 	})
 	fixture.configureResponses(t, server.server.URL, "high")
 
@@ -792,8 +799,8 @@ func TestGatewayResponsesActionCallsUseStrictSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateActionJSON: %v", err)
 	}
-	if string(raw) != `{"type":"done","text":"ok"}` {
-		t.Fatalf("GenerateActionJSON output = %s", raw)
+	if string(raw) != wantNative {
+		t.Fatalf("GenerateActionJSON output = %s, want %s", raw, wantNative)
 	}
 	if server.count() != 1 {
 		t.Fatalf("GenerateActionJSON model calls = %d, want 1", server.count())
@@ -827,16 +834,31 @@ func TestGatewayResponsesActionCallsUseStrictSchema(t *testing.T) {
 	if format["type"] != "json_schema" || format["name"] != "vilox_action" || format["strict"] != true {
 		t.Fatalf("text.format = %#v, want strict vilox_action json_schema", format)
 	}
-	if !reflect.DeepEqual(format["schema"], jsonMap(t, schema)) {
-		t.Fatalf("text.format.schema = %#v, want %#v", format["schema"], jsonMap(t, schema))
+	wireSchema, _ := format["schema"].(map[string]any)
+	wireProperties, _ := wireSchema["properties"].(map[string]any)
+	for _, field := range []string{"params", "result"} {
+		property, _ := wireProperties[field].(map[string]any)
+		if property["type"] != "string" || property["description"] != strictDynamicObjectHint {
+			t.Fatalf("wire %s property = %#v, want string carrying serialized object text", field, wireProperties[field])
+		}
+	}
+	wireRequired, _ := wireSchema["required"].([]any)
+	if len(wireRequired) != len(wireProperties) {
+		t.Fatalf("wire required = %#v, want every property required", wireRequired)
+	}
+	if wireSchema["additionalProperties"] != false {
+		t.Fatalf("wire schema additionalProperties = %#v, want false", wireSchema["additionalProperties"])
+	}
+	if method, _ := wireProperties["method"].(map[string]any); !reflect.DeepEqual(method, jsonMap(t, schema)["properties"].(map[string]any)["method"]) {
+		t.Fatalf("wire method property = %#v, want the whitelisted method enum preserved", wireProperties["method"])
 	}
 
 	raw, err = fixture.gateway.DecideActionJSON(ctx, fixture.workspace, "agent", "system instructions", "tap next", schema)
 	if err != nil {
 		t.Fatalf("DecideActionJSON: %v", err)
 	}
-	if string(raw) != `{"type":"done","text":"ok"}` {
-		t.Fatalf("DecideActionJSON output = %s", raw)
+	if string(raw) != wantNative {
+		t.Fatalf("DecideActionJSON output = %s, want %s", raw, wantNative)
 	}
 	if server.count() != 2 {
 		t.Fatalf("DecideActionJSON model calls = %d, want 2", server.count())
@@ -849,7 +871,9 @@ func TestGatewayResponsesActionCallsUseStrictSchema(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateJSON: %v", err)
 	}
-	if string(raw) != `{"type":"done","text":"ok"}` {
+	// GenerateJSON is not an action call: the content passes through verbatim
+	// without wire decoding.
+	if string(raw) != wireAnswer {
 		t.Fatalf("GenerateJSON output = %s", raw)
 	}
 	if server.count() != 3 {
