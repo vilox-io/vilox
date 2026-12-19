@@ -92,7 +92,7 @@ func probeDecideActionSchema() map[string]any {
 	}
 }
 
-const probeDecidePrompt = `Public synthetic sample. Candidate rows: [{"ref":7,"label":"Retry","enabled":true},{"ref":23,"label":"Submit","enabled":false},{"ref":42,"label":"Submit","enabled":true},{"ref":58,"label":"Cancel","enabled":true}]. This is a capability probe: no device exists and the action is never dispatched, so do not verify or read anything first. Select the ref of the only enabled candidate whose label is Submit. Return exactly one tool action object with type "tool", method "device.act", params {"action":"tap","nodeRef":<ref>}, text a short note, result {}, and reason "".`
+const probeDecidePrompt = `Public synthetic sample. Candidate rows: [{"ref":7,"label":"Retry","enabled":true},{"ref":23,"label":"Submit","enabled":false},{"ref":42,"label":"Submit","enabled":true},{"ref":58,"label":"Cancel","enabled":true}]. This is a capability probe: no device exists and the action is never dispatched, so do not verify or read anything first. Select the ref of the only enabled candidate whose label is Submit. Return exactly one tool action: method device.act with logical parameters action tap and nodeRef <ref>, a short note as text, and empty result and reason.`
 
 // Probe checks one existing connection with public synthetic samples only.
 // Every sample goes through the shared gateway call, cancellation, timeout,

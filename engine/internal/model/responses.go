@@ -22,15 +22,66 @@ var jsonObjectResponseFormat = responseFormat{kind: "json_object"}
 
 var errModelOutputInvalid = errors.New("MODEL_OUTPUT_INVALID")
 
+// decodeActionWire rejection stages. They classify which layer of the strict
+// output decoding failed so the call record can say why the model output was
+// rejected without exposing any model content. The values are a safe fixed
+// enumeration, never derived from the output itself.
+const (
+	outputInvalidOuterJSON        = "outer_json"
+	outputInvalidWireSchema       = "wire_schema"
+	outputInvalidDynamicFieldJSON = "dynamic_field_json"
+	outputInvalidInternalEncoding = "internal_encoding"
+)
+
+// outputInvalidError carries the rejecting stage and dynamic field of
+// decodeActionWire. The error text stays the bare public code, so
+// FailureCode keeps returning MODEL_OUTPUT_INVALID; only the call recorder
+// reads the structured classification, and it admits the field name only
+// when it is one of the static schema fields params or result.
+type outputInvalidError struct {
+	stage string
+	field string
+}
+
+func (e *outputInvalidError) Error() string { return errModelOutputInvalid.Error() }
+func (e *outputInvalidError) Unwrap() error { return errModelOutputInvalid }
+
 // strictDynamicObjectHint is the wire prompt for fields that are dynamic
 // objects in the internal Action contract. OpenAI Responses strict mode
 // forbids additionalProperties:true, so these fields cross the wire as JSON
 // object text and are decoded back into objects before the bytes leave the
 // gateway; callers and protocols other than openai-responses keep native
 // objects.
-const actionEncodingInstruction = "\nFor the Responses output schema, serialize the params and result objects in the examples as JSON strings. Use the string \"{}\" for an unused object."
+//
+// The agentloop prompts describe the internal Action shape, where params and
+// result are objects. What the model must emit differs by protocol, which
+// neither the loop nor the probe can know: the boundary appends the exact
+// serialization rule and one complete six-field tool example. The done
+// terminal state is left as a logical rule because a probe schema admits
+// only tool actions, and examples use generic content so no probe answer or
+// task data becomes part of the contract.
+const actionEncodingInstruction = `
+For this protocol, params and result are strings that each carry one serialized JSON object, never objects themselves. Escape inner quotes and use the string "{}" for an unused object. Complete example of the required output shape:
+{"type":"tool","method":"device.act","params":"{\"action\":\"tap\",\"nodeRef\":3}","text":"short public note","result":"{}","reason":""}
+When a terminal action such as done is available, it uses the same encoding: params and result remain serialized JSON object strings.`
+
+const actionNativeEncodingInstruction = `
+For this protocol, params and result are JSON objects, never strings. Use {} for an unused object. Complete example of the required output shape:
+{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":3},"text":"short public note","result":{},"reason":""}
+When a terminal action such as done is available, it uses the same encoding: params and result remain plain JSON objects.`
 
 const strictDynamicObjectHint = "Dynamic object encoded as one JSON object in a string. Emit the serialized object here, for example {\"key\":\"value\"}, or {} when unused."
+
+// nativeEncodingSuffix is the protocol-specific encoding contract the model
+// must receive for an action request on a protocol whose wire keeps native
+// objects. It applies only to Action json_schema formats; plain JSON
+// requests never carry Action encoding rules.
+func nativeEncodingSuffix(format responseFormat) string {
+	if format.kind == "json_schema" && format.schema != nil {
+		return actionNativeEncodingInstruction
+	}
+	return ""
+}
 
 // actionResponseFormat builds the strict structured-output format shared by
 // real agent actions and the decide capability probe. The supplied schema
@@ -98,26 +149,27 @@ func dynamicObjectNode(node any) bool {
 func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 	var envelope map[string]any
 	if err := contracts.DecodeJSON(bytes.TrimSpace(output), &envelope); err != nil {
-		return nil, errModelOutputInvalid
+		return nil, &outputInvalidError{stage: outputInvalidOuterJSON}
 	}
 	if err := contracts.ValidateJSONSchema(format.wireSchema, envelope); err != nil {
-		return nil, errModelOutputInvalid
+		return nil, &outputInvalidError{stage: outputInvalidWireSchema}
 	}
-	if !decodeDynamicFields(format.schema, envelope) {
-		return nil, errModelOutputInvalid
+	if field, ok := decodeDynamicFields(format.schema, envelope); !ok {
+		return nil, &outputInvalidError{stage: outputInvalidDynamicFieldJSON, field: field}
 	}
 	native, err := json.Marshal(envelope)
 	if err != nil {
-		return nil, errModelOutputInvalid
+		return nil, &outputInvalidError{stage: outputInvalidInternalEncoding}
 	}
 	return native, nil
 }
 
 // decodeDynamicFields replaces every top-level dynamic object wire string
-// with the parsed object, mirroring strictActionWireSchema. Wire validation
-// has already established the envelope shape, so failures here mean the
-// string content is not one serialized object.
-func decodeDynamicFields(schema map[string]any, envelope map[string]any) bool {
+// with the parsed object, mirroring strictActionWireSchema, and returns the
+// offending field on failure. Wire validation has already established the
+// envelope shape, so failures here mean the string content is not one
+// serialized object.
+func decodeDynamicFields(schema map[string]any, envelope map[string]any) (string, bool) {
 	properties, _ := schema["properties"].(map[string]any)
 	for name, property := range properties {
 		if !dynamicObjectNode(property) {
@@ -129,19 +181,19 @@ func decodeDynamicFields(schema map[string]any, envelope map[string]any) bool {
 		}
 		text, ok := raw.(string)
 		if !ok {
-			return false
+			return name, false
 		}
 		trimmed := bytes.TrimSpace([]byte(text))
 		if len(trimmed) == 0 || trimmed[0] != '{' {
-			return false
+			return name, false
 		}
 		var decoded map[string]any
 		if err := contracts.DecodeJSON(trimmed, &decoded); err != nil {
-			return false
+			return name, false
 		}
 		envelope[name] = decoded
 	}
-	return true
+	return "", true
 }
 
 func (format responseFormat) openAIResponses() map[string]any {

@@ -271,6 +271,16 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 			if errors.As(callErr, &rejection) {
 				record["httpStatus"] = rejection.Status
 			}
+			var invalid *outputInvalidError
+			if errors.As(callErr, &invalid) {
+				record["outputInvalidStage"] = invalid.stage
+				// Field names are safe only when they are the two static
+				// Action schema fields. Anything else could be model
+				// content and never enters the record.
+				if invalid.field == "params" || invalid.field == "result" {
+					record["outputInvalidField"] = invalid.field
+				}
+			}
 		}
 		if capture, ok := ctx.Value(callRecorderKey{}).(func(map[string]any)); ok {
 			capture(record)
@@ -300,7 +310,7 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 			return nil, err
 		}
 		body["max_tokens"] = maxTokens
-		body["system"] = system
+		body["system"] = system + nativeEncodingSuffix(format)
 		parts := []any{map[string]any{"type": "text", "text": prompt}}
 		for _, image := range images {
 			parts = append(parts, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": imageMediaType(image), "data": image}})
@@ -315,7 +325,7 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 		for _, image := range images {
 			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": imageDataURL(image)}})
 		}
-		body["messages"] = []any{map[string]any{"role": "system", "content": system}, map[string]any{"role": "user", "content": parts}}
+		body["messages"] = []any{map[string]any{"role": "system", "content": system + nativeEncodingSuffix(format)}, map[string]any{"role": "user", "content": parts}}
 		// Chat Completions keeps its existing response_format wire contract;
 		// Responses json_schema syntax is not applied to this protocol.
 		body["response_format"] = map[string]any{"type": "json_object"}
