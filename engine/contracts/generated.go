@@ -5,8 +5,8 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "159269eeecf60db368bda71e84b67e8f719f342b341d8d467135e763fb125b78"
-const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
+const SchemaHash = "5b3437d1aceee5cef89028d6dbee4966459564fadb82a81163298fb7a7552edb"
+const NativeSchemaHash = "b58dfe3b1ababc9b8aefbf2feacdca6c2d1d5839ef6189c7c311d7d662340e9e"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -1744,6 +1744,12 @@ type NativeCommand struct {
 	TargetGuard     NativeTargetGuard `json:"targetGuard,omitempty,omitzero"`
 	TimeoutMs       int64             `json:"timeoutMs"`
 }
+type NativeDefaultHTTPProxy struct {
+	DeviceID  string `json:"deviceId"`
+	SessionID string `json:"sessionId"`
+	Host      string `json:"host"`
+	Port      int64  `json:"port"`
+}
 type NativeExecutionReply struct {
 	RequestID    string                    `json:"requestId"`
 	SessionID    string                    `json:"sessionId"`
@@ -2989,4 +2995,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "aec7618a199c89a3db4fdf5a9b706065ccd7cdac819ffe7f5501891e550b70e6", "ios": "c084f42cc355c6589c02500ce039e874a31990bc00ca941d1454d17d857370ce", "harmony": "31f0057b152cc03f1e3315d8556a9300aad419a1b1d7e39cefe449f8a465a40d"}
+var NativeSourceHashes = map[string]string{"android": "9b7014a868a2eef614e18c001d21ec2bba49816f2af6eae3ff76c4ba9524de31", "ios": "474159feea05b7540aaa6ce6f7e07cbac6f2dbcbe4366988a0201a72f1386b06", "harmony": "4a6fca486fccea93f5f9c128bcf8150a35065c723f13d618ca1ca3588b6f9ea6"}

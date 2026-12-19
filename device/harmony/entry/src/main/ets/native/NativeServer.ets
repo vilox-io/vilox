@@ -25,6 +25,7 @@ function requestMethod(path: string): string {
     case '/v2/session/stop': return 'session_stop';
     case '/v2/observe': return 'observe';
     case '/v2/app-context': return 'app-context';
+    case '/v2/default-http-proxy': return 'default-http-proxy';
     case '/v2/execute': return 'execute';
     case '/v2/act': return 'act';
     case '/v2/mjpeg': return 'mjpeg';
@@ -203,7 +204,7 @@ export class NativeServer {
           this.mjpeg.add(connection, request.fps, request.maxSide);
           return;
         }
-        const pureRead = method === 'observe' || method === 'app-context';
+        const pureRead = method === 'observe' || method === 'app-context' || method === 'default-http-proxy';
         // Closing immediately after send can cut off a large screenshot in
         // the HDC forward. Let the HTTP client finish reading and reuse the socket.
         const keep = !connectionClose;
@@ -260,7 +261,7 @@ export class NativeServer {
   }
   private async handle(path: string, body: string, current?: () => void): Promise<Object> {
     const readSchema: string | undefined = path === '/v2/observe' ? 'NativeObservationRequest' :
-      path === '/v2/app-context' ? 'NativeSessionRequest' : undefined;
+      path === '/v2/app-context' || path === '/v2/default-http-proxy' ? 'NativeSessionRequest' : undefined;
     let request: RequestFields;
     try {
       request = JSON.parse(body) as RequestFields;
@@ -290,6 +291,7 @@ export class NativeServer {
     if (path === '/v2/session/stop') { return this.runtime.stop(request.sessionId); }
     if (path === '/v2/session/open') { return this.runtime.open(request.sessionId); }
     if (path === '/v2/app-context') { return this.runtime.appContext(request.sessionId, current); }
+    if (path === '/v2/default-http-proxy') { return this.runtime.defaultHttpProxy(request.sessionId, current); }
     if (path === '/v2/observe') { return this.runtime.observe(request.sessionId, request.projection, current); }
     throw new ExecutionAdmissionFailure('NATIVE_METHOD_UNSUPPORTED');
   }

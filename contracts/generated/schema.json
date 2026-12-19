@@ -11809,6 +11809,39 @@
         }
       ]
     },
+    "NativeDefaultHTTPProxy": {
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "host": {
+          "type": "string",
+          "maxLength": 253,
+          "description": "Default network HTTP proxy host as reported by connection.getDefaultHttpProxy; empty string means no proxy. Carries host only, never credentials."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Default network HTTP proxy port; zero means none."
+        }
+      },
+      "required": [
+        "deviceId",
+        "sessionId",
+        "host",
+        "port"
+      ],
+      "additionalProperties": false
+    },
     "NativeExecutionReply": {
       "type": "object",
       "properties": {
@@ -12394,7 +12427,8 @@
           "enum": [
             "observe",
             "candidate",
-            "app-context"
+            "app-context",
+            "default-http-proxy"
           ]
         },
         "code": {

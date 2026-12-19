@@ -1255,6 +1255,58 @@ func (p *Provider) applyWLANProxy(ctx context.Context, d contracts.Device, host 
 	return err
 }
 
+// VerifyCaptureProxyAdoption reads the system default-network HTTP proxy fact
+// through connection.getDefaultHttpProxy on the prepared session and requires
+// it to match the capture address. Saving the WLAN proxy in Settings does not
+// imply this fact: the default-network switch can settle after Save, and
+// requests issued in that window bypass capture. A match on the first read
+// passes immediately. Otherwise the wait keeps answering the WLAN offline
+// warning while re-reading until the fact converges, without reopening the
+// proxy editor or re-entering the address.
+func (p *Provider) VerifyCaptureProxyAdoption(ctx context.Context, d contracts.Device, address string) error {
+	if d.Platform != "harmony" {
+		return nil
+	}
+	host, port, err := proxyAddress(address)
+	if err != nil {
+		return err
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, settingsScanTimeout)
+	defer cancel()
+	readSucceeded := false
+	for {
+		current, readErr := p.Registry.DefaultHTTPProxy(waitCtx, d)
+		if readErr == nil {
+			readSucceeded = true
+		}
+		if readErr == nil && current.Host == host && current.Port == int64(port) {
+			return nil
+		}
+		if waitCtx.Err() != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if readSucceeded {
+				return fmt.Errorf("HARMONY_PROXY_NOT_ADOPTED: capture proxy %s was saved in WLAN settings, but the system default network proxy did not match it within %s; inspect the device WLAN state before starting capture again", address, settingsScanTimeout)
+			}
+			return fmt.Errorf("HARMONY_PROXY_ADOPTION_UNVERIFIED: capture proxy %s default-network proxy read did not succeed within %s: %w", address, settingsScanTimeout, readErr)
+		}
+		if readErr != nil {
+			return fmt.Errorf("HARMONY_PROXY_ADOPTION_UNVERIFIED: capture proxy %s default-network read failed: %w", address, readErr)
+		}
+		// A proxied network that fails the connectivity probe raises the
+		// offline warning after Save; leaving it unanswered can stall default
+		// network adoption. Answering is best-effort here: the proxy fact
+		// above remains the convergence gate.
+		if _, err := p.AnswerDeclaredSystemDialogs(waitCtx, d, time.Now()); err != nil && waitCtx.Err() == nil {
+			slog.WarnContext(ctx, "harmony proxy adoption offline-warning answer failed", "deviceId", d.DeviceID, "error", err)
+		}
+		if err := sleepCtx(waitCtx, 400); err != nil && ctx.Err() != nil {
+			return err
+		}
+	}
+}
+
 func (p *Provider) restoreWLANProxy(ctx context.Context, d contracts.Device, change wlanProxyChange) error {
 	_, current, proxyPage, err := p.readCurrentWLANProxy(ctx, d, change.network)
 	if err != nil {

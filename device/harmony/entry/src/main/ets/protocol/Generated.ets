@@ -169,6 +169,12 @@ export interface NativeCommand {
   targetGuard?: NativeTargetGuard;
   timeoutMs: number;
 }
+export interface NativeDefaultHTTPProxy {
+  deviceId: string;
+  sessionId: string;
+  host: string;
+  port: number;
+}
 export interface NativeExecutionReply {
   requestId: string;
   sessionId: string;

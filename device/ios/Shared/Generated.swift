@@ -170,6 +170,12 @@ struct NativeCommand: Codable {
   var `targetGuard`: NativeTargetGuard?
   var `timeoutMs`: Int64
 }
+struct NativeDefaultHTTPProxy: Codable {
+  var `deviceId`: String
+  var `sessionId`: String
+  var `host`: String
+  var `port`: Int64
+}
 struct NativeExecutionReply: Codable {
   var `requestId`: String
   var `sessionId`: String

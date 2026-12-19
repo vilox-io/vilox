@@ -172,6 +172,12 @@ typealias NativeActFailure = String
   val `targetGuard`: NativeTargetGuard? = null,
   val `timeoutMs`: Long,
 )
+@Serializable data class NativeDefaultHTTPProxy(
+  val `deviceId`: String,
+  val `sessionId`: String,
+  val `host`: String,
+  val `port`: Long,
+)
 @Serializable data class NativeExecutionReply(
   val `requestId`: String,
   val `sessionId`: String,

@@ -428,6 +428,14 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 				return "", err
 			}
 		}
+		// A run converting an active manual capture keeps borrowing that
+		// owner's resources; a failed adoption check must not release them,
+		// so this path returns the error without entering the fail chain.
+		if device.Platform == "harmony" && device.SessionID != "" && (ownerKind != captureOwnerRun || previous.RunID != ownerID) {
+			if err := n.verifyHarmonyCaptureProxyAdoption(ctx, device, proxy); err != nil {
+				return "", err
+			}
+		}
 		if err := n.ensureMockWatcher(ctx, workspace); err != nil {
 			return "", err
 		}
@@ -546,6 +554,15 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 			return fail(err, false, true)
 		}
 	}
+	// The write path above may leave Settings correct while the system default
+	// network has not adopted the proxy yet. A start that fails this check
+	// enters the same fail chain as the iPhone probe: DeviceSet is already
+	// owned, so teardown restores the WLAN proxy and reverse route.
+	if device.Platform == "harmony" && device.SessionID != "" {
+		if err := n.verifyHarmonyCaptureProxyAdoption(ctx, device, proxy); err != nil {
+			return fail(err, false, true)
+		}
+	}
 	if pending {
 		n.capture.mu.Lock()
 		n.capture.devices[device.DeviceID] = current
@@ -576,6 +593,21 @@ func (n *Netplane) verifyIOSCaptureProxy(ctx context.Context, device contracts.D
 		return err
 	}
 	return verifier.VerifyCaptureProxy(ctx, device, proxy, sequence)
+}
+
+// verifyHarmonyCaptureProxyAdoption checks the system default network fact
+// after the WLAN proxy write. The interface name stays distinct from the
+// iPhone probe's VerifyCaptureProxy because the two verify different facts
+// with different signatures: the Harmony read carries no execution sequence.
+func (n *Netplane) verifyHarmonyCaptureProxyAdoption(ctx context.Context, device contracts.Device, proxy string) error {
+	provider := n.proxyProvider(device.Platform)
+	verifier, ok := provider.(interface {
+		VerifyCaptureProxyAdoption(context.Context, contracts.Device, string) error
+	})
+	if !ok {
+		return errors.New("CAPTURE_PROXY_VERIFIER_UNAVAILABLE")
+	}
+	return verifier.VerifyCaptureProxyAdoption(ctx, device, proxy)
 }
 
 // devicePlatformProxyAutomatic reports whether capture.start drives the

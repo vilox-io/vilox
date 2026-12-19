@@ -1,7 +1,8 @@
 import util from '@ohos.util';
+import connection from '@ohos.net.connection';
 import { abilityDelegatorRegistry } from '@kit.TestKit';
 import { NativeCommand, NativeExecutionReply, NativeExecutionStatus, NativeSessionStopResult, NativeHello, NativeAppContext,
-  NativeActRequest, NativeActResult } from '../protocol/Generated';
+  NativeActRequest, NativeActResult, NativeDefaultHTTPProxy } from '../protocol/Generated';
 import { ExecutionSession, ExecutionTask, ExecutionAdmissionFailure, ExecutionStopped } from './ExecutionSession';
 import { Bootstrap } from './Connection';
 import { NativeExecutor, Capture } from './NativeExecutor';
@@ -233,5 +234,19 @@ export class NativeRuntime {
       check(); const app = await this.executor.appContext(id, check); check(); return app;
     }, current);
     return { deviceId: this.config.deviceId, sessionId: id, appContext: app };
+  }
+  async defaultHttpProxy(id: string, current?: () => void): Promise<NativeDefaultHTTPProxy> {
+    const proxy: connection.HttpProxy = await this.read(id, async (check: () => void) => {
+      check();
+      // The system proxy read answers from connection manager state inside the
+      // session read admission: session identity and read lifetime are validated
+      // for this exact instance before and after the SDK call. Only host and
+      // port cross the boundary; the SDK object may carry credentials that must
+      // never leave the device.
+      const value: connection.HttpProxy = await connection.getDefaultHttpProxy();
+      check();
+      return value;
+    }, current);
+    return { deviceId: this.config.deviceId, sessionId: id, host: proxy.host, port: proxy.port };
   }
 }

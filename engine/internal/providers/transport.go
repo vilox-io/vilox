@@ -238,7 +238,7 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	if request, ok := in.(contracts.NativeHelloRequest); method == "hello" && ok {
 		qualification = request.VerifySDK
 	}
-	read := method == "observe" || method == "candidate" || method == "app-context"
+	read := method == "observe" || method == "candidate" || method == "app-context" || method == "default-http-proxy"
 	fail := func(code observationFailureCode, err error) error {
 		if read {
 			// Log the retained cause before authority reconnect/drain handling can
@@ -448,10 +448,11 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		return &ProtocolError{Code: "NATIVE_HTTP_RESPONSE_INVALID", Cause: fmt.Errorf("native %s: status %d", method, resp.StatusCode)}
 	}
 	shape := map[string]string{
-		"execute":     "NativeExecutionReply",
-		"act":         "NativeActResult",
-		"candidate":   "NativeCandidate",
-		"app-context": "NativeAppContext",
+		"execute":            "NativeExecutionReply",
+		"act":                "NativeActResult",
+		"candidate":          "NativeCandidate",
+		"app-context":        "NativeAppContext",
+		"default-http-proxy": "NativeDefaultHTTPProxy",
 	}[method]
 	if progress != nil {
 		observation.ResponseStage = "decode"
@@ -915,6 +916,38 @@ func (r *AgentRegistry) OpenSession(ctx context.Context, d contracts.Device) (co
 		return contracts.NativeHello{}, errors.New("NATIVE_SESSION_NOT_IDLE")
 	}
 	return hello, nil
+}
+
+// DefaultHTTPProxy reads the device's default-network HTTP proxy fact from the
+// pinned native connection, mirroring the app-context read: settle only
+// observation conflicts, then require the response to belong to this
+// prepared device and session.
+func (r *AgentRegistry) DefaultHTTPProxy(ctx context.Context, d contracts.Device) (contracts.NativeDefaultHTTPProxy, error) {
+	var empty contracts.NativeDefaultHTTPProxy
+	agent, err := r.Get(d)
+	if err != nil {
+		return empty, err
+	}
+	params := contracts.NativeSessionRequest{SessionID: d.SessionID}
+	if contracts.Validate("NativeSessionRequest", params) != nil {
+		return empty, errors.New("invalid native default-http-proxy request")
+	}
+	deadline := time.Now().Add(ObserveSettleWindow)
+	var current contracts.NativeDefaultHTTPProxy
+	for {
+		err := agent.Call(ctx, "default-http-proxy", params, &current)
+		if err == nil {
+			break
+		}
+		if err := SettleObservationConflict(ctx, deadline, err); err != nil {
+			return empty, err
+		}
+	}
+	// Agent.Call validates and decodes the native wire shape exactly once.
+	if current.DeviceID != d.DeviceID || current.SessionID != d.SessionID {
+		return empty, errors.New("native default-http-proxy response does not match the prepared device")
+	}
+	return current, nil
 }
 
 // DrainSession waits for the runner's execution slot to empty after a stop.
