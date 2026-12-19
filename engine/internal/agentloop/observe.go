@@ -197,15 +197,25 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 			}
 		}
 	}
-	if wait || afterAction || launchedApp != "" {
+	targetApp := ""
+	if method == "device.observe" {
+		targetApp = stringValue(session.Target.App)
+	}
+	if wait || afterAction || launchedApp != "" || targetApp != "" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 	}
 	var transition *liveScreen
+	appMismatch := false
 	for {
 		result, err := s.Call(ctx, session.WorkspaceID, method, params)
 		if err != nil {
+			// A read that the budget interrupts mid-flight carries no new
+			// frame, so the verdict still belongs to the last evaluated one.
+			if appMismatch && ctx.Err() == context.DeadlineExceeded {
+				return nil, errors.New("AGENT_APP_CHANGED")
+			}
 			return nil, err
 		}
 		value, err := jsonValue(result)
@@ -216,14 +226,31 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 		if (session.liveDecision() || liveObservationRequired(ctx)) && (view["source"] != "live" || view["stale"] != false) {
 			return nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
 		}
+		// The foreground ownership fact stands on its own, ahead of every
+		// convergence condition: no wrong-app frame may settle a wait, an
+		// after-action readback or a plain observation. It is re-evaluated
+		// per frame, so a target that returns to the foreground converges
+		// normally no matter how long it was absent.
+		appMismatch = targetApp != "" && stringValue(view["appId"]) != targetApp
 		switch {
 		case launchedApp != "":
-			// Launch acceptance may precede the first foreground frame.
+			// Launch acceptance may precede the first foreground frame. A
+			// targeted session never completes a launch of another app
+			// (AGENT_APP_SWITCH_DENIED), so a launched app here is always the
+			// session target and appMismatch already tracks its absence; this
+			// case only decides which frame settles the readback.
 			if view["appId"] == launchedApp && view["source"] == "live" && view["stale"] == false {
 				return value, nil
 			}
-		case stringValue(session.Target.App) != "" && view["appId"] != session.Target.App:
-			return nil, errors.New("AGENT_APP_CHANGED")
+		case appMismatch:
+			// The target app leaving the foreground is a legitimate
+			// intermediate state: executor recovery, a system sheet or a
+			// transient user switch all suspend it while it stays installed.
+			// Nothing returns here: the loop keeps polling inside the budget,
+			// and only a mismatch still standing when the budget ends becomes
+			// the app change this verdict protects inputs against. The
+			// checkActionScreen read before every dispatch stays outside the
+			// budget and therefore fails the first mismatched frame as before.
 		case wait:
 			next := compactScreen(ToolCall{Params: encode(params)}, view)
 			if next == nil || next.AppID != session.Screen.AppID || !sameObservedScreen(next, session.Screen) {
@@ -240,6 +267,9 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 		}
 		select {
 		case <-ctx.Done():
+			if appMismatch && ctx.Err() == context.DeadlineExceeded {
+				return nil, errors.New("AGENT_APP_CHANGED")
+			}
 			return nil, ctx.Err()
 		case <-time.After(150 * time.Millisecond):
 		}
