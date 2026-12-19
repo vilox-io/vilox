@@ -114,12 +114,22 @@
   opacity: 0.68;
 }
 
+.first-run-setup .first-run-platform-card {
+  padding: 0;
+}
+
+.first-run-setup .first-run-platform-card .first-run-platform-label {
+  padding: var(--s3);
+}
+
 .first-run-platform-label {
   position: relative;
   display: flex;
-  align-items: flex-start;
+  flex-direction: row;
+  align-items: center;
   gap: var(--s2);
   min-width: 0;
+  margin-bottom: 0;
   cursor: pointer;
 }
 
@@ -185,7 +195,7 @@
   flex: 0 0 auto;
   width: 16px;
   height: 16px;
-  margin-top: 1px;
+  margin-left: auto;
   border: 1px solid var(--border-strong);
   border-radius: 5px;
   background: var(--control);
@@ -281,25 +291,6 @@
   color: var(--text-muted);
   font-size: var(--fs-sm);
   line-height: 1.55;
-}
-
-.first-run-install-note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s2);
-  margin-top: var(--s4);
-  padding: var(--s3);
-  border-radius: var(--radius);
-  background: var(--surface-2);
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-  line-height: 1.55;
-}
-
-.first-run-install-note svg {
-  flex: 0 0 auto;
-  margin-top: 2px;
-  color: var(--text-weak);
 }
 
 .first-run-setup-actions {
@@ -520,7 +511,7 @@
 }
 
 @container (max-width: 680px) {
-  .first-run-verify .first-run-platform-grid {
+  .first-run-platform-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -530,10 +521,6 @@
 }
 
 @container (max-width: 430px) {
-  .first-run-platform-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .first-run-setup-actions > .ui-button-wrap:first-child {
     max-width: none;
   }

@@ -6,7 +6,6 @@ import {
   Download,
   FolderPlus,
   Hexagon,
-  Info,
   LoaderCircle,
   type LucideIcon,
 } from "lucide-react";
@@ -185,9 +184,7 @@ export function FirstRunSetup({
         <h2 id="first-run-setup-title">选择要验证的平台</h2>
       )}
       <p className="first-run-summary">
-        {variant === "page"
-          ? "选择一个或多个平台。Vilox 会把它们装进同一个 Lab 工作区，之后可继续添加平台，不会每个平台新建一个 Lab。"
-          : "选择要下载的平台。会合并进同一个 Lab 工作区，保留已有平台与运行记录，之后可继续添加。"}
+        所选平台共用一个 Lab 工作区，之后添加时只下载新增平台。
       </p>
 
       <div className="first-run-presets" role="group" aria-label="快捷预设">
@@ -226,11 +223,6 @@ export function FirstRunSetup({
             onSelectedChange={checked => togglePlatform(platform, checked)}
           />
         ))}
-      </div>
-
-      <div className="first-run-install-note">
-        <Info size={15} strokeWidth={1.75} aria-hidden="true" />
-        <span>所有平台共用一个 Lab 工作区。之后添加平台时，只下载缺少的平台，不重新下载已安装平台。</span>
       </div>
 
       {error && <Banner tone="err">{error}</Banner>}
