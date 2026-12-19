@@ -70,6 +70,9 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 			ObservationID string `json:"observationId"`
 			Module        string `json:"module"`
 		} `json:"localSteps"`
+		Network *struct {
+			ProxyOptional bool `json:"proxyOptional"`
+		} `json:"network"`
 	}
 	if err := json.Unmarshal(encode(params), &request); err != nil {
 		return nil, err
@@ -100,7 +103,12 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 		}
 		steps[0] = recording.Step{Operation: "raw", Source: "await context.use(launch)"}
 	}
-	source, err := recording.ApplicationSource(session.Title, session.Target.AppID, steps, stringValue(session.Target.App))
+	var proxyOptional *bool
+	if request.Network != nil {
+		value := request.Network.ProxyOptional
+		proxyOptional = &value
+	}
+	source, err := recording.ApplicationSourceNetwork(session.Title, session.Target.AppID, steps, proxyOptional, stringValue(session.Target.App))
 	if err != nil {
 		return nil, err
 	}

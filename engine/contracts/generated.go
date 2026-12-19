@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "971dfd1a3ec1e80384c68ca60f5dec13948d16760c4b7da14e0b7e3f7fc47d4d"
+const SchemaHash = "159269eeecf60db368bda71e84b67e8f719f342b341d8d467135e763fb125b78"
 const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -98,6 +98,7 @@ type AgentDraftRequest struct {
 	SessionID       string           `json:"sessionId"`
 	LaunchFixture   string           `json:"launchFixture,omitempty,omitzero"`
 	LocalSteps      []map[string]any `json:"localSteps,omitempty,omitzero"`
+	Network         map[string]any   `json:"network,omitempty,omitzero"`
 	Checks          []map[string]any `json:"checks,omitempty,omitzero"`
 }
 type AppInventory struct {

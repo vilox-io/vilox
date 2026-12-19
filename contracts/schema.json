@@ -5421,6 +5421,18 @@
       "additionalProperties":false
      }
     },
+   "network": {
+    "type": "object",
+    "properties": {
+     "proxyOptional": {
+      "type": "boolean",
+      "description": "A batch containing only opted-in tests can skip workspace proxy setup. Active capture, scene rules and explicit network requirements take precedence."
+     }
+    },
+    "required": ["proxyOptional"],
+    "additionalProperties": false,
+    "description": "Network declaration emitted verbatim into the generated test options. Omission keeps the default: a batch inherits the workspace proxy so first requests are captured."
+   },
     "checks": {
      "type":"array",
      "description":"Author-provided expectations at a recorded observation. Defaults to text and the current screen. Native inputValue expects a string and checked expects a boolean. Visual requires a non-empty author expectation string, accepts no node target, emits context.agent.check for model review and remains unverified until run.",

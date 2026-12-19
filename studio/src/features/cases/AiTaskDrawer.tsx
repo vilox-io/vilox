@@ -699,6 +699,33 @@ export function ExplorationLaunchFixtureField({
   );
 }
 
+export function ExplorationProxyOptionalField({
+  checked,
+  onChange,
+  disabled = false,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div>
+      <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={event => onChange(event.target.checked)}
+        />
+        <span>仅操作本地界面</span>
+      </label>
+      <p className="case-muted-line" style={{ marginTop: 4, marginLeft: 24 }}>
+        允许跳过工作区代理。需要抓取启动请求时请留空。
+      </p>
+    </div>
+  );
+}
+
 export interface ExplorationDraftController {
   preview?: ExplorationDraft;
   drafting: boolean;
@@ -710,6 +737,7 @@ export interface ExplorationDraftController {
     checks: ExplorationCheck[],
     launchFixture?: string,
     localSteps?: ExplorationLocalStep[],
+    proxyOptional?: boolean,
   ) => Promise<ExplorationDraft | undefined>;
   invalidate: () => void;
   reset: () => void;
@@ -746,6 +774,7 @@ export function useExplorationDraft(): ExplorationDraftController {
     checks: ExplorationCheck[],
     launchFixture?: string,
     localSteps?: ExplorationLocalStep[],
+    proxyOptional?: boolean,
   ) {
     if (!workspace || !online || !sessionId || active.current) return undefined;
     if (checks.some(check => {
@@ -767,6 +796,7 @@ export function useExplorationDraft(): ExplorationDraftController {
         ...(fixture ? { launchFixture: fixture } : {}),
         ...(checks.length ? { checks } : {}),
         ...(localSteps?.length ? { localSteps } : {}),
+        ...(proxyOptional ? { network: { proxyOptional: true } } : {}),
       };
       const result = await call("agent.draft", workspace, request);
       if (current !== visit.current) return undefined;
@@ -836,6 +866,7 @@ export function AiTaskDrawer({
   const [sessionsError, setSessionsError] = useState("");
   const [explorationSessionId, setExplorationSessionId] = useState("");
   const [launchFixture, setLaunchFixture] = useState("");
+  const [proxyOptional, setProxyOptional] = useState(false);
   const [importError, setImportError] = useState("");
   const [importing, setImporting] = useState(false);
   const sessionVisit = useRef(0);
@@ -867,6 +898,7 @@ export function AiTaskDrawer({
     setSessionsError("");
     setExplorationSessionId("");
     setLaunchFixture("");
+    setProxyOptional(false);
     setImportError("");
     setImporting(false);
     return () => { taskVisit.current++; };
@@ -892,6 +924,7 @@ export function AiTaskDrawer({
     const visit = ++sessionVisit.current;
     explorationDraft.reset();
     setLaunchFixture("");
+    setProxyOptional(false);
     setImportError("");
     setSessionsLoading(true);
     setSessionsError("");
@@ -927,12 +960,19 @@ export function AiTaskDrawer({
     explorationDraft.invalidate();
     explorationChecks.clear();
     setLaunchFixture("");
+    setProxyOptional(false);
     setImportError("");
     setExplorationSessionId(id);
   }
 
   function changeLaunchFixture(value: string) {
     setLaunchFixture(value);
+    explorationDraft.invalidate();
+    setImportError("");
+  }
+
+  function changeProxyOptional(checked: boolean) {
+    setProxyOptional(checked);
     explorationDraft.invalidate();
     setImportError("");
   }
@@ -949,6 +989,7 @@ export function AiTaskDrawer({
       explorationChecks.draftChecks,
       fixture,
       explorationChecks.draftLocalSteps,
+      proxyOptional,
     );
   }
 
@@ -1242,6 +1283,11 @@ export function AiTaskDrawer({
                   onChange={changeLaunchFixture}
                 />
               )}
+              <ExplorationProxyOptionalField
+                checked={proxyOptional}
+                disabled={sessionsLoading || drafting || importing}
+                onChange={changeProxyOptional}
+              />
               <div>
                 <Button
                   size="sm"

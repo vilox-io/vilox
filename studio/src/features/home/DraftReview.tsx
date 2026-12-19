@@ -8,6 +8,7 @@ import {
   ExplorationCheckEditor,
   ExplorationDraftPreview,
   ExplorationLaunchFixtureField,
+  ExplorationProxyOptionalField,
   launchFixtureError,
   parseExplorationSession,
   useExplorationChecks,
@@ -104,6 +105,7 @@ export function DraftReview({
   const [checking, setChecking] = useState(false);
   const [qualifying, setQualifying] = useState(false);
   const [launchFixture, setLaunchFixture] = useState("");
+  const [proxyOptional, setProxyOptional] = useState(false);
   const [error, setError] = useState("");
   const actionVisit = useRef(0);
   const sessionVisit = useRef(0);
@@ -132,6 +134,11 @@ export function DraftReview({
     invalidateDraftReview();
   }
 
+  function changeProxyOptional(checked: boolean) {
+    setProxyOptional(checked);
+    invalidateDraftReview();
+  }
+
   useEffect(() => {
     sessionVisit.current++;
     actionVisit.current++;
@@ -150,6 +157,7 @@ export function DraftReview({
     setChecking(false);
     setQualifying(false);
     setLaunchFixture("");
+    setProxyOptional(false);
     setError("");
     if (!workspace || !sessionId || !studio.online) {
       if (studio.online && !workspace) setSessionError("缺少工作区。");
@@ -201,6 +209,7 @@ export function DraftReview({
       explorationChecks.draftChecks,
       fixture,
       explorationChecks.draftLocalSteps,
+      proxyOptional,
     );
     if (!generated || context !== contextRef.current) return;
     actionVisit.current++;
@@ -469,6 +478,11 @@ export function DraftReview({
                 onChange={changeLaunchFixture}
               />
             )}
+            <ExplorationProxyOptionalField
+              checked={proxyOptional}
+              disabled={explorationDraft.drafting || busy || Boolean(savedPath)}
+              onChange={changeProxyOptional}
+            />
             {!savedPath && (
               <div>
                 <Button

@@ -66,6 +66,7 @@ app: {
 - `beforeEach(fn)` / `afterEach(fn)`：当前文件的每条用例前后执行。也可以写成 `test.beforeEach` / `test.afterEach`。
 - 常用 `options`：`timeoutMs`（毫秒）、`platforms`（`['android','ios','harmony']` 子集）、`runtimeKinds`（`['physical','simulator']` 子集）、`requires`（面向读者的前置说明，不参与校验）、`network`（本格网络范围与变量）。
 - 只操作本地 UI、无需通过代理访问工作区后端的用例，可设置 `network: { proxyOptional: true }`。只有同一设备整批用例都允许跳过代理，且没有已开启的抓包、场景 Mock 或明确的网络需求时，Engine 才跳过工作区代理准备。需要采集启动请求的用例应保留默认行为。
+- 从探索会话生成动作草稿时，Studio 的「仅操作本地界面」选项对应同一设置：勾选后草稿请求带上 `network.proxyOptional`，生成的用例同样声明 `network: { proxyOptional: true }`。
 
 `timeoutMs` 未显式给出时，继承 `vilox.config.ts` 里 `run.timeouts.test`（`"30s"` 这类写法，`duration()` 支持 `ms`/`s`/`m`）；断言预算来自 `run.timeouts.assertion`。
 

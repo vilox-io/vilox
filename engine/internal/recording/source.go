@@ -265,6 +265,13 @@ func Source(title string, steps []Step) (string, error) {
 }
 
 func ApplicationSource(title, appID string, steps []Step, packages ...string) (string, error) {
+	return ApplicationSourceNetwork(title, appID, steps, nil, packages...)
+}
+
+// ApplicationSourceNetwork renders the same test as ApplicationSource with an
+// explicit author network declaration. A nil proxyOptional keeps the default
+// batch semantics; true or false is emitted verbatim into the test options.
+func ApplicationSourceNetwork(title, appID string, steps []Step, proxyOptional *bool, packages ...string) (string, error) {
 	// The logical application selects its own platform package at run time.
 	// Keep explicit package constraints for any other app in the recording.
 	if appID != "" && len(packages) != 0 {
@@ -309,5 +316,9 @@ func ApplicationSource(title, appID string, steps []Step, packages ...string) (s
 	if appID != "" {
 		application = "appId: " + literal(appID) + ", "
 	}
-	return "import { " + imports + " } from '@vilox/test';\n\ntest(" + literal(title) + ", { " + application + "requires: " + literal(requires) + " }, async context => {\n" + body + "});\n", nil
+	network := ""
+	if proxyOptional != nil {
+		network = "network: " + literal(map[string]any{"proxyOptional": *proxyOptional}) + ", "
+	}
+	return "import { " + imports + " } from '@vilox/test';\n\ntest(" + literal(title) + ", { " + application + network + "requires: " + literal(requires) + " }, async context => {\n" + body + "});\n", nil
 }
