@@ -1103,7 +1103,7 @@ func (p *Provider) fillProxyInputs(ctx context.Context, d contracts.Device, next
 					if host.text == next.host {
 						field, key, want = port, "port", next.port
 					}
-					if filledAt[key] == generation {
+					if filledGeneration, filled := filledAt[key]; filled && filledGeneration == generation {
 						return errors.New("HARMONY_PROXY_VALUE_MISMATCH")
 					}
 					x, y := field.center()
