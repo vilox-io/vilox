@@ -38,9 +38,9 @@ func nativeScopeRequest(device contracts.Device, workspaceID string) agentloop.S
 	return agentloop.ScopeRequest{
 		WorkspaceID:       workspaceID,
 		DeviceID:          device.DeviceID,
-		AppID:             "lab",
-		Package:           "dev.vilox.lab",
-		ForegroundPackage: "dev.vilox.lab",
+		AppID:             "reader",
+		Package:           "com.example.reader",
+		ForegroundPackage: "com.example.reader",
 		Method:            "device.act",
 		Primitive:         "tap",
 	}
@@ -58,7 +58,7 @@ func resolveDataScope(t *testing.T, server *Server, req agentloop.ScopeRequest) 
 func TestAgentDataScopeNativeDeclaredDirect(t *testing.T) {
 	server, device := newDataScopeResolverServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 
 	resolution := resolveDataScope(t, server, nativeScopeRequest(device, workspace.WorkspaceID))
 	if resolution.Scope != agentloop.ScopeResettableTest {
@@ -78,7 +78,7 @@ func TestAgentDataScopeWebDeclaredDirect(t *testing.T) {
 	workspace := seedDataScopeWorkspace(t, server, func(w *contracts.Workspace) {
 		w.BackendOrigins = []string{"http://127.0.0.1:8787", "https://api.example.com", "http://127.0.0.1"}
 	})
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 
 	req := nativeScopeRequest(device, workspace.WorkspaceID)
 	req.Method = "web.click"
@@ -100,7 +100,7 @@ func TestAgentDataScopeUndeclaredUnclassified(t *testing.T) {
 		t.Fatalf("undeclared scope = %q reason %q", resolution.Scope, resolution.Reason)
 	}
 
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 	for _, mutate := range []func(*agentloop.ScopeRequest){
 		func(req *agentloop.ScopeRequest) { req.AppID = "shop" },
 		func(req *agentloop.ScopeRequest) { req.AppID = "" },
@@ -117,7 +117,7 @@ func TestAgentDataScopeUndeclaredUnclassified(t *testing.T) {
 func TestAgentDataScopePackageMismatch(t *testing.T) {
 	server, device := newDataScopeResolverServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 
 	foreground := nativeScopeRequest(device, workspace.WorkspaceID)
 	foreground.ForegroundPackage = "com.example.other"
@@ -151,7 +151,7 @@ func TestAgentDataScopePackageMismatch(t *testing.T) {
 func TestAgentDataScopePackageDriftStale(t *testing.T) {
 	server, device := newDataScopeResolverServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 
 	rewriteDataScopeWorkspace(t, server, workspace.WorkspaceID, func(w *contracts.Workspace) {
 		w.Apps["android"] = "dev.vilox.other"
@@ -165,7 +165,7 @@ func TestAgentDataScopePackageDriftStale(t *testing.T) {
 func TestAgentDataScopeOriginNotDeclared(t *testing.T) {
 	server, device := newDataScopeResolverServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 
 	for name, mutate := range map[string]func(*agentloop.ScopeRequest){
 		"scheme mismatch": func(req *agentloop.ScopeRequest) { req.DocumentURL = "https://127.0.0.1:8787/" },
@@ -190,7 +190,7 @@ func TestAgentDataScopeOriginNotDeclared(t *testing.T) {
 func TestAgentDataScopeEmptyDocumentURL(t *testing.T) {
 	server, device := newDataScopeResolverServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 
 	req := nativeScopeRequest(device, workspace.WorkspaceID)
 	req.Method = "web.fill"
@@ -204,7 +204,7 @@ func TestAgentDataScopeEmptyDocumentURL(t *testing.T) {
 func TestAgentDataScopeNativeSkipsOriginCheck(t *testing.T) {
 	server, device := newDataScopeResolverServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 
 	req := nativeScopeRequest(device, workspace.WorkspaceID)
 	req.DocumentURL = "http://evil.example.com/"
@@ -217,13 +217,13 @@ func TestAgentDataScopeNativeSkipsOriginCheck(t *testing.T) {
 func TestAgentDataScopeFingerprintFollowsDeclaration(t *testing.T) {
 	server, device := newDataScopeResolverServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 	first := resolveDataScope(t, server, nativeScopeRequest(device, workspace.WorkspaceID)).Fingerprint
 
 	rewriteDataScopeWorkspace(t, server, workspace.WorkspaceID, func(w *contracts.Workspace) {
-		w.Apps["ios:simulator"] = "dev.vilox.lab.sim"
+		w.Apps["ios:simulator"] = "com.example.reader.sim"
 	})
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 	second := resolveDataScope(t, server, nativeScopeRequest(device, workspace.WorkspaceID)).Fingerprint
 	if second == "" || second == first {
 		t.Fatalf("fingerprint unchanged after redeclaration: %q then %q", first, second)
@@ -232,7 +232,7 @@ func TestAgentDataScopeFingerprintFollowsDeclaration(t *testing.T) {
 	rewriteDataScopeWorkspace(t, server, workspace.WorkspaceID, func(w *contracts.Workspace) {
 		w.BackendOrigins = []string{"http://127.0.0.1:8787", "http://127.0.0.1:9999"}
 	})
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 	third := resolveDataScope(t, server, nativeScopeRequest(device, workspace.WorkspaceID)).Fingerprint
 	if third == "" || third == second {
 		t.Fatalf("fingerprint unchanged after origin redeclaration: %q then %q", second, third)
@@ -242,9 +242,9 @@ func TestAgentDataScopeFingerprintFollowsDeclaration(t *testing.T) {
 func TestAgentDataScopePlatformMappingUnmatched(t *testing.T) {
 	server, device := newDataScopeResolverServer(t)
 	workspace := seedDataScopeWorkspace(t, server, func(w *contracts.Workspace) {
-		w.Apps = map[string]string{"harmony": "dev.vilox.lab"}
+		w.Apps = map[string]string{"harmony": "com.example.reader"}
 	})
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 
 	resolution := resolveDataScope(t, server, nativeScopeRequest(device, workspace.WorkspaceID))
 	if resolution.Scope != agentloop.ScopeUnclassified || resolution.Reason != "data_scope_package_mismatch" {
@@ -255,10 +255,10 @@ func TestAgentDataScopePlatformMappingUnmatched(t *testing.T) {
 func TestAgentDataScopeErrorsFailClosed(t *testing.T) {
 	server, device := newDataScopeResolverServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	declareDataScope(t, server, workspace.WorkspaceID, "lab")
+	declareDataScope(t, server, workspace.WorkspaceID, "reader")
 
 	if _, err := server.resolveAgentDataScope(context.Background(), agentloop.ScopeRequest{
-		WorkspaceID: "ws-missing", DeviceID: device.DeviceID, AppID: "lab", Method: "device.act", Primitive: "tap",
+		WorkspaceID: "ws-missing", DeviceID: device.DeviceID, AppID: "reader", Method: "device.act", Primitive: "tap",
 	}); err == nil {
 		t.Fatalf("missing workspace must return an error")
 	}
