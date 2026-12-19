@@ -1309,7 +1309,11 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const currentStatus = progress?.status ?? "";
   const busy = ["input", "planning", "observing", "tool_call"].includes(currentStatus);
   const lastTool = entries.findLast(entry => entry.kind === "tool" && entry.status === "running");
-  const activity = lastTool?.kind === "tool" ? lastTool.title : "正在选择下一步";
+  const activity = lastTool?.kind === "tool"
+    ? lastTool.title
+    : currentStatus === "planning" || currentStatus === "input"
+      ? "等待模型响应"
+      : currentStatus === "observing" ? "等待下一步" : "正在选择下一步";
   async function stop() {
     if (!sessionId || stopping || localInputSubmitting) return;
     setStopping(true);

@@ -1111,7 +1111,18 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	}
 	call.Result = encode(sanitizeResult(preserved))
 	call.Evidence = mergeEvidenceRefs(preservedRefs, evidenceRefs(preserved))
-	session.Status = StatusObserving
+	// The finished tool either leads into a live readback chain or hands the
+	// turn back to the model. Persist the deciding wait as planning: a long
+	// model call is not an idle observing session, and observers must be able
+	// to tell the two apart. The readback window keeps the existing observing
+	// status and is immediately superseded by the next tool start.
+	webInput := isWebInput(method)
+	nativeReadback := method == "device.act" || method == "app.launch" ||
+		(method == "web.observe" && session.Web == nil)
+	session.Status = StatusPlanning
+	if webInput || nativeReadback {
+		session.Status = StatusObserving
+	}
 	s.updateCall(&session, call)
 	if discardedInput != "" {
 		session.Status = StatusWaitingUser
@@ -1141,10 +1152,10 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	if method == "web.click" && params["readback"] == "native" {
 		return s.executeTool(readbackCtx, session, "device.observe", map[string]any{"deviceId": session.Target.DeviceID, "tree": true})
 	}
-	if isWebInput(method) {
+	if webInput {
 		return s.executeTool(readbackCtx, session, "web.observe", map[string]any{"deviceId": session.Target.DeviceID, "rootPath": params["rootPath"]})
 	}
-	if method == "device.act" || method == "app.launch" || (method == "web.observe" && session.Web == nil) {
+	if nativeReadback {
 		readback := map[string]any{"deviceId": params["deviceId"], "tree": true}
 		if launchWatch != nil {
 			return s.executeToolWithReadback(readbackCtx, session, "device.observe", readback, launchWatch)
