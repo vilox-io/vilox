@@ -270,9 +270,13 @@ func (a *Authority) ObserveProjection(ctx context.Context, id string, projection
 	// cannot take this device's Execute hold while Authority still holds that
 	// slot. The second read repeats the same acquisition path for the rebuilt
 	// session rather than weakening the read/write rule.
+	slog.WarnContext(ctx, "runner_death_detected", "deviceId", device.DeviceID, "preparationId", device.PreparationID, "stage", "observe", "causes", providers.FailureCauses(err))
+	slog.InfoContext(ctx, "reprepare_started", "deviceId", device.DeviceID, "stage", "observe")
 	if _, reprepareErr := a.ReprepareDevice(ctx, id); reprepareErr != nil {
+		slog.WarnContext(ctx, "reprepare_failed", "deviceId", device.DeviceID, "stage", "observe", "causes", providers.FailureCauses(reprepareErr))
 		return Observation{}, errors.Join(err, reprepareErr)
 	}
+	slog.InfoContext(ctx, "reprepare_succeeded", "deviceId", device.DeviceID, "stage", "observe")
 	native, _, retryErr := a.nativeObserve(ctx, id, projection)
 	if retryErr != nil {
 		return Observation{}, errors.Join(err, retryErr)
