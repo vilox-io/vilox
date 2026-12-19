@@ -52,6 +52,7 @@ type Session struct {
 	Web              *webScreen       `json:"web,omitempty"`
 	WebOwner         string           `json:"webOwner,omitempty"`
 	WebPort          int              `json:"webPort,omitempty"`
+	WebBoundarySeen  bool             `json:"webBoundarySeen,omitempty"`
 	Archived         bool             `json:"archived,omitempty"`
 	Turn             int              `json:"turn"`
 	ModelCalls       []map[string]any `json:"modelCalls,omitempty"`

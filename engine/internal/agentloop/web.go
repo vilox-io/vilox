@@ -32,10 +32,13 @@ func (s *liveScreen) hasWebBoundary() bool {
 }
 
 // Web tools are admitted only after the current frame proves a native
-// WebView boundary, or while the host already owns a live WebView binding.
-// A purely native frame must never make the agent open a debugger.
+// WebView boundary or any earlier frame in this session proved one, or while
+// the host already owns a live WebView binding. The per-frame proof flickers
+// while a document loads, so the committed frame evidence is remembered as
+// session state. A session that never saw a boundary must never make the
+// agent open a debugger.
 func (session Session) webToolsAllowed() bool {
-	return session.Web != nil || session.Screen.hasWebBoundary()
+	return session.Web != nil || session.WebBoundarySeen || session.Screen.hasWebBoundary()
 }
 
 func (session Session) webParams(method string, requested map[string]any) (map[string]any, error) {

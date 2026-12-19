@@ -1064,6 +1064,12 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		session.Web = nil
 		object, _ := result.(map[string]any)
 		session.Screen = compactScreen(call, object)
+		if session.Screen != nil && session.Screen.WebViewBoundary {
+			// Frame proof is transient: a loading or mid-navigation frame can
+			// miss the WebView node. The boundary fact is session memory; only
+			// the frame evidence itself is per-frame.
+			session.WebBoundarySeen = true
+		}
 		if session.Screen == nil || session.Screen.Protected {
 			delete(object, "screenshot")
 			delete(object, "tree")
