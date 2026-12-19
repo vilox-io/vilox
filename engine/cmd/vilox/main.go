@@ -103,9 +103,13 @@ func run() int {
 		return 64
 	}
 	workspaceExplicit := false
+	stateExplicit := false
 	f.Visit(func(set *flag.Flag) {
 		if set.Name == "workspace" {
 			workspaceExplicit = true
+		}
+		if set.Name == "state" {
+			stateExplicit = true
 		}
 	})
 	commandWorkspace := *workspace
@@ -132,16 +136,10 @@ func run() int {
 		return helpCommand(args[1:])
 	}
 	if args[0] == "mcp" {
-		if *socket == "" {
-			*socket = client.Socket(*root)
-		}
 		return mcpCommand(os.Stdin, os.Stdout, *root, *socket, args[1:])
 	}
 	if args[0] == "web" {
-		if *socket == "" {
-			*socket = client.Socket(*root)
-		}
-		return webCommand(*root, *socket, args[1:])
+		return webCommand(*root, *socket, stateExplicit, args[1:])
 	}
 	if args[0] == "status" || args[0] == "doctor" {
 		return statusCommand(*root, *socket, args[1:])
@@ -176,7 +174,7 @@ func run() int {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		c, err := connectEngineContext(ctx, *root, *socket, true)
+		c, err := connectEngineContext(ctx, *root, *socket, stateExplicit, true)
 		if err != nil {
 			writeCLIError(os.Stderr, err)
 			return cliErrorExit(err)
@@ -196,7 +194,7 @@ func run() int {
 	// must not fall through to the RPC path, which auto-starts an Engine.
 	if args[0] == "engine" {
 		if method, _ := catalogMethod(args); len(args) == 1 || localEngineCommand(args[1]) || method == "" {
-			return engineCommand(*root, *socket, args[1:])
+			return engineCommand(*root, *socket, stateExplicit, args[1:])
 		}
 	}
 	// vilox test is the run alias: rewrite argv before catalog projection so
@@ -250,12 +248,9 @@ func run() int {
 		// Catalog miss: enabled platform plugins project their actions
 		// onto vilox <namespace> <action>. Resolution needs one plugin.list
 		// round trip; the projection itself stays a thin plugin.invoke call.
-		if *socket == "" {
-			*socket = client.Socket(*root)
-		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		c, err := connectEngineContext(ctx, *root, *socket, true)
+		c, err := connectEngineContext(ctx, *root, *socket, stateExplicit, true)
 		if err != nil {
 			writeCLIError(os.Stderr, err)
 			return cliErrorExit(err)
@@ -267,13 +262,10 @@ func run() int {
 		}
 		return pluginProjectionCommand(ctx, c, commandWorkspace, *application, args)
 	}
-	if *socket == "" {
-		*socket = client.Socket(*root)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// engine.events observes an operator-started Engine; it must not start one.
-	c, err := connectEngineContext(ctx, *root, *socket, method != "engine.events")
+	c, err := connectEngineContext(ctx, *root, *socket, stateExplicit, method != "engine.events")
 	if err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)

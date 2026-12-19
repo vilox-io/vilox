@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -23,6 +25,10 @@ type Launch struct {
 	State   string
 	Socket  string
 	Payload string
+	// StateExplicit records whether the operator named the state directory
+	// himself. Only an explicit state constrains an explicit socket: the
+	// injected default must never reject the instance the operator selected.
+	StateExplicit bool
 	// A source checkout explicitly supplies its binaries/tools. Distribution
 	// entry points instead require the immutable installed payload manifest.
 	Binary          string
@@ -46,6 +52,46 @@ func (l *Launch) ResolveActive() error {
 		return err
 	}
 	return l.ResolvePayload(installed.Manifest)
+}
+
+// ExplicitSocket reports whether the launch names one instance directly.
+// Entry points leave Socket empty unless the operator passed the flag, so a
+// non-empty value is always his own selection — even when it happens to be
+// the canonical path. The registry record, which describes whichever Engine
+// wrote it last, is never consulted for an explicit selection.
+func (l Launch) ExplicitSocket() bool {
+	return l.Socket != ""
+}
+
+// operatorEndpoint is the operator control address of the instance the
+// launch names. The CLI is always an operator caller: a restricted socket
+// selects the instance and its operator endpoint answers it, while an
+// already-operator address is used verbatim so it is never suffixed twice.
+func (l Launch) operatorEndpoint() string {
+	if strings.HasSuffix(l.Socket, ".operator") {
+		return l.Socket
+	}
+	return client.OperatorSocket(l.Socket)
+}
+
+// ValidateStateTarget rejects a live instance when the operator explicitly
+// named both socket and state and they do not belong together. Without an
+// explicit state the socket alone is the selection and nothing is checked.
+func (l Launch) ValidateStateTarget(status Status) error {
+	if !l.StateExplicit || !l.ExplicitSocket() || status.Phase == "" {
+		return nil
+	}
+	state, err := filepath.Abs(l.State)
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(status.StateRoot) != filepath.Clean(state) {
+		return fmt.Errorf(
+			"RUNTIME_STATE_MISMATCH: socket %s serves state %q, this invocation targets %q",
+			l.Socket, status.StateRoot, state,
+		)
+	}
+	return nil
 }
 
 // ResolvePayload fills the launch fields from the payload manifest path:
@@ -83,9 +129,15 @@ func (p Paths) publishPayloadExecutable(ctx context.Context, manifestPath string
 	return p.publishExecutable(ctx, filepath.Dir(manifestPath), manifest.Files["bin/vilox-engine"].Size)
 }
 
-// ReadStatus reports the instance recorded in the per-user runtime registry.
-// A stopped instance has no socket to call, so its last record is the answer.
+// ReadStatus answers for the exact instance an explicit socket names: the
+// socket is the selection, so the registry record — which describes whichever
+// Engine wrote it last — is never consulted. Without an explicit socket the
+// registry record is the selection; a stopped instance has no socket to call,
+// so its last record is the answer.
 func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
+	if l.ExplicitSocket() {
+		return operatorStatus(ctx, l.operatorEndpoint())
+	}
 	var record Instance
 	if err := l.Paths.Read("instance", &record); err != nil {
 		return Status{}, err
@@ -93,7 +145,11 @@ func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
 	if record.Phase == "stopped" {
 		return Status{Instance: record}, nil
 	}
-	body, err := client.New(record.OperatorSocket, "").Call(ctx, "engine.status", "", map[string]any{})
+	return operatorStatus(ctx, record.OperatorSocket)
+}
+
+func operatorStatus(ctx context.Context, operatorSocket string) (Status, error) {
+	body, err := client.New(operatorSocket, "").Call(ctx, "engine.status", "", map[string]any{})
 	if err != nil {
 		return Status{}, err
 	}
@@ -144,6 +200,9 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 		return Status{}, err
 	}
 	if statusErr == nil && status.Phase != "stopped" {
+		if err = l.ValidateStateTarget(status); err != nil {
+			return status, err
+		}
 		if status.ProtocolVersion == contracts.ProtocolVersion {
 			return status, nil
 		}
@@ -216,7 +275,12 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 	}
 	defer listener.Close()
 	args := []string{"--state", l.State, "--runtime-root", l.Paths.Root, "--ready-socket", readySocket}
-	for _, pair := range [][2]string{{"--socket", l.Socket}, {"--payload-manifest", l.Payload}, {"--node", l.Node}, {"--worker", l.Worker}, {"--scrcpy", l.Scrcpy}, {"--ios-webinspector", l.IOSWebInspector}, {"--web-assets", l.WebAssets}, {"--web-listen", l.WebListen}} {
+	// A fresh daemon owns a socket pair: the spawn argument is always the
+	// restricted base path. Naming the operator endpoint selects the same
+	// instance for contact, but the process itself must bind the base so its
+	// derived operator socket matches what callers dial.
+	spawnSocket := strings.TrimSuffix(l.Socket, ".operator")
+	for _, pair := range [][2]string{{"--socket", spawnSocket}, {"--payload-manifest", l.Payload}, {"--node", l.Node}, {"--worker", l.Worker}, {"--scrcpy", l.Scrcpy}, {"--ios-webinspector", l.IOSWebInspector}, {"--web-assets", l.WebAssets}, {"--web-listen", l.WebListen}} {
 		if pair[1] != "" {
 			args = append(args, pair[0], pair[1])
 		}

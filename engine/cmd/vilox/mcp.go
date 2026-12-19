@@ -27,7 +27,7 @@ func mcpCommand(input io.Reader, output io.Writer, root, socket string, args []s
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return serveMCPContext(ctx, input, output, func(ctx context.Context) (*client.Client, error) {
-		return connectEngineContext(ctx, root, socket, true)
+		return connectEngineContext(ctx, root, socket, false, true)
 	})
 }
 

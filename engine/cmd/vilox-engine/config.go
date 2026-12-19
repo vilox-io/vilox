@@ -102,7 +102,7 @@ func parseConfig(args []string) (config, error) {
 	// way the demand-start launcher does. A source checkout unchanged: an
 	// explicit --node/--worker pair still means development layout.
 	if c.payloadManifest == "" && c.worker == "" && c.scrcpy == "" && c.iosWebInspector == "" {
-		launch := runtimecontrol.Launch{Paths: paths, State: c.root}
+		launch := runtimecontrol.Launch{Paths: c.paths, State: c.root}
 		if resolveErr := launch.ResolveActive(); resolveErr == nil {
 			c.payloadManifest = launch.Payload
 			c.node = launch.Node

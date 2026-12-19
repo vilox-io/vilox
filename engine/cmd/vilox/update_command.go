@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 	"github.com/vilox-io/vilox/engine/internal/selfupdate"
@@ -79,9 +78,6 @@ func updateCommand(root, socket string, args []string, managed bool) int {
 }
 
 func notifyEngine(ctx context.Context, root, socket string) (*contracts.UpdateStatus, error) {
-	if socket == "" {
-		socket = client.Socket(root)
-	}
 	launch, err := runtimecontrol.NewLaunch(root, socket)
 	if err != nil {
 		return nil, err

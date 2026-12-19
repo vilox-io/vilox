@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
@@ -20,9 +19,6 @@ func versionCommand(root, socket string) int {
 		"version":         buildVersion,
 		"protocolVersion": contracts.ProtocolVersion,
 		"schemaHash":      contracts.SchemaHash,
-	}
-	if socket == "" {
-		socket = client.Socket(root)
 	}
 	paths, pathsErr := runtimecontrol.DefaultPaths()
 	if pathsErr == nil {

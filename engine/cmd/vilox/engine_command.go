@@ -16,11 +16,12 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
-func connectEngineContext(ctx context.Context, root, socket string, start bool) (*client.Client, error) {
+func connectEngineContext(ctx context.Context, root, socket string, stateExplicit, start bool) (*client.Client, error) {
 	launch, err := runtimecontrol.NewLaunch(root, socket)
 	if err != nil {
 		return nil, err
 	}
+	launch.StateExplicit = stateExplicit
 	startup, cancel := runtimecontrol.StartupContext(ctx)
 	defer cancel()
 	c, err := runtimecontrol.Connect(startup, launch, start)
@@ -30,7 +31,7 @@ func connectEngineContext(ctx context.Context, root, socket string, start bool) 
 	return c, err
 }
 
-func engineCommand(root, socket string, args []string) int {
+func engineCommand(root, socket string, stateExplicit bool, args []string) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(os.Stdout, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
 		return 0
@@ -46,6 +47,7 @@ func engineCommand(root, socket string, args []string) int {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
 	}
+	l.StateExplicit = stateExplicit
 	paths := l.Paths
 	operation, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -80,6 +82,7 @@ func engineCommand(root, socket string, args []string) int {
 		}
 		l, err = runtimecontrol.NewLaunch(root, socket)
 		if err == nil {
+			l.StateExplicit = stateExplicit
 			if *ifNeeded {
 				result, err = l.EnsureStarted(operation)
 			} else {
@@ -90,7 +93,14 @@ func engineCommand(root, socket string, args []string) int {
 		if len(args) != 1 {
 			return usageError("vilox engine status")
 		}
-		result, err = l.ReadStatus(operation)
+		var status runtimecontrol.Status
+		status, err = l.ReadStatus(operation)
+		if err == nil {
+			err = l.ValidateStateTarget(status)
+		}
+		if err == nil {
+			result = status
+		}
 	case "stop":
 		flags := flag.NewFlagSet("engine stop", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
@@ -119,6 +129,25 @@ func engineCommand(root, socket string, args []string) int {
 		}
 		waitCtx, cancelWait := context.WithTimeout(operation, 3*time.Minute)
 		defer cancelWait()
+		if l.ExplicitSocket() {
+			// An explicit socket belongs to its own instance, whose runtime
+			// root may differ from the one this CLI resolves; waiting on
+			// paths.Lock could sleep on an unrelated engine's lock. The exact
+			// confirmation is the process that accepted the stop: the receipt
+			// names its PID, and it no longer answers because its socket is
+			// removed before exit. The closing receipt stays the result —
+			// dialing the removed socket again would only fail.
+			var receipt struct {
+				PID int `json:"pid"`
+			}
+			raw, ok := result.(json.RawMessage)
+			if !ok || json.Unmarshal(raw, &receipt) != nil || receipt.PID <= 0 {
+				err = errors.New("RUNTIME_STOP_RECEIPT_INVALID: engine.stop returned no process identity to confirm")
+				break
+			}
+			err = waitProcessExit(waitCtx, receipt.PID)
+			break
+		}
 		// The engine lock is released by the OS when the process exits; it is
 		// the liveness fact, so no polling of the status record is needed.
 		lock, lockErr := paths.Lock(waitCtx, "engine", true)

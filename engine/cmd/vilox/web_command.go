@@ -12,7 +12,7 @@ import (
 	"runtime"
 )
 
-func webCommand(root, socket string, args []string) int {
+func webCommand(root, socket string, stateExplicit bool, args []string) int {
 	if len(args) != 1 || args[0] != "open" {
 		return usageError("vilox web open")
 	}
@@ -21,6 +21,7 @@ func webCommand(root, socket string, args []string) int {
 		writeCLIError(os.Stderr, err)
 		return 69
 	}
+	launch.StateExplicit = stateExplicit
 	ctx, cancel := runtimecontrol.StartupContext(context.Background())
 	defer cancel()
 	status, err := launch.EnsureStarted(ctx)

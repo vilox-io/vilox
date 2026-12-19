@@ -248,8 +248,7 @@ func pluginProjectionHelpLines(query string) []string {
 
 func pluginListBestEffort() ([]pluginListEntry, error) {
 	root := client.DefaultRoot()
-	socket := client.Socket(root)
-	launch, err := runtimecontrol.NewLaunch(root, socket)
+	launch, err := runtimecontrol.NewLaunch(root, "")
 	if err != nil {
 		return nil, err
 	}

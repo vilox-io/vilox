@@ -87,7 +87,7 @@ func initCommand(root, socket string, args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	connectCtx, cancelConnect := context.WithTimeout(ctx, 10*time.Second)
-	c, err := connectEngineContext(connectCtx, root, socket, false)
+	c, err := connectEngineContext(connectCtx, root, socket, false, false)
 	cancelConnect()
 	if err != nil {
 		result["next"] = "vilox engine start && vilox workspace create --root " + shellQuote(rootPath) + " --name " + shellQuote(filepath.Base(rootPath))
