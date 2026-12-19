@@ -158,20 +158,6 @@ Code context (entry points, selectors, Mock targets and scope only; never an ass
 		task.Title, jsonBlock(task.Input), sessionBlock, path, jsonBlock(task.App), jsonBlock(accepted), jsonBlock(objects), jsonBlock(examples), jsonBlock(limitHits(code)))
 }
 
-func caseCheckFeedbackPrompt(task Task, path, source, checkErrors string) string {
-	return fmt.Sprintf(`Task: %s
-Target file: %s
-The previously written source failed Vilox's static case.check. Rewrite the full corrected file.
-Fix exactly what the errors report, use only APIs that exist in the system prompt, keep every point covered, and never add or change expected values beyond each point's author-confirmed expected text or cited basis.
-
-check errors (line: message):
-%s
-
-Previously written source:
-%s`,
-		task.Title, path, checkErrors, source)
-}
-
 func limitHits(hits []SearchHit) []SearchHit {
 	result := []SearchHit{}
 	for index, hit := range hits {

@@ -11,7 +11,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
@@ -173,6 +175,24 @@ type authoredCase struct {
 }
 
 var errTaskCaseCheckFailed = errors.New("TASK_CASE_CHECK_FAILED")
+
+// startClaims records task.start invocations in flight, keyed per workspace
+// task. A Service instance is built per request, so the registry lives at
+// package level. Keys exist only while a start is running: every claim is
+// released when the invocation ends, so arbitrary or invalid ids never
+// accumulate.
+var startClaims sync.Map
+
+// claimTaskStart takes exclusive ownership of one task's start for the
+// duration of the invocation. A concurrent start of the same task fails
+// immediately instead of waiting and replaying against mutated state.
+func claimTaskStart(root, id string) (release func(), claimed bool) {
+	key := filepath.Clean(root) + "\x00" + id
+	if _, loaded := startClaims.LoadOrStore(key, struct{}{}); loaded {
+		return nil, false
+	}
+	return func() { startClaims.Delete(key) }, true
+}
 
 func (s *Service) Plan(ctx context.Context, workspace string, params map[string]any) (Task, error) {
 	sessionID := strings.TrimSpace(stringParam(params, "sessionId"))
@@ -655,12 +675,19 @@ func removeTaskWarning(task *Task, warning string) {
 	task.Warnings = filtered
 }
 
-func (s *Service) Start(ctx context.Context, workspace string, params map[string]any) (map[string]any, error) {
+func (s *Service) Start(ctx context.Context, workspace string, params map[string]any) (result map[string]any, err error) {
 	root, err := s.Root(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}
 	id := stringParam(params, "taskId")
+	// One start per workspace task at a time. A second invocation for the
+	// same task fails fast rather than double-generating behind the first.
+	release, claimed := claimTaskStart(root, id)
+	if !claimed {
+		return nil, fmt.Errorf("TASK_ALREADY_STARTED: %s: starting", id)
+	}
+	defer release()
 	task, err := read(root, id)
 	if err != nil {
 		return nil, err
@@ -785,21 +812,23 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	if len(executable) == 0 {
 		return nil, errors.New("TASK_NO_EXECUTABLE_POINTS")
 	}
-	pendingCases := map[string]bool{}
 	newCases := map[string][]Point{}
 	existing := map[string]bool{}
 	for _, point := range executable {
 		for _, path := range point.Cases {
 			_, statErr := os.Stat(filepath.Join(root, filepath.FromSlash(path)))
-			if statErr == nil && !point.New {
-				existing[path] = true
-			} else if point.New {
+			switch {
+			case point.New && statErr == nil:
+				// A new case must always be authored by this task. An existing
+				// file at the path belongs to someone else: adopting or
+				// overwriting it would claim foreign content, so starting fails.
+				return nil, fmt.Errorf("TASK_CASE_ALREADY_EXISTS: %s", path)
+			case point.New:
 				newCases[path] = append(newCases[path], point)
-				if statErr != nil {
-					pendingCases[path] = true
-				}
-			} else {
+			case statErr != nil:
 				return nil, fmt.Errorf("TASK_CASE_MISSING: %s", path)
+			default:
+				existing[path] = true
 			}
 		}
 	}
@@ -827,7 +856,7 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 			return nil, fmt.Errorf("TASK_MOCK_UNDEFINED: %s", name)
 		}
 	}
-	if (len(pendingCases) > 0 || len(mocks) > 0) && !confirm {
+	if (len(newCases) > 0 || len(mocks) > 0) && !confirm {
 		return nil, errors.New("TASK_CONFIRM_REQUIRED")
 	}
 	if len(task.Devices) == 0 {
@@ -838,24 +867,61 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 			return nil, err
 		}
 	}
-	for _, mock := range mocks {
-		if _, err := s.Call(ctx, workspace, "mock.save", map[string]any{"rule": mock.Rule}); err != nil {
-			return nil, err
+	// Artifacts created by this start are tracked here and removed again when
+	// the start fails, so a failed generation, check or publish leaves the
+	// project exactly as it was and the task can be started again.
+	published := map[string]string{}
+	savedMockIDs := []string{}
+	started := []string{}
+	failed := true
+	defer func() {
+		if !failed {
+			return
 		}
-	}
+		issues := rollbackTaskStart(s, ctx, workspace, root, published, savedMockIDs, started)
+		if len(issues) > 0 {
+			err = fmt.Errorf("%w: cleanup incomplete: %s", err, strings.Join(issues, "; "))
+		}
+	}()
 	newPaths := make([]string, 0, len(newCases))
 	for path := range newCases {
 		newPaths = append(newPaths, path)
 	}
 	sort.Strings(newPaths)
+	generated := map[string]string{}
 	for _, path := range newPaths {
-		if pendingCases[path] {
-			if err := s.authorCase(ctx, workspace, root, &task, path, newCases[path], mocks); err != nil {
-				return nil, err
-			}
-		} else if _, err := s.checkAuthoredCase(ctx, workspace, path); err != nil {
+		source, err := s.authorCase(ctx, workspace, root, &task, path, newCases[path], mocks)
+		if err != nil {
 			return nil, err
 		}
+		generated[path] = source
+	}
+	// New mocks enter the library only after every generated case passed its
+	// staged check. mock.save creates rules with fresh ids and rejects
+	// duplicate names and matches, so an existing rule is never overwritten.
+	for _, mock := range mocks {
+		saved, err := s.Call(ctx, workspace, "mock.save", map[string]any{"rule": mock.Rule})
+		if err != nil {
+			return nil, err
+		}
+		ruleID, err := mockRuleIDOf(saved)
+		if err != nil {
+			return nil, err
+		}
+		savedMockIDs = append(savedMockIDs, ruleID)
+	}
+	for _, path := range newPaths {
+		if _, saveErr := s.Call(ctx, workspace, "case.save", map[string]any{"path": path, "source": generated[path], "createOnly": true}); saveErr != nil {
+			var committed *errs.CaseCreatedError
+			if errors.As(saveErr, &committed) {
+				published[path] = generated[path]
+			}
+			if errs.HasCode(saveErr, "CASE_ALREADY_EXISTS") {
+				return nil, fmt.Errorf("TASK_CASE_ALREADY_EXISTS: %s", path)
+			}
+			return nil, saveErr
+		}
+		published[path] = generated[path]
 	}
 	allPaths := make([]string, 0, len(existing)+len(newPaths))
 	for path := range existing {
@@ -863,51 +929,94 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	}
 	allPaths = append(allPaths, newPaths...)
 	sort.Strings(allPaths)
-	type runStep struct {
-		method string
-		params map[string]any
-	}
-	steps := []runStep{}
 	if len(allPaths) > 0 {
 		params := map[string]any{"cases": allPaths, "deviceIds": task.Devices, "kind": "run"}
 		if task.App != (App{}) {
 			params["app"] = task.App
 		}
-		steps = append(steps, runStep{method: "run.start", params: params})
-	}
-	started := []string{}
-	cancelStarted := func() {
-		for _, runID := range started {
-			_, _ = s.Call(context.WithoutCancel(ctx), workspace, "run.cancel", map[string]any{"runId": runID})
-		}
-	}
-	for _, step := range steps {
-		result, err := s.Call(ctx, workspace, step.method, step.params)
+		result, err := s.Call(ctx, workspace, "run.start", params)
 		if err != nil {
-			cancelStarted()
 			return nil, err
 		}
 		runID, err := runIDOf(result)
 		if err != nil {
-			cancelStarted()
 			return nil, err
 		}
 		started = append(started, runID)
 		task.Runs = append(task.Runs, runID)
 		task.Status = StatusRunning
 		if err := s.write(root, id, &task); err != nil {
-			cancelStarted()
 			return nil, err
 		}
 	}
+	failed = false
 	return map[string]any{"runIds": started}, nil
 }
 
-func (s *Service) authorCase(ctx context.Context, workspace, root string, task *Task, path string, points []Point, mocks []PlannedMock) error {
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(path))); err == nil {
-		_, err := s.checkAuthoredCase(ctx, workspace, path)
-		return err
+// rollbackTaskStart undoes everything a failed start created. A generated
+// case file is only removed while its bytes still match what this start
+// published; a file that someone else replaced is left untouched.
+func rollbackTaskStart(s *Service, ctx context.Context, workspace, root string, published map[string]string, mockRuleIDs, runIDs []string) []string {
+	cleanup := context.WithoutCancel(ctx)
+	issues := []string{}
+	for _, runID := range runIDs {
+		if _, err := s.Call(cleanup, workspace, "run.cancel", map[string]any{"runId": runID}); err != nil {
+			issues = append(issues, fmt.Sprintf("run %s: %s", runID, err))
+		}
 	}
+	paths := make([]string, 0, len(published))
+	for path := range published {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	for _, path := range paths {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		body, err := os.ReadFile(full)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			issues = append(issues, fmt.Sprintf("case %s: %s", path, err))
+			continue
+		}
+		if string(body) != published[path] {
+			issues = append(issues, fmt.Sprintf("case %s: content changed since publish, left in place", path))
+			continue
+		}
+		if _, err := s.Call(cleanup, workspace, "case.delete", map[string]any{"path": path}); err != nil {
+			issues = append(issues, fmt.Sprintf("case %s: %s", path, err))
+		}
+	}
+	for _, ruleID := range mockRuleIDs {
+		if _, err := s.Call(cleanup, workspace, "mock.delete", map[string]any{"ruleId": ruleID}); err != nil {
+			issues = append(issues, fmt.Sprintf("mock %s: %s", ruleID, err))
+		}
+	}
+	return issues
+}
+
+func mockRuleIDOf(value any) (string, error) {
+	var result struct {
+		Rule struct {
+			RuleID string `json:"ruleId"`
+		} `json:"rule"`
+	}
+	if err := convert(value, &result); err != nil || result.Rule.RuleID == "" {
+		return "", errors.New("MOCK_RULE_ID_MISSING")
+	}
+	return result.Rule.RuleID, nil
+}
+
+func caseStagingPath(taskID, path string) string {
+	name := strings.ReplaceAll(strings.TrimSuffix(path, ".vilox.ts"), "/", "-")
+	return ".vilox/task-staging/" + taskID + "/" + name + "-" + store.ID("staged") + ".vilox.ts"
+}
+
+// authorCase generates one new case. The draft is staged below .vilox and
+// checked there before anything is published, so a malformed generation never
+// lands in the project's case tree. The returned source is what Start later
+// publishes with createOnly.
+func (s *Service) authorCase(ctx context.Context, workspace, root string, task *Task, path string, points []Point, mocks []PlannedMock) (string, error) {
 	existing, _ := s.cases(ctx, workspace)
 	examples := []map[string]any{}
 	for _, item := range existing {
@@ -935,32 +1044,58 @@ func (s *Service) authorCase(ctx context.Context, workspace, root string, task *
 	}
 	code, err := s.searchAll(ctx, workspace, queries, []string{"code"})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if appendTaskWarnings(task, searchReportWarnings("code", code)) {
 		if err := s.write(root, task.ID, task); err != nil {
-			return err
+			return "", err
 		}
 	}
 	prompt := casePrompt(*task, path, points, mocks, examples, code.Hits)
-	for attempt := 0; attempt < 2; attempt++ {
-		output, err := s.Model(ctx, workspace, caseSystemPrompt, prompt)
-		if err != nil {
-			return err
+	staging := caseStagingPath(task.ID, path)
+	output, err := s.Model(ctx, workspace, caseSystemPrompt, prompt)
+	if err != nil {
+		return "", err
+	}
+	var authored authoredCase
+	if err := decodeModelJSON(output, &authored); err != nil || strings.TrimSpace(authored.Source) == "" {
+		return "", errors.New("TASK_CASE_MODEL_OUTPUT_INVALID")
+	}
+	_, err = s.Call(ctx, workspace, "case.save", map[string]any{"path": staging, "source": authored.Source, "createOnly": true})
+	var committed *errs.CaseCreatedError
+	if err != nil && !errors.As(err, &committed) {
+		return "", err
+	}
+	if err == nil {
+		diagnostics, checkErr := s.checkAuthoredCase(ctx, workspace, staging)
+		err = checkErr
+		if errors.Is(err, errTaskCaseCheckFailed) {
+			err = fmt.Errorf("%w: %s: %s", errTaskCaseCheckFailed, path, diagnostics)
 		}
-		var authored authoredCase
-		if err := decodeModelJSON(output, &authored); err != nil || strings.TrimSpace(authored.Source) == "" {
-			return errors.New("TASK_CASE_MODEL_OUTPUT_INVALID")
-		}
-		if _, err := s.Call(ctx, workspace, "case.save", map[string]any{"path": path, "source": authored.Source}); err != nil {
-			return err
-		}
-		diagnostics, err := s.checkAuthoredCase(ctx, workspace, path)
-		if attempt == 0 && errors.Is(err, errTaskCaseCheckFailed) {
-			prompt = caseCheckFeedbackPrompt(*task, path, authored.Source, diagnostics)
-			continue
-		}
-		return err
+	}
+	cleanupErr := removeStagedCase(s, ctx, workspace, root, staging, authored.Source)
+	if err != nil || cleanupErr != nil {
+		return "", errors.Join(err, cleanupErr)
+	}
+	return authored.Source, nil
+}
+
+// removeStagedCase deletes the staging copy only while its bytes still match
+// what this generation wrote there, never someone else's file. Deletion runs
+// even after cancellation: whoever created the file removes it.
+func removeStagedCase(s *Service, ctx context.Context, workspace, root, staging, source string) error {
+	body, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(staging)))
+	if errors.Is(readErr, os.ErrNotExist) {
+		return nil
+	}
+	if readErr != nil {
+		return fmt.Errorf("TASK_CASE_STAGING_CLEANUP_FAILED: %s: %w", staging, readErr)
+	}
+	if string(body) != source {
+		return nil
+	}
+	if _, err := s.Call(context.WithoutCancel(ctx), workspace, "case.delete", map[string]any{"path": staging}); err != nil {
+		return fmt.Errorf("TASK_CASE_STAGING_CLEANUP_FAILED: %s: %w", staging, err)
 	}
 	return nil
 }
@@ -1251,7 +1386,16 @@ func (s *Service) write(root, id string, task *Task) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "task.json"), append(raw, '\n'), 0o644)
+	temp, err := os.CreateTemp(dir, ".task-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	_, writeErr := temp.Write(append(raw, '\n'))
+	if err := errors.Join(writeErr, temp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), filepath.Join(dir, "task.json"))
 }
 
 func read(root, id string) (Task, error) {
