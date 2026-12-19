@@ -87,7 +87,7 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 
 func (s *Service) Get(ctx context.Context, workspace string, params map[string]any) (Session, error) {
 	session, _, err := s.get(ctx, workspace, stringValue(params["sessionId"]))
-	return session, err
+	return projectSession(session), err
 }
 
 func (s *Service) List(ctx context.Context, workspace string) ([]Session, error) {
@@ -99,7 +99,7 @@ func (s *Service) List(ctx context.Context, workspace string) ([]Session, error)
 	for _, raw := range rows {
 		var session Session
 		if json.Unmarshal(raw, &session) == nil {
-			sessions = append(sessions, session)
+			sessions = append(sessions, projectSession(session))
 		}
 	}
 	return sessions, nil
@@ -147,6 +147,9 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 	if err != nil {
 		return Session{}, err
 	}
+	if session.OutcomeBlocked {
+		return Session{}, errors.New("AGENT_OUTCOME_UNKNOWN_REVIEW_REQUIRED")
+	}
 	if err := s.validateApplication(turnCtx, workspace, session.Target); err != nil {
 		return Session{}, err
 	}
@@ -155,6 +158,15 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 	}
 	if terminal(session.Status) {
 		session.Turn++
+	}
+	if webApprovalRetained(session.Pending) {
+		// A new instruction abandons the pending Web action. Its approval can
+		// never dispatch after this point, so the retained debugger binding
+		// loses its purpose and closes with the abandonment.
+		if err := s.releaseWebBinding(turnCtx, &session); err != nil {
+			_ = s.put(turnCtx, &session, "agent.session.failed", map[string]any{"error": session.Error})
+			return Session{}, err
+		}
 	}
 	session.Status = StatusPlanning
 	session.Pending = nil
@@ -210,7 +222,7 @@ func (s *Service) Approve(ctx context.Context, workspace string, params map[stri
 			}
 			return session, nil
 		}
-		s.appendMessage(&session, MessageSystem, "用户拒绝了需要确认的操作。", map[string]any{"approval": pending})
+		s.appendMessage(&session, MessageSystem, "用户拒绝了需要确认的操作。", map[string]any{"approval": publicApproval(pending)})
 		session.Status = StatusFailed
 		session.Error = "AGENT_APPROVAL_DENIED"
 		if err = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error}); err != nil {
@@ -223,7 +235,7 @@ func (s *Service) Approve(ctx context.Context, workspace string, params map[stri
 		session.Turn++
 		s.appendMessage(&session, MessageSystem, "已继续当前任务。", nil)
 	} else {
-		s.appendMessage(&session, MessageSystem, "用户批准了需要确认的操作。", map[string]any{"approval": pending})
+		s.appendMessage(&session, MessageSystem, "用户批准了需要确认的操作。", map[string]any{"approval": publicApproval(pending)})
 	}
 	session.Status = StatusPlanning
 	if err = s.put(ctx, &session, "agent.session.approved", map[string]any{"approval": pending.ID}); err != nil {
@@ -269,11 +281,14 @@ func (s *Service) Step(ctx context.Context, workspace string, params map[string]
 	if err != nil {
 		return Session{}, err
 	}
+	if session.OutcomeBlocked {
+		return Session{}, errors.New("AGENT_OUTCOME_UNKNOWN_REVIEW_REQUIRED")
+	}
 	if err := s.validateApplication(ctx, workspace, session.Target); err != nil {
 		return Session{}, err
 	}
 	if terminal(session.Status) || session.Status == StatusWaitingUser {
-		return session, nil
+		return projectSession(session), nil
 	}
 	session.Status = StatusPlanning
 	if err := s.put(ctx, &session, "agent.session.step", map[string]any{"step": session.Step}); err != nil {
@@ -730,6 +745,36 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 		}
 		pluginReview = review
 	}
+	primitive, scopeGated := appActionPrimitive(method, params)
+	var resolution ScopeResolution
+	if scopeGated {
+		scopeReq := scopeRequestFor(session, method, params, primitive)
+		resolution = s.resolveScope(ctx, scopeReq)
+		if resolution.Scope != ScopeResettableTest {
+			// Unclassified in-app input stops before dispatch. The internal
+			// pending record keeps exact params and scope facts for the single
+			// approved execution; messages, events and returned sessions only
+			// carry the structured preview.
+			preview := buildApprovalPreview(session, method, params, primitive, resolution)
+			approval := &Approval{
+				ID:        store.ID("approval"),
+				Kind:      ApprovalAppAction,
+				Reason:    stringValue(preview["impact"]),
+				Method:    method,
+				Params:    encoded,
+				Internal:  scopeInternal(scopeReq, resolution),
+				Data:      map[string]any{"preview": preview},
+				CreatedAt: store.Now(),
+			}
+			session.Pending = approval
+			session.Status = StatusWaitingUser
+			public := publicApproval(*approval)
+			s.appendMessage(&session, MessageAssistant, firstNonEmpty(reply.Text, "该操作涉及未确认归属的应用数据，需要你批准后才能执行。"), map[string]any{"approval": public})
+			err := s.put(ctx, &session, "agent.session.approval_required", map[string]any{"approval": public})
+			session.Pending = public
+			return session, err
+		}
+	}
 	if kind, reason := RiskApproval(method, encoded); kind != "" {
 		if method == "plugin.invoke" {
 			delete(params, "confirm")
@@ -744,7 +789,11 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 		err := s.put(ctx, &session, "agent.session.approval_required", map[string]any{"approval": approval})
 		return session, err
 	}
-	return s.executeTool(ctx, session, method, params)
+	settlement := dispatchSettlement{}
+	if scopeGated {
+		settlement.scope = resolution.Scope
+	}
+	return s.executeTool(ctx, session, method, params, settlement)
 }
 
 func (s *Service) rejectTool(ctx context.Context, session Session, capability, method string) (Session, error) {
@@ -812,11 +861,29 @@ func (s *Service) executeApproved(ctx context.Context, session Session, pending 
 	if pending.Method == "" {
 		return s.step(ctx, session.WorkspaceID, session.ID)
 	}
+	if pending.Kind == ApprovalAppAction {
+		// The approval card showed one exact verdict. Re-resolve the frozen
+		// facts before dispatch: a revoked declaration, a changed package
+		// mapping, backend origin or network environment voids the approval
+		// and nothing is sent. Native screen and Web document re-checks then
+		// run as before inside the execution path.
+		if err := s.revalidateScope(ctx, pending); err != nil {
+			session.Status = StatusFailed
+			session.Error = err.Error()
+			s.appendMessage(&session, MessageSystem, "批准后数据范围或目标绑定已变化，本次批准已失效，未执行任何操作。", map[string]any{"error": session.Error, "approval": publicApproval(pending)})
+			_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error, "approval": pending.ID})
+			return session, err
+		}
+	}
 	params := decode(pending.Params)
 	if pending.Method == "plugin.invoke" {
 		params["confirm"] = true
 	}
-	return s.executeTool(ctx, session, pending.Method, params)
+	settlement := dispatchSettlement{}
+	if pending.Kind == ApprovalAppAction {
+		settlement = dispatchSettlement{approvalID: pending.ID, scope: stringValue(pending.Internal[approvalInternalScope])}
+	}
+	return s.executeTool(ctx, session, pending.Method, params, settlement)
 }
 
 func (s *Service) recordCalls(ctx context.Context, session *Session, step int, toolCallID string) context.Context {
@@ -835,11 +902,11 @@ func (s *Service) recordCalls(ctx context.Context, session *Session, step int, t
 	})
 }
 
-func (s *Service) executeTool(ctx context.Context, session Session, method string, params map[string]any) (Session, error) {
-	return s.executeToolWithReadback(ctx, session, method, params, nil)
+func (s *Service) executeTool(ctx context.Context, session Session, method string, params map[string]any, settlement ...dispatchSettlement) (Session, error) {
+	return s.executeToolWithReadback(ctx, session, method, params, nil, settlement...)
 }
 
-func (s *Service) executeToolWithReadback(ctx context.Context, session Session, method string, params map[string]any, stopReadback func()) (Session, error) {
+func (s *Service) executeToolWithReadback(ctx context.Context, session Session, method string, params map[string]any, stopReadback func(), settlements ...dispatchSettlement) (Session, error) {
 	live := session.liveDecision() || liveObservationRequired(ctx)
 	finishReadback := func() {
 		if stopReadback != nil {
@@ -918,6 +985,12 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		callParams = map[string]any{"deviceId": params["deviceId"], "tree": true, "beforeInput": true}
 	}
 	call := ToolCall{Turn: session.Turn, ID: store.ID("call"), Method: callMethod, Params: encode(sanitizeResult(callParams)), Status: "running", StartedAt: started}
+	_, settlementGated := appActionPrimitive(method, params)
+	if settlementGated && len(settlements) > 0 {
+		meta := settlements[0]
+		call.Approval = meta.approvalID
+		call.Scope = meta.scope
+	}
 	session.Calls = append(session.Calls, call)
 	session.Status = StatusToolCall
 	s.appendMessage(&session, MessageTool, fmt.Sprintf("调用 `%s`。", call.Method), map[string]any{"toolCallId": call.ID, "method": call.Method})
@@ -964,7 +1037,22 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		}
 	}
 	call.EndedAt = store.Now()
+	if settlementGated {
+		call.Outcome = actionOutcome(result)
+		if err == nil && call.Outcome == OutcomeUnknown {
+			err = errors.New("ACTION_OUTCOME_UNKNOWN")
+		}
+	}
 	if err != nil {
+		if settlementGated {
+			outcome := errorOutcome(err)
+			if call.Outcome == "" {
+				call.Outcome = outcome
+			}
+			if call.Outcome == OutcomeUnknown {
+				session.OutcomeBlocked = true
+			}
+		}
 		if localInput {
 			err = safeLocalInputError(err, localInputText)
 		}

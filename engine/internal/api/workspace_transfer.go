@@ -33,6 +33,12 @@ type workspaceTransferFile struct {
 }
 
 type workspaceTransferManifestBody struct {
+	// policy.dataScope is deliberately absent: the operator's resettable test
+	// declaration is a local-only grant bound to this machine's workspace. It
+	// never exports, and imports or directory installs start unclassified
+	// until the operator redeclares the scope. Unknown manifest keys are
+	// already rejected by the strict import decoder, so a smuggled grant
+	// fails the whole import instead of silently activating.
 	Applications   []contracts.Application `json:"applications,omitempty"`
 	SchemaVersion  int                     `json:"schemaVersion"`
 	Name           string                  `json:"name"`

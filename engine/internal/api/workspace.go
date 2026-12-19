@@ -1,14 +1,21 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -268,9 +275,200 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 			}
 		}
 		return w, nil
+	case "workspace.setDataScope":
+		// The contract marks this method human-only and rpc enforces it before
+		// dispatch; the operator check stays here as the handler-level boundary
+		// for internal dispatch paths that bypass rpc.
+		if !p.IsOperator() {
+			return nil, errors.New("HUMAN_REQUIRED")
+		}
+		s.mutation.Lock()
+		defer s.mutation.Unlock()
+		return s.setWorkspaceDataScope(ctx, x, ws)
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
+}
+
+// workspaceDataScopeEntry is one operator-declared resettable test scope.
+// Engine writes packages, backendOrigins and the environment binding itself
+// from the current workspace record; callers never supply them.
+type workspaceDataScopeEntry struct {
+	AppID                       string                                `json:"appId"`
+	Packages                    map[string]string                     `json:"packages"`
+	BackendOrigins              []string                              `json:"backendOrigins"`
+	NetworkEnvironmentSelection contracts.NetworkEnvironmentSelection `json:"networkEnvironmentSelection,omitempty,omitzero"`
+	NetworkEnvironmentDigest    string                                `json:"networkEnvironmentDigest,omitempty"`
+}
+
+// setWorkspaceDataScope replaces or clears policy.dataScope.resettableTest.
+// appIds is the complete declaration list, clear removes the whole scope. The
+// snapshots are computed here from the stored workspace: a caller that passes
+// packages, backendOrigins or a digest is rejected, never trusted.
+func (s *Server) setWorkspaceDataScope(ctx context.Context, x map[string]any, ws string) (any, error) {
+	target := str(x, "workspaceId")
+	if target == "" {
+		target = ws
+	}
+	allowed := map[string]bool{"workspaceId": true, "appIds": true, "clear": true}
+	for key := range x {
+		if !allowed[key] {
+			return nil, fmt.Errorf("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: unknown parameter %q", key)
+		}
+	}
+	_, hasApps := x["appIds"]
+	clear, hasClear := x["clear"]
+	if hasApps == hasClear {
+		return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: pass exactly one of appIds or clear")
+	}
+	if hasClear {
+		if value, ok := clear.(bool); !ok || !value {
+			return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: clear must be true")
+		}
+	}
+	w, err := s.workspace(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	policy := maps.Clone(w.Policy)
+	if policy == nil {
+		policy = map[string]any{}
+	}
+	if hasClear {
+		delete(policy, "dataScope")
+	} else {
+		appIDs, err := decodeParams[[]string](x["appIds"])
+		if err != nil || len(appIDs) == 0 {
+			return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: appIds must be a non-empty string array; pass clear to remove the scope")
+		}
+		entries := make([]any, 0, len(appIDs))
+		for _, appID := range appIDs {
+			entry, found := workspaceDataScopeSnapshot(w, appID)
+			if !found {
+				return nil, fmt.Errorf("APPLICATION_NOT_FOUND: application %q is not configured in this workspace", appID)
+			}
+			normalized, err := json.Marshal(entry)
+			if err != nil {
+				return nil, err
+			}
+			var stored any
+			if err := json.Unmarshal(normalized, &stored); err != nil {
+				return nil, err
+			}
+			entries = append(entries, stored)
+		}
+		policy["dataScope"] = map[string]any{"resettableTest": entries}
+	}
+	w.Policy = policy
+	if err := validateWorkspace(w); err != nil {
+		return nil, err
+	}
+	if err := s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+// workspaceDataScopeSnapshot computes the binding for one logical app from
+// the workspace record alone. Packages are the verbatim platform mappings,
+// backendOrigins the verbatim declared origins. A network environment is
+// represented by the selection and a digest of the effective environment, so
+// later resolution sees any routing, override or trust change as a mismatch
+// without copying possibly sensitive values into the policy.
+func workspaceDataScopeSnapshot(w contracts.Workspace, appID string) (workspaceDataScopeEntry, bool) {
+	targets, found := workspaceApplicationTargets(w, appID)
+	if !found {
+		return workspaceDataScopeEntry{}, false
+	}
+	packages := maps.Clone(targets)
+	if packages == nil {
+		packages = map[string]string{}
+	}
+	entry := workspaceDataScopeEntry{
+		AppID:          appID,
+		Packages:       packages,
+		BackendOrigins: slices.Clone(w.BackendOrigins),
+	}
+	if entry.BackendOrigins == nil {
+		entry.BackendOrigins = []string{}
+	}
+	if w.NetworkEnvironment != nil {
+		raw, err := json.Marshal(*w.NetworkEnvironment)
+		if err != nil {
+			return workspaceDataScopeEntry{}, false
+		}
+		sum := sha256.Sum256(raw)
+		entry.NetworkEnvironmentSelection = w.NetworkEnvironmentSelection
+		entry.NetworkEnvironmentDigest = "sha256:" + hex.EncodeToString(sum[:])
+	}
+	return entry, true
+}
+
+// resolveWorkspaceDataScope reads the stored declaration for appID and
+// reports whether the workspace still computes the exact same snapshot. A
+// missing or malformed declaration, a removed app and any package, origin or
+// environment drift all fail closed: nothing here can widen a stored scope.
+func resolveWorkspaceDataScope(w contracts.Workspace, appID string) (entry workspaceDataScopeEntry, found, matched bool, err error) {
+	raw, exists := w.Policy["dataScope"]
+	if !exists {
+		return entry, false, false, nil
+	}
+	scope, ok := raw.(map[string]any)
+	if !ok {
+		return entry, false, false, errors.New("INVALID_DATA_SCOPE_POLICY")
+	}
+	list, ok := scope["resettableTest"].([]any)
+	if !ok {
+		return entry, false, false, errors.New("INVALID_DATA_SCOPE_POLICY")
+	}
+	for _, item := range list {
+		decoded, decodeErr := decodeWorkspaceDataScopeEntry(item)
+		if decodeErr != nil {
+			return entry, false, false, errors.New("INVALID_DATA_SCOPE_POLICY")
+		}
+		if decoded.AppID != appID {
+			continue
+		}
+		current, computed := workspaceDataScopeSnapshot(w, appID)
+		if !computed {
+			return decoded, true, false, nil
+		}
+		return decoded, true, dataScopeEntriesEqual(decoded, current), nil
+	}
+	return entry, false, false, nil
+}
+
+// dataScopeEntriesEqual compares snapshots after normalizing both through
+// JSON, so stored values (always decoded from JSON) and freshly computed ones
+// agree on empty slices, empty maps and struct representation.
+func dataScopeEntriesEqual(a, b workspaceDataScopeEntry) bool {
+	return reflect.DeepEqual(normalizeDataScopeEntry(a), normalizeDataScopeEntry(b))
+}
+
+func normalizeDataScopeEntry(entry workspaceDataScopeEntry) workspaceDataScopeEntry {
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return workspaceDataScopeEntry{}
+	}
+	var normalized workspaceDataScopeEntry
+	if err := json.Unmarshal(raw, &normalized); err != nil {
+		return workspaceDataScopeEntry{}
+	}
+	return normalized
+}
+
+func decodeWorkspaceDataScopeEntry(item any) (workspaceDataScopeEntry, error) {
+	var entry workspaceDataScopeEntry
+	raw, err := json.Marshal(item)
+	if err != nil {
+		return entry, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&entry); err != nil {
+		return entry, err
+	}
+	return entry, nil
 }
 
 func isLabWorkspace(workspace contracts.Workspace) bool {
@@ -649,7 +847,7 @@ func validateWorkspace(w contracts.Workspace) error {
 			return fmt.Errorf("APP_ID_INVALID: %s", platform)
 		}
 	}
-	if err := validateWorkspacePolicy(w.Policy); err != nil {
+	if err := validateWorkspacePolicy(w); err != nil {
 		return err
 	}
 	if w.NetworkEnvironment != nil {
@@ -666,11 +864,97 @@ func validateWorkspace(w contracts.Workspace) error {
 	return nil
 }
 
-func validateWorkspacePolicy(policy map[string]any) error {
+func validateWorkspacePolicy(w contracts.Workspace) error {
+	policy := w.Policy
 	if value, exists := policy["systemDialogs"]; exists {
 		mode, ok := value.(string)
 		if !ok || mode != "accept" && mode != "manual" {
 			return errors.New("INVALID_SYSTEM_DIALOGS_POLICY")
+		}
+	}
+	return validateWorkspaceDataScope(w)
+}
+
+// validateWorkspaceDataScope validates the operator-declared data scope. The
+// shape is strict because Engine itself writes the snapshots: a foreign
+// packages map, origin list or digest is corruption, not a variant. Snapshot
+// values are not compared against the current workspace here — that drift is
+// a runtime mismatch resolved per action, and the record must stay readable
+// so the operator can clear or redeclare the scope after changing mappings.
+func validateWorkspaceDataScope(w contracts.Workspace) error {
+	raw, exists := w.Policy["dataScope"]
+	if !exists {
+		return nil
+	}
+	invalid := func(detail string) error {
+		return fmt.Errorf("INVALID_DATA_SCOPE_POLICY: %s", detail)
+	}
+	scope, ok := raw.(map[string]any)
+	if !ok {
+		return invalid("dataScope must be an object")
+	}
+	for key := range scope {
+		if key != "resettableTest" {
+			return invalid("unknown key " + key)
+		}
+	}
+	list, exists := scope["resettableTest"]
+	if !exists {
+		return invalid("resettableTest required")
+	}
+	entries, ok := list.([]any)
+	if !ok || len(entries) == 0 {
+		return invalid("resettableTest must be a non-empty array")
+	}
+	seen := map[string]bool{}
+	for index, item := range entries {
+		entry, err := decodeWorkspaceDataScopeEntry(item)
+		if err != nil {
+			return invalid(fmt.Sprintf("entry %d shape invalid", index))
+		}
+		if !casepkg.ValidApplicationID(entry.AppID) {
+			return invalid(fmt.Sprintf("entry %d appId invalid", index))
+		}
+		if _, found := workspaceApplicationTargets(w, entry.AppID); !found {
+			return invalid(fmt.Sprintf("entry %d application %q is not configured in this workspace", index, entry.AppID))
+		}
+		if seen[entry.AppID] {
+			return fmt.Errorf("APPLICATION_DUPLICATE: %s", entry.AppID)
+		}
+		seen[entry.AppID] = true
+		if entry.Packages == nil {
+			return invalid(fmt.Sprintf("entry %d packages required", index))
+		}
+		if len(entry.Packages) == 0 {
+			return invalid(fmt.Sprintf("entry %d packages empty", index))
+		}
+		for platform, target := range entry.Packages {
+			name, kind, variant := strings.Cut(platform, ":")
+			validKey := (name == "android" || name == "ios" || name == "harmony") &&
+				(!variant || kind == "physical" || kind == "simulator")
+			if !validKey || !providers.ValidAppID(target) {
+				return invalid(fmt.Sprintf("entry %d packages invalid", index))
+			}
+		}
+		if entry.BackendOrigins == nil {
+			return invalid(fmt.Sprintf("entry %d backendOrigins required", index))
+		}
+		for _, origin := range entry.BackendOrigins {
+			if strings.TrimSpace(origin) == "" {
+				return invalid(fmt.Sprintf("entry %d backendOrigins invalid", index))
+			}
+		}
+		hasSelection := !reflect.DeepEqual(entry.NetworkEnvironmentSelection, contracts.NetworkEnvironmentSelection{})
+		hasDigest := entry.NetworkEnvironmentDigest != ""
+		if hasSelection != hasDigest {
+			return invalid(fmt.Sprintf("entry %d environment selection and digest must appear together", index))
+		}
+		if hasDigest {
+			hexDigest, prefixed := strings.CutPrefix(entry.NetworkEnvironmentDigest, "sha256:")
+			decoded, err := hex.DecodeString(hexDigest)
+			if !prefixed || err != nil || len(decoded) != sha256.Size {
+				return invalid(fmt.Sprintf("entry %d networkEnvironmentDigest invalid", index))
+			}
 		}
 	}
 	return nil

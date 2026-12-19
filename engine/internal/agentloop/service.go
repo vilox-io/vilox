@@ -44,6 +44,7 @@ type Service struct {
 	WebCall             func(ctx context.Context, workspace, owner, deviceID, app, method string, params map[string]any) (any, error)
 	WebPort             func(ctx context.Context, workspace, deviceID, app string) (int, error)
 	ReleaseWeb          func(ctx context.Context, workspace, owner, deviceID string) error
+	ResolveDataScope    DataScopeResolver
 	OnStarted           func(Session)
 	Activities          *Activities
 	ReleaseCapture      func(context.Context, string, string) error
@@ -134,7 +135,8 @@ func (s *Service) get(ctx context.Context, workspace, id string) (Session, int64
 }
 
 func (s *Service) put(ctx context.Context, session *Session, event string, data map[string]any) error {
-	if session.WebOwner != "" && (terminal(session.Status) || session.Status == StatusWaitingUser) && s.ReleaseWeb != nil {
+	retainWeb := session.Status == StatusWaitingUser && webApprovalRetained(session.Pending)
+	if session.WebOwner != "" && !retainWeb && (terminal(session.Status) || session.Status == StatusWaitingUser) && s.ReleaseWeb != nil {
 		if err := s.ReleaseWeb(context.WithoutCancel(ctx), session.WorkspaceID, session.WebOwner, session.Target.DeviceID); err != nil {
 			session.Status = StatusFailed
 			session.Error = "AGENT_WEB_RELEASE_FAILED"
@@ -182,6 +184,39 @@ func (s *Service) put(ctx context.Context, session *Session, event string, data 
 		s.Activities.markStarted(session.WorkspaceID, session.ID)
 	}
 	s.confirmStarted(*session)
+	return nil
+}
+
+// webApprovalRetained reports whether the pending approval is a Web in-app
+// action. Its approved dispatch re-verifies the exact document and node, so
+// the debugger binding stays alive until the approval resolves. Every other
+// wait keeps the existing release-on-pause behaviour.
+func webApprovalRetained(pending *Approval) bool {
+	return pending != nil && pending.Kind == ApprovalAppAction &&
+		(pending.Method == "web.click" || pending.Method == "web.fill")
+}
+
+// releaseWebBinding drops the live debugger binding of a session outside the
+// persistence path. A failed release fails the session because a half-owned
+// binding would let later input target a document nobody re-verified.
+func (s *Service) releaseWebBinding(ctx context.Context, session *Session) error {
+	if session.WebOwner == "" || s.ReleaseWeb == nil {
+		session.WebOwner = ""
+		session.WebPort = 0
+		session.Web = nil
+		return nil
+	}
+	owner := session.WebOwner
+	session.WebOwner = ""
+	session.WebPort = 0
+	session.Web = nil
+	if err := s.ReleaseWeb(context.WithoutCancel(ctx), session.WorkspaceID, owner, session.Target.DeviceID); err != nil {
+		session.Status = StatusFailed
+		session.Error = "AGENT_WEB_RELEASE_FAILED"
+		session.Pending = nil
+		s.appendMessage(session, MessageSystem, "网页调试连接释放失败。", map[string]any{"error": err.Error()})
+		return err
+	}
 	return nil
 }
 

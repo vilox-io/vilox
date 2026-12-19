@@ -54,6 +54,102 @@ type ActRequest struct {
 	TargetIdentity any
 }
 
+// ActResult is the manual native input settlement at the Engine boundary.
+// Facts are derived only from the verified executor reply or the transport's
+// written-bytes evidence; none of them are inferred from error strings.
+type ActResult struct {
+	Selector  any                            `json:"selector,omitempty"`
+	Facts     map[string]any                 `json:"facts"`
+	Execution contracts.NativeExecutionReply `json:"execution"`
+}
+
+type actOutcomeError struct {
+	code      string
+	cause     error
+	facts     map[string]any
+	execution contracts.NativeExecutionReply
+}
+
+func (e actOutcomeError) Error() string {
+	if e.cause != nil && e.code == "" {
+		return e.cause.Error()
+	}
+	return e.code
+}
+
+func (e actOutcomeError) Unwrap() error { return e.cause }
+
+func (e actOutcomeError) OutcomeData() any {
+	data := make(map[string]any, len(e.facts)+1)
+	for key, value := range e.facts {
+		data[key] = value
+	}
+	if e.execution.RequestID != "" {
+		data["execution"] = e.execution
+	}
+	return data
+}
+
+func inputFactMap(outcome, status string, partial bool, effect, code string, written bool) map[string]any {
+	return map[string]any{
+		"outcome": outcome,
+		"status":  status,
+		"partial": partial,
+		"effect":  effect,
+		"code":    code,
+		"written": written,
+	}
+}
+
+func nativeActFacts(reply contracts.NativeExecutionReply) map[string]any {
+	effect := ""
+	if reply.Act != nil {
+		effect = reply.Act.Effect
+	}
+	outcome := "unknown"
+	switch {
+	case effect == "applied" && !reply.Partial:
+		outcome = "applied"
+	case effect == "not_applied" && !reply.Partial && reply.Status != "completed":
+		outcome = "rejected_before_effect"
+	case effect == "" && reply.Status == "rejected" && !reply.Partial:
+		outcome = "rejected_before_effect"
+	}
+	return inputFactMap(outcome, reply.Status, reply.Partial, effect, reply.Code, true)
+}
+
+func nativeTransportActFacts(err error) map[string]any {
+	written := false
+	var transport *providers.TransportError
+	if errors.As(err, &transport) {
+		written = transport.Written
+	} else {
+		var protocol *providers.ProtocolError
+		if errors.As(err, &protocol) {
+			written = true
+		}
+	}
+	outcome := "rejected_before_effect"
+	if written {
+		outcome = "unknown"
+	} else if transport == nil {
+		outcome = "unknown"
+	}
+	return inputFactMap(outcome, "", false, "", "", written)
+}
+
+func actReplyError(reply contracts.NativeExecutionReply) error {
+	code := reply.Code
+	if code == "" {
+		code = "DEVICE_ACTION_FAILED"
+	}
+	return actOutcomeError{code: code, facts: nativeActFacts(reply), execution: reply}
+}
+
+func actTransportError(err error) error {
+	return actOutcomeError{cause: err, facts: nativeTransportActFacts(err)}
+}
+
 type Point struct {
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
@@ -174,15 +270,15 @@ func (a *Authority) runEvidence(deviceID string) (Observation, error) {
 	}, nil
 }
 
-func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest) (any, error) {
+func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest) (ActResult, error) {
 	release, err := a.holdDevice(id, "studio")
 	if err != nil {
-		return nil, err
+		return ActResult{}, err
 	}
 	defer release()
 	device, err := a.LiveDevice(ctx, id)
 	if err != nil {
-		return nil, err
+		return ActResult{}, err
 	}
 	provider := a.providers[device.Platform]
 	app, err := provider.AppContext(ctx, device)
@@ -194,10 +290,10 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 		}
 	}
 	if err != nil {
-		return nil, err
+		return ActResult{}, err
 	}
 	if request.ExpectedApp != "" && request.ExpectedApp != app {
-		return nil, errors.New("AGENT_APP_CHANGED")
+		return ActResult{}, errors.New("AGENT_APP_CHANGED")
 	}
 	params := map[string]any{"app": app, "timeoutMs": int64(30000)}
 	if device.Platform == "ios" {
@@ -211,7 +307,7 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	if request.Selector != nil {
 		selector, err := uiselect.Canonicalize(request.Selector)
 		if err != nil {
-			return nil, err
+			return ActResult{}, err
 		}
 		canonicalSelector = selector
 		target["selector"] = selector
@@ -243,14 +339,14 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 		action["key"] = "Home"
 	case "scroll":
 		if canonicalSelector == nil {
-			return nil, errors.New("SCROLL_CONTAINER_REQUIRED")
+			return ActResult{}, errors.New("SCROLL_CONTAINER_REQUIRED")
 		}
 		switch request.Direction {
 		case "up", "down", "left", "right":
 			action["kind"] = "swipe"
 			action["direction"] = request.Direction
 		default:
-			return nil, errors.New("SCROLL_DIRECTION_INVALID")
+			return ActResult{}, errors.New("SCROLL_DIRECTION_INVALID")
 		}
 	case "swipe":
 		action["kind"] = "swipe"
@@ -264,7 +360,7 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 			action["to"] = map[string]any{"point": []float64{request.To.X, request.To.Y}}
 		}
 	default:
-		return nil, errors.New("DEVICE_ACTION_UNSUPPORTED")
+		return ActResult{}, errors.New("DEVICE_ACTION_UNSUPPORTED")
 	}
 	if len(target) != 0 {
 		params["target"] = target
@@ -272,7 +368,7 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	params["action"] = action
 	sequence, err := a.NextNativeSequence(device.DeviceID)
 	if err != nil {
-		return nil, err
+		return ActResult{}, err
 	}
 	command := contracts.NativeCommand{
 		ProtocolVersion: contracts.NativeProtocolVersion,
@@ -285,15 +381,13 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	}
 	reply, err := provider.Execute(ctx, device, command)
 	if err != nil {
-		return nil, err
+		return ActResult{}, actTransportError(err)
 	}
-	if reply.Status != "completed" {
-		if reply.Code != "" {
-			return nil, errors.New(reply.Code)
-		}
-		return nil, errors.New("DEVICE_ACTION_FAILED")
+	result := ActResult{Selector: canonicalSelector, Facts: nativeActFacts(reply), Execution: reply}
+	if reply.Status != "completed" || reply.Partial || reply.Code != "" || result.Facts["outcome"] != "applied" {
+		return result, actReplyError(reply)
 	}
-	return canonicalSelector, nil
+	return result, nil
 }
 
 func wirelessNetworkDevice(connection providers.WirelessDebugConnection, target string) (contracts.Device, bool) {

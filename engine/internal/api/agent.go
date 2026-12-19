@@ -43,6 +43,7 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 		Activities:          &s.agentActivities,
 		ReleaseCapture:      s.Net.StopStudioSession,
 		ValidateApplication: s.validateAgentApplication,
+		ResolveDataScope:    s.resolveAgentDataScope,
 		Store:               s.Store,
 		Evidence:            s.Evidence,
 		DescribeScreen:      s.Model.DescribeScreen,

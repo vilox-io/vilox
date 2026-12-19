@@ -120,4 +120,5 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `workspace.preview` | `vilox workspace preview` | `vilox_workspace` | view | optional | `view` |
 | `workspace.remove` | `vilox workspace remove` | `vilox_workspace` | view | optional | `view` |
 | `workspace.reveal` | `vilox workspace reveal` | `vilox_workspace` | view | optional | `view` |
+| `workspace.setDataScope` | `vilox workspace set-data-scope` | — | — | required | `control.manual` |
 | `workspace.update` | `vilox workspace update` | `vilox_workspace` | view | optional | `view` |

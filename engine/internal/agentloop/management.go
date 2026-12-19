@@ -37,7 +37,7 @@ func (s *Service) Update(ctx context.Context, workspace string, params map[strin
 		}
 		session.Archived = archived
 	}
-	return session, s.put(ctx, &session, "agent.session.updated", nil)
+	return projectSession(session), s.put(ctx, &session, "agent.session.updated", nil)
 }
 
 func (s *Service) ListView(ctx context.Context, workspace string, params map[string]any) ([]Session, error) {
@@ -94,6 +94,16 @@ func InterruptAbandoned(ctx context.Context, db *store.Store) error {
 		session, _, err := service.get(ctx, entry.WorkspaceID, entry.ID)
 		if err != nil {
 			return err
+		}
+		// A mutating in-app action still marked running at cold start has no
+		// settlement fact: the input may or may not have reached the device.
+		// Block the session from ever continuing instead of guessing either
+		// way. Read-only interruption keeps the ordinary interrupted state.
+		for _, call := range session.Calls {
+			if call.Status == "running" && mutatingInterruptedCall(call) {
+				session.OutcomeBlocked = true
+				break
+			}
 		}
 		session.Status = StatusFailed
 		session.Error = "AGENT_ENGINE_INTERRUPTED"

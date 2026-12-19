@@ -15029,6 +15029,24 @@
         "combined"
       ]
     },
+    "PlannedMock": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rule": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "name",
+        "rule"
+      ],
+      "additionalProperties": false
+    },
     "PluginAccount": {
       "type": "object",
       "properties": {
@@ -17676,6 +17694,238 @@
       ],
       "additionalProperties": false
     },
+    "Task": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input": {
+          "$ref": "#/$defs/TaskInput"
+        },
+        "app": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskPoint"
+          }
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "planned",
+            "running",
+            "done"
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "plannedMocks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlannedMock"
+          }
+        },
+        "sessionUserMessages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Bounded user texts copied from the source exploration session for audit. They are user-authored evidence only, not model instructions."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "input",
+        "points",
+        "devices",
+        "runs",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "TaskBasis": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "requirement",
+            "knowledge",
+            "user",
+            "author"
+          ],
+          "description": "requirement and knowledge refs point to retrieved sources; user refs are verbatim user text; author marks an expectation explicitly confirmed through task.start."
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "type",
+        "ref"
+      ],
+      "additionalProperties": false
+    },
+    "TaskInput": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "issue": {
+          "type": "string"
+        },
+        "mr": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Exploration session whose bounded, redacted observations may be used as factual evidence. The session never supplies business expectations by itself."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "TaskPlanCheck": {
+      "type": "object",
+      "description": "Model-suggested check candidate bound to one recorded exploration observation. It is a suggestion only and cannot execute until the author confirms it through task.start. Status is persisted as suggested, accepted or rejected; all candidates are retained in the task document.",
+      "properties": {
+        "checkId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable Engine-assigned candidate id. Authors accept candidates by id; they cannot fabricate observation or node bindings."
+        },
+        "observationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nodeRef": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Positive integer node ref inside the referenced observation. Exploration-local identity, never a runtime selector."
+        },
+        "nodeId": {
+          "type": "string",
+          "description": "Exploration node id copied at plan time as a review and locating hint. Non-canonical exploration identity, never a runtime selector."
+        },
+        "nodeText": {
+          "type": "string",
+          "description": "Exploration node text copied at plan time as a review and locating hint. Non-canonical exploration identity, never a runtime selector."
+        },
+        "condition": {
+          "type": "string",
+          "enum": [
+            "text",
+            "checked"
+          ]
+        },
+        "expected": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            }
+          ],
+          "description": "Expectation text or checked state, editable by the author through checkReviews. text requires a string; checked requires a boolean."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "suggested",
+            "accepted",
+            "rejected"
+          ],
+          "default": "suggested",
+          "description": "Adjudication state. suggested awaits the author's decision; accepted may inform generated assertions; rejected is retained but never influences generated assertions."
+        }
+      },
+      "required": [
+        "checkId",
+        "observationId",
+        "nodeRef",
+        "condition",
+        "expected",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "TaskPoint": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "basis": {
+          "$ref": "#/$defs/TaskBasis"
+        },
+        "expected": {
+          "type": "string"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskPlanCheck"
+          }
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "new": {
+          "type": "boolean"
+        },
+        "mocks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "cases",
+        "new",
+        "mocks"
+      ],
+      "additionalProperties": false
+    },
     "TextContains": {
       "type": "object",
       "properties": {
@@ -19141,6 +19391,36 @@
         "properties": {
           "ok": {
             "type": "boolean"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "rejected_before_effect",
+              "unknown"
+            ],
+            "description": "Settlement of this input. applied means the executor confirmed the full effect, rejected_before_effect means nothing reached the target, unknown means bytes may have reached the device without a settling reply. Success results always carry applied."
+          },
+          "status": {
+            "type": "string",
+            "description": "Executor-reported settlement status such as completed or interrupted."
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "True when only part of the requested effect was confirmed."
+          },
+          "effect": {
+            "type": "string",
+            "description": "Executor-reported effect classification."
+          },
+          "written": {
+            "type": "boolean",
+            "description": "True when the transport evidence shows the input bytes were written to the device channel."
+          },
+          "execution": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Raw native execution reply for diagnostics."
           }
         },
         "required": [],
@@ -21791,10 +22071,14 @@
           "app": {
             "type": "string",
             "description": "App under test as a build artifact or local package reference."
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "Exploration session in this workspace whose bounded, redacted observations may inform factual test structure. Business expectations still require requirement, knowledge, user or author confirmation."
           }
         },
         "required": [],
-        "additionalProperties": true
+        "additionalProperties": false
       },
       "workspace": "required",
       "cli": "task plan",
@@ -21802,8 +22086,7 @@
       "description": "Draft a task plan from text, issue or MR input.",
       "mcpPolicy": "run",
       "result": {
-        "type": "object",
-        "additionalProperties": true
+        "$ref": "#/$defs/Task"
       }
     },
     "task.start": {
@@ -21819,7 +22102,7 @@
           },
           "confirmations": {
             "type": "array",
-            "description": "Author-confirmed expected outcome for each new test point, with pointId from task.plan and the reviewed expected text.",
+            "description": "Author confirmation entries keyed by pointId from task.plan. An entry carries the reviewed expected text where the point requires one, plus adjudication for the point's suggested checks.",
             "items": {
               "type": "object",
               "properties": {
@@ -21829,12 +22112,58 @@
                 },
                 "expected": {
                   "type": "string",
-                  "minLength": 1
+                  "minLength": 1,
+                  "description": "Reviewed expected outcome text. Required only for new test points whose basis is missing or user; author-backed points must repeat their persisted expected text when expected is given. Requirement or knowledge backed points never require it."
+                },
+                "acceptedChecks": {
+                  "type": "array",
+                  "description": "Engine-assigned checkId values from the point's suggested checks that the author accepts. Only checks still in status suggested require a decision; checks already accepted or rejected keep their persisted adjudication. The accepted observation, node and condition remain server-validated candidate facts; expected may be overridden through checkReviews.",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "uniqueItems": true
+                },
+                "rejectedChecks": {
+                  "type": "array",
+                  "description": "Engine-assigned checkId values explicitly rejected by the author. Rejected candidates are retained with status rejected and never influence generated assertions. Every suggested check for the point must appear in exactly one of acceptedChecks or rejectedChecks before it can influence generated assertions.",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "uniqueItems": true
+                },
+                "checkReviews": {
+                  "type": "array",
+                  "description": "Expectation overrides for accepted checks. Only expected may be reviewed; observationId, nodeRef and condition remain server-validated candidate facts.",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "checkId": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "expected": {
+                        "oneOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "boolean"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "checkId",
+                      "expected"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
-                "pointId",
-                "expected"
+                "pointId"
               ],
               "additionalProperties": false
             }
@@ -21891,8 +22220,7 @@
       "description": "Read a task.",
       "mcpPolicy": "view",
       "result": {
-        "type": "object",
-        "additionalProperties": true
+        "$ref": "#/$defs/Task"
       }
     },
     "task.list": {
@@ -23083,6 +23411,44 @@
         ]
       },
       "destructive": true
+    },
+    "workspace.setDataScope": {
+      "scope": "control.manual",
+      "mutates": true,
+      "human": true,
+      "params": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Workspace receiving the declaration. Defaults to the active workspace."
+          },
+          "appIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "description": "Complete list of logical application IDs whose data is resettable test data. Engine snapshots packages, backend origins and the network environment from the workspace itself; callers never supply them."
+          },
+          "clear": {
+            "type": "boolean",
+            "description": "Pass true to remove the resettable test data declaration. Exactly one of appIds or clear is required."
+          }
+        },
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "workspace set-data-scope",
+      "mcp": "",
+      "mcpPolicy": "",
+      "description": "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.",
+      "result": {
+        "type": "object",
+        "additionalProperties": true
+      }
     },
     "workspace.reveal": {
       "scope": "view",

@@ -119,19 +119,24 @@ func (s *Server) deviceAct(ctx context.Context, params map[string]any) (any, map
 		}
 		request.To = point
 	}
-	selector, err := s.Authority.ActDevice(ctx, str(params, "deviceId"), request)
+	act, err := s.Authority.ActDevice(ctx, str(params, "deviceId"), request)
 	if err != nil {
 		return nil, nil, err
 	}
 	recordingParams := params
-	if selector != nil {
+	if act.Selector != nil {
 		recordingParams = make(map[string]any, len(params))
 		for key, value := range params {
 			recordingParams[key] = value
 		}
-		recordingParams["selector"] = selector
+		recordingParams["selector"] = act.Selector
 	}
-	return map[string]any{"ok": true}, recordingParams, nil
+	result := map[string]any{"ok": true}
+	for key, value := range act.Facts {
+		result[key] = value
+	}
+	result["execution"] = act.Execution
+	return result, recordingParams, nil
 }
 
 func number(params map[string]any, key string) float64 {

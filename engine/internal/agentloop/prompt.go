@@ -181,6 +181,7 @@ func promptApproval(pending *Approval) *Approval {
 	}
 	view := *pending
 	view.Params = sanitizeRawMessage(view.Params)
+	view.Internal = nil
 	view.Reason = redactSensitiveText(view.Reason)
 	if view.Data != nil {
 		if sanitized, ok := sanitizeResult(view.Data).(map[string]any); ok {

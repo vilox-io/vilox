@@ -7,6 +7,8 @@ import type {
   InstalledPlugin,
   PluginSource as GeneratedPluginSource,
   RunSummary as GeneratedRunSummary,
+  TaskInput,
+  TaskPoint,
   Workspace,
 } from "./generated/protocol";
 
@@ -19,20 +21,6 @@ export type DeviceView = DeviceSummary;
 export type DeviceDiscoveryFailure = DiscoveryFailure;
 export type RunSummary = GeneratedRunSummary;
 
-export interface TaskBasis {
-  type: string;
-  ref: string;
-}
-
-export interface TaskPoint {
-  id: string;
-  text: string;
-  basis: TaskBasis | null;
-  cases: string[];
-  new: boolean;
-  mocks: string[];
-}
-
 export interface PlannedMock {
   name: string;
   point: string;
@@ -42,7 +30,7 @@ export interface PlannedMock {
 export interface TaskView {
   id: string;
   title: string;
-  input: { text?: string; issue?: string; mr?: string };
+  input: TaskInput;
   app?: { platform?: string; source?: string; build?: string; commit?: string };
   points: TaskPoint[];
   devices: string[];
@@ -51,6 +39,8 @@ export interface TaskView {
   warnings?: string[];
   plannedMocks?: PlannedMock[];
 }
+
+export type { TaskPoint };
 
 export type PluginSource = GeneratedPluginSource;
 export type PluginView = InstalledPlugin;

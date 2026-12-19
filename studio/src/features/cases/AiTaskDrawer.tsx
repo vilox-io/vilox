@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Badge, Button, Drawer, Field, Input, Skeleton } from "../../ui";
 import { call } from "../../bridge";
-import { caseApi, taskPointNeedsConfirmation, taskPlanPoints } from "./api";
-import { TaskExpectation } from "./TaskExpectations";
+import { buildTaskConfirmations, caseApi, taskCheckIsLegacy, taskPointChecks, taskPointNeedsConfirmation, taskPlanPoints } from "./api";
+import { TaskExpectation, TaskPlanChecksReview } from "./TaskExpectations";
 import { CodeView } from "./CodeView";
 import {
   buildExplorationDraftRequest,
@@ -824,6 +824,7 @@ export function AiTaskDrawer({
   const [instruction, setInstruction] = useState("");
   const [plan, setPlan] = useState<Record<string, unknown>>();
   const [expectations, setExpectations] = useState<Record<string, { value: string; confirmed: boolean }>>({});
+  const [checkDecisions, setCheckDecisions] = useState<Record<string, { accepted?: boolean }>>({});
   const taskVisit = useRef(0);
   const [loading, setLoading] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -854,6 +855,8 @@ export function AiTaskDrawer({
     explorationChecks.clear();
     setInstruction("");
     setPlan(undefined);
+    setExpectations({});
+    setCheckDecisions({});
     setError("");
     setLoading(false);
     setStarting(false);
@@ -967,6 +970,7 @@ export function AiTaskDrawer({
     setError("");
     setPlan(undefined);
     setExpectations({});
+    setCheckDecisions({});
     try {
       const result = await caseApi.taskPlan(
         workspace,
@@ -982,14 +986,15 @@ export function AiTaskDrawer({
 
   const taskId = taskIdOf(plan);
   const points = taskPlanPoints(plan);
-  const required = points.filter(taskPointNeedsConfirmation);
-  const confirmations = required.flatMap(point => {
-    const draft = point.id && expectations[point.id];
-    return point.id && draft && draft.confirmed && draft.value.trim()
-      ? [{ pointId: point.id, expected: draft.value.trim() }]
-      : [];
-  });
-  const pending = required.length - confirmations.length;
+  const confirmationBuild = buildTaskConfirmations(points, expectations, checkDecisions);
+  const confirmations = confirmationBuild.confirmations;
+  const pendingExpectations = confirmationBuild.missingExpectations;
+  const undecidedChecks = confirmationBuild.undecidedChecks;
+  const pending = pendingExpectations + undecidedChecks;
+  const candidateCheckCount = points.reduce(
+    (total, point) => total + taskPointChecks(point).filter(check => !taskCheckIsLegacy(check)).length,
+    0,
+  );
   const needsConfirm = points.some(point =>
     Boolean(point.new) ||
     (Array.isArray(point.mocks) && point.mocks.length > 0)
@@ -1041,7 +1046,15 @@ export function AiTaskDrawer({
             <Button
               variant="primary"
               disabled={!online || !taskId || starting || pending > 0}
-              disabledReason={!online ? "引擎未连接" : !taskId ? "计划未返回任务 ID" : pending ? `还有 ${pending} 项预期结果待确认` : undefined}
+              disabledReason={!online
+                ? "引擎未连接"
+                : !taskId
+                  ? "计划未返回任务 ID"
+                  : pendingExpectations
+                    ? `还有 ${pendingExpectations} 项预期结果待确认`
+                    : undecidedChecks
+                      ? `还有 ${undecidedChecks} 项候选检查待接受或拒绝`
+                      : undefined}
               onClick={() => void startTask()}
             >{starting ? "启动中…" : needsConfirm ? "确认并运行" : "开始任务"}</Button>
           ) : (
@@ -1067,6 +1080,8 @@ export function AiTaskDrawer({
             onChange={event => {
               setInstruction(event.target.value);
               setPlan(undefined);
+              setExpectations({});
+              setCheckDecisions({});
             }}
           />
         </label>
@@ -1081,28 +1096,71 @@ export function AiTaskDrawer({
               </Badge>
             </div>
             {needsConfirm && <p className="case-warning-text">计划包含新用例或新 Mock，运行前需要确认。</p>}
+            {Array.isArray(plan.warnings) && plan.warnings.length > 0 && (
+              <div className="case-task-expectation">
+                {plan.warnings.map((warning, index) => (
+                  <p key={index} className="case-warning-text">{String(warning)}</p>
+                ))}
+              </div>
+            )}
+            {candidateCheckCount > 0 && (
+              <p className="case-muted-line">
+                计划包含 {candidateCheckCount} 项模型建议的候选检查。候选检查只是建议：逐项接受或拒绝后任务才能启动，仅接受的检查会进入生成的断言。
+              </p>
+            )}
             <ol className="case-plan-points">
               {points.map((point, index) => {
                 const basis = point.basis;
                 const id = point.id ?? "";
                 const draft = expectations[id];
                 const cases = Array.isArray(point.cases) ? point.cases.map(String) : [];
+                const checks = taskPointChecks(point);
+                const missingBasis = !basis || !basis.type;
                 return (
                   <li key={String(point.id ?? index)}>
                     <div className="case-plan-point-head">
                       <span>{typeof point.text === "string" ? point.text : `要点 ${index + 1}`}</span>
                       {point.new ? <Badge tone="info">新用例</Badge> : null}
+                      {missingBasis ? (
+                        <Badge tone="warn">{point.new ? "缺少依据" : "缺少依据 · 不执行"}</Badge>
+                      ) : null}
                     </div>
                     <div className="case-plan-meta">
-                      <span>{basis ? `依据：${String(basis.ref ?? basis.type ?? "已找到")}` : "依据：缺少"}</span>
+                      <span>{missingBasis ? "依据：缺少" : `依据：${String(basis?.ref ?? basis?.type ?? "已找到")}`}</span>
                       {cases.length > 0 && <code>{cases.join(" · ")}</code>}
                     </div>
+                    {missingBasis && (
+                      <small className="case-muted-line">
+                        {point.new
+                          ? "该要点没有断言依据，确认预期结果后才执行。"
+                          : "该要点没有断言依据，不会执行。"}
+                      </small>
+                    )}
+                    {!missingBasis && point.new && basis?.type === "user" && (
+                      <small className="case-muted-line">
+                        依据是你的输入原文；新用例运行前仍需你核对并确认预期结果。
+                      </small>
+                    )}
                     {taskPointNeedsConfirmation(point) && (
                       <TaskExpectation
                         value={draft?.value ?? point.expected ?? ""}
                         confirmed={draft?.confirmed ?? false}
                         onChange={(value, confirmed) => setExpectations(previous => ({
                           ...previous, [id]: { value, confirmed },
+                        }))}
+                      />
+                    )}
+                    {checks.length > 0 && (
+                      <TaskPlanChecksReview
+                        checks={checks}
+                        decisions={checkDecisions}
+                        onDecision={(checkId, accepted) => setCheckDecisions(previous => ({
+                          ...previous,
+                          [checkId]: { ...previous[checkId], accepted },
+                        }))}
+                        onEditExpected={(checkId, expected) => setCheckDecisions(previous => ({
+                          ...previous,
+                          [checkId]: { ...previous[checkId], expected },
                         }))}
                       />
                     )}

@@ -33,7 +33,14 @@ func openLiveDecisionService(t *testing.T) *Service {
 	t.Cleanup(func() {
 		_ = db.Close()
 	})
-	return &Service{Store: db, Activities: &Activities{}}
+	// These tests exercise model handoff and observation freshness on fixture
+	// screens. Declaring a resettable test scope keeps their device input
+	// direct, exactly as a real test-data workspace would. Scope gating
+	// itself is covered in datascope_test.go.
+	resolver := func(ctx context.Context, req ScopeRequest) (ScopeResolution, error) {
+		return ScopeResolution{Scope: ScopeResettableTest, Fingerprint: "fixture"}, nil
+	}
+	return &Service{Store: db, Activities: &Activities{}, ResolveDataScope: resolver}
 }
 
 func liveObservationResult(appID string) map[string]any {

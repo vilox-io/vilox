@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -22,9 +23,10 @@ const (
 )
 
 type Input struct {
-	Text  string `json:"text,omitempty"`
-	Issue string `json:"issue,omitempty"`
-	MR    string `json:"mr,omitempty"`
+	Text      string `json:"text,omitempty"`
+	Issue     string `json:"issue,omitempty"`
+	MR        string `json:"mr,omitempty"`
+	SessionID string `json:"sessionId,omitempty"`
 }
 
 type App struct {
@@ -40,37 +42,70 @@ type Basis struct {
 }
 
 type Point struct {
-	ID       string   `json:"id"`
-	Text     string   `json:"text"`
-	Basis    *Basis   `json:"basis"`
-	Expected string   `json:"expected,omitempty"`
-	Cases    []string `json:"cases"`
-	New      bool     `json:"new"`
-	Mocks    []string `json:"mocks"`
+	ID       string      `json:"id"`
+	Text     string      `json:"text"`
+	Basis    *Basis      `json:"basis"`
+	Expected string      `json:"expected,omitempty"`
+	Checks   []PlanCheck `json:"checks,omitempty"`
+	Cases    []string    `json:"cases"`
+	New      bool        `json:"new"`
+	Mocks    []string    `json:"mocks"`
+}
+
+type PlanCheck struct {
+	CheckID       string `json:"checkId"`
+	ObservationID string `json:"observationId"`
+	NodeRef       int    `json:"nodeRef,omitempty"`
+	NodeID        string `json:"nodeId,omitempty"`
+	NodeText      string `json:"nodeText,omitempty"`
+	Condition     string `json:"condition"`
+	Expected      any    `json:"expected"`
+	Status        string `json:"status,omitempty"`
+}
+
+// rawPlanCheck decodes model output. nodeRef arrives as a JSON number and is
+// validated during normalization so non-integer values get a precise error
+// instead of failing the whole plan decode.
+type rawPlanCheck struct {
+	CheckID       string      `json:"checkId"`
+	ObservationID string      `json:"observationId"`
+	NodeRef       json.Number `json:"nodeRef"`
+	Condition     string      `json:"condition"`
+	Expected      any         `json:"expected"`
+	Status        string      `json:"status,omitempty"`
 }
 
 type pointConfirmation struct {
-	PointID  string `json:"pointId"`
-	Expected string `json:"expected"`
+	PointID        string        `json:"pointId"`
+	Expected       string        `json:"expected"`
+	AcceptedChecks []string      `json:"acceptedChecks"`
+	RejectedChecks []string      `json:"rejectedChecks"`
+	CheckReviews   []checkReview `json:"checkReviews"`
+}
+
+type checkReview struct {
+	CheckID  string `json:"checkId"`
+	Expected any    `json:"expected"`
 }
 
 type PlannedMock struct {
 	Name  string         `json:"name"`
-	Point string         `json:"point"`
+	Point string         `json:"-"`
 	Rule  map[string]any `json:"rule"`
 }
 
 type Task struct {
-	ID           string        `json:"id"`
-	Title        string        `json:"title"`
-	Input        Input         `json:"input"`
-	App          App           `json:"app"`
-	Points       []Point       `json:"points"`
-	Devices      []string      `json:"devices"`
-	Runs         []string      `json:"runs"`
-	Status       string        `json:"status"`
-	Warnings     []string      `json:"warnings,omitempty"`
-	PlannedMocks []PlannedMock `json:"plannedMocks,omitempty"`
+	ID                  string        `json:"id"`
+	Title               string        `json:"title"`
+	Input               Input         `json:"input"`
+	App                 App           `json:"app"`
+	Points              []Point       `json:"points"`
+	Devices             []string      `json:"devices"`
+	Runs                []string      `json:"runs"`
+	Status              string        `json:"status"`
+	Warnings            []string      `json:"warnings,omitempty"`
+	PlannedMocks        []PlannedMock `json:"plannedMocks,omitempty"`
+	SessionUserMessages []string      `json:"sessionUserMessages,omitempty"`
 }
 
 // Service is the smart-test task layer. It reaches the rest of the Engine
@@ -119,12 +154,13 @@ type planModel struct {
 	App     App      `json:"app"`
 	Devices []string `json:"devices"`
 	Points  []struct {
-		Text     string   `json:"text"`
-		Basis    *Basis   `json:"basis"`
-		Expected string   `json:"expected"`
-		Cases    []string `json:"cases"`
-		New      bool     `json:"new"`
-		Mocks    []string `json:"mocks"`
+		Text     string         `json:"text"`
+		Basis    *Basis         `json:"basis"`
+		Expected string         `json:"expected"`
+		Checks   []rawPlanCheck `json:"checks"`
+		Cases    []string       `json:"cases"`
+		New      bool           `json:"new"`
+		Mocks    []string       `json:"mocks"`
 	} `json:"points"`
 	Mocks []struct {
 		Name string         `json:"name"`
@@ -139,13 +175,21 @@ type authoredCase struct {
 var errTaskCaseCheckFailed = errors.New("TASK_CASE_CHECK_FAILED")
 
 func (s *Service) Plan(ctx context.Context, workspace string, params map[string]any) (Task, error) {
-	input := Input{Text: stringParam(params, "text"), Issue: stringParam(params, "issue"), MR: stringParam(params, "mr")}
-	if strings.TrimSpace(input.Text) == "" && strings.TrimSpace(input.Issue) == "" && strings.TrimSpace(input.MR) == "" {
+	sessionID := strings.TrimSpace(stringParam(params, "sessionId"))
+	input := Input{Text: stringParam(params, "text"), Issue: stringParam(params, "issue"), MR: stringParam(params, "mr"), SessionID: sessionID}
+	if sessionID == "" && strings.TrimSpace(input.Text) == "" && strings.TrimSpace(input.Issue) == "" && strings.TrimSpace(input.MR) == "" {
 		return Task{}, errors.New("TASK_INPUT_REQUIRED")
 	}
 	root, err := s.Root(ctx, workspace)
 	if err != nil {
 		return Task{}, err
+	}
+	var exploration *sessionEvidence
+	if sessionID != "" {
+		exploration, err = s.readSessionEvidence(ctx, workspace, sessionID)
+		if err != nil {
+			return Task{}, err
+		}
 	}
 	app := map[string]any{}
 	if raw, ok := params["app"]; ok {
@@ -157,9 +201,20 @@ func (s *Service) Plan(ctx context.Context, workspace string, params map[string]
 		}
 	}
 	queries := []string{}
+	seenQuery := map[string]bool{}
 	for _, value := range []string{input.Text, input.Issue, input.MR} {
 		if value = strings.TrimSpace(value); value != "" {
 			queries = append(queries, value)
+			seenQuery[value] = true
+		}
+	}
+	if exploration != nil {
+		for _, message := range exploration.userTexts() {
+			if seenQuery[message] {
+				continue
+			}
+			seenQuery[message] = true
+			queries = append(queries, message)
 		}
 	}
 	evidence, err := s.searchAll(ctx, workspace, queries, []string{"knowledge"})
@@ -182,7 +237,11 @@ func (s *Service) Plan(ctx context.Context, workspace string, params map[string]
 	if err != nil {
 		return Task{}, err
 	}
-	output, err := s.Model(ctx, workspace, planSystemPrompt, planPrompt(input, app, evidence.Hits, code.Hits, cases, devices, mocks))
+	systemPrompt := planSystemPrompt
+	if exploration != nil {
+		systemPrompt = explorationPlanSystemPrompt
+	}
+	output, err := s.Model(ctx, workspace, systemPrompt, planPrompt(input, app, evidence.Hits, code.Hits, cases, devices, mocks, exploration))
 	if err != nil {
 		return Task{}, err
 	}
@@ -191,10 +250,10 @@ func (s *Service) Plan(ctx context.Context, workspace string, params map[string]
 		return Task{}, errors.New("TASK_PLAN_MODEL_OUTPUT_INVALID")
 	}
 	searchWarnings := append(searchReportWarnings("knowledge", evidence), searchReportWarnings("code", code)...)
-	return s.normalizePlan(root, planned, input, app, evidence.Hits, cases, devices, mocks, searchWarnings)
+	return s.normalizePlan(root, planned, input, app, evidence.Hits, cases, devices, mocks, searchWarnings, exploration)
 }
 
-func (s *Service) normalizePlan(root string, planned planModel, input Input, app map[string]any, evidence []SearchHit, cases []CaseSummary, devices []DeviceSummary, mocks map[string]bool, searchWarnings []string) (Task, error) {
+func (s *Service) normalizePlan(root string, planned planModel, input Input, app map[string]any, evidence []SearchHit, cases []CaseSummary, devices []DeviceSummary, mocks map[string]bool, searchWarnings []string, exploration *sessionEvidence) (Task, error) {
 	if strings.TrimSpace(planned.Title) == "" {
 		return Task{}, errors.New("TASK_PLAN_TITLE_REQUIRED")
 	}
@@ -209,6 +268,9 @@ func (s *Service) normalizePlan(root string, planned planModel, input Input, app
 		Runs:     []string{},
 		Status:   StatusPlanned,
 		Warnings: append([]string{}, searchWarnings...),
+	}
+	if exploration != nil {
+		task.SessionUserMessages = exploration.userTexts()
 	}
 	if task.App.Platform == "" {
 		task.App.Platform = strings.ToLower(stringValue(app["platform"]))
@@ -271,18 +333,24 @@ func (s *Service) normalizePlan(root string, planned planModel, input Input, app
 	seenPoints := map[string]bool{}
 	for index, source := range planned.Points {
 		text := strings.TrimSpace(source.Text)
-		if text == "" || seenPoints[text] {
+		if text == "" {
+			continue
+		}
+		if seenPoints[text] {
 			continue
 		}
 		seenPoints[text] = true
+		pointID := fmt.Sprintf("p%d", index+1)
+		basis := validateBasis(source.Basis, input, evidenceRefs, explorationUserTexts(exploration))
+		expected := strings.TrimSpace(source.Expected)
 		point := Point{
-			ID:       fmt.Sprintf("p%d", index+1),
+			ID:       pointID,
 			Text:     text,
-			Expected: strings.TrimSpace(source.Expected),
+			Basis:    basis,
+			Expected: expected,
 			Cases:    []string{},
 			Mocks:    []string{},
 		}
-		point.Basis = validateBasis(source.Basis, input, evidenceRefs)
 		if point.Basis == nil {
 			task.Warnings = append(task.Warnings, missingBasisWarning(point))
 		}
@@ -310,6 +378,23 @@ func (s *Service) normalizePlan(root string, planned planModel, input Input, app
 		}
 		if !point.New && source.New {
 			task.Warnings = append(task.Warnings, fmt.Sprintf("%s 复用了已有用例，new 已改为 false", point.ID))
+		}
+		if len(source.Checks) > 0 {
+			if !point.New {
+				return Task{}, fmt.Errorf("TASK_PLAN_CHECK_NEW_REQUIRED: %s", pointID)
+			}
+			if point.Basis == nil {
+				return Task{}, fmt.Errorf("TASK_PLAN_CHECK_BASIS_REQUIRED: %s", pointID)
+			}
+			checks := make([]PlanCheck, 0, len(source.Checks))
+			for checkIndex, rawCheck := range source.Checks {
+				check, err := normalizePlanCheck(rawCheck, exploration, pointID, checkIndex)
+				if err != nil {
+					return Task{}, err
+				}
+				checks = append(checks, check)
+			}
+			point.Checks = checks
 		}
 		seenMock := map[string]bool{}
 		for _, name := range source.Mocks {
@@ -356,7 +441,7 @@ func (s *Service) normalizePlan(root string, planned planModel, input Input, app
 	return task, nil
 }
 
-func validateBasis(source *Basis, input Input, evidenceRefs map[string]bool) *Basis {
+func validateBasis(source *Basis, input Input, evidenceRefs map[string]bool, sessionUserMessages []string) *Basis {
 	if source == nil {
 		return nil
 	}
@@ -374,17 +459,190 @@ func validateBasis(source *Basis, input Input, evidenceRefs map[string]bool) *Ba
 		}
 		return basis
 	case "user":
-		if !strings.Contains(input.Text, basis.Ref) {
-			return nil
+		if strings.Contains(input.Text, basis.Ref) {
+			return basis
 		}
-		return basis
+		for _, message := range sessionUserMessages {
+			if strings.Contains(message, basis.Ref) {
+				return basis
+			}
+		}
+		return nil
 	default:
 		return nil
 	}
 }
 
+func explorationUserTexts(exploration *sessionEvidence) []string {
+	if exploration == nil {
+		return nil
+	}
+	return exploration.userTexts()
+}
+
+// parseCheckNodeRef accepts JSON numbers like 1 or 1.0 as long as they are
+// integral, and reports non-integral or malformed values precisely.
+func parseCheckNodeRef(raw json.Number) (int, error) {
+	text := strings.TrimSpace(raw.String())
+	if text == "" {
+		return 0, errors.New("missing nodeRef")
+	}
+	if value, err := strconv.Atoi(text); err == nil {
+		return value, nil
+	}
+	if value, err := strconv.ParseFloat(text, 64); err == nil && value == float64(int(value)) {
+		return int(value), nil
+	}
+	return 0, fmt.Errorf("nodeRef %q is not an integer", text)
+}
+
+func normalizePlanCheck(source rawPlanCheck, exploration *sessionEvidence, pointID string, index int) (PlanCheck, error) {
+	locator := fmt.Sprintf("%s.checks[%d]", pointID, index)
+	observationID := strings.TrimSpace(source.ObservationID)
+	if observationID == "" {
+		return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_OBSERVATION_INVALID: %s", locator)
+	}
+	observation, ok := exploration.observation(observationID)
+	if !ok {
+		return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_OBSERVATION_INVALID: %s", locator)
+	}
+	condition := strings.TrimSpace(source.Condition)
+	if condition == "" {
+		condition = "text"
+	}
+	// inputValue and visual are deferred as plan candidates: the runtime cannot
+	// yet land them as deterministic assertions.
+	switch condition {
+	case "inputValue", "visual":
+		return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_CONDITION_UNSUPPORTED: %s", locator)
+	case "text", "checked":
+	default:
+		return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_CONDITION_UNSUPPORTED: %s", locator)
+	}
+	nodeRef, err := parseCheckNodeRef(source.NodeRef)
+	if err != nil {
+		return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_TARGET_INVALID: %s: %s", locator, err)
+	}
+	if nodeRef <= 0 {
+		return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_TARGET_INVALID: %s", locator)
+	}
+	node, ok := observation.node(nodeRef)
+	if !ok {
+		return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_TARGET_INVALID: %s", locator)
+	}
+	nodeID, nodeText := node.ID, node.Text
+	switch condition {
+	case "text":
+		if node.Editable || strings.TrimSpace(node.Text) == "" {
+			return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_CONDITION_UNSUPPORTED: %s", locator)
+		}
+		expected, ok := source.Expected.(string)
+		if !ok {
+			return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_EXPECTED_INVALID: %s", locator)
+		}
+		return PlanCheck{CheckID: planCheckID(pointID, index), ObservationID: observationID, NodeRef: nodeRef, NodeID: nodeID, NodeText: nodeText, Condition: "text", Expected: expected, Status: "suggested"}, nil
+	case "checked":
+		if observation.Method != "device.observe" || node.Checked == nil {
+			return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_CONDITION_UNSUPPORTED: %s", locator)
+		}
+		expected, ok := source.Expected.(bool)
+		if !ok {
+			return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_EXPECTED_INVALID: %s", locator)
+		}
+		return PlanCheck{CheckID: planCheckID(pointID, index), ObservationID: observationID, NodeRef: nodeRef, NodeID: nodeID, NodeText: nodeText, Condition: "checked", Expected: expected, Status: "suggested"}, nil
+	}
+	return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_CONDITION_UNSUPPORTED: %s", locator)
+}
+
+func planCheckID(pointID string, index int) string {
+	return fmt.Sprintf("%s.c%d", pointID, index+1)
+}
+
 func missingBasisWarning(point Point) string {
 	return fmt.Sprintf("%s 缺少断言依据，不执行：%s", point.ID, point.Text)
+}
+
+func resolvePlanChecks(point *Point, confirmation pointConfirmation) error {
+	if point == nil {
+		return errors.New("TASK_CONFIRMATIONS_INVALID")
+	}
+	accepted := map[string]bool{}
+	for _, checkID := range confirmation.AcceptedChecks {
+		accepted[strings.TrimSpace(checkID)] = true
+	}
+	rejected := map[string]bool{}
+	for _, checkID := range confirmation.RejectedChecks {
+		rejected[strings.TrimSpace(checkID)] = true
+	}
+	reviews := map[string]any{}
+	for _, review := range confirmation.CheckReviews {
+		reviews[strings.TrimSpace(review.CheckID)] = review.Expected
+	}
+	for checkID := range accepted {
+		if !planCheckExists(point.Checks, checkID) {
+			return fmt.Errorf("TASK_CHECK_CONFIRMATION_INVALID: %s:%s", point.ID, checkID)
+		}
+	}
+	for checkID := range rejected {
+		if !planCheckExists(point.Checks, checkID) {
+			return fmt.Errorf("TASK_CHECK_CONFIRMATION_INVALID: %s:%s", point.ID, checkID)
+		}
+	}
+	for index, check := range point.Checks {
+		checkID := strings.TrimSpace(check.CheckID)
+		if checkID == "" {
+			return fmt.Errorf("TASK_CHECK_CONFIRMATION_INVALID: %s.checks[%d]", point.ID, index)
+		}
+		// Only suggested candidates await a decision. Candidates already
+		// accepted or rejected keep their persisted adjudication; repeated
+		// decisions for them are idempotent retries, not new instructions.
+		if check.Status == "accepted" || check.Status == "rejected" {
+			continue
+		}
+		isAccepted := accepted[checkID]
+		isRejected := rejected[checkID]
+		if isAccepted == isRejected {
+			return fmt.Errorf("TASK_CHECK_CONFIRMATION_REQUIRED: %s:%s", point.ID, checkID)
+		}
+		if isRejected {
+			point.Checks[index].Status = "rejected"
+			continue
+		}
+		check.Status = "accepted"
+		if reviewed, exists := reviews[checkID]; exists {
+			if err := validateReviewedCheckExpected(check.Condition, reviewed); err != nil {
+				return fmt.Errorf("TASK_CHECK_REVIEW_INVALID: %s:%s", point.ID, checkID)
+			}
+			check.Expected = reviewed
+		}
+		point.Checks[index] = check
+	}
+	return nil
+}
+
+func planCheckExists(checks []PlanCheck, checkID string) bool {
+	for _, check := range checks {
+		if check.CheckID == checkID {
+			return true
+		}
+	}
+	return false
+}
+
+func validateReviewedCheckExpected(condition string, expected any) error {
+	switch condition {
+	case "checked":
+		if _, ok := expected.(bool); !ok {
+			return errors.New("checked expectation must be boolean")
+		}
+	case "text":
+		if _, ok := expected.(string); !ok {
+			return errors.New("text expectation must be string")
+		}
+	default:
+		return errors.New("unsupported condition")
+	}
+	return nil
 }
 
 func removeTaskWarning(task *Task, warning string) {
@@ -407,8 +665,11 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	if err != nil {
 		return nil, err
 	}
+	if task.Status != StatusPlanned {
+		return nil, fmt.Errorf("TASK_ALREADY_STARTED: %s: %s", id, task.Status)
+	}
 	confirm := boolParam(params, "confirm")
-	confirmations := map[string]string{}
+	confirmations := map[string]pointConfirmation{}
 	if raw, ok := params["confirmations"]; ok && raw != nil {
 		var entries []pointConfirmation
 		if err := convert(raw, &entries); err != nil {
@@ -416,44 +677,110 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 		}
 		for _, entry := range entries {
 			pointID := strings.TrimSpace(entry.PointID)
-			expected := strings.TrimSpace(entry.Expected)
-			if pointID == "" || expected == "" || confirmations[pointID] != "" {
+			if pointID == "" {
 				return nil, errors.New("TASK_CONFIRMATIONS_INVALID")
 			}
-			confirmations[pointID] = expected
+			if _, duplicate := confirmations[pointID]; duplicate {
+				return nil, errors.New("TASK_CONFIRMATIONS_INVALID")
+			}
+			seenAccepted := map[string]bool{}
+			for _, checkID := range entry.AcceptedChecks {
+				checkID = strings.TrimSpace(checkID)
+				if checkID == "" || seenAccepted[checkID] {
+					return nil, errors.New("TASK_CONFIRMATIONS_INVALID")
+				}
+				seenAccepted[checkID] = true
+			}
+			seenRejected := map[string]bool{}
+			for _, checkID := range entry.RejectedChecks {
+				checkID = strings.TrimSpace(checkID)
+				if checkID == "" || seenRejected[checkID] || seenAccepted[checkID] {
+					return nil, errors.New("TASK_CONFIRMATIONS_INVALID")
+				}
+				seenRejected[checkID] = true
+			}
+			seenReview := map[string]bool{}
+			for _, review := range entry.CheckReviews {
+				checkID := strings.TrimSpace(review.CheckID)
+				if checkID == "" || seenReview[checkID] || !seenAccepted[checkID] || review.Expected == nil {
+					return nil, errors.New("TASK_CONFIRMATIONS_INVALID")
+				}
+				seenReview[checkID] = true
+			}
+			confirmations[pointID] = entry
 		}
 	}
 	executable := []Point{}
 	taskChanged := false
 	for index := range task.Points {
 		point := &task.Points[index]
+		confirmation, hasConfirmation := confirmations[point.ID]
+		consumeConfirmation := false
+		if len(point.Checks) == 0 && hasConfirmation &&
+			(len(confirmation.AcceptedChecks) > 0 || len(confirmation.RejectedChecks) > 0 || len(confirmation.CheckReviews) > 0) {
+			return nil, fmt.Errorf("TASK_CHECK_CONFIRMATION_INVALID: %s", point.ID)
+		}
 		if point.Basis != nil && point.Basis.Type == "author" {
-			if confirmations[point.ID] == point.Expected {
-				delete(confirmations, point.ID)
+			if hasConfirmation && strings.TrimSpace(confirmation.Expected) == strings.TrimSpace(point.Expected) {
+				consumeConfirmation = true
 			}
 			if point.Expected == "" || point.Basis.Ref == "" {
 				return nil, fmt.Errorf("TASK_EXPECTATION_REQUIRED: %s", point.ID)
 			}
 		} else {
-			point.Basis = validateBasis(point.Basis, task.Input, nil)
+			point.Basis = validateBasis(point.Basis, task.Input, nil, task.SessionUserMessages)
 		}
+		// Expected confirmation applies only to new points whose expected
+		// outcome is not already backed by requirement or knowledge evidence.
 		if point.New && (point.Basis == nil || point.Basis.Type == "user") {
-			expected, ok := confirmations[point.ID]
-			if !ok {
+			if !hasConfirmation {
 				return nil, fmt.Errorf("TASK_EXPECTATION_REQUIRED: %s", point.ID)
 			}
-			delete(confirmations, point.ID)
+			expected := strings.TrimSpace(confirmation.Expected)
+			if expected == "" {
+				return nil, fmt.Errorf("TASK_EXPECTATION_REQUIRED: %s", point.ID)
+			}
+			consumeConfirmation = true
 			removeTaskWarning(&task, missingBasisWarning(*point))
 			point.Expected = expected
 			point.Basis = &Basis{Type: "author", Ref: "task.start.params.confirmations"}
 			taskChanged = true
+		}
+		if len(point.Checks) > 0 {
+			pendingReview := false
+			for _, check := range point.Checks {
+				if check.Status != "accepted" && check.Status != "rejected" {
+					pendingReview = true
+					break
+				}
+			}
+			if pendingReview && !hasConfirmation {
+				return nil, fmt.Errorf("TASK_CHECK_CONFIRMATION_REQUIRED: %s", point.ID)
+			}
+			if hasConfirmation {
+				if err := resolvePlanChecks(point, confirmation); err != nil {
+					return nil, err
+				}
+				consumeConfirmation = true
+			}
+			if pendingReview {
+				taskChanged = true
+			}
+		}
+		if consumeConfirmation {
+			delete(confirmations, point.ID)
 		}
 		if point.Basis != nil {
 			executable = append(executable, *point)
 		}
 	}
 	if len(confirmations) != 0 {
-		return nil, errors.New("TASK_CONFIRMATIONS_INVALID")
+		ids := make([]string, 0, len(confirmations))
+		for pointID := range confirmations {
+			ids = append(ids, pointID)
+		}
+		sort.Strings(ids)
+		return nil, fmt.Errorf("TASK_CONFIRMATIONS_INVALID: %s", strings.Join(ids, ","))
 	}
 	if len(executable) == 0 {
 		return nil, errors.New("TASK_NO_EXECUTABLE_POINTS")

@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "0c9e92660464d03bbf56e3c64b5dc377baa6311468a357fdae1014b2688eea1d"
+const SchemaHash = "4127db306b4bb257ddbf5898d36590afefcd047f3f2f4c561e69a6dd9ca3e1f7"
 const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2127,6 +2127,10 @@ type ObservationOrigin struct {
 	ConnectionHash string `json:"connectionHash"`
 }
 type ObservationProjection = string
+type PlannedMock struct {
+	Name string         `json:"name"`
+	Rule map[string]any `json:"rule"`
+}
 type PluginAccount struct {
 	AccountID      string               `json:"accountId"`
 	PluginID       string               `json:"pluginId"`
@@ -2608,6 +2612,49 @@ type StorageUsageWorkspace struct {
 	Bytes       int64  `json:"bytes"`
 	Runs        int64  `json:"runs"`
 }
+type Task struct {
+	ID                  string         `json:"id"`
+	Title               string         `json:"title"`
+	Input               TaskInput      `json:"input"`
+	App                 map[string]any `json:"app,omitempty,omitzero"`
+	Points              []TaskPoint    `json:"points"`
+	Devices             []string       `json:"devices"`
+	Runs                []string       `json:"runs"`
+	Status              string         `json:"status"`
+	Warnings            []string       `json:"warnings,omitempty,omitzero"`
+	PlannedMocks        []PlannedMock  `json:"plannedMocks,omitempty,omitzero"`
+	SessionUserMessages []string       `json:"sessionUserMessages,omitempty,omitzero"`
+}
+type TaskBasis struct {
+	Type string `json:"type"`
+	Ref  string `json:"ref"`
+}
+type TaskInput struct {
+	Text      string `json:"text,omitempty,omitzero"`
+	Issue     string `json:"issue,omitempty,omitzero"`
+	Mr        string `json:"mr,omitempty,omitzero"`
+	SessionID string `json:"sessionId,omitempty,omitzero"`
+}
+type TaskPlanCheck struct {
+	CheckID       string `json:"checkId"`
+	ObservationID string `json:"observationId"`
+	NodeRef       int64  `json:"nodeRef"`
+	NodeID        string `json:"nodeId,omitempty,omitzero"`
+	NodeText      string `json:"nodeText,omitempty,omitzero"`
+	Condition     string `json:"condition"`
+	Expected      any    `json:"expected"`
+	Status        string `json:"status"`
+}
+type TaskPoint struct {
+	ID       string          `json:"id"`
+	Text     string          `json:"text"`
+	Basis    TaskBasis       `json:"basis,omitempty,omitzero"`
+	Expected string          `json:"expected,omitempty,omitzero"`
+	Checks   []TaskPlanCheck `json:"checks,omitempty,omitzero"`
+	Cases    []string        `json:"cases"`
+	New      bool            `json:"new"`
+	Mocks    []string        `json:"mocks"`
+}
 type TextContains struct {
 	Mode  any    `json:"mode"`
 	Value string `json:"value"`
@@ -2912,6 +2959,7 @@ var Methods = map[string]MethodInfo{
 	"workspace.import":       {"view", true, false, "optional", "workspace import", "vilox_workspace", "view", "Import an archive into a new managed workspace.", "rpc", false},
 	"device.groups":          {"device.manage", true, false, "optional", "device groups", "vilox_device", "device", "List, save or remove named selections of device IDs.", "rpc", false},
 	"run.manage":             {"run", true, false, "required", "run manage", "vilox_run", "run", "Inspect run storage, pin runs against cleanup, unpin or remove finished runs.", "rpc", true},
+	"workspace.setDataScope": {"control.manual", true, true, "required", "workspace set-data-scope", "", "", "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.", "rpc", false},
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 

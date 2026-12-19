@@ -27,6 +27,13 @@ const (
 	ApprovalOverwriteCase     = "overwrite_case"
 	ApprovalNewCase           = "new_case"
 	ApprovalNewMock           = "new_mock"
+	ApprovalAppAction         = "app_action"
+)
+
+const (
+	OutcomeUnknown              = "unknown"
+	OutcomeApplied              = "applied"
+	OutcomeRejectedBeforeEffect = "rejected_before_effect"
 )
 
 type Target struct {
@@ -57,6 +64,7 @@ type Session struct {
 	Messages         []Message        `json:"messages"`
 	Calls            []ToolCall       `json:"calls"`
 	Pending          *Approval        `json:"pending,omitempty"`
+	OutcomeBlocked   bool             `json:"outcomeBlocked,omitempty"`
 	Result           map[string]any   `json:"result,omitempty"`
 	Error            string           `json:"error,omitempty"`
 	CreatedAt        string           `json:"createdAt"`
@@ -90,6 +98,9 @@ type ToolCall struct {
 	Method    string          `json:"method"`
 	Params    json.RawMessage `json:"params,omitempty"`
 	Status    string          `json:"status"`
+	Approval  string          `json:"approvalId,omitempty"`
+	Scope     string          `json:"dataScope,omitempty"`
+	Outcome   string          `json:"outcome,omitempty"`
 	Result    json.RawMessage `json:"result,omitempty"`
 	Error     string          `json:"error,omitempty"`
 	Evidence  []EvidenceRef   `json:"evidence,omitempty"`
@@ -108,6 +119,7 @@ type Approval struct {
 	Reason    string          `json:"reason"`
 	Method    string          `json:"method,omitempty"`
 	Params    json.RawMessage `json:"params,omitempty"`
+	Internal  map[string]any  `json:"internal,omitempty"`
 	Data      map[string]any  `json:"data,omitempty"`
 	CreatedAt string          `json:"createdAt"`
 }
