@@ -345,9 +345,13 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 		server.Runtime = lifecycle
 		lifecycle.ShutdownTimeout = orchestrator.ShutdownTimeout
-		lifecycle.SetShutdown(func(ctx context.Context) error {
-			return errors.Join(shutdownEngine(ctx, orch, n, registry.Processes, db), harmonyProvider.Close(ctx))
-		}, cancel)
+		// Domain teardown has exactly one owner: the serving path that runs
+		// after exit() cancels the Engine, the same path a signal already
+		// takes. The lifecycle only drains request admission and publishes
+		// state — running shutdown work here too would close the orchestrator,
+		// netplane and provider processes twice, the second time concurrent
+		// with this process's deferred release.
+		lifecycle.SetExit(cancel)
 		if taken != nil {
 			if err := taken.Ack(); err != nil {
 				return err
@@ -387,12 +391,4 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return err
 	})
 	return e
-}
-
-func shutdownEngine(ctx context.Context, orch *orchestrator.Orchestrator, n *netplane.Netplane, processes *providers.ManagedProcesses, db *store.Store) error {
-	runErr := orch.Close(ctx)
-	macErr := netplane.RestoreMacSystemProxy(ctx, db.Root)
-	// Restoring a physical device's Wi-Fi proxy still needs its live runner.
-	captureErr := n.Close()
-	return errors.Join(runErr, macErr, captureErr, processes.StopAll(ctx))
 }

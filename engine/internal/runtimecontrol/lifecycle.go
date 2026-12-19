@@ -40,12 +40,13 @@ type Lifecycle struct {
 	inflight   int
 	lastDone   time.Time
 	drained    chan struct{}
-	shutdown   func(context.Context) error
 	exit       func()
 	stopping   bool
 	finalizing bool
 	// ShutdownTimeout is configured by the composition root before serving.
-	// It bounds this observation, never the lifetime of a domain shutdown owner.
+	// It bounds only the drain of in-flight requests: domain shutdown owners
+	// run after exit() on the serving path with their own budgets, so a slow
+	// drain never eats the time their cleanup needs.
 	ShutdownTimeout time.Duration
 }
 
@@ -56,8 +57,7 @@ func NewLifecycle(paths Paths, instance Instance) (*Lifecycle, error) {
 	c := &Lifecycle{paths: paths, instance: instance, drained: drained, ShutdownTimeout: 2 * time.Minute}
 	return c, c.paths.Write("instance", instance)
 }
-func (c *Lifecycle) SetShutdown(shutdown func(context.Context) error, exit func()) {
-	c.shutdown = shutdown
+func (c *Lifecycle) SetExit(exit func()) {
 	c.exit = exit
 }
 
@@ -141,14 +141,30 @@ func (c *Lifecycle) Stop(drain bool) (Status, error) {
 		c.mu.Unlock()
 		return c.Status(), errors.New("ENGINE_BUSY")
 	}
-	// The closing record carries this generation's identity for the same
-	// reason Stopped does: it is the last write before the drain, and a
-	// successor that takes over mid-drain republishes its own ready record
-	// over it — the record never claims a generation down while its
-	// replacement is up.
-	c.instance.Phase = "closing"
-	err := c.paths.Write("instance", c.instance)
+	// The closing record obeys the same ownership rule as Stopped: a handover
+	// successor publishes its own ready record while this generation is still
+	// draining, and overwriting that with closing would tell every launcher
+	// the service is leaving while its replacement already serves. When the
+	// record names another runtime, this generation's stop is meaningless.
+	var current Instance
+	owned := true
+	if readErr := c.paths.Read("instance", &current); readErr == nil && current.RuntimeID != c.instance.RuntimeID {
+		owned = false
+	}
+	var err error
+	if owned {
+		// The closing record carries this generation's identity for the same
+		// reason Stopped does: it is the last write before the drain, and a
+		// successor that takes over mid-drain republishes its own ready record
+		// over it — the record never claims a generation down while its
+		// replacement is up.
+		c.instance.Phase = "closing"
+		err = c.paths.Write("instance", c.instance)
+	}
 	c.mu.Unlock()
+	if !owned {
+		return c.Status(), ErrEngineClosing
+	}
 	if err != nil {
 		return Status{}, err
 	}
@@ -165,37 +181,34 @@ func (c *Lifecycle) StartStop() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), c.ShutdownTimeout)
 		defer cancel()
-		var err error
 		// A cleanup request may enter while draining. Recheck the current counter
-		// under the admission lock, then seal every domain request before closing
-		// services; a previously closed drained channel is not a final barrier.
+		// under the admission lock, then seal every domain request before exit;
+		// a previously closed drained channel is not a final barrier. A drain
+		// that outlives its budget never skips the exit: the serving path owns
+		// domain shutdown after cancel and must run whether or not the last
+		// request answered in time.
+		var drainedCleanly bool
 		for {
 			c.mu.Lock()
-			err = ctx.Err()
-			if err == nil && c.inflight == 0 {
+			if ctx.Err() != nil || c.inflight == 0 {
+				drainedCleanly = c.inflight == 0
 				c.finalizing = true
 				c.mu.Unlock()
 				break
 			}
 			drained := c.drained
 			c.mu.Unlock()
-			if err != nil {
-				break
-			}
 			select {
 			case <-drained:
 			case <-ctx.Done():
 			}
 		}
-		if err == nil && c.shutdown != nil {
-			err = c.shutdown(ctx)
+		if !drainedCleanly {
+			slog.Error("engine drain timed out with requests in flight", "inFlight", c.InFlight())
 		}
 		c.mu.Lock()
 		c.stopping = false
 		c.mu.Unlock()
-		if err != nil {
-			slog.Error("engine shutdown failed", "error", err)
-		}
 		if c.exit != nil {
 			c.exit()
 		}
