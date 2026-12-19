@@ -257,7 +257,12 @@ func (a *Authority) ObserveProjection(ctx context.Context, id string, projection
 	if errors.Is(err, occupy.ErrBusy) && a.occupancy.WriteOwner(id).Run != "" {
 		return a.runEvidence(id)
 	}
-	if !providers.RunnerDeathTransport(err) || !providers.SupportsRunnerRecovery(device) {
+	// Death evidence is the same as the input paths: the transport fingerprint
+	// covers a refused listener, and the binding-level refusal counts once the
+	// launcher exit confirms the runner died underneath. Reads share the input
+	// criterion exactly; a second, narrower test here would leave observe-first
+	// deaths unrecovered while the next act rebuilds the same runner.
+	if !a.runnerDeathEvidence(device, err) {
 		return Observation{}, err
 	}
 	// The first read has already proven the runner dead and released the
