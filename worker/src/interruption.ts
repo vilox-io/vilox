@@ -86,6 +86,21 @@ interface SystemDialogRule {
   packages: readonly string[];
   buttons: readonly string[];
 }
+// Relationship with the engine table: the single product source for declared
+// system dialogs is SystemDialogs in the engine (engine/internal/providers).
+// Entries declared there are answered inline by the engine itself at every
+// observation consumption point — run steps and agent sessions alike — before
+// this file ever sees them. This table remains load-bearing for the two gaps
+// the engine table does not cover yet: permission/ANR dialogs whose dynamic
+// body copy has no honest static anchor (they could not be ported into the
+// engine's double-anchored contract without inventing evidence), and
+// act-time interruptions, where a popup surfaces mid-input, the operation
+// fails as a missing target, and only this hook can answer and redispatch
+// within the original deadline. Porting an entry into the engine table does
+// not make this copy dead: act-time recovery still needs it, and the engine's
+// inline answer simply wins first for read paths. The end-state direction is
+// engine-owned declarations feeding both lanes; keep both tables consistent
+// until act-time settling moves into the engine as well.
 const SYSTEM_DIALOGS: Record<string,readonly SystemDialogRule[]> = {
   android: [
     {

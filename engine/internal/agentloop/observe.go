@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"time"
 
@@ -208,13 +209,21 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 	}
 	var transition *liveScreen
 	appMismatch := false
+	// The last evaluated frame's foreground facts: they decide which terminal
+	// verdict an exhausted budget reports and which frame is worth archiving.
+	lastApp := ""
+	lastSystemForeground := false
+	var lastFrame map[string]any
+	terminal := func() error {
+		return s.foregroundFailure(ctx, session.WorkspaceID, lastApp, lastSystemForeground, lastFrame)
+	}
 	for {
 		result, err := s.Call(ctx, session.WorkspaceID, method, params)
 		if err != nil {
 			// A read that the budget interrupts mid-flight carries no new
 			// frame, so the verdict still belongs to the last evaluated one.
 			if appMismatch && ctx.Err() == context.DeadlineExceeded {
-				return nil, errors.New("AGENT_APP_CHANGED")
+				return nil, terminal()
 			}
 			return nil, err
 		}
@@ -232,6 +241,11 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 		// per frame, so a target that returns to the foreground converges
 		// normally no matter how long it was absent.
 		appMismatch = targetApp != "" && stringValue(view["appId"]) != targetApp
+		if appMismatch {
+			lastApp = stringValue(view["appId"])
+			lastSystemForeground, _ = view["systemForeground"].(bool)
+			lastFrame = view
+		}
 		switch {
 		case launchedApp != "":
 			// Launch acceptance may precede the first foreground frame. A
@@ -248,9 +262,12 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 			// transient user switch all suspend it while it stays installed.
 			// Nothing returns here: the loop keeps polling inside the budget,
 			// and only a mismatch still standing when the budget ends becomes
-			// the app change this verdict protects inputs against. The
-			// checkActionScreen read before every dispatch stays outside the
-			// budget and therefore fails the first mismatched frame as before.
+			// the app change this verdict protects inputs against. Declared
+			// system dialogs in front of the target are answered inside the
+			// session's own read path, so a converging frame here is already
+			// the settled screen; what still mismatches at the deadline is
+			// either an undeclared system surface or a genuinely different
+			// foreground, and both fail the input they were about to validate.
 		case wait:
 			next := compactScreen(ToolCall{Params: encode(params)}, view)
 			if next == nil || next.AppID != session.Screen.AppID || !sameObservedScreen(next, session.Screen) {
@@ -268,12 +285,48 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 		select {
 		case <-ctx.Done():
 			if appMismatch && ctx.Err() == context.DeadlineExceeded {
-				return nil, errors.New("AGENT_APP_CHANGED")
+				return nil, terminal()
 			}
 			return nil, ctx.Err()
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
+}
+
+// foregroundFailure is the terminal verdict for a convergence budget that
+// expired with the target app still out of the foreground. An undeclared
+// system-owned foreground is its own failure class: the session cannot act
+// there and nothing declared it answerable, so the audit must be able to tell
+// it apart from the target being replaced by another application. Either way
+// the last mismatched frame is archived as durable evidence — the failure
+// record so far carried only a bare error code with no proof of what the
+// device actually showed.
+func (s *Service) foregroundFailure(ctx context.Context, workspace, foreground string, system bool, frame map[string]any) error {
+	evidence := ""
+	if frame != nil && s.Evidence != nil {
+		if _, refs, err := s.preserveObservation(ctx, workspace, "device.observe", frame); err == nil {
+			for _, ref := range refs {
+				if ref.Kind == "tree" {
+					evidence = ref.Ref
+					break
+				}
+			}
+			if evidence == "" && len(refs) > 0 {
+				evidence = refs[0].Ref
+			}
+		}
+	}
+	detail := ""
+	if foreground != "" {
+		detail = fmt.Sprintf(": foreground %s", foreground)
+	}
+	if evidence != "" {
+		detail += fmt.Sprintf(", evidence %s", evidence)
+	}
+	if system {
+		return fmt.Errorf("AGENT_SYSTEM_DIALOG_UNHANDLED%s", detail)
+	}
+	return fmt.Errorf("AGENT_APP_CHANGED%s", detail)
 }
 
 // A model decision can outlive the screen it addressed. Inspect the current

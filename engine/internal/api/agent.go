@@ -88,9 +88,40 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 				if err != nil {
 					return nil, err
 				}
+				// Agent sessions settle declared system dialogs at the same
+				// point capture runs do: on the frame the read just paid for,
+				// through the platform's own answering channel, under the
+				// workspace systemDialogs policy both lanes share. The frame
+				// itself is returned as read — the caller's convergence loop
+				// discards it for what it is and the next read observes the
+				// settled screen, exactly as a step's re-read does. The
+				// foreground-ownership fact is exposed for the caller's
+				// terminal error classification; it never reaches the model
+				// projection.
+				// Only a live frame may be answered: a run-evidence replay of
+				// an executing run belongs to that run's own dialog policy,
+				// and tapping beside it would double-drive the device.
+				// Business frames skip even the device lookup — the
+				// cross-platform package gate is a string comparison.
+				systemForeground := false
+				if observation.Source == "live" && orchestrator.SystemDialogOwnerCandidate(observation.AppID) {
+					// The candidate gate already proves a system package owns
+					// the foreground; the exact device lookup refines it and
+					// performs the answer. A failed lookup still owes the
+					// caller the ownership fact for classification.
+					systemForeground = true
+					if device, deviceErr := s.Authority.LiveDevice(callCtx, str(params, "deviceId")); deviceErr == nil {
+						settle, settleErr := s.Orchestrator.AnswerAgentDialogs(callCtx, ws, device, observation.AppID, observation.Tree)
+						systemForeground = settle.SystemForeground
+						if settleErr != nil {
+							slog.WarnContext(callCtx, "agent system dialog settle failed", "error", settleErr)
+						}
+					}
+				}
 				return map[string]any{
 					"tree": observation.Tree, "appId": observation.AppID, "stale": observation.Stale,
 					"source": observation.Source, "capturedAt": observation.CapturedAt,
+					"systemForeground": systemForeground,
 				}, nil
 			}
 			if method == "app.launch" {

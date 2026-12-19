@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"slices"
 	"time"
@@ -13,6 +14,20 @@ import (
 
 func systemDialogPackage(platform, pkg string) bool {
 	return slices.Contains(providers.SystemDialogApps(platform), pkg)
+}
+
+// SystemDialogOwnerCandidate reports whether a foreground owner is a declared
+// system package on any platform. It is the cheap gate ahead of device
+// resolution: business frames — the overwhelming majority — are rejected by
+// string comparison alone, and only a genuine system surface pays the live
+// device lookup the exact platform check requires.
+func SystemDialogOwnerCandidate(pkg string) bool {
+	for _, platform := range []string{"android", "ios", "harmony"} {
+		if systemDialogPackage(platform, pkg) {
+			return true
+		}
+	}
+	return false
 }
 
 func systemDialogsAccepted(workspace contracts.Workspace) bool {
@@ -161,55 +176,79 @@ func lowerASCII(b byte) byte {
 	return b
 }
 
-// dismissSystemDialogs answers the OS popups the platform contract declares
-// answerable, in place, before the caller re-reads the screen. The tap goes
-// through the same provider the step uses, so the executor applies its own
-// coordinate admission: a button that moved or vanished underneath us is the
-// executor's failure to report, never a blind press. The observation is one
-// the caller already paid for; only a dialog actually present costs a tap.
-func (c *cellRun) dismissSystemDialogs(ctx context.Context, observation contracts.Observation) bool {
-	if !systemDialogsAccepted(c.workspace) {
-		return false
-	}
+// answerDeclaredDialogsInFrame is the shared detection-and-answer pass both
+// capture-run steps and agent sessions consume. It answers the OS popups the
+// platform contract declares answerable, in place, before the caller re-reads
+// the screen. Detection runs on an observation the caller already paid
+// for, so only a dialog actually present costs a tap. The shell-channel
+// provider path is authoritative where it exists — Harmony's declared popups
+// are sceneboard UIExtension surfaces the executor's act path cannot settle
+// (no focused window carries the overlay's bundle), so the provider drives the
+// foreground tap through its shell channel. Platforms without such a channel
+// fall through to executorTap, whose own admission still governs the press: a
+// button that moved or vanished underneath is the executor's failure to
+// report, never a blind press.
+func answerDeclaredDialogsInFrame(ctx context.Context, provider providers.Provider, device contracts.Device,
+	frame contracts.Observation, executorTap func(context.Context, int64, int64) error, logArgs ...any) bool {
 	dismissed := false
-	for _, dialog := range providers.SystemDialogs(c.device.Platform) {
-		bounds := dialogButtonBounds(observation, dialog)
+	for _, dialog := range providers.SystemDialogs(device.Platform) {
+		bounds := dialogButtonBounds(frame, dialog)
 		if bounds == nil {
 			continue
 		}
 		x := (bounds[0] + bounds[2]) / 2
 		y := (bounds[1] + bounds[3]) / 2
 
-		// The platform owns how a system overlay is answered. Harmony's
-		// declared popups are sceneboard UIExtension surfaces the executor's
-		// act path cannot settle (no focused window carries the overlay's
-		// bundle), so the provider drives the foreground tap through its shell
-		// channel. Platforms without such a channel fall through to the
-		// executor, whose own admission still governs the press.
-		if answerer, ok := c.provider.(interface {
+		if answerer, ok := provider.(interface {
 			DismissSystemDialog(context.Context, contracts.Device, int64, int64) (bool, error)
 		}); ok {
-			answered, err := answerer.DismissSystemDialog(ctx, c.device, x, y)
+			answered, err := answerer.DismissSystemDialog(ctx, device, x, y)
 			switch {
 			case err != nil:
 				slog.WarnContext(ctx, "system dialog answer channel failed",
-					"runId", c.runID, "button", dialog.ButtonID, "error", err)
+					append(append([]any{}, logArgs...), "button", dialog.ButtonID, "error", err)...)
 			case answered:
 				dismissed = true
 				slog.InfoContext(ctx, "system dialog answered",
-					"runId", c.runID, "button", dialog.ButtonID, "x", x, "y", y)
+					append(append([]any{}, logArgs...), "button", dialog.ButtonID, "x", x, "y", y)...)
 			}
 			continue
 		}
 
+		if executorTap == nil {
+			continue
+		}
+		// A dismissal failure is deliberately silent toward the caller: the
+		// next observation still sees the dialog and reports it exactly as
+		// it would without this pass, so nothing is masked.
+		err := executorTap(ctx, x, y)
+		switch {
+		case err != nil:
+			slog.WarnContext(ctx, "system dialog answer transport failed",
+				append(append([]any{}, logArgs...), "button", dialog.ButtonID, "error", err)...)
+		default:
+			dismissed = true
+			slog.InfoContext(ctx, "system dialog answered",
+				append(append([]any{}, logArgs...), "button", dialog.ButtonID, "x", x, "y", y)...)
+		}
+	}
+	return dismissed
+}
+
+// dismissSystemDialogs answers declared popups on a step's own frame. The
+// executor fallback mirrors the device-act path exactly: the app is the live
+// foreground owner of this frame, the point target is the executor's array
+// form, and the timeout keeps a wedged read inside one bounded operation
+// instead of hanging the step's own deadline.
+func (c *cellRun) dismissSystemDialogs(ctx context.Context, observation contracts.Observation) bool {
+	if !systemDialogsAccepted(c.workspace) {
+		return false
+	}
+	return answerDeclaredDialogsInFrame(ctx, c.provider, c.device, observation, func(ctx context.Context, x, y int64) error {
 		sequence, err := c.nextSequence()
 		if err != nil {
-			return dismissed
+			return err
 		}
-		// The command mirrors the device-act path exactly: the app is the live
-		// foreground owner of this frame, the point target is the executor's
-		// array form, and the timeout keeps a wedged read inside one bounded
-		// operation instead of hanging the step's own deadline.
 		params := map[string]any{
 			"app":       observation.AppContext,
 			"target":    map[string]any{"point": []int64{x, y}},
@@ -226,25 +265,15 @@ func (c *cellRun) dismissSystemDialogs(ctx context.Context, observation contract
 			Params:          params,
 			TimeoutMs:       15000,
 		}
-		// A dismissal failure is deliberately silent toward the step outcome:
-		// the caller's next observation still sees the dialog and reports
-		// OBSERVATION_SYSTEM_DIALOG exactly as it would without this pass,
-		// so nothing is masked.
 		reply, err := c.provider.Execute(ctx, c.device, command)
 		switch {
 		case err != nil:
-			slog.WarnContext(ctx, "system dialog answer transport failed",
-				"runId", c.runID, "button", dialog.ButtonID, "error", err)
+			return err
 		case reply.Status != "completed":
-			slog.WarnContext(ctx, "system dialog answer not completed",
-				"runId", c.runID, "button", dialog.ButtonID, "status", reply.Status, "code", reply.Code)
-		default:
-			dismissed = true
-			slog.InfoContext(ctx, "system dialog answered",
-				"runId", c.runID, "button", dialog.ButtonID, "x", x, "y", y)
+			return fmt.Errorf("system dialog answer not completed: status %s code %s", reply.Status, reply.Code)
 		}
-	}
-	return dismissed
+		return nil
+	}, "runId", c.runID)
 }
 
 // settleSystemDialog gates one observation before a step's loop consumes it:
