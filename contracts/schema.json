@@ -12574,6 +12574,10 @@
     "runtimeId": {
      "type": "string"
     },
+    "runtimeRoot": {
+     "type": "string",
+     "description": "Runtime registry root this Engine instance belongs to. Stop confirmation resolves the instance record and engine lock under exactly this root."
+    },
     "storeId": {
      "type": "string"
     },
@@ -12622,6 +12626,7 @@
    },
    "required": [
     "runtimeId",
+    "runtimeRoot",
     "storeId",
     "stateRoot",
     "socket",

@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "73cae1a22f0a19d2563dea27abbb8bb963c92078275dd3a7f2ee919e57c83961"
+const SchemaHash = "971dfd1a3ec1e80384c68ca60f5dec13948d16760c4b7da14e0b7e3f7fc47d4d"
 const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1183,6 +1183,7 @@ type DiscoveryFailure struct {
 }
 type EngineStatus struct {
 	RuntimeID       string           `json:"runtimeId"`
+	RuntimeRoot     string           `json:"runtimeRoot"`
 	StoreID         string           `json:"storeId"`
 	StateRoot       string           `json:"stateRoot"`
 	Socket          string           `json:"socket"`

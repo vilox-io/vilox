@@ -10,6 +10,7 @@ import (
 
 type Instance struct {
 	RuntimeID       string `json:"runtimeId"`
+	RuntimeRoot     string `json:"runtimeRoot"`
 	StoreID         string `json:"storeId"`
 	StateRoot       string `json:"stateRoot"`
 	Socket          string `json:"socket"`
@@ -51,6 +52,10 @@ type Lifecycle struct {
 }
 
 func NewLifecycle(paths Paths, instance Instance) (*Lifecycle, error) {
+	// The instance records its own registry root: a stop confirmation must
+	// resolve the instance record and engine lock under exactly this root,
+	// never under whatever root the caller happened to select.
+	instance.RuntimeRoot = paths.Root
 	instance.Phase = "ready"
 	drained := make(chan struct{})
 	close(drained)

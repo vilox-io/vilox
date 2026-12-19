@@ -129,34 +129,49 @@ func engineCommand(root, socket string, stateExplicit bool, args []string) int {
 		}
 		waitCtx, cancelWait := context.WithTimeout(operation, 3*time.Minute)
 		defer cancelWait()
-		if l.ExplicitSocket() {
-			// An explicit socket belongs to its own instance, whose runtime
-			// root may differ from the one this CLI resolves; waiting on
-			// paths.Lock could sleep on an unrelated engine's lock. The exact
-			// confirmation is the process that accepted the stop: the receipt
-			// names its PID, and it no longer answers because its socket is
-			// removed before exit. The closing receipt stays the result —
-			// dialing the removed socket again would only fail.
-			var receipt struct {
-				PID int `json:"pid"`
-			}
-			raw, ok := result.(json.RawMessage)
-			if !ok || json.Unmarshal(raw, &receipt) != nil || receipt.PID <= 0 {
-				err = errors.New("RUNTIME_STOP_RECEIPT_INVALID: engine.stop returned no process identity to confirm")
-				break
-			}
-			err = waitProcessExit(waitCtx, receipt.PID)
+		// One close chain for explicit and default selections: the receipt
+		// itself names the instance's own registry root, so the confirmation
+		// never depends on which root this CLI resolved. The engine lock is
+		// released by the kernel when the process terminates — zombie or not
+		// — and the final instance record is read while holding that lock,
+		// so a successor taking over mid-drain is detected instead of being
+		// misread as the target's end. Nothing here dials the removed socket.
+		var receipt struct {
+			RuntimeID   string `json:"runtimeId"`
+			RuntimeRoot string `json:"runtimeRoot"`
+		}
+		raw, ok := result.(json.RawMessage)
+		if !ok || json.Unmarshal(raw, &receipt) != nil || receipt.RuntimeID == "" || receipt.RuntimeRoot == "" {
+			err = errors.New("RUNTIME_STOP_RECEIPT_INVALID: engine.stop returned no registry identity to confirm")
 			break
 		}
-		// The engine lock is released by the OS when the process exits; it is
-		// the liveness fact, so no polling of the status record is needed.
-		lock, lockErr := paths.Lock(waitCtx, "engine", true)
-		if lockErr != nil {
-			err = lockErr
+		targetPaths := runtimecontrol.Paths{Root: receipt.RuntimeRoot}
+		var record runtimecontrol.Instance
+		if readErr := targetPaths.Read("instance", &record); readErr != nil || record.RuntimeID != receipt.RuntimeID {
+			err = errors.New("RUNTIME_STOP_UNCONFIRMED: the registry record no longer belongs to the instance that accepted the stop")
 			break
 		}
+		var lock *runtimecontrol.Lock
+		lock, err = targetPaths.Lock(waitCtx, "engine", true)
+		if err != nil {
+			break
+		}
+		record = runtimecontrol.Instance{}
+		err = targetPaths.Read("instance", &record)
 		lock.Close()
-		result, err = l.ReadStatus(waitCtx)
+		if err != nil {
+			break
+		}
+		if record.RuntimeID != receipt.RuntimeID {
+			err = errors.New("RUNTIME_STOP_UNCONFIRMED: another engine generation owns the registry record now")
+			break
+		}
+		result = runtimecontrol.Status{Instance: record}
+		if record.Phase == "interrupted" {
+			err = errors.New("ENGINE_STOP_INTERRUPTED: the engine terminated without completing its shutdown")
+		} else if record.Phase != "stopped" {
+			err = fmt.Errorf("RUNTIME_STOP_UNCONFIRMED: the final record of the instance reads phase %q", record.Phase)
+		}
 	default:
 		return usageError("vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
 	}
