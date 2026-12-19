@@ -38,11 +38,31 @@ function configError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function syntacticDiagnostics(fileName: string, source: string): readonly ts.Diagnostic[] {
+  const options: ts.CompilerOptions = {
+    target: ts.ScriptTarget.ES2023,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    noLib: true,
+    noResolve: true,
+    noEmit: true,
+  };
+  const host = ts.createCompilerHost(options);
+  host.getSourceFile = (name, languageVersion) =>
+    name === fileName ? ts.createSourceFile(name, source, languageVersion, true, ts.ScriptKind.TS) : undefined;
+  host.fileExists = (name) => name === fileName;
+  host.readFile = (name) => (name === fileName ? source : undefined);
+  host.writeFile = () => undefined;
+  const program = ts.createProgram([fileName], options, host);
+  const sourceFile = program.getSourceFile(fileName);
+  return sourceFile ? program.getSyntacticDiagnostics(sourceFile) : [];
+}
+
 function parseConfigSource(config: string): ts.SourceFile {
   const sourceFile = ts.createSourceFile("vilox.config.ts", config, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const parseDiagnostics = (sourceFile as ts.SourceFile & { parseDiagnostics?: ts.Diagnostic[] }).parseDiagnostics ?? [];
-  if (parseDiagnostics.length > 0) {
-    const diagnostic = parseDiagnostics[0];
+  const diagnostics = syntacticDiagnostics("vilox.config.ts", config);
+  if (diagnostics.length > 0) {
+    const diagnostic = diagnostics[0];
     throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
   }
   return sourceFile;
@@ -106,30 +126,31 @@ function defineConfigObjectArg(call: ts.CallExpression): ts.ObjectLiteralExpress
   return first && ts.isObjectLiteralExpression(first) ? first : undefined;
 }
 
-function findConfigObject(sourceFile: ts.SourceFile): ts.ObjectLiteralExpression | undefined {
+function unwrapConfigExpression(expression: ts.Expression): ts.Expression {
+  let current = expression;
+  for (;;) {
+    if (ts.isParenthesizedExpression(current) || ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) || ts.isTypeAssertionExpression(current) ||
+      ts.isNonNullExpression(current)) {
+      current = current.expression;
+      continue;
+    }
+    return current;
+  }
+}
+
+function findConfigObject(sourceFile: ts.SourceFile): ts.ObjectLiteralExpression {
   for (const statement of sourceFile.statements) {
     if (!ts.isExportAssignment(statement) || statement.isExportEquals) continue;
-    const expression = statement.expression;
+    const expression = unwrapConfigExpression(statement.expression);
     if (ts.isObjectLiteralExpression(expression)) return expression;
     if (ts.isCallExpression(expression)) {
       const object = defineConfigObjectArg(expression);
       if (object) return object;
     }
+    throw new Error("export default must be a defineConfig object literal");
   }
-  let found: ts.ObjectLiteralExpression | undefined;
-  const visit = (node: ts.Node): void => {
-    if (found) return;
-    if (ts.isCallExpression(node)) {
-      const object = defineConfigObjectArg(node);
-      if (object) {
-        found = object;
-        return;
-      }
-    }
-    node.forEachChild(visit);
-  };
-  visit(sourceFile);
-  return found;
+  throw new Error("config has no export default object");
 }
 
 function moduleScopeIdConstant(sourceFile: ts.SourceFile): string | undefined {
@@ -147,12 +168,11 @@ function moduleScopeIdConstant(sourceFile: ts.SourceFile): string | undefined {
 function analyzePlatform(
   sourceFile: ts.SourceFile,
   config: string,
-  configObject: ts.ObjectLiteralExpression | undefined,
+  configObject: ts.ObjectLiteralExpression,
   platform: string,
   idConstant: string | undefined,
 ): LabConfigPlatformAnalysis {
   try {
-    if (!configObject) return { found: false };
     const outerProps = objectProperties(configObject, sourceFile);
     const appProp = lastProp(outerProps, "app");
     if (!appProp) return { found: false };
@@ -236,9 +256,9 @@ function parseFragment(block: string): { properties: LabProp[]; sourceFile: ts.S
   const wrapperPrefix = "const __vilox_fragment = {";
   const wrapped = wrapperPrefix + block + "\n};\n";
   const sourceFile = ts.createSourceFile("fragment.ts", wrapped, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const parseDiagnostics = (sourceFile as ts.SourceFile & { parseDiagnostics?: ts.Diagnostic[] }).parseDiagnostics ?? [];
-  if (parseDiagnostics.length > 0) {
-    const diagnostic = parseDiagnostics[0];
+  const diagnostics = syntacticDiagnostics("fragment.ts", wrapped);
+  if (diagnostics.length > 0) {
+    const diagnostic = diagnostics[0];
     throw new Error(ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"));
   }
   const statement = sourceFile.statements[0];
@@ -376,7 +396,6 @@ function updateLabPlatformBlock(
 ): { text: string; changed: boolean } {
   const sourceFile = parseConfigSource(src);
   const configObject = findConfigObject(sourceFile);
-  if (!configObject) return { text: src, changed: false };
   const appProp = lastProp(objectProperties(configObject, sourceFile), "app");
   if (!appProp) return { text: src, changed: false };
   if (appProp.shorthand || !appProp.object) throw new Error("app must be an object literal");
@@ -395,7 +414,6 @@ function updateLabPlatformBlock(
 
   const reparsed = parseConfigSource(updated);
   const configObject2 = findConfigObject(reparsed);
-  if (!configObject2) throw new Error("LAB_CONFIG_INVALID");
   const appProp2 = lastProp(objectProperties(configObject2, reparsed), "app");
   if (!appProp2 || appProp2.shorthand || !appProp2.object) throw new Error("platform must be an object literal");
   const platformProp2 = lastProp(objectProperties(appProp2.object, reparsed), platform);
@@ -490,7 +508,6 @@ function mergeLabConfigInput(input: LabMergeInput): { config: string; changed: b
   }
   const sourceFile = parseConfigSource(updated);
   const configObject = findConfigObject(sourceFile);
-  if (!configObject) throw new Error("LAB_CONFIG_INVALID");
   const outerProps = objectProperties(configObject, sourceFile);
   const appProp = lastProp(outerProps, "app");
   if (!appProp) {

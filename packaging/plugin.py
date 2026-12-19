@@ -32,7 +32,8 @@ IGNORE_PATTERNS = (*SOURCES.IGNORED, *SOURCES.IGNORED_FILES,
                    '*.log', 'DerivedData', '*.xcuserstate')
 IGNORED = shutil.ignore_patterns(*IGNORE_PATTERNS)
 REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runner.js',
-            'worker/dist/index.js', 'native/vilox-device.apk',
+            'worker/dist/index.js', 'worker/dist/outline.js', 'worker/dist/lab-config.js',
+            'native/vilox-device.apk',
             'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
 if sys.platform == 'darwin':
     REQUIRED += ('bin/vilox-ios-webinspector', 'native/ios-simulator/vilox-simulator.xctestrun',
