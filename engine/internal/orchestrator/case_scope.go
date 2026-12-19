@@ -16,6 +16,8 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
+	"github.com/vilox-io/vilox/engine/internal/errs"
+	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
@@ -38,10 +40,11 @@ type CaseSummary struct {
 }
 
 type CaseView struct {
-	Path     string           `json:"path"`
-	Source   string           `json:"source"`
-	Steps    []recording.Step `json:"steps,omitempty"`
-	Editable bool             `json:"editable"`
+	DraftOrigin *contracts.CaseDraftOrigin `json:"draftOrigin,omitempty"`
+	Path        string                     `json:"path"`
+	Source      string                     `json:"source"`
+	Steps       []recording.Step           `json:"steps,omitempty"`
+	Editable    bool                       `json:"editable"`
 }
 
 type CaseCheck struct {
@@ -59,8 +62,16 @@ func (o *Orchestrator) caseRoot(ctx context.Context, workspace string) (contract
 	if err != nil {
 		return contracts.Workspace{}, nil, err
 	}
+	finish := executiontrace.Stage(ctx, "case.openRoot")
 	root, err := os.OpenRoot(w.Root)
+	finish()
 	if err != nil {
+		return contracts.Workspace{}, nil, err
+	}
+	// Opening a user-managed directory can block in the OS permission
+	// prompt. A cancelled request must not write after the prompt clears.
+	if err := ctx.Err(); err != nil {
+		root.Close()
 		return contracts.Workspace{}, nil, err
 	}
 	return w, root, nil
@@ -330,6 +341,12 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 	return items, nil
 }
 
+// Case history can revisit an older file. Only attach the reviewed trace to
+// the exact source version that the author saved in this workspace.
+func draftOriginKey(workspace, path string, body []byte) string {
+	return rundir.HashBytes([]byte(workspace + "\x00" + path + "\x00" + rundir.HashBytes(body)))
+}
+
 func (o *Orchestrator) ReadCase(ctx context.Context, workspace, original string) (CaseView, error) {
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
@@ -349,6 +366,12 @@ func (o *Orchestrator) ReadCase(ctx context.Context, workspace, original string)
 		return CaseView{}, err
 	}
 	view := CaseView{Path: name, Source: string(body), Editable: outline.Editable}
+	var origin contracts.CaseDraftOrigin
+	if _, err := o.Store.GetInWorkspace(ctx, "case_draft", draftOriginKey(workspace, name, body), workspace, &origin); err == nil {
+		view.DraftOrigin = &origin
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return CaseView{}, err
+	}
 	if outline.Editable {
 		view.Steps = outline.Steps
 	}
@@ -423,6 +446,14 @@ func (o *Orchestrator) DeleteCase(ctx context.Context, workspace, original strin
 }
 
 func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string, source *string, steps []recording.Step, createOnly bool) (CaseView, error) {
+	return o.saveCase(ctx, workspace, original, source, steps, createOnly, nil)
+}
+
+func (o *Orchestrator) SaveDraft(ctx context.Context, workspace, original, source string, origin contracts.CaseDraftOrigin) (CaseView, error) {
+	return o.saveCase(ctx, workspace, original, &source, nil, true, &origin)
+}
+
+func (o *Orchestrator) saveCase(ctx context.Context, workspace, original string, source *string, steps []recording.Step, createOnly bool, origin *contracts.CaseDraftOrigin) (CaseView, error) {
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return CaseView{}, err
@@ -439,6 +470,7 @@ func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string,
 		if steps != nil {
 			return CaseView{}, errors.New("CASE_SOURCE_AND_STEPS_EXCLUSIVE")
 		}
+		finishWrite := executiontrace.Stage(ctx, "case.save.write")
 		if createOnly {
 			// Publish the complete source only if no other editor has
 			// created this case since the draft was previewed.
@@ -456,7 +488,20 @@ func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string,
 		} else if err := writeCaseFile(root, name, []byte(*source)); err != nil {
 			return CaseView{}, err
 		}
-		return o.ReadCase(ctx, workspace, name)
+		finishWrite()
+		if origin != nil {
+			// The exclusive link committed the file. Complete its attribution
+			// even when the client closes the preview immediately afterwards.
+			key := draftOriginKey(workspace, name, []byte(*source))
+			if err := o.Store.Put(context.WithoutCancel(ctx), "case_draft", key, workspace, origin); err != nil {
+				return CaseView{}, &errs.CaseCreatedError{Cause: fmt.Errorf("CASE_SAVED_ORIGIN_WRITE_FAILED: %w", err)}
+			}
+		}
+		view, err := o.ReadCase(ctx, workspace, name)
+		if err != nil && createOnly {
+			return CaseView{}, &errs.CaseCreatedError{Cause: err}
+		}
+		return view, err
 	}
 	if steps == nil {
 		return CaseView{}, errors.New("CASE_SOURCE_OR_STEPS_REQUIRED")

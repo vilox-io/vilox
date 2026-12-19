@@ -127,6 +127,21 @@
       ],
       "additionalProperties": false
     },
+    "AgentDraftAvailability": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "available"
+      ],
+      "additionalProperties": false
+    },
     "AgentDraftCheckProvenance": {
       "type": "object",
       "properties": {
@@ -250,6 +265,114 @@
         "actions",
         "observations",
         "checks"
+      ],
+      "additionalProperties": false
+    },
+    "AgentDraftRequest": {
+      "type": "object",
+      "properties": {
+        "sessionRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Require the session revision used for the preview."
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "launchFixture": {
+          "type": "string",
+          "pattern": "^[.]/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$",
+          "description": "Relative module exporting a launch fixture for fresh per-attempt setup. Replaces a single initial launch in the generated test."
+        },
+        "localSteps": {
+          "type": "array",
+          "description": "Author-selected project modules. Call the exported apply(context) after checks at the given observation, at most one module per observation.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "observationId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "module": {
+                "type": "string",
+                "pattern": "^[.]/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"
+              }
+            },
+            "required": [
+              "observationId",
+              "module"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "checks": {
+          "type": "array",
+          "description": "Author-provided expectations at a recorded observation. Defaults to text and the current screen. Native inputValue expects a string and checked expects a boolean. Visual requires a non-empty author expectation string, accepts no node target, emits context.agent.check for model review and remains unverified until run.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "observationId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "nodeRef": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "condition": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "inputValue",
+                  "checked",
+                  "visual"
+                ]
+              },
+              "expected": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "boolean"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "expected"
+            ],
+            "if": {
+              "properties": {
+                "condition": {
+                  "const": "visual"
+                }
+              },
+              "required": [
+                "condition"
+              ]
+            },
+            "then": {
+              "properties": {
+                "expected": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "else": {
+              "required": [
+                "nodeRef"
+              ]
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "sessionId"
       ],
       "additionalProperties": false
     },
@@ -5244,6 +5367,26 @@
       ],
       "additionalProperties": false
     },
+    "AutomationScope": {
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "stale"
+          ]
+        }
+      },
+      "required": [
+        "appId",
+        "status"
+      ],
+      "additionalProperties": false
+    },
     "AutomationStats": {
       "type": "object",
       "properties": {
@@ -5369,6 +5512,23 @@
       ],
       "additionalProperties": false
     },
+    "CaseDraftOrigin": {
+      "type": "object",
+      "properties": {
+        "provenance": {
+          "$ref": "#/$defs/AgentDraftProvenance"
+        },
+        "edited": {
+          "type": "boolean",
+          "description": "The saved source differs from the generated draft. References describe the original draft only."
+        }
+      },
+      "required": [
+        "provenance",
+        "edited"
+      ],
+      "additionalProperties": false
+    },
     "CaseEntry": {
       "type": "object",
       "properties": {
@@ -5447,6 +5607,9 @@
     "CaseFile": {
       "type": "object",
       "properties": {
+        "draftOrigin": {
+          "$ref": "#/$defs/CaseDraftOrigin"
+        },
         "path": {
           "type": "string"
         },
@@ -18707,6 +18870,13 @@
     "Workspace": {
       "type": "object",
       "properties": {
+        "automationScopes": {
+          "description": "Engine-computed state of local test data declarations. Omitted applications require operator review.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AutomationScope"
+          }
+        },
         "applications": {
           "type": "array",
           "items": {
@@ -19760,6 +19930,10 @@
           "path": {
             "type": "string",
             "description": "Workspace-relative case file path."
+          },
+          "draftRequest": {
+            "$ref": "#/$defs/AgentDraftRequest",
+            "description": "Original preview inputs for a new case. Engine resolves the session within this workspace and attaches its recorded actions and checks."
           },
           "createOnly": {
             "type": "boolean",
@@ -22310,6 +22484,11 @@
       "mcpPolicy": "run",
       "result": {
         "type": "object",
+        "properties": {
+          "draftAvailability": {
+            "$ref": "#/$defs/AgentDraftAvailability"
+          }
+        },
         "additionalProperties": true
       }
     },
@@ -22318,107 +22497,7 @@
       "mutates": false,
       "human": false,
       "params": {
-        "type": "object",
-        "properties": {
-          "sessionId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "launchFixture": {
-            "type": "string",
-            "pattern": "^[.]/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$",
-            "description": "Relative module exporting a launch fixture for fresh per-attempt setup. Replaces a single initial launch in the generated test."
-          },
-          "localSteps": {
-            "type": "array",
-            "description": "Author-selected project modules. Call the exported apply(context) after checks at the given observation, at most one module per observation.",
-            "items": {
-              "type": "object",
-              "properties": {
-                "observationId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "module": {
-                  "type": "string",
-                  "pattern": "^[.]/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"
-                }
-              },
-              "required": [
-                "observationId",
-                "module"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "checks": {
-            "type": "array",
-            "description": "Author-provided expectations at a recorded observation. Defaults to text and the current screen. Native inputValue expects a string and checked expects a boolean. Visual requires a non-empty author expectation string, accepts no node target, emits context.agent.check for model review and remains unverified until run.",
-            "items": {
-              "type": "object",
-              "properties": {
-                "observationId": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "nodeRef": {
-                  "type": "integer",
-                  "minimum": 1
-                },
-                "condition": {
-                  "type": "string",
-                  "enum": [
-                    "text",
-                    "inputValue",
-                    "checked",
-                    "visual"
-                  ]
-                },
-                "expected": {
-                  "oneOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "boolean"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "expected"
-              ],
-              "if": {
-                "properties": {
-                  "condition": {
-                    "const": "visual"
-                  }
-                },
-                "required": [
-                  "condition"
-                ]
-              },
-              "then": {
-                "properties": {
-                  "expected": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                }
-              },
-              "else": {
-                "required": [
-                  "nodeRef"
-                ]
-              },
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "sessionId"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/AgentDraftRequest"
       },
       "workspace": "required",
       "cli": "agent draft",
@@ -22428,6 +22507,10 @@
       "result": {
         "type": "object",
         "properties": {
+          "sessionRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
           "source": {
             "type": "string"
           },
@@ -22448,6 +22531,59 @@
           "verified",
           "checkCount",
           "provenance"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "agent.evidence": {
+      "scope": "control.manual",
+      "mutates": false,
+      "human": false,
+      "workspace": "required",
+      "cli": "agent evidence",
+      "mcp": "vilox_agent",
+      "mcpPolicy": "device",
+      "description": "Read a screenshot, tree or DOM snapshot recorded by this session in its workspace.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidenceId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "sessionId",
+          "evidenceId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tree",
+              "dom_snapshot",
+              "screenshot"
+            ]
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "bodyBase64": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "mediaType",
+          "bodyBase64"
         ],
         "additionalProperties": false
       }
@@ -22476,6 +22612,11 @@
       "mcpPolicy": "view",
       "result": {
         "type": "object",
+        "properties": {
+          "draftAvailability": {
+            "$ref": "#/$defs/AgentDraftAvailability"
+          }
+        },
         "additionalProperties": true
       }
     },
@@ -23419,10 +23560,23 @@
       "params": {
         "type": "object",
         "properties": {
-          "workspaceId": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Workspace receiving the declaration. Defaults to the active workspace."
+          "application": {
+            "type": "object",
+            "description": "Change one application without renewing or removing other declarations.",
+            "properties": {
+              "appId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "appId",
+              "enabled"
+            ],
+            "additionalProperties": false
           },
           "appIds": {
             "type": "array",
@@ -23435,7 +23589,7 @@
           },
           "clear": {
             "type": "boolean",
-            "description": "Pass true to remove the resettable test data declaration. Exactly one of appIds or clear is required."
+            "description": "Pass true to remove the resettable test data declaration. Supply exactly one of application, appIds or clear."
           }
         },
         "additionalProperties": false
@@ -23446,8 +23600,7 @@
       "mcpPolicy": "",
       "description": "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.",
       "result": {
-        "type": "object",
-        "additionalProperties": true
+        "$ref": "#/$defs/Workspace"
       }
     },
     "workspace.reveal": {

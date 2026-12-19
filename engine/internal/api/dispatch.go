@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 )
@@ -76,7 +77,21 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 	case "task":
 		return s.taskOperation(ctx, p, r)
 	case "agent":
-		return s.agentOperation(ctx, p, r)
+		result, err := s.agentOperation(ctx, p, r)
+		if err != nil {
+			return nil, err
+		}
+		switch value := result.(type) {
+		case agentloop.Session:
+			return value.WithDraftAvailability(), nil
+		case []agentloop.Session:
+			if !boolean(r.Params, "summary") {
+				for i := range value {
+					value[i] = value[i].WithDraftAvailability()
+				}
+			}
+		}
+		return result, nil
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}

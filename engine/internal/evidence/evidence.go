@@ -1,12 +1,22 @@
 // Package evidence keeps transient image and tree bytes that the model needs
 // during one attempt. Run reports never read this store: their screenshots and
 // trees live in runs/<runId>/<caseId>/<deviceId>/.
+//
+// Two lanes share the store. Put writes transient runtime evidence: bytes live
+// next to the state database under evidence/, indexed only in memory, and the
+// directory is wiped when the owning process starts. PutDurable writes the
+// observations an agent session records as references: bytes live in the state
+// database as agent_evidence documents, owned by the session workspace, so a
+// workspace removal deletes them with the session and no startup scan is ever
+// needed. Durable IDs are content-addressed per workspace and kind because
+// repeated reads of an unchanged screen must not duplicate storage.
 package evidence
 
 import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -34,12 +44,29 @@ const (
 
 var modelRedactionLimits = redact.Limits{MaxDepth: modelDepthLimit}
 
+// durableKind is the state document kind for session-referenced observations.
+// Startup runtime cleanup keeps exactly the documents owned by durable state,
+// so this kind must stay in its keep list.
+const durableKind = "agent_evidence"
+
+// durableDoc is the persisted form of one session-referenced observation.
+// Evidence rows are immutable and carry no version field: readers accept the
+// exact shape written by the same product.
+type durableDoc struct {
+	Kind      string `json:"kind"`
+	Hash      string `json:"hash"`
+	Size      string `json:"size"`
+	CreatedAt string `json:"createdAt"`
+	Data      string `json:"data"`
+}
+
 type record struct {
 	item      contracts.EvidenceItem
 	workspace string
 }
 
 type Store struct {
+	db    *store.Store
 	root  string
 	mu    sync.Mutex
 	items map[string]record
@@ -61,7 +88,7 @@ func New(s *store.Store) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{root: root, items: map[string]record{}}, nil
+	return &Store{db: s, root: root, items: map[string]record{}}, nil
 }
 
 func (s *Store) Put(ctx context.Context, workspace, kind string, body []byte) (contracts.EvidenceItem, error) {
@@ -69,12 +96,7 @@ func (s *Store) Put(ctx context.Context, workspace, kind string, body []byte) (c
 		return contracts.EvidenceItem{}, err
 	}
 	id := store.ID("ev")
-	sum := sha256.Sum256(body)
-	item := contracts.EvidenceItem{
-		EvidenceID: id, WorkspaceID: workspace, Kind: kind,
-		Hash: hex.EncodeToString(sum[:]), Size: strconv.Itoa(len(body)),
-		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Availability: "available",
-	}
+	item := evidenceItem(id, workspace, kind, body, store.Now())
 	if err := os.WriteFile(filepath.Join(s.root, id+".bin"), body, 0600); err != nil {
 		return contracts.EvidenceItem{}, err
 	}
@@ -84,11 +106,113 @@ func (s *Store) Put(ctx context.Context, workspace, kind string, body []byte) (c
 	return item, nil
 }
 
+func evidenceItem(id, workspace, kind string, body []byte, createdAt string) contracts.EvidenceItem {
+	sum := sha256.Sum256(body)
+	return contracts.EvidenceItem{
+		EvidenceID: id, WorkspaceID: workspace, Kind: kind,
+		Hash: hex.EncodeToString(sum[:]), Size: strconv.Itoa(len(body)),
+		CreatedAt: createdAt, Availability: "available",
+	}
+}
+
+// durableID addresses one immutable observation inside one workspace. The
+// workspace enters the digest because ownership is per workspace: identical
+// screens in two workspaces never collapse into a row one of them cannot
+// read, and deleting a workspace still removes exactly its own evidence.
+func durableID(workspace, kind string, body []byte) string {
+	prefix := append([]byte(workspace+"\x00"+kind+"\x00"), body...)
+	sum := sha256.Sum256(prefix)
+	return "ev_" + hex.EncodeToString(sum[:])
+}
+
+func writeDurable(ctx context.Context, db *store.Store, item contracts.EvidenceItem, body []byte) error {
+	doc := durableDoc{
+		Kind:      item.Kind,
+		Hash:      item.Hash,
+		Size:      item.Size,
+		CreatedAt: item.CreatedAt,
+		Data:      base64.StdEncoding.EncodeToString(body),
+	}
+	// An identical observation written twice converges on the same row. The
+	// first write wins so createdAt stays the original capture time; bytes for
+	// one content-addressed ID never differ, so a conflict needs no rewrite.
+	err := db.Batch(ctx, []store.Doc{{Kind: durableKind, ID: item.EvidenceID, Workspace: item.WorkspaceID, Value: doc, CreateOnly: true}}, "", "", nil)
+	if errors.Is(err, store.ErrConflict) {
+		return nil
+	}
+	return err
+}
+
+// PutDurable persists one observation the agent session is about to record a
+// reference for. Callers must only store compliant content: protected screens
+// never reach this method and editable input values are cleared before the
+// observation is preserved. Bytes are stored verbatim; reads return exactly
+// what was written.
+func (s *Store) PutDurable(ctx context.Context, workspace, kind string, body []byte) (contracts.EvidenceItem, error) {
+	if err := ctx.Err(); err != nil {
+		return contracts.EvidenceItem{}, err
+	}
+	item := evidenceItem(durableID(workspace, kind, body), workspace, kind, body, time.Now().UTC().Format(time.RFC3339Nano))
+	if err := writeDurable(ctx, s.db, item, body); err != nil {
+		return contracts.EvidenceItem{}, err
+	}
+	return item, nil
+}
+
+// Promote moves one transient item into durable storage under its
+// content-addressed ID and returns the new reference. The transient copy is
+// removed only after the durable write succeeds.
+func (s *Store) Promote(ctx context.Context, id, workspace string) (contracts.EvidenceItem, error) {
+	body, item, err := s.ReadOwned(ctx, id, workspace)
+	if err != nil {
+		return contracts.EvidenceItem{}, err
+	}
+	s.mu.Lock()
+	_, transient := s.items[id]
+	s.mu.Unlock()
+	if !transient {
+		return item, nil
+	}
+	promoted := evidenceItem(durableID(workspace, item.Kind, body), workspace, item.Kind, body, item.CreatedAt)
+	if err := writeDurable(ctx, s.db, promoted, body); err != nil {
+		return contracts.EvidenceItem{}, err
+	}
+	s.Delete(id)
+	return promoted, nil
+}
+
+// readDurable loads one workspace-owned durable observation. ErrNotFound from
+// the state store maps to the same EVIDENCE_NOT_FOUND callers see for a dead
+// transient reference, while storage corruption surfaces as its own error
+// rather than disguising itself as a missing reference.
+func (s *Store) readDurable(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, error) {
+	var doc durableDoc
+	if _, err := s.db.GetInWorkspace(ctx, durableKind, id, workspace, &doc); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, contracts.EvidenceItem{}, errors.New("EVIDENCE_NOT_FOUND")
+		}
+		return nil, contracts.EvidenceItem{}, err
+	}
+	body, err := base64.StdEncoding.DecodeString(doc.Data)
+	if err != nil {
+		return nil, contracts.EvidenceItem{}, err
+	}
+	item := contracts.EvidenceItem{
+		EvidenceID: id, WorkspaceID: workspace, Kind: doc.Kind,
+		Hash: doc.Hash, Size: doc.Size, CreatedAt: doc.CreatedAt,
+		Availability: "available",
+	}
+	return body, item, nil
+}
+
 func (s *Store) ReadOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, error) {
 	s.mu.Lock()
 	value, ok := s.items[id]
 	s.mu.Unlock()
-	if !ok || value.workspace != workspace {
+	if !ok {
+		return s.readDurable(ctx, id, workspace)
+	}
+	if value.workspace != workspace {
 		return nil, contracts.EvidenceItem{}, errors.New("EVIDENCE_NOT_FOUND")
 	}
 	body, err := os.ReadFile(filepath.Join(s.root, id+".bin"))
@@ -112,6 +236,9 @@ func (s *Store) ReadModelOwned(ctx context.Context, id, workspace string) ([]byt
 
 // Delete removes one transient item. Run reports keep their own copies under
 // runs/<runId>/; this store only backs live model and attachment reads.
+// Durable observations belong to their session workspace and are never
+// deleted individually: removing them would orphan the session references
+// that are the reason they exist. Workspace removal deletes the whole set.
 func (s *Store) Delete(id string) {
 	s.mu.Lock()
 	delete(s.items, id)

@@ -138,9 +138,13 @@ vilox run import --file path/to/run.vilox.zip
 
 RPC、传输和参数错误的输出是 JSON（`error.code` + `message`），退出码按错误分类：64 是用法/参数类，77 是权限类（`FORBIDDEN`/`HUMAN_REQUIRED`），130 是取消，69/70/75 是 Engine 与运行状态类。完整错误码见 [troubleshooting.md](troubleshooting.md)。
 
-`device prepare`、`device act` 和 `case record stop` 的操作级失败仍可能是成功的 RPC 响应。CLI 会原样输出结果 JSON，不会将其改写成 `error` 对象；随后返回 69。对于前两者，`ok` 不为 `true`（包括带 `reason` 的 `{"ok":false}`）即为失败；对于 `case record stop`，结果缺少非空 `path` 即为失败。脚本应检查退出码，需要读取原因时再解析标准输出。
+「device act」派发失败时会返回 RPC 错误。请读取错误码及可用的执行结果（error.data）。结果为 unknown 时，先核对设备实际状态，避免重复输入。「device prepare」返回 ok=false 或「case record stop」缺少有效 path 时，CLI 保留原始结果并返回 69。
 
 ## 探索与回放的启动参数
+
+在「设置 → 工作区与应用」中为使用可重置测试数据的应用开启「自主探索」。本机操作员也可以通过 CLI 单独设置某个应用，例如 `vilox workspace set-data-scope --workspace <工作区ID> --json '{"application":{"appId":"shop","enabled":true}}'`。应用映射、后端来源或网络环境变化后，在应用设置中重新确认。其他应用的授权独立生效。
+
+`agent.get` 的 `draftAvailability` 表示当前轨迹能否生成用例。用 `agent.evidence` 读取同一工作区和会话下的截图、界面树或 DOM 快照，参数为 `sessionId` 和 `evidenceId`。保存新用例时，把原始 `agent.draft` 参数及返回的 `sessionRevision` 放入 `case.save` 的 `draftRequest`，并设置 `createOnly: true`。在 `case.read` 返回的 `draftOrigin` 中可查看该版源码对应的探索来源及是否经过编辑。
 
 在已准备的设备上，`app.launch` 支持字符串映射 `arguments` 和鸿蒙入口 `abilityName`。若需要在模型第一次观察前启动应用，给 `agent.create` 提供 `liveOnly: true`、逻辑 `appId`、固定的 `target.deviceId` 和 `target.app` 包名，并将启动参数放在 `launch` 下。仅使用可写入测试记录的非敏感参数。
 
@@ -200,7 +204,7 @@ vilox mcp
 
 `action` 是方法去掉资源前缀后的名字（如 `vilox_case` 的 `record.start`）；`workspaceId` 和 `application` 只对当次调用生效，不会跨调用记忆，每次调用都要重新传入。每个工具输入 schema 里的 `oneOf` 按 action 给出各自的参数契约。
 
-`device.prepare`、`device.act` 和 `case.record.stop` 使用与 CLI 相同的失败判定。操作级失败时，MCP 结果的 `isError` 为 `true`，同时保留原始结果：`content` 的文本块包含原 JSON，JSON 合法时 `structuredContent` 也包含同一个对象（例如 `{"ok":false,"reason":"..."}`）。因此宿主既可按 `isError` 判败，也可读取结构化诊断。普通 RPC 错误仍以 MCP 错误或 `isError:true` 的错误内容返回，失败条件不同但都不会被当作成功。
+MCP 遇到设备动作失败时返回 isError=true。通过 structuredContent 读取与 CLI 一致的错误详情。设备准备失败或录制结束后缺少有效路径时，structuredContent 保留原始结果。
 
 ### 接入 Codex
 

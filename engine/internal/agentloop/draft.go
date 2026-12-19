@@ -10,8 +10,45 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 )
+
+// WithDraftAvailability projects a full session for Studio. Summary
+// listings and the stored session don't need to rebuild the action sequence.
+func (session Session) WithDraftAvailability() Session {
+	availability := contracts.AgentDraftAvailability{}
+	session.DraftAvailability = &availability
+	if session.Library || !terminal(session.Status) {
+		return session
+	}
+	if session.OutcomeBlocked {
+		availability.Reason = "AGENT_OUTCOME_UNKNOWN_REVIEW_REQUIRED"
+		return session
+	}
+	// A local input will need a project module when the author creates the
+	// draft. Its value never enters this preview.
+	local := make(map[string]string)
+	for _, call := range session.Calls {
+		if call.Status == "done" && call.Method == "agent.localInput" {
+			local[stringValue(decode(call.Params)["observationId"])] = "localStep"
+		}
+	}
+	steps, _, err := actionDraftSteps(session, nil, local)
+	if err != nil {
+		availability.Reason = err.Error()
+		return session
+	}
+	for _, step := range steps {
+		switch step.Operation {
+		case "launch", "terminate", "waitVisible", "waitHidden":
+			continue
+		}
+		availability.Available = true
+		break
+	}
+	return session
+}
 
 // Draft turns successful state-changing actions into a
 // reviewable case draft. Observations, failed calls, and unexecuted calls do
@@ -20,6 +57,12 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 	session, err := s.Get(ctx, workspace, params)
 	if err != nil {
 		return nil, err
+	}
+	if session.OutcomeBlocked {
+		return nil, errors.New("AGENT_OUTCOME_UNKNOWN_REVIEW_REQUIRED")
+	}
+	if rev := intParam(params["sessionRevision"]); rev > 0 && int64(rev) != session.Revision {
+		return nil, errors.New("AGENT_DRAFT_SESSION_CHANGED")
 	}
 	var request struct {
 		Checks     []draftCheck `json:"checks"`
@@ -69,7 +112,8 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 		source = "import { launch } from " + string(module) + ";\n" + source
 	}
 	return map[string]any{
-		"source": imports.String() + source, "verified": false, "checkCount": len(request.Checks), "provenance": provenance,
+		"source": imports.String() + source, "verified": false, "checkCount": len(request.Checks),
+		"sessionRevision": session.Revision, "provenance": provenance,
 	}, nil
 }
 

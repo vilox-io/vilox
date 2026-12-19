@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "4127db306b4bb257ddbf5898d36590afefcd047f3f2f4c561e69a6dd9ca3e1f7"
+const SchemaHash = "3c880f989d7b525224cce962603d9e0dd38e43680eb84fb0484e1a2551ae6ee0"
 const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -69,6 +69,10 @@ type AgentDraftActionProvenance struct {
 	ObservationID string `json:"observationId,omitempty,omitzero"`
 	NodeRef       int64  `json:"nodeRef,omitempty,omitzero"`
 }
+type AgentDraftAvailability struct {
+	Available bool   `json:"available"`
+	Reason    string `json:"reason,omitempty,omitzero"`
+}
 type AgentDraftCheckProvenance struct {
 	Step          int64    `json:"step"`
 	ObligationID  string   `json:"obligationId"`
@@ -88,6 +92,13 @@ type AgentDraftProvenance struct {
 	Actions      []AgentDraftActionProvenance      `json:"actions"`
 	Observations []AgentDraftObservationProvenance `json:"observations"`
 	Checks       []AgentDraftCheckProvenance       `json:"checks"`
+}
+type AgentDraftRequest struct {
+	SessionRevision int64            `json:"sessionRevision,omitempty,omitzero"`
+	SessionID       string           `json:"sessionId"`
+	LaunchFixture   string           `json:"launchFixture,omitempty,omitzero"`
+	LocalSteps      []map[string]any `json:"localSteps,omitempty,omitzero"`
+	Checks          []map[string]any `json:"checks,omitempty,omitzero"`
 }
 type AppInventory struct {
 	DeviceID   string         `json:"deviceId"`
@@ -872,6 +883,10 @@ type AuthorTestOptions struct {
 	TimeoutMs    int64             `json:"timeoutMs,omitempty,omitzero"`
 	Retry        int64             `json:"retry,omitempty,omitzero"`
 }
+type AutomationScope struct {
+	AppID  string `json:"appId"`
+	Status string `json:"status"`
+}
 type AutomationStats struct {
 	Count         int64  `json:"count"`
 	P50Ms         int64  `json:"p50Ms"`
@@ -898,6 +913,10 @@ type CaseDraftBase struct {
 	CaseID   string `json:"caseId"`
 	Revision int64  `json:"revision"`
 }
+type CaseDraftOrigin struct {
+	Provenance AgentDraftProvenance `json:"provenance"`
+	Edited     bool                 `json:"edited"`
+}
 type CaseEntry struct {
 	TestID       string   `json:"testId,omitempty,omitzero"`
 	RuntimeKinds []string `json:"runtimeKinds,omitempty,omitzero"`
@@ -917,10 +936,11 @@ type CaseError struct {
 	Message string `json:"message"`
 }
 type CaseFile struct {
-	Path     string     `json:"path"`
-	Source   string     `json:"source"`
-	Steps    []CaseStep `json:"steps,omitempty,omitzero"`
-	Editable bool       `json:"editable"`
+	DraftOrigin CaseDraftOrigin `json:"draftOrigin,omitempty,omitzero"`
+	Path        string          `json:"path"`
+	Source      string          `json:"source"`
+	Steps       []CaseStep      `json:"steps,omitempty,omitzero"`
+	Editable    bool            `json:"editable"`
 }
 type CaseHistorySource struct {
 	Commit string `json:"commit"`
@@ -2795,6 +2815,7 @@ type WirelessCandidate struct {
 	ConnectionState string `json:"connectionState,omitempty,omitzero"`
 }
 type Workspace struct {
+	AutomationScopes            []AutomationScope           `json:"automationScopes,omitempty,omitzero"`
 	Applications                []Application               `json:"applications,omitempty,omitzero"`
 	AppID                       string                      `json:"appId,omitempty,omitzero"`
 	WorkspaceID                 string                      `json:"workspaceId"`
@@ -2929,6 +2950,7 @@ var Methods = map[string]MethodInfo{
 	"task.list":              {"view", false, false, "required", "task list", "vilox_task", "view", "List tasks.", "rpc", false},
 	"agent.create":           {"run", true, false, "required", "agent create", "vilox_agent", "run", "Create and advance a Vilox task-loop session for mobile testing and device operation.", "caller", false},
 	"agent.draft":            {"view", false, false, "required", "agent draft", "vilox_agent", "view", "Preview TypeScript from recorded actions and explicit author checks, including auditable provenance, without writing or executing a case. Visual checks emit context.agent.check for model review; previews stay verified=false.", "rpc", false},
+	"agent.evidence":         {"control.manual", false, false, "required", "agent evidence", "vilox_agent", "device", "Read a screenshot, tree or DOM snapshot recorded by this session in its workspace.", "rpc", false},
 	"agent.get":              {"view", false, false, "optional", "agent get", "vilox_agent", "view", "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.", "rpc", false},
 	"agent.list":             {"view", false, false, "optional", "agent list", "vilox_agent", "view", "List conversations for one application or across all accessible applications.", "rpc", false},
 	"agent.demonstrate":      {"run", true, false, "optional", "agent demonstrate", "vilox_agent", "run", "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.", "caller", false},

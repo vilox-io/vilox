@@ -372,7 +372,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	}
 	if err != nil {
 		session.Status = StatusFailed
-		session.Error = modelErrorCode(err)
+		session.Error = model.FailureCode(err)
 		s.appendMessage(&session, MessageSystem, "模型调用失败。", map[string]any{"error": session.Error})
 		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
 		return session, err
@@ -453,29 +453,6 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 
 var errInvalidModelAction = errors.New("AGENT_MODEL_ACTION_INVALID")
 
-func modelErrorCode(err error) string {
-	if err == nil {
-		return "MODEL_UNAVAILABLE"
-	}
-	text := err.Error()
-	end := strings.IndexAny(text, ": \n\r\t")
-	if end < 0 {
-		end = len(text)
-	}
-	code := text[:end]
-	if len(code) < 2 || code[0] < 'A' || code[0] > 'Z' {
-		return "MODEL_UNAVAILABLE"
-	}
-	for _, char := range code[1:] {
-		if char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '_' {
-			continue
-		}
-		return "MODEL_UNAVAILABLE"
-	}
-	return code
-}
-
-// Keep diagnostics structural. Provider output can include private page text.
 func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte, cause error) (Session, error) {
 	details := map[string]any{"bytes": len(raw)}
 	var syntax *json.SyntaxError
@@ -1087,7 +1064,7 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		session.Web = nil
 		object, _ := result.(map[string]any)
 		session.Screen = compactScreen(call, object)
-		if session.Screen != nil && session.Screen.Protected {
+		if session.Screen == nil || session.Screen.Protected {
 			delete(object, "screenshot")
 			delete(object, "tree")
 		}
@@ -1107,23 +1084,30 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		session.Screen = nil
 		session.Web = nil
 	}
-	preserved, preservedRefs := s.preserveObservation(ctx, session.WorkspaceID, method, result)
-	if question := stringValue(params["visualQuestion"]); method == "device.observe" && question != "" {
+	preserved, preservedRefs, captureErr := s.preserveObservation(ctx, session.WorkspaceID, method, result)
+	problem := "保存观察证据失败。"
+	if captureErr != nil {
+		err = errors.New("AGENT_EVIDENCE_SAVE_FAILED")
+	} else if question := stringValue(params["visualQuestion"]); method == "device.observe" && question != "" {
+		problem = "视觉观察失败。"
 		err = s.describeObservation(s.recordCalls(ctx, &session, session.Step, call.ID), session, preserved, preservedRefs, question)
+	}
+	if err != nil {
 		call.EndedAt = store.Now()
-		if err != nil {
-			call.Status = "failed"
-			call.Error = err.Error()
-			call.Evidence = preservedRefs
-			s.updateCall(&session, call)
-			session.Status = StatusFailed
-			session.Error = err.Error()
-			s.appendMessage(&session, MessageTool, "视觉观察失败。", map[string]any{"error": call.Error})
-			if saveErr := s.put(ctx, &session, "agent.session.failed", map[string]any{"error": call.Error}); saveErr != nil {
-				return session, saveErr
-			}
-			return session, err
+		call.Status = "failed"
+		call.Error = err.Error()
+		call.Evidence = preservedRefs
+		s.updateCall(&session, call)
+		session.Status = StatusFailed
+		session.Error = call.Error
+		s.appendMessage(&session, MessageTool, problem, map[string]any{"error": call.Error})
+		if saveErr := s.put(ctx, &session, "agent.session.failed", map[string]any{"error": call.Error}); saveErr != nil {
+			return session, saveErr
 		}
+		return session, err
+	}
+	if method == "device.observe" || method == "web.observe" {
+		call.EndedAt = store.Now()
 	}
 	call.Result = encode(sanitizeResult(preserved))
 	call.Evidence = mergeEvidenceRefs(preservedRefs, evidenceRefs(preserved))

@@ -11,6 +11,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
@@ -93,6 +94,7 @@ type CaseOutline struct {
 // reads the same workspace file that case.read returns, so source ranges and
 // diagnostics refer to the exact bytes on disk.
 func (o *Orchestrator) outlineCase(ctx context.Context, file string) (CaseOutline, error) {
+	defer executiontrace.Stage(ctx, "case.outline")()
 	if o.Workers == nil || o.Workers.Node == "" || o.Workers.Bootstrap == "" {
 		return CaseOutline{}, errors.New("WORKER_UNAVAILABLE")
 	}

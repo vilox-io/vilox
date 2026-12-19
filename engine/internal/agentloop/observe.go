@@ -11,32 +11,51 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/model"
 )
 
-func (s *Service) preserveObservation(ctx context.Context, workspace, method string, result any) (any, []EvidenceRef) {
-	if s.Evidence == nil || method != "device.observe" {
-		return result, nil
-	}
+func (s *Service) preserveObservation(ctx context.Context, workspace, method string, result any) (any, []EvidenceRef, error) {
 	object, ok := result.(map[string]any)
-	if !ok {
-		return result, nil
+	if s.Evidence == nil || !ok || (method != "device.observe" && method != "web.observe") {
+		return result, nil, nil
 	}
 	refs := []EvidenceRef{}
+	if method == "web.observe" {
+		if id, ok := object["evidenceId"].(string); ok && id != "" {
+			item, err := s.Evidence.Promote(ctx, id, workspace)
+			if err != nil {
+				return nil, nil, err
+			}
+			object["evidenceId"] = item.EvidenceID
+			refs = append(refs, EvidenceRef{Kind: "evidence", Ref: item.EvidenceID})
+		}
+		return object, refs, nil
+	}
+	save := func(kind string, body []byte) error {
+		item, err := s.Evidence.PutDurable(ctx, workspace, kind, body)
+		if err != nil {
+			return err
+		}
+		refs = append(refs, EvidenceRef{Kind: kind, Ref: item.EvidenceID})
+		object[kind] = map[string]any{"evidenceId": item.EvidenceID, "bytes": len(body)}
+		return nil
+	}
 	if encoded, ok := object["screenshot"].(string); ok && encoded != "" {
-		if body, err := base64.StdEncoding.DecodeString(encoded); err == nil && len(body) != 0 {
-			if item, err := s.Evidence.Put(ctx, workspace, "screenshot", body); err == nil {
-				refs = append(refs, EvidenceRef{Kind: "screenshot", Ref: item.EvidenceID})
-				object["screenshot"] = map[string]any{"evidenceId": item.EvidenceID, "bytes": len(body)}
-			}
+		body, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil || len(body) == 0 {
+			return nil, nil, errors.New("AGENT_SCREENSHOT_INVALID")
+		}
+		if err := save("screenshot", body); err != nil {
+			return nil, nil, err
 		}
 	}
-	if tree, present := object["tree"]; present && tree != nil {
-		if body, err := json.Marshal(tree); err == nil && len(body) != 0 {
-			if item, err := s.Evidence.Put(ctx, workspace, "tree", body); err == nil {
-				refs = append(refs, EvidenceRef{Kind: "tree", Ref: item.EvidenceID})
-				object["tree"] = map[string]any{"evidenceId": item.EvidenceID, "bytes": len(body)}
-			}
+	if tree := object["tree"]; tree != nil {
+		body, err := json.Marshal(tree)
+		if err != nil {
+			return nil, refs, err
+		}
+		if err := save("tree", body); err != nil {
+			return nil, refs, err
 		}
 	}
-	return object, refs
+	return object, refs, nil
 }
 
 func (s *Service) describeObservation(ctx context.Context, session Session, result any, refs []EvidenceRef, question string) error {

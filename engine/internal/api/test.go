@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 	"github.com/vilox-io/vilox/engine/internal/recording"
@@ -45,6 +46,21 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 				return nil, err
 			}
 			steps = decoded
+		}
+		if request, ok := x["draftRequest"].(map[string]any); ok {
+			if source == nil || steps != nil || !boolean(x, "createOnly") {
+				return nil, errors.New("CASE_DRAFT_NEW_SOURCE_REQUIRED")
+			}
+			draft, err := (&agentloop.Service{Store: s.Store}).Draft(ctx, ws, request)
+			if err != nil {
+				return nil, err
+			}
+			provenance, err := decodeParams[contracts.AgentDraftProvenance](draft["provenance"])
+			if err != nil {
+				return nil, err
+			}
+			origin := contracts.CaseDraftOrigin{Provenance: provenance, Edited: draft["source"] != *source}
+			return s.Orchestrator.SaveDraft(ctx, ws, str(x, "path"), *source, origin)
 		}
 		return s.Orchestrator.SaveCase(ctx, ws, str(x, "path"), source, steps, boolean(x, "createOnly"))
 	case "case.delete":

@@ -60,3 +60,10 @@ func Detail(err error) string {
 	}
 	return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(text, code), ":"))
 }
+
+// CaseCreatedError tells an in-process caller it owns the newly linked file
+// even though the subsequent read or attribution failed.
+type CaseCreatedError struct{ Cause error }
+
+func (e *CaseCreatedError) Error() string { return e.Cause.Error() }
+func (e *CaseCreatedError) Unwrap() error { return e.Cause }

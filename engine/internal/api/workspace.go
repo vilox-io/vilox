@@ -45,7 +45,7 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 			return nil, err
 		}
 		for index := range workspaces {
-			workspaces[index] = projectWorkspaceExampleVersion(workspaces[index])
+			workspaces[index] = withAutomationScopes(projectWorkspaceExampleVersion(workspaces[index]))
 		}
 		return workspaces, nil
 	case "workspace.create":
@@ -263,6 +263,9 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		} else {
 			w.ExampleVersion = ""
 		}
+		if w.Policy["dataScope"] != nil && (x["appId"] != nil || x["applications"] != nil) {
+			setScopeEntries(&w, remainingScopes(w, ""))
+		}
 		if err := validateWorkspace(w); err != nil {
 			return nil, err
 		}
@@ -274,7 +277,7 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 				return nil, err
 			}
 		}
-		return w, nil
+		return withAutomationScopes(w), nil
 	case "workspace.setDataScope":
 		// The contract marks this method human-only and rpc enforces it before
 		// dispatch; the operator check stays here as the handler-level boundary
@@ -301,72 +304,105 @@ type workspaceDataScopeEntry struct {
 	NetworkEnvironmentDigest    string                                `json:"networkEnvironmentDigest,omitempty"`
 }
 
-// setWorkspaceDataScope replaces or clears policy.dataScope.resettableTest.
-// appIds is the complete declaration list, clear removes the whole scope. The
-// snapshots are computed here from the stored workspace: a caller that passes
-// packages, backendOrigins or a digest is rejected, never trusted.
+// Change one application without renewing another application's stale scope.
+// CLI callers can also explicitly replace or clear the entire selection.
 func (s *Server) setWorkspaceDataScope(ctx context.Context, x map[string]any, ws string) (any, error) {
-	target := str(x, "workspaceId")
-	if target == "" {
-		target = ws
+	if len(x) != 1 {
+		return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: choose application, appIds or clear")
 	}
-	allowed := map[string]bool{"workspaceId": true, "appIds": true, "clear": true}
-	for key := range x {
-		if !allowed[key] {
-			return nil, fmt.Errorf("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: unknown parameter %q", key)
-		}
-	}
-	_, hasApps := x["appIds"]
-	clear, hasClear := x["clear"]
-	if hasApps == hasClear {
-		return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: pass exactly one of appIds or clear")
-	}
-	if hasClear {
-		if value, ok := clear.(bool); !ok || !value {
-			return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: clear must be true")
-		}
-	}
-	w, err := s.workspace(ctx, target)
+	w, err := s.workspace(ctx, ws)
 	if err != nil {
 		return nil, err
 	}
-	policy := maps.Clone(w.Policy)
-	if policy == nil {
-		policy = map[string]any{}
-	}
-	if hasClear {
-		delete(policy, "dataScope")
-	} else {
-		appIDs, err := decodeParams[[]string](x["appIds"])
-		if err != nil || len(appIDs) == 0 {
-			return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: appIds must be a non-empty string array; pass clear to remove the scope")
+	var entries []any
+	var declare []string
+	switch {
+	case x["application"] != nil:
+		change, ok := x["application"].(map[string]any)
+		id := str(change, "appId")
+		enabled, hasFlag := change["enabled"].(bool)
+		if !ok || len(change) != 2 || id == "" || !hasFlag {
+			return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID")
 		}
-		entries := make([]any, 0, len(appIDs))
-		for _, appID := range appIDs {
-			entry, found := workspaceDataScopeSnapshot(w, appID)
-			if !found {
-				return nil, fmt.Errorf("APPLICATION_NOT_FOUND: application %q is not configured in this workspace", appID)
-			}
-			normalized, err := json.Marshal(entry)
-			if err != nil {
-				return nil, err
-			}
-			var stored any
-			if err := json.Unmarshal(normalized, &stored); err != nil {
-				return nil, err
-			}
-			entries = append(entries, stored)
+		entries = remainingScopes(w, id)
+		if enabled {
+			declare = []string{id}
 		}
-		policy["dataScope"] = map[string]any{"resettableTest": entries}
+	case x["appIds"] != nil:
+		declare, err = decodeParams[[]string](x["appIds"])
+		if err != nil || len(declare) == 0 {
+			return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: appIds must be a non-empty string array")
+		}
+	case x["clear"] == true:
+	default:
+		return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID")
 	}
-	w.Policy = policy
+	for _, appID := range declare {
+		entry, found := workspaceDataScopeSnapshot(w, appID)
+		if !found {
+			return nil, fmt.Errorf("APPLICATION_NOT_FOUND: application %q is not configured in this workspace", appID)
+		}
+		stored, err := decodeParams[map[string]any](entry)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, stored)
+	}
+	setScopeEntries(&w, entries)
 	if err := validateWorkspace(w); err != nil {
 		return nil, err
 	}
 	if err := s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w); err != nil {
 		return nil, err
 	}
-	return w, nil
+	return withAutomationScopes(w), nil
+}
+
+func setScopeEntries(w *contracts.Workspace, entries []any) {
+	w.Policy = maps.Clone(w.Policy)
+	if len(entries) == 0 {
+		delete(w.Policy, "dataScope")
+		return
+	}
+	if w.Policy == nil {
+		w.Policy = map[string]any{}
+	}
+	w.Policy["dataScope"] = map[string]any{"resettableTest": entries}
+}
+
+// Removing an application also removes its local authorization.
+func remainingScopes(w contracts.Workspace, exclude string) []any {
+	scope, _ := w.Policy["dataScope"].(map[string]any)
+	current, _ := scope["resettableTest"].([]any)
+	var kept []any
+	for _, raw := range current {
+		item, _ := raw.(map[string]any)
+		id := str(item, "appId")
+		if _, found := workspaceApplicationTargets(w, id); found && id != exclude {
+			kept = append(kept, raw)
+		}
+	}
+	return kept
+}
+
+// Project the same declaration check used for action dispatch. The projection
+// never enters the persisted workspace or a portable workspace manifest.
+func withAutomationScopes(w contracts.Workspace) contracts.Workspace {
+	w.AutomationScopes = nil
+	scope, _ := w.Policy["dataScope"].(map[string]any)
+	entries, _ := scope["resettableTest"].([]any)
+	for _, raw := range entries {
+		entry, err := decodeWorkspaceDataScopeEntry(raw)
+		if err != nil {
+			continue
+		}
+		status := "stale"
+		if current, found := workspaceDataScopeSnapshot(w, entry.AppID); found && dataScopeEntriesEqual(entry, current) {
+			status = "active"
+		}
+		w.AutomationScopes = append(w.AutomationScopes, contracts.AutomationScope{AppID: entry.AppID, Status: status})
+	}
+	return w
 }
 
 // workspaceDataScopeSnapshot computes the binding for one logical app from

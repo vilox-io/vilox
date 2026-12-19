@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
@@ -22,6 +24,9 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 			return nil, err
 		}
 		return (&agentloop.Service{Store: s.Store}).HistoryForApps(ctx, apps, r.Params)
+	}
+	if r.Method == "agent.evidence" {
+		return s.agentEvidence(ctx, r)
 	}
 	actionSchema := agentloop.ActionSchema()
 	service := &agentloop.Service{
@@ -110,6 +115,40 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 		return s.startAgentTurn(ctx, service, r)
 	}
 	return dispatchAgent(ctx, service, r)
+}
+
+// A stored object is visible here only through the session that recorded it.
+// Only device and web observations own historical artifacts.
+func (s *Server) agentEvidence(ctx context.Context, r contracts.APIRequest) (any, error) {
+	session, err := (&agentloop.Service{Store: s.Store}).Get(ctx, r.WorkspaceID, r.Params)
+	if err != nil {
+		return nil, err
+	}
+	id := str(r.Params, "evidenceId")
+	for _, call := range session.Calls {
+		if call.Method != "device.observe" && call.Method != "web.observe" {
+			continue
+		}
+		for _, ref := range call.Evidence {
+			if ref.Ref != id {
+				continue
+			}
+			body, item, err := s.Evidence.ReadOwned(ctx, id, r.WorkspaceID)
+			if err != nil {
+				return nil, err
+			}
+			mediaType := "application/json"
+			switch item.Kind {
+			case "screenshot":
+				mediaType = http.DetectContentType(body)
+			case "tree", "dom_snapshot":
+			default:
+				return nil, errors.New("EVIDENCE_NOT_FOUND")
+			}
+			return map[string]any{"kind": item.Kind, "mediaType": mediaType, "bodyBase64": base64.StdEncoding.EncodeToString(body)}, nil
+		}
+	}
+	return nil, errors.New("EVIDENCE_NOT_FOUND")
 }
 
 func dispatchAgent(ctx context.Context, service *agentloop.Service, r contracts.APIRequest) (any, error) {

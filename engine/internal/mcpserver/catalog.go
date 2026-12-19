@@ -79,7 +79,11 @@ func Tools() []any {
 				"description": info.Description,
 				"properties":  map[string]any{"action": map[string]any{"const": action}, "params": params},
 			}
-			if required, _ := params["required"].([]any); len(required) > 0 {
+			shape := params
+			if ref, ok := params["$ref"].(string); ok && strings.HasPrefix(ref, "#/$defs/") {
+				shape, _ = definitions[strings.TrimPrefix(ref, "#/$defs/")].(map[string]any)
+			}
+			if required, _ := shape["required"].([]any); len(required) > 0 {
 				variant["required"] = []string{"params"}
 			}
 			variants = append(variants, variant)

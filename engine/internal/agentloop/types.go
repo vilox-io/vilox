@@ -1,6 +1,10 @@
 package agentloop
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/vilox-io/vilox/engine/contracts"
+)
 
 const (
 	StatusInput       = "input"
@@ -70,6 +74,8 @@ type Session struct {
 	CreatedAt        string           `json:"createdAt"`
 	UpdatedAt        string           `json:"updatedAt"`
 	Revision         int64            `json:"revision,omitempty"`
+
+	DraftAvailability *contracts.AgentDraftAvailability `json:"draftAvailability,omitempty"`
 }
 
 type Message struct {
