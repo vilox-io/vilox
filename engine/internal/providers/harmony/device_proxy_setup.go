@@ -875,8 +875,18 @@ func (p *Provider) openProxyPage(ctx context.Context, d contracts.Device, detail
 // for the same page's state read without proving anything new through a
 // second dump.
 func proxyEditorPresent(nodes []wlanNode) bool {
-	return len(proxyModeColumns(nodes, proxyModeManualTexts, proxyModeManualID)) != 0 &&
-		len(proxyModeColumns(nodes, proxyModeNoneTexts, proxyModeNoneID)) != 0
+	if len(proxyModeColumns(nodes, proxyModeManualTexts, proxyModeManualID)) == 0 ||
+		len(proxyModeColumns(nodes, proxyModeNoneTexts, proxyModeNoneID)) == 0 {
+		return false
+	}
+	// A sheet that restores its saved Manual selection reveals the input rows
+	// after the mode columns render. The editor is only ready once its
+	// declared state is fully rendered, so an already-Manual sheet counts
+	// when both inputs exist, not when the mode column alone is visible.
+	if proxyModeState(nodes, proxyModeManualTexts, proxyModeManualID) != nil {
+		return findInput(nodes, hostnameInputID) != nil && findInput(nodes, portInputID) != nil
+	}
+	return true
 }
 
 // proxyModeState reads which mode column is currently selected. The selected
@@ -894,22 +904,47 @@ func proxyModeState(nodes []wlanNode, candidates []string, idFragment string) *w
 	return nil
 }
 
-// selectProxyMode taps the None or Manual mode row whose caption matches the
-// candidate set. Tapping the column center selects the radio without the
-// ambiguity of the duplicated label/summary texts. When the target mode is
-// already selected the tap is a harmless no-op, so callers may select
-// unconditionally; the current-state read that decides idempotence happens
-// before this is ever reached.
-func (p *Provider) selectProxyMode(ctx context.Context, d contracts.Device, nodes []wlanNode, candidates []string, idFragment string) error {
-	for _, n := range proxyModeColumns(nodes, candidates, idFragment) {
+// switchProxyMode taps the target mode row and returns the live tree once it
+// proves the selection settled. Selecting Manual reveals the host/port
+// inputs asynchronously: the checked mode column is visible before the input
+// rows render, and a system dialog dismissed in the same interval widens
+// that window. Convergence therefore reads the real UI state — the selected
+// mode column and, toward Manual, both input controls — instead of elapsed
+// time. The tap is dispatched only against a freshly verified dialog-free
+// tree, and it is dispatched once: when the selection never appears the scan
+// budget fails the operation, because a tap that a dialog may have
+// intercepted has an unknown effect and blindly tapping again is not a
+// decision the UI state supports.
+func (p *Provider) switchProxyMode(ctx context.Context, d contracts.Device, candidates []string, idFragment string, manual bool) ([]wlanNode, error) {
+	// The snapshot the caller navigated on can predate a system dialog.
+	// Re-read immediately before dispatching so settingsTreeClean answers
+	// any covering dialog first and the tap targets the uncovered sheet.
+	fresh, err := p.settingsTreeClean(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	tapped := false
+	for _, n := range proxyModeColumns(fresh, candidates, idFragment) {
 		if n.clickable {
 			if err := p.settingsTapNode(ctx, d, n); err != nil {
-				return err
+				return nil, err
 			}
-			return sleepCtx(ctx, 1200)
+			tapped = true
+			break
 		}
 	}
-	return errors.New("HARMONY_PROXY_MODE_NOT_FOUND")
+	if !tapped {
+		return nil, errors.New("HARMONY_PROXY_MODE_NOT_FOUND")
+	}
+	return p.awaitSettings(ctx, d, func(current []wlanNode) bool {
+		if proxyModeState(current, candidates, idFragment) == nil {
+			return false
+		}
+		if !manual {
+			return true
+		}
+		return findInput(current, hostnameInputID) != nil && findInput(current, portInputID) != nil
+	})
 }
 
 func (p *Provider) saveProxyPage(ctx context.Context, d contracts.Device, nodes []wlanNode, network string) (bool, error) {
@@ -1128,14 +1163,8 @@ func (p *Provider) writeWLANProxy(ctx context.Context, d contracts.Device, nodes
 		if next.manual {
 			texts, id = proxyModeManualTexts, proxyModeManualID
 		}
-		if err := p.selectProxyMode(ctx, d, nodes, texts, id); err != nil {
+		if nodes, err = p.switchProxyMode(ctx, d, texts, id, next.manual); err != nil {
 			return false, err
-		}
-		if next.manual {
-			nodes, err = p.settingsTreeClean(ctx, d)
-			if err != nil {
-				return false, err
-			}
 		}
 	}
 	if next.manual {
