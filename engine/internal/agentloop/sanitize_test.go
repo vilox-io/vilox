@@ -318,6 +318,7 @@ func TestSelectorsAvoidSensitiveText(t *testing.T) {
 		{Ref: 1, ID: "field-1", Text: "password=[redacted]", Enabled: true},
 		{Ref: 2, Text: "password=[redacted]", Enabled: true},
 		{Ref: 3, ID: "sign-in", Text: "Sign in", Enabled: true},
+		{Ref: 4, Text: "Continue", Enabled: true},
 	}}
 	selector, err := screen.selector(1)
 	if err != nil || selector["id"] != "field-1" || selector["text"] != nil {
@@ -327,8 +328,12 @@ func TestSelectorsAvoidSensitiveText(t *testing.T) {
 		t.Fatalf("unaddressable sensitive node error = %v", err)
 	}
 	selector, err = screen.selector(3)
-	if err != nil || selector["text"] != "Sign in" {
-		t.Fatalf("benign native selector = %#v, %v", selector, err)
+	if err != nil || selector["id"] != "sign-in" || selector["text"] != nil {
+		t.Fatalf("benign native ID selector = %#v, %v", selector, err)
+	}
+	selector, err = screen.selector(4)
+	if err != nil || selector["text"] != "Continue" || selector["id"] != nil {
+		t.Fatalf("benign native text fallback = %#v, %v", selector, err)
 	}
 
 	web := &webScreen{Nodes: []webNode{

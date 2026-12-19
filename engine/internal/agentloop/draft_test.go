@@ -3,6 +3,7 @@ package agentloop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -146,6 +147,67 @@ func TestDraftReturnsProvenanceAndVisualCheck(t *testing.T) {
 	}
 	if !reflect.DeepEqual(provenance.Checks, wantChecks) {
 		t.Fatalf("provenance.checks = %#v, want %#v", provenance.Checks, wantChecks)
+	}
+}
+
+func TestDraftUsesStableIDAndKeepsRepeatedRowControlsScoped(t *testing.T) {
+	screen := &liveScreen{
+		ObservationID: "call_obs",
+		DeviceID:      "device-1",
+		AppID:         "dev.vilox.lab",
+		Nodes: []screenNode{
+			{Ref: 1, ID: "lab-nav-dup", Text: "Duplicates", CaptionClass: "android.widget.TextView", Enabled: true, Clickable: true},
+			{Ref: 2, ID: "lab-dup-shuffle", Text: "Shuffle ids", CaptionClass: "android.widget.TextView", Enabled: true, Clickable: true},
+			{Ref: 3, ID: "lab-dup-row-7", Enabled: true},
+			{Ref: 4, Parent: 3, ID: "lab-dup-delete-96688d01", Text: "删除", CaptionClass: "android.widget.TextView", Enabled: true, Clickable: true},
+			{Ref: 5, ID: "lab-dup-row-8", Enabled: true},
+			{Ref: 6, Parent: 5, ID: "lab-dup-delete-0057dc91", Text: "删除", CaptionClass: "android.widget.TextView", Enabled: true, Clickable: true},
+		},
+	}
+	session := Session{
+		ID:     "session-draft-stable-selectors",
+		Title:  "Stable selector draft",
+		Target: Target{AppID: "app.lab", App: "dev.vilox.lab"},
+		Screen: screen,
+		Calls: []ToolCall{
+			{ID: "call_launch", Method: "app.launch", Status: "done", Params: encode(map[string]any{"appId": "dev.vilox.lab"})},
+			{ID: "call_obs", Method: "device.observe", Status: "done", Evidence: []EvidenceRef{{Kind: "tree", Ref: "ev_tree"}}},
+		},
+	}
+	for index, ref := range []int{1, 2, 4} {
+		params := map[string]any{
+			"action": "tap", "deviceId": "device-1", "observationId": "call_obs", "nodeRef": float64(ref),
+		}
+		if err := session.resolveAction(params); err != nil {
+			t.Fatalf("resolveAction(%d): %v", ref, err)
+		}
+		session.Calls = append(session.Calls, ToolCall{
+			ID: fmt.Sprintf("call_tap_%d", index), Method: "device.act", Status: "done", Params: encode(params),
+		})
+	}
+	service, workspace := newDraftTestService(t, session)
+	result, err := service.Draft(context.Background(), workspace, draftTestParams(session.ID))
+	if err != nil {
+		t.Fatalf("Draft: %v", err)
+	}
+	source := result["source"].(string)
+	for _, want := range []string{
+		`context.ui.locator({"id":"lab-nav-dup"}).click()`,
+		`context.ui.locator({"id":"lab-dup-shuffle"}).click()`,
+		`context.ui.locator({"ancestor":{"id":"lab-dup-row-7"},"kind":"descendant","locator":{"text":"删除"}}).click()`,
+	} {
+		if !strings.Contains(source, want) {
+			t.Fatalf("source missing %q:\n%s", want, source)
+		}
+	}
+	for _, unwanted := range []string{
+		`"text":"Duplicates"`,
+		`"text":"Shuffle ids"`,
+		`"id":"lab-dup-delete-`,
+	} {
+		if strings.Contains(source, unwanted) {
+			t.Fatalf("source retained unstable selector fragment %q:\n%s", unwanted, source)
+		}
 	}
 }
 

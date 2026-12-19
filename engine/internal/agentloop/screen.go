@@ -112,8 +112,15 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 				screen.Truncated = true
 				return
 			}
+			id := node.ID
+			for _, field := range node.UnavailableFields {
+				if field == "id" {
+					id = ""
+					break
+				}
+			}
 			item := screenNode{
-				Parent: parent, ID: node.ID, Enabled: node.Enabled, Clickable: node.Clickable,
+				Parent: parent, ID: id, Enabled: node.Enabled, Clickable: node.Clickable,
 				Editable: node.Editable != nil && *node.Editable, Scrollable: node.Scrollable != nil && *node.Scrollable,
 				Focused: node.Focused, Checked: node.Checked, Selected: node.Selected,
 				Protected:       node.InputProtection == "protected",
@@ -265,38 +272,47 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 			return s.selector(parent.Ref)
 		}
 	}
+	textTarget := safeTarget("text", n.Text)
+	if n.Editable {
+		textTarget = nil
+	}
+	labelTarget := safeTarget("label", n.Label)
+	// Prefer a unique semantic ID on a complete projection. Capture-local
+	// NodeID values never enter screenNode. When the same caption appears
+	// across scoped targets, keep the existing ancestor-scoped caption
+	// locator instead of recording a per-row control ID that can be
+	// regenerated between observations.
+	if n.ID != "" && !s.Truncated && s.countIDs(n.ID) == 1 {
+		if s.Protected {
+			return map[string]any{"id": n.ID}, nil
+		}
+		target := textTarget
+		if target == nil && !n.Editable {
+			target = labelTarget
+		}
+		if target != nil && s.countTarget(target) > 1 {
+			if scoped, ok := s.uniqueScopedTarget(ref, target); ok {
+				return scoped, nil
+			}
+		}
+		return map[string]any{"id": n.ID}, nil
+	}
 	var target map[string]any
 	switch {
-	case n.Text != "" && !n.Editable && !strings.HasSuffix(n.Text, "…") && !sensitiveText(n.Text):
-		target = map[string]any{"text": n.Text}
+	case textTarget != nil:
+		target = textTarget
+	case !s.Truncated && labelTarget != nil && n.ID != "":
+		target = labelTarget
 	case n.ID != "":
 		target = map[string]any{"id": n.ID}
-	case n.Label != "" && !strings.HasSuffix(n.Label, "…") && !sensitiveText(n.Label):
-		target = map[string]any{"label": n.Label}
+	case labelTarget != nil:
+		target = labelTarget
 	default:
 		return nil, errors.New("AGENT_NODE_NEEDS_ANCHOR")
 	}
 	// Scope repeated targets by their enclosing row. A unique label does
 	// not need a platform-specific root such as the Android content view.
-	matches, idMatches := 0, 0
-	hasCaption := false
-	for _, candidate := range s.Nodes {
-		if n.ID != "" && candidate.ID == n.ID {
-			idMatches++
-		}
-		if candidate.Parent == ref && candidate.Text == n.Text && candidate.ID == "" && !candidate.Clickable && !candidate.Editable {
-			hasCaption = true
-		}
-		if target["text"] == candidate.Text || target["label"] == candidate.Label || target["id"] == candidate.ID {
-			matches++
-		}
-	}
-	// A protected field makes a global text match indeterminate even when
-	// the requested control is public. Use its unique ID on such screens.
-	if idMatches == 1 && !s.Truncated && (s.Protected || matches == 2 && hasCaption) {
-		return map[string]any{"id": n.ID}, nil
-	}
-	if matches == 1 && !s.Truncated {
+	if s.countTarget(target) == 1 && !s.Truncated {
 		return target, nil
 	}
 	for parent := n.Parent; parent > 0; {
@@ -307,6 +323,78 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 		parent = ancestor.Parent
 	}
 	return nil, errors.New("AGENT_NODE_AMBIGUOUS")
+}
+
+func safeTarget(field, value string) map[string]any {
+	if value == "" || strings.HasSuffix(value, "…") || sensitiveText(value) {
+		return nil
+	}
+	return map[string]any{field: value}
+}
+
+func matchTarget(target map[string]any, node screenNode) bool {
+	return target["text"] == node.Text || target["label"] == node.Label || target["id"] == node.ID
+}
+
+func (s *liveScreen) countTarget(target map[string]any) int {
+	matches := 0
+	for _, candidate := range s.Nodes {
+		if matchTarget(target, candidate) {
+			matches++
+		}
+	}
+	return matches
+}
+
+func (s *liveScreen) countIDs(id string) int {
+	matches := 0
+	for _, candidate := range s.Nodes {
+		if candidate.ID == id {
+			matches++
+		}
+	}
+	return matches
+}
+
+func (s *liveScreen) uniqueScopedTarget(ref int, target map[string]any) (map[string]any, bool) {
+	for parent := s.Nodes[ref-1].Parent; parent > 0; {
+		ancestor := s.Nodes[parent-1]
+		if ancestor.ID != "" {
+			if s.countIDs(ancestor.ID) != 1 || s.countDescendantTarget(parent, target) != 1 {
+				return nil, false
+			}
+			return map[string]any{
+				"kind":     "descendant",
+				"ancestor": map[string]any{"id": ancestor.ID},
+				"locator":  target,
+			}, true
+		}
+		parent = ancestor.Parent
+	}
+	return nil, false
+}
+
+func (s *liveScreen) countDescendantTarget(ancestorRef int, target map[string]any) int {
+	matches := 0
+	for ref := 1; ref <= len(s.Nodes); ref++ {
+		if !s.isDescendant(ref, ancestorRef) {
+			continue
+		}
+		if matchTarget(target, s.Nodes[ref-1]) {
+			matches++
+		}
+	}
+	return matches
+}
+
+func (s *liveScreen) isDescendant(ref, ancestorRef int) bool {
+	for parent := s.Nodes[ref-1].Parent; parent > 0; {
+		if parent == ancestorRef {
+			return true
+		}
+		parent = s.Nodes[parent-1].Parent
+	}
+	return false
 }
 
 func localInputProtection(node screenNode) string {

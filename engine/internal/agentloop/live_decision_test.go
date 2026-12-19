@@ -295,8 +295,8 @@ func TestObserveHandsOffToUnifiedLiveDecision(t *testing.T) {
 		t.Fatalf("device.act expectedApp = %v, want dev.vilox.fixture", act["expectedApp"])
 	}
 	selector, _ := act["selector"].(map[string]any)
-	if selector["text"] != "Open" {
-		t.Fatalf("device.act selector = %#v, want text Open", selector)
+	if selector["id"] != "open" || selector["text"] != nil {
+		t.Fatalf("device.act selector = %#v, want id open", selector)
 	}
 }
 
