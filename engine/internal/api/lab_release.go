@@ -260,7 +260,7 @@ func fetchLabRelease(ctx context.Context, version string) (labReleaseMetadata, s
 	return release, base, nil
 }
 
-func prepareLabPlatform(ctx context.Context, staging, releaseBase string, entry labReleasePlatform) (labPreparedPlatform, []byte, error) {
+func (s *Server) prepareLabPlatform(ctx context.Context, staging, releaseBase string, entry labReleasePlatform) (labPreparedPlatform, []byte, error) {
 	if !isLabPlatform(entry.Platform) || !validLabArchiveComponent(entry.Archive.Root) ||
 		entry.Archive.Name != entry.Archive.Root+".tar.gz" {
 		return labPreparedPlatform{}, nil, errors.New("LAB_RELEASE_METADATA_INVALID")
@@ -277,7 +277,7 @@ func prepareLabPlatform(ctx context.Context, staging, releaseBase string, entry 
 	if err != nil {
 		return labPreparedPlatform{}, nil, err
 	}
-	caseData, configBlock, err := validateLabExtractedWorkspace(workspaceRoot, entry)
+	caseData, configBlock, err := s.validateLabExtractedWorkspace(ctx, workspaceRoot, entry)
 	if err != nil {
 		return labPreparedPlatform{}, nil, err
 	}
@@ -454,7 +454,7 @@ func extractLabArchive(ctx context.Context, archivePath, destination, rootName s
 	return rootPath, nil
 }
 
-func validateLabExtractedWorkspace(root string, entry labReleasePlatform) ([]byte, string, error) {
+func (s *Server) validateLabExtractedWorkspace(ctx context.Context, root string, entry labReleasePlatform) ([]byte, string, error) {
 	invalid := errors.New("LAB_WORKSPACE_INVALID")
 	rootInfo, err := os.Lstat(root)
 	if err != nil || rootInfo.Mode()&os.ModeSymlink != 0 || !rootInfo.IsDir() {
@@ -476,14 +476,19 @@ func validateLabExtractedWorkspace(root string, entry labReleasePlatform) ([]byt
 	if err != nil || !present || len(bytes.TrimSpace(config)) == 0 {
 		return nil, "", invalid
 	}
-	configBlock, blockFound, err := extractLabConfigPlatformBlock(config, entry.Platform)
-	if err != nil || !blockFound {
+	analysis, err := s.analyzeLabConfig(ctx, config)
+	if err != nil {
 		return nil, "", invalid
 	}
-	fields, fieldsFound, err := parseLabConfigPlatform(config, entry.Platform)
-	if err != nil || !fieldsFound || fields.AppID != entry.AppID || fields.Artifact != entry.Artifact {
+	platform := analysis.Platforms[entry.Platform]
+	if platform.Error != "" || !platform.Found {
 		return nil, "", invalid
 	}
+	if platform.AppID == nil || platform.Artifact == nil ||
+		*platform.AppID != entry.AppID || *platform.Artifact != entry.Artifact {
+		return nil, "", invalid
+	}
+	configBlock := platform.Block
 	caseData, present, err := readLabRegularFile(root, labExampleCase, maxLabCaseBytes)
 	if err != nil || !present || len(bytes.TrimSpace(caseData)) == 0 {
 		return nil, "", invalid

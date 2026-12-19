@@ -2,26 +2,41 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+type labConfigPlatformFields struct {
+	AppID    string
+	Artifact string
+}
+
 func assertLabConfigPlatforms(t *testing.T, config []byte, want map[string]labConfigPlatformFields) {
 	t.Helper()
-	if _, _, _, err := labTSAppObject(config); err != nil {
-		t.Fatalf("parse app object: %v\n%s", err, config)
+	server := newLabTestServer(t)
+	analysis, err := server.analyzeLabConfig(context.Background(), config)
+	if err != nil {
+		t.Fatalf("analyze config: %v\n%s", err, config)
 	}
 	for platform, expected := range want {
-		fields, found, err := parseLabConfigPlatform(config, platform)
-		if err != nil || !found {
-			t.Fatalf("parse %s: found=%v err=%v\n%s", platform, found, err, config)
+		fields, found := analysis.Platforms[platform]
+		if !found || fields.Error != "" || !fields.Found || fields.AppID == nil || fields.Artifact == nil {
+			t.Fatalf("parse %s: platform=%#v\n%s", platform, fields, config)
 		}
-		if fields != expected {
-			t.Fatalf("%s fields = %#v, want %#v\n%s", platform, fields, expected, config)
+		got := labConfigPlatformFields{AppID: *fields.AppID, Artifact: *fields.Artifact}
+		if got != expected {
+			t.Fatalf("%s fields = %#v, want %#v\n%s", platform, got, expected, config)
 		}
 	}
+}
+
+func mergeLabConfigForTest(t *testing.T, existing []byte, entries map[string]labInstalledPlatform, prepared []labPreparedPlatform) ([]byte, bool, error) {
+	t.Helper()
+	server := newLabTestServer(t)
+	return server.mergeLabConfig(context.Background(), existing, entries, prepared)
 }
 
 func TestMergeLabConfigPreservesEditsAndUpdatesPreparedPlatform(t *testing.T) {
@@ -66,7 +81,7 @@ export default defineConfig({
 		},
 	}
 
-	merged, changed, err := mergeLabConfig(existing, entries, prepared)
+	merged, changed, err := mergeLabConfigForTest(t, existing, entries, prepared)
 	if err != nil {
 		t.Fatalf("mergeLabConfig: %v", err)
 	}
@@ -111,7 +126,7 @@ export default defineConfig({
 		{platform: "ios", entry: ios},
 	}
 
-	merged, changed, err := mergeLabConfig(existing, entries, prepared)
+	merged, changed, err := mergeLabConfigForTest(t, existing, entries, prepared)
 	if err != nil {
 		t.Fatalf("mergeLabConfig: %v", err)
 	}
@@ -147,7 +162,7 @@ export default defineConfig({
 	entries := map[string]labInstalledPlatform{"android": fixed}
 	prepared := []labPreparedPlatform{{platform: "android", entry: fixed}}
 
-	merged, changed, err := mergeLabConfig(existing, entries, prepared)
+	merged, changed, err := mergeLabConfigForTest(t, existing, entries, prepared)
 	if err != nil {
 		t.Fatalf("mergeLabConfig: %v", err)
 	}
@@ -195,7 +210,7 @@ export default defineConfig({
 		configBlock: "ios: { id, artifact: { simulator: 'apps/ios.app' } }",
 	}}
 
-	merged, changed, err := mergeLabConfig(existing, entries, prepared)
+	merged, changed, err := mergeLabConfigForTest(t, existing, entries, prepared)
 	if err != nil {
 		t.Fatalf("mergeLabConfig: %v", err)
 	}
@@ -246,7 +261,7 @@ export default defineConfig({
 		configBlock: "ios: { id, artifact: { simulator: 'apps/ios.app' } }",
 	}}
 
-	merged, changed, err := mergeLabConfig(existing, entries, prepared)
+	merged, changed, err := mergeLabConfigForTest(t, existing, entries, prepared)
 	if err != nil {
 		t.Fatalf("mergeLabConfig: %v", err)
 	}
@@ -428,157 +443,6 @@ export default defineConfig({
 	}
 }
 
-func TestLabTSScannerSkipsRegularExpressionLiterals(t *testing.T) {
-	expressionCases := []struct {
-		name    string
-		src     string
-		wantErr bool
-	}{
-		{
-			name: "comma in regex",
-			src:  "/a,b/, next: true",
-		},
-		{
-			name: "brace in regex",
-			src:  "/}/, next: true",
-		},
-		{
-			name: "character class and escapes",
-			src:  `/[a,b}\]\/\\]/, next: true`,
-		},
-		{
-			name: "slash and brace in character class",
-			src:  `/[a/b]\/,}/, next: true`,
-		},
-		{
-			name: "quotes and comment markers in regex",
-			src:  "/['\"`}]\\/\\/\\*/, next: true",
-		},
-		{
-			name: "division",
-			src:  "10 / 2, next: true",
-		},
-		{
-			name: "division after grouped expression",
-			src:  "(10 + 2) / 3, next: true",
-		},
-		{
-			name: "division after call",
-			src:  "value.trim() / 2, next: true",
-		},
-		{
-			name: "division after property named like keyword",
-			src:  "obj.return / 2, next: true",
-		},
-		{
-			name: "division after postfix increment",
-			src:  "value++ / 2, next: true",
-		},
-		{
-			name: "regex after control paren and return",
-			src:  "(value) => { if (value) /}/.test(value); return /a,b/.test(value); }, next: true",
-		},
-		{
-			name: "ternary regexes",
-			src:  "condition ? /a,b/ : /}/, next: true",
-		},
-		{
-			name: "division followed by regex",
-			src:  "target / /a,b/, next: true",
-		},
-		{
-			name:    "missing closing slash",
-			src:     "/a,b",
-			wantErr: true,
-		},
-		{
-			name:    "unterminated character class",
-			src:     "/[abc/",
-			wantErr: true,
-		},
-		{
-			name:    "escaped trailing backslash",
-			src:     "/abc\\",
-			wantErr: true,
-		},
-		{
-			name:    "line break in regex",
-			src:     "/abc\ndef",
-			wantErr: true,
-		},
-	}
-	for _, tc := range expressionCases {
-		t.Run("expression/"+tc.name, func(t *testing.T) {
-			wantEnd := len(tc.src)
-			if !tc.wantErr {
-				wantEnd = strings.Index(tc.src, ", next: true")
-				if wantEnd < 0 {
-					t.Fatalf("test input lacks sentinel: %q", tc.src)
-				}
-			}
-			got, err := scanLabTSExpressionEnd([]byte(tc.src), 0, len(tc.src))
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("scanLabTSExpressionEnd(%q) = %d, nil; want error", tc.src, got)
-				}
-				return
-			}
-			if err != nil || got != wantEnd {
-				t.Fatalf("scanLabTSExpressionEnd(%q) = %d, %v; want %d, nil", tc.src, got, err, wantEnd)
-			}
-		})
-	}
-
-	delimiterCases := []struct {
-		name    string
-		src     string
-		wantErr bool
-	}{
-		{
-			name: "nested delimiters and regex literals",
-			src: `{
-  pattern: /}/,
-  list: [/a,b/, /[},]\/\\/g],
-  nested: { value: /['"}]/, division: (10 + 2) / 3 },
-  text: 'not } a comment',
-  // comment }
-}`,
-		},
-		{
-			name: "slash and brace in character class",
-			src:  `{ pattern: /[a/b]\/,}/, value: 1 }`,
-		},
-		{
-			name:    "missing closing slash",
-			src:     `{ pattern: /abc, value: 1 }`,
-			wantErr: true,
-		},
-		{
-			name:    "unterminated character class",
-			src:     `{ pattern: /[a/b/, value: 1 }`,
-			wantErr: true,
-		},
-	}
-	for _, tc := range delimiterCases {
-		t.Run("delimiter/"+tc.name, func(t *testing.T) {
-			want := -1
-			if !tc.wantErr {
-				want = strings.LastIndex(tc.src, "}")
-			}
-			got, err := matchingLabTSDelimiter([]byte(tc.src), 0, len(tc.src))
-			if tc.wantErr {
-				if err == nil {
-					t.Fatalf("matchingLabTSDelimiter(%q) = %d, nil; want error", tc.src, got)
-				}
-				return
-			}
-			if err != nil || got != want {
-				t.Fatalf("matchingLabTSDelimiter(%q) = %d, %v; want %d, nil", tc.src, got, err, want)
-			}
-		})
-	}
-}
-
 func TestMergeLabConfigPreservesRegularExpressionLiterals(t *testing.T) {
 	backtick := "`"
 	existing := []byte(`import { defineConfig } from '@vilox/test';
@@ -618,7 +482,7 @@ export default defineConfig({
 		configBlock: "ios: { id, artifact: { simulator: 'apps/ios.app' } }",
 	}}
 
-	merged, changed, err := mergeLabConfig(existing, entries, prepared)
+	merged, changed, err := mergeLabConfigForTest(t, existing, entries, prepared)
 	if err != nil {
 		t.Fatalf("mergeLabConfig: %v", err)
 	}
@@ -693,14 +557,14 @@ export default defineConfig({
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			merged, changed, err := mergeLabConfig([]byte(tc.config), entries, prepared)
+			merged, changed, err := mergeLabConfigForTest(t, []byte(tc.config), entries, prepared)
 			if err == nil {
 				t.Fatalf("mergeLabConfig accepted unterminated regex:\n%s", tc.config)
 			}
 			if changed || merged != nil {
 				t.Fatalf("mergeLabConfig returned changed=%v merged=%q on error", changed, merged)
 			}
-			if !strings.Contains(err.Error(), "LAB_CONFIG_INVALID") || !strings.Contains(err.Error(), "unterminated") {
+			if !strings.Contains(err.Error(), "LAB_CONFIG_INVALID") || !strings.Contains(strings.ToLower(err.Error()), "unterminated") {
 				t.Fatalf("mergeLabConfig error = %v, want LAB_CONFIG_INVALID with unterminated regex", err)
 			}
 		})

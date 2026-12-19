@@ -225,7 +225,7 @@ func (s *Server) labInstall(ctx context.Context, p authz.Principal, r contracts.
 		}
 		defer os.RemoveAll(staging)
 		for _, platform := range needed {
-			item, archivedCase, err := prepareLabPlatform(ctx, staging, releaseBase, release.Platforms[platform])
+			item, archivedCase, err := s.prepareLabPlatform(ctx, staging, releaseBase, release.Platforms[platform])
 			if err != nil {
 				return contracts.LabInstallResult{}, err
 			}
@@ -318,7 +318,7 @@ func (s *Server) loadLabWorkspaceState(ctx context.Context, p authz.Principal, w
 			state.platforms[platform] = entry
 		}
 	}
-	for platform, entry := range discoverLabBundledPlatforms(state.workspace.Root, state.workspace.Apps) {
+	for platform, entry := range s.discoverLabBundledPlatforms(ctx, state.workspace.Root, state.workspace.Apps) {
 		if _, exists := state.platforms[platform]; !exists {
 			state.platforms[platform] = entry
 		}
@@ -478,7 +478,7 @@ func (s *Server) commitLabInstall(
 			if !configPresent {
 				existingConfig = nil
 			}
-			mergedConfig, configChanged, err := mergeLabConfig(existingConfig, entries, prepared)
+			mergedConfig, configChanged, err := s.mergeLabConfig(ctx, existingConfig, entries, prepared)
 			if err != nil {
 				return err
 			}
@@ -563,11 +563,7 @@ func (s *Server) createLabWorkspaceLocked(
 	if err != nil {
 		return contracts.LabInstallResult{}, "", err
 	}
-	blocks := map[string]string{}
-	for _, item := range prepared {
-		blocks[item.platform] = item.configBlock
-	}
-	configBytes, err := renderLabConfig(entries, blocks)
+	configBytes, _, err := s.mergeLabConfig(ctx, nil, entries, prepared)
 	if err != nil {
 		return contracts.LabInstallResult{}, "", err
 	}

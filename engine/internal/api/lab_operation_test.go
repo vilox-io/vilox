@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +22,9 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 	"github.com/vilox-io/vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
 const labTestCaseSource = "// custom user case\nexport {};\n"
@@ -178,7 +182,17 @@ func newLabTestServer(t *testing.T) *Server {
 		t.Fatalf("open state store: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	return &Server{Store: db}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatalf("node unavailable for worker TypeScript AST: %v", err)
+	}
+	_, current, _, _ := runtime.Caller(0)
+	bootstrap := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(current)))), "worker", "dist", "runner.js")
+	if _, err := os.Stat(bootstrap); err != nil {
+		t.Fatalf("worker not built at %s; run npm run -s build in worker first: %v", bootstrap, err)
+	}
+	orch := &orchestrator.Orchestrator{Workers: &workersup.Supervisor{Node: node, Bootstrap: bootstrap}}
+	return &Server{Store: db, Orchestrator: orch}
 }
 
 func seedLabWorkspace(t *testing.T, server *Server, appID string, apps map[string]string, files map[string][]byte, record *labInstallRecord) contracts.Workspace {
