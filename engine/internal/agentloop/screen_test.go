@@ -12,7 +12,7 @@ func TestSelectorPrefersUniqueSemanticID(t *testing.T) {
 	screen := &liveScreen{
 		ObservationID: "obs-1",
 		DeviceID:      "dev-1",
-		AppID:         "dev.vilox.lab",
+		AppID:         "dev.vilox.fixture",
 		Nodes: []screenNode{
 			{Ref: 1, ID: "lab-home", Enabled: true},
 			{Ref: 2, Parent: 1, ID: "lab-nav-dup", Text: "Duplicates", CaptionClass: "android.widget.TextView", Enabled: true, Clickable: true},
@@ -32,7 +32,7 @@ func TestSelectorPrefersUniqueSemanticID(t *testing.T) {
 		}
 	}
 
-	session := Session{Target: Target{App: "dev.vilox.lab"}, Screen: screen}
+	session := Session{Target: Target{App: "dev.vilox.fixture"}, Screen: screen}
 	params := map[string]any{
 		"action": "tap", "deviceId": "dev-1", "observationId": "obs-1", "nodeRef": float64(2),
 	}
@@ -51,7 +51,7 @@ func TestCompactScreenIgnoresCaptureLocalAndUnavailableIDs(t *testing.T) {
 	}
 	screen := compactScreen(
 		ToolCall{ID: "obs-1", Params: encode(map[string]any{"deviceId": "dev-1"})},
-		map[string]any{"source": "live", "stale": false, "tree": tree, "appId": "dev.vilox.lab"},
+		map[string]any{"source": "live", "stale": false, "tree": tree, "appId": "dev.vilox.fixture"},
 	)
 	if screen == nil || len(screen.Nodes) != 2 {
 		t.Fatalf("compactScreen = %#v", screen)

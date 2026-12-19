@@ -154,7 +154,7 @@ func TestDraftUsesStableIDAndKeepsRepeatedRowControlsScoped(t *testing.T) {
 	screen := &liveScreen{
 		ObservationID: "call_obs",
 		DeviceID:      "device-1",
-		AppID:         "dev.vilox.lab",
+		AppID:         "dev.vilox.fixture",
 		Nodes: []screenNode{
 			{Ref: 1, ID: "lab-nav-dup", Text: "Duplicates", CaptionClass: "android.widget.TextView", Enabled: true, Clickable: true},
 			{Ref: 2, ID: "lab-dup-shuffle", Text: "Shuffle ids", CaptionClass: "android.widget.TextView", Enabled: true, Clickable: true},
@@ -167,10 +167,10 @@ func TestDraftUsesStableIDAndKeepsRepeatedRowControlsScoped(t *testing.T) {
 	session := Session{
 		ID:     "session-draft-stable-selectors",
 		Title:  "Stable selector draft",
-		Target: Target{AppID: "app.lab", App: "dev.vilox.lab"},
+		Target: Target{AppID: "app.fixture", App: "dev.vilox.fixture"},
 		Screen: screen,
 		Calls: []ToolCall{
-			{ID: "call_launch", Method: "app.launch", Status: "done", Params: encode(map[string]any{"appId": "dev.vilox.lab"})},
+			{ID: "call_launch", Method: "app.launch", Status: "done", Params: encode(map[string]any{"appId": "dev.vilox.fixture"})},
 			{ID: "call_obs", Method: "device.observe", Status: "done", Evidence: []EvidenceRef{{Kind: "tree", Ref: "ev_tree"}}},
 		},
 	}
