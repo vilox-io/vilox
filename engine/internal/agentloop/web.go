@@ -13,6 +13,7 @@ import (
 )
 
 const webToolPrompt = `Native nodes under role "webview" are a preview of the embedded page. For page controls, inspect the DOM first. Keep using web tools across navigation, including when a new document loads. Use native tools for controls outside that page.
+A device.act failure with AGENT_WEBVIEW_NODE_USE_DOM means the target belongs to this page preview. Inspect the DOM with web.observe and act with web.click or web.fill.
 Return one action object. Examples:
 {"type":"tool","method":"web.observe","params":{}}
 {"type":"tool","method":"web.fill","params":{"nodeRef":3,"text":"example"}}

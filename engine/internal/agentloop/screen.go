@@ -308,6 +308,9 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 	case labelTarget != nil:
 		target = labelTarget
 	default:
+		if s.inWebViewPreview(ref) {
+			return nil, errors.New("AGENT_WEBVIEW_NODE_USE_DOM")
+		}
 		return nil, errors.New("AGENT_NODE_NEEDS_ANCHOR")
 	}
 	// Scope repeated targets by their enclosing row. A unique label does
@@ -323,6 +326,21 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 		parent = ancestor.Parent
 	}
 	return nil, errors.New("AGENT_NODE_AMBIGUOUS")
+}
+
+// inWebViewPreview reports whether the node belongs to the native preview of
+// an embedded web page. Compaction always promotes the webview container
+// itself and parents promoted children directly to the nearest promoted
+// ancestor, so walking the Parent chain reaches it.
+func (s *liveScreen) inWebViewPreview(ref int) bool {
+	for current := ref; current > 0; {
+		node := s.Nodes[current-1]
+		if node.Role == "webview" {
+			return true
+		}
+		current = node.Parent
+	}
+	return false
 }
 
 func safeTarget(field, value string) map[string]any {
@@ -640,7 +658,7 @@ func recoverableActionSelectionError(err error) bool {
 	switch err.Error() {
 	case "AGENT_LIVE_OBSERVATION_REQUIRED", "AGENT_SCROLL_CONTAINER_REQUIRED", "AGENT_NODE_NOT_OBSERVED",
 		"AGENT_NODE_TEXT_MISMATCH", "AGENT_TARGET_TEXT_NOT_APPLICABLE", "AGENT_NODE_DISABLED",
-		"AGENT_NODE_NEEDS_ANCHOR", "AGENT_NODE_AMBIGUOUS":
+		"AGENT_NODE_NEEDS_ANCHOR", "AGENT_NODE_AMBIGUOUS", "AGENT_WEBVIEW_NODE_USE_DOM":
 		return true
 	}
 	return false

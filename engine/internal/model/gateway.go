@@ -239,6 +239,18 @@ func (g *Gateway) reviewDecision(ctx context.Context, workspace, owner string, c
 
 type callRecorderKey struct{}
 
+// Provider round trips inherit the caller context, and session contexts carry
+// no deadline of their own, so without a local budget a stalled provider can
+// hold a session open indefinitely. Generation drafts large TypeScript
+// outputs and receives the wider budget; every other capability keeps the
+// same two-minute round-trip budget the probe samples already use. These are
+// failure bounds, not targets. The deadline surfaces through the existing
+// context.DeadlineExceeded mapping as MODEL_REQUEST_TIMEOUT.
+const (
+	generateCallTimeout = 5 * time.Minute
+	providerCallTimeout = 2 * time.Minute
+)
+
 // WithCallRecorder receives the same usage metadata as model.call, without
 // request content, credential values, or the model's response.
 func WithCallRecorder(ctx context.Context, record func(map[string]any)) context.Context {
@@ -247,6 +259,12 @@ func WithCallRecorder(ctx context.Context, record func(map[string]any)) context.
 
 func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, format responseFormat, system, prompt string, images, evidenceRefs []string) (out []byte, callErr error) {
 	capability := capabilityFromContext(ctx)
+	budget := providerCallTimeout
+	if capability == GenerateCapability {
+		budget = generateCallTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	started := time.Now()
 	recordModel := c.Model
 	usage := tokenUsage{}
@@ -297,6 +315,13 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 	credential, credentialErr = g.resolveCredential(ctx, workspace, c)
 	if credentialErr != nil {
 		return nil, credentialErr
+	}
+	if len(images) != 0 {
+		normalized := make([]string, len(images))
+		for index, image := range images {
+			normalized[index] = normalizeModelImage(image)
+		}
+		images = normalized
 	}
 	body := map[string]any{"model": c.Model}
 	if c.Protocol == "openai-responses" {
