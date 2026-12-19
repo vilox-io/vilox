@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
 )
 
@@ -63,7 +64,7 @@ func (s *Server) resolveAgentDataScope(ctx context.Context, req agentloop.ScopeR
 	if receiver == "" {
 		return dataScopeUnclassified("data_scope_receiver_unknown", fingerprint), nil
 	}
-	expected := agentApplicationTarget(entry.Packages, device.Platform, device.Kind)
+	expected := contracts.AppID(entry.Packages, device.Platform, device.Kind)
 	if expected == "" || expected != receiver {
 		return dataScopeUnclassified("data_scope_package_mismatch", fingerprint), nil
 	}

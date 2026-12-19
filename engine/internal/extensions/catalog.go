@@ -56,21 +56,6 @@ type CatalogEntry struct {
 	Asset        []byte               `json:"-"`
 }
 
-// A case package names one application. Platform and runtime variants of
-// that application can have different package IDs. AllowedApps only grants
-// permission to interact with companion apps and never implies ownership.
-func MatchesCaseApp(apps map[string]string, id string) bool {
-	if id == "" {
-		return false
-	}
-	for _, packageID := range apps {
-		if packageID == id {
-			return true
-		}
-	}
-	return false
-}
-
 type CatalogSource struct {
 	ID         string                 `json:"id"`
 	Kind       string                 `json:"kind"`

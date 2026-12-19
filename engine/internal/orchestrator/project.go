@@ -117,20 +117,10 @@ func definitionWorkspaceSnapshot(def workersup.Definition) WorkspaceSnapshot {
 }
 
 func workspaceDefaultApp(snapshot WorkspaceSnapshot, device contracts.Device) (string, error) {
-	if app := snapshot.Apps[device.Platform+":"+device.Kind]; app != "" {
-		return app, nil
-	}
-	if app := snapshot.Apps[device.Platform]; app != "" {
+	if app := contracts.AppID(snapshot.Apps, device.Platform, device.Kind); app != "" {
 		return app, nil
 	}
 	return "", errors.New("WORKSPACE_APP_NOT_DECLARED")
-}
-
-func applicationTarget(application contracts.Application, platform, kind string) string {
-	if target := application.Targets[platform+":"+kind]; target != "" {
-		return target
-	}
-	return application.Targets[platform]
 }
 
 // resolveRunApp selects the platform package for one cell. A packaged case
@@ -143,28 +133,12 @@ func resolveRunApp(def workersup.Definition, device contracts.Device, caseAppID 
 	if caseAppID == "" {
 		return workspaceDefaultApp(snapshot, device)
 	}
-	for _, application := range snapshot.Applications {
-		if application.ID != caseAppID {
-			continue
-		}
-		if target := applicationTarget(application, device.Platform, device.Kind); target != "" {
-			return target, nil
-		}
-		return "", errors.New("WORKSPACE_APP_NOT_DECLARED")
+	targets, found := contracts.ApplicationTargets(snapshot.Applications, snapshot.AppID, snapshot.Apps, caseAppID)
+	if !found {
+		return "", errors.New("APP_NOT_AUTHORIZED")
 	}
-	if snapshot.AppID != "" {
-		if caseAppID != snapshot.AppID {
-			return "", errors.New("APP_NOT_AUTHORIZED")
-		}
-		return workspaceDefaultApp(snapshot, device)
+	if target := contracts.AppID(targets, device.Platform, device.Kind); target != "" {
+		return target, nil
 	}
-	// Workspaces created before logical AppID existed may only have package
-	// mappings. Match the frozen package set and still launch the mapping
-	// resolved for this device instead of the case manifest value itself.
-	for _, mapped := range snapshot.Apps {
-		if mapped == caseAppID {
-			return workspaceDefaultApp(snapshot, device)
-		}
-	}
-	return "", errors.New("APP_NOT_AUTHORIZED")
+	return "", errors.New("WORKSPACE_APP_NOT_DECLARED")
 }

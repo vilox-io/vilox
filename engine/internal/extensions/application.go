@@ -60,23 +60,22 @@ func readApplication(root *os.Root, id string) (string, map[string]string, error
 }
 
 func (entry CatalogEntry) MatchesApplication(workspace contracts.Workspace) bool {
-	for _, application := range workspace.Applications {
-		if application.ID == entry.CaseAppID {
-			return true
-		}
+	if _, found := contracts.ApplicationTargets(workspace.Applications, workspace.AppID, workspace.Apps, entry.CaseAppID); found {
+		return true
 	}
 	return entry.matchesPrimaryApp(workspace.AppID, workspace.Apps)
 }
 
+// matchesPrimaryApp decides catalog visibility for a workspace that declares
+// no logical application ID. The repository-declared package mapping may
+// suggest the binding, but a raw package name is never treated as the
+// application ID itself.
 func (entry CatalogEntry) matchesPrimaryApp(appID string, packages map[string]string) bool {
 	if entry.Kind != "case" {
 		return true
 	}
 	if appID != "" {
 		return appID == entry.CaseAppID
-	}
-	if MatchesCaseApp(packages, entry.CaseAppID) {
-		return true
 	}
 	matched := false
 	for key, target := range entry.CaseTargets {

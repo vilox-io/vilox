@@ -39,7 +39,7 @@ func (s *Server) validateAgentApplication(ctx context.Context, workspace string,
 		if liveErr != nil {
 			return liveErr
 		}
-		expected := agentApplicationTarget(targets, device.Platform, device.Kind)
+		expected := contracts.AppID(targets, device.Platform, device.Kind)
 		if expected == "" {
 			return fmt.Errorf("WORKSPACE_APP_NOT_DECLARED: application %q has no package for %s", target.AppID, agentDeviceScope(device))
 		}
@@ -61,27 +61,7 @@ func (s *Server) validateAgentApplication(ctx context.Context, workspace string,
 }
 
 func workspaceApplicationTargets(project contracts.Workspace, appID string) (map[string]string, bool) {
-	for _, application := range project.Applications {
-		if application.ID == appID {
-			return application.Targets, true
-		}
-	}
-	if project.AppID == appID {
-		return project.Apps, true
-	}
-	return nil, false
-}
-
-func agentApplicationTarget(targets map[string]string, platform, kind string) string {
-	if platform == "" {
-		return ""
-	}
-	if kind != "" {
-		if target := targets[platform+":"+kind]; target != "" {
-			return target
-		}
-	}
-	return targets[platform]
+	return contracts.ApplicationTargets(project.Applications, project.AppID, project.Apps, appID)
 }
 
 func agentApplicationDeclaresPackage(targets map[string]string, packageID string) bool {
