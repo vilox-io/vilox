@@ -760,7 +760,7 @@ func TestQualificationMarksPreserveExistingGates(t *testing.T) {
 	})
 }
 
-func TestQualificationMarksAcceptFailedStepWithEvidence(t *testing.T) {
+func TestQualificationMarksRequireExplicitRejectionForFailedStep(t *testing.T) {
 	f := newQualificationTestFixture(t)
 	attemptDir := filepath.Join(f.runDir, rundir.AttemptPath(qualificationTestCaseID, qualificationTestDeviceID, 1))
 	screenshot := filepath.Join(attemptDir, "step-001.jpg")
@@ -778,9 +778,18 @@ func TestQualificationMarksAcceptFailedStepWithEvidence(t *testing.T) {
 		step["screenshot"] = screenshotRef
 		step["tree"] = treeRef
 	})
+	f.assertUnverified(t)
+	f.updateStep(t, 1, 2, func(step map[string]any) {
+		step["action"] = "check.value"
+		assertion := step["assertion"].(map[string]any)
+		assertion["kind"] = "rejection"
+		assertion["rejectedStep"] = 1
+		assertion["expected"] = `"TIMEOUT"`
+		assertion["actual"] = `"TIMEOUT"`
+	})
 	mark, exists := f.mark(t)
 	if !exists || !mark.verified {
-		t.Fatalf("qualified failed step with evidence not accepted: %#v (exists=%v)", mark, exists)
+		t.Fatalf("explicit rejection with evidence did not qualify: %#v (exists=%v)", mark, exists)
 	}
 }
 

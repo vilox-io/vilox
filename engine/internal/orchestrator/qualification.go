@@ -81,12 +81,15 @@ func (timing *qualificationTiming) zero() bool {
 }
 
 type qualificationAssertion struct {
-	ModelJudged *bool   `json:"modelJudged"`
-	Expected    *string `json:"expected"`
-	Actual      *string `json:"actual"`
+	ModelJudged  *bool   `json:"modelJudged"`
+	Kind         string  `json:"kind"`
+	RejectedStep int     `json:"rejectedStep"`
+	Expected     *string `json:"expected"`
+	Actual       *string `json:"actual"`
 }
 
 type qualificationStep struct {
+	Index         int                     `json:"index"`
 	Attempt       int                     `json:"attempt"`
 	Action        string                  `json:"action"`
 	Status        string                  `json:"status"`
@@ -201,60 +204,54 @@ func qualificationRunComplete(run *rundir.Run, summary rundir.Summary) bool {
 func qualificationAttemptComplete(runRoot *os.Root, caseID, deviceID string, attempt int) bool {
 	attemptPrefix := filepath.ToSlash(rundir.AttemptPath(caseID, deviceID, attempt))
 	steps, ok := readQualificationSteps(runRoot, path.Join(attemptPrefix, "steps.jsonl"))
-	if !ok {
+	if !ok || len(steps) == 0 {
 		return false
 	}
-	evidencePaths := make([]string, 0)
+	// Only an explicit later rejection check can consume a failed step.
+	// Each attempt has its own indices and cannot explain another attempt.
+	failures := make(map[int]bool)
+	hasCheck := false
 	for _, step := range steps {
-		if step.Attempt != attempt || step.Action == "" || step.Action == "agent.check" {
+		if step.Attempt != attempt || step.Index < 1 || step.Action == "" || step.Action == "agent.check" || step.EvidenceError != "" {
 			return false
 		}
 		switch step.Status {
-		case rundir.StatusPassed, rundir.StatusFailed, rundir.StatusUnverified, rundir.StatusCancelled:
+		case rundir.StatusFailed:
+			failures[step.Index] = true
+		case rundir.StatusPassed:
+			if step.Assertion == nil {
+				if strings.HasPrefix(step.Action, "check.") {
+					return false
+				}
+				continue
+			}
+			hasCheck = true
 		default:
 			return false
 		}
-		if step.Assertion != nil {
-			if step.Assertion.ModelJudged == nil || *step.Assertion.ModelJudged ||
-				step.Assertion.Expected == nil || *step.Assertion.Expected == "" ||
-				step.Assertion.Actual == nil || *step.Assertion.Actual == "" {
+		if check := step.Assertion; check != nil {
+			if check.ModelJudged == nil || *check.ModelJudged ||
+				check.Expected == nil || *check.Expected == "" ||
+				check.Actual == nil || *check.Actual == "" {
 				return false
 			}
-		} else if step.Status == rundir.StatusPassed && strings.HasPrefix(step.Action, "check.") {
-			return false
+			if step.Status == rundir.StatusPassed && check.Kind == "rejection" {
+				if step.Action != "check.value" || check.RejectedStep >= step.Index || !failures[check.RejectedStep] {
+					return false
+				}
+				delete(failures, check.RejectedStep)
+			}
 		}
-		if step.EvidenceError != "" {
-			return false
-		}
-		requiresEvidence := step.Assertion != nil ||
-			step.Status == rundir.StatusFailed || step.Status == rundir.StatusUnverified
-		if step.Status == rundir.StatusCancelled {
-			requiresEvidence = false
-		}
-		if !requiresEvidence {
-			continue
-		}
-		if step.Screenshot == "" || step.Tree == "" {
-			return false
-		}
-		evidencePaths = append(evidencePaths, step.Screenshot, step.Tree)
-	}
-	if len(evidencePaths) == 0 {
-		return true
-	}
-	for _, recorded := range evidencePaths {
-		if !qualificationEvidenceExists(runRoot, attemptPrefix, recorded) {
+		if !qualificationEvidenceExists(runRoot, attemptPrefix, step.Screenshot) ||
+			!qualificationEvidenceExists(runRoot, attemptPrefix, step.Tree) {
 			return false
 		}
 	}
-	return true
+	return hasCheck && len(failures) == 0
 }
 
 func readQualificationSteps(root *os.Root, file string) ([]qualificationStep, bool) {
 	handle, err := root.Open(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, true
-	}
 	if err != nil {
 		return nil, false
 	}
