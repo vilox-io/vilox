@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "3c880f989d7b525224cce962603d9e0dd38e43680eb84fb0484e1a2551ae6ee0"
+const SchemaHash = "73cae1a22f0a19d2563dea27abbb8bb963c92078275dd3a7f2ee919e57c83961"
 const NativeSchemaHash = "fe5948701544f17881ffaafd0f19207ecb6f5b270a83bbe97e3dacf13c5cae84"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2646,8 +2646,10 @@ type Task struct {
 	SessionUserMessages []string       `json:"sessionUserMessages,omitempty,omitzero"`
 }
 type TaskBasis struct {
-	Type string `json:"type"`
-	Ref  string `json:"ref"`
+	Type    string `json:"type"`
+	Ref     string `json:"ref"`
+	Excerpt string `json:"excerpt,omitempty,omitzero"`
+	Commit  string `json:"commit,omitempty,omitzero"`
 }
 type TaskInput struct {
 	Text      string `json:"text,omitempty,omitzero"`
@@ -2658,11 +2660,11 @@ type TaskInput struct {
 type TaskPlanCheck struct {
 	CheckID       string `json:"checkId"`
 	ObservationID string `json:"observationId"`
-	NodeRef       int64  `json:"nodeRef"`
+	NodeRef       int64  `json:"nodeRef,omitempty,omitzero"`
 	NodeID        string `json:"nodeId,omitempty,omitzero"`
 	NodeText      string `json:"nodeText,omitempty,omitzero"`
 	Condition     string `json:"condition"`
-	Expected      any    `json:"expected"`
+	Expected      any    `json:"expected,omitempty,omitzero"`
 	Status        string `json:"status"`
 }
 type TaskPoint struct {
@@ -2944,8 +2946,8 @@ var Methods = map[string]MethodInfo{
 	"plugin.account.remove":  {"engine.manage", true, false, "required", "plugin account remove", "", "", "Remove an unused local plugin account.", "rpc", false},
 	"plugin.settings.get":    {"view", false, false, "required", "plugin settings get", "vilox_plugin", "view", "Read declared plugin settings in this workspace. Secrets return presence only.", "rpc", false},
 	"plugin.settings.set":    {"view", true, false, "required", "plugin settings set", "vilox_plugin", "view", "Update declared plugin settings in this workspace. Empty strings clear keys.", "rpc", false},
-	"task.plan":              {"run", true, false, "required", "task plan", "vilox_task", "run", "Draft a task plan from text, issue or MR input.", "rpc", false},
-	"task.start":             {"run", true, false, "required", "task start", "vilox_task", "run", "Start a planned task.", "rpc", false},
+	"task.plan":              {"run", true, false, "required", "task plan", "vilox_task", "run", "Draft a task plan from text, issue or MR input.", "caller", false},
+	"task.start":             {"run", true, false, "required", "task start", "vilox_task", "run", "Start a planned task.", "caller", false},
 	"task.get":               {"view", false, false, "required", "task get", "vilox_task", "view", "Read a task.", "rpc", false},
 	"task.list":              {"view", false, false, "required", "task list", "vilox_task", "view", "List tasks.", "rpc", false},
 	"agent.create":           {"run", true, false, "required", "agent create", "vilox_agent", "run", "Create and advance a Vilox task-loop session for mobile testing and device operation.", "caller", false},
@@ -2962,7 +2964,7 @@ var Methods = map[string]MethodInfo{
 	"agent.approve":          {"run", true, true, "optional", "agent approve", "", "", "Approve or deny a pending high-risk task-loop operation from the local operator channel. Not exposed to MCP.", "caller", false},
 	"agent.cancel":           {"run", true, false, "optional", "agent cancel", "vilox_agent", "run", "Cancel a non-terminal Vilox task-loop session.", "rpc", false},
 	"model.get":              {"view", false, false, "required", "model get", "vilox_model", "view", "Read model connections and role assignments for the current workspace.", "rpc", false},
-	"model.probe":            {"view", true, false, "required", "model probe", "vilox_model", "view", "Probe one existing workspace model connection with public synthetic samples. Reports verified, unverified, or unavailable for generate, decide, and vision, including structured JSON, image input, visual text reading, and region grounding. Uses the shared gateway request path and records model.call usage; never edits bindings or settings.", "rpc", false},
+	"model.probe":            {"view", true, false, "required", "model probe", "vilox_model", "view", "Probe one existing workspace model connection with public synthetic samples. Reports verified, unverified, or unavailable for generate, decide, and vision, including structured JSON, image input, visual text reading, and region grounding. Uses the shared gateway request path and records model.call usage; never edits bindings or settings.", "caller", false},
 	"model.set":              {"view", true, false, "required", "model set", "vilox_model", "view", "Update the current workspace model configuration. Edit or create connections, switch capability bindings, or remove connections. Without connection-management fields, the flat form edits the generate-bound connection.", "rpc", false},
 	"engine.storageStatus":   {"view", false, false, "optional", "engine storage-status", "vilox_engine", "view", "Read the Engine-local run artifact retention settings, current disk usage, and latest cleanup result.", "rpc", false},
 	"engine.storageSet":      {"view", true, false, "optional", "engine storage-set", "vilox_engine", "view", "Update the Engine-local run artifact retention policy. Omitted fields keep their current values; defaults are 7 days and 10 GiB.", "rpc", false},

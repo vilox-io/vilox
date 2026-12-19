@@ -34,11 +34,12 @@ Rules:
 - Candidate "checks" are unconfirmed suggestions for the author. Every check must reference only the supplied exploration evidence:
   - Evidence may have "truncated": true or an observation may have "truncated": true; omitted observations and nodes are not supplied evidence and must not be referenced.
   - "observationId" must be the observationId of a successful device.observe or web.observe call in the Exploration evidence. Never invent observationId values.
-  - "nodeRef" must be a positive integer node ref from that observation's nodes. Every check requires nodeRef.
-  - "condition" must be one of "text" or "checked":
+  - "nodeRef" must be a positive integer node ref from that observation's nodes. "text", "checked" and "inputValue" checks require nodeRef; only "visual" omits it.
+  - "condition" must be one of "text", "checked", "inputValue" or "visual":
     - "text": requires a node with non-empty text that is not editable; expected is a string. Allowed for native and web observations.
     - "checked": requires a native device.observe node whose observed node includes a boolean "checked" state; expected is true or false. Never use it for web observations.
-    - Never use "inputValue" or "visual" conditions; they are not supported as candidates.
+    - "inputValue": requires a native device.observe node that is editable. Such a node's input identity is already determined public; protected or unknown editors never appear in the supplied evidence. The observed input value is never exposed, so you cannot know it: omit "expected" or set it to an empty string, and never copy, derive or guess an input value from observations, typed content, code hits or examples. The author enters the exact expected value when confirming the candidate.
+    - "visual": binds the whole observation and takes no nodeRef; omit nodeRef or set it to 0. Allowed only when the observation shows "hasScreenshot": true, never for web observations. expected is a concise, non-empty visual description of the expected screen for the author to confirm verbatim. A visual check stays a model review of the current screen at run time and can end unverified; it is never a deterministic assertion.
   - Web observations (web.observe) allow only the "text" condition.
   - Add candidate checks only to points that cover new cases ("new": true); never add checks to a point that reuses an existing case.
   - A point with candidate checks must have a valid basis; never add checks to a point with "basis": null.
@@ -59,6 +60,7 @@ Available context (these are the real APIs; anything not listed here does not ex
 - context.app.launch({ arguments }) / terminate() / background(ms)
 - context.ui.getByTestId(id), getByText(textOrRegExp), getByLabel(text), getByRole(role, {name}), getByPlaceholder(text)
 - locator.click(), fill(text), type(text), longPress(), scrollIntoViewIfNeeded(), waitFor({ state: 'visible' }), textContent()
+- locator.inputValue() reads the current value of a native editable input for value assertions
 - locator narrows further: locator.getByText(...), filter({ hasText }), and(other), or(other), nth(i), first(), last(), count()
 - there is no locator.isVisible(); use await expect(locator, 'basis id').toBeVisible() instead
 - await expect(locator, 'basis id').toBeVisible() / toHaveText(value) / toBeChecked() / not.toBeChecked()
@@ -68,15 +70,16 @@ Available context (these are the real APIs; anything not listed here does not ex
 - await context.net.mock('rule name', 'response name') or context.net.mock([{ id, action: 'mock', method, host, path, status, body }]) to mock the network; capture traffic with context.net.capture({ host, path })
 - await expect.backend('basis id', '/path', { origin }).toEqual(expected) to assert server-side state; the same backend is reachable through context.backend.get/post/delete(path, { origin })
 - await context.agent.waitFor(observation => ...) for deterministic polling of UI state; it never calls a model
+- await context.agent.check(expectation, 'basis id') is the only visual review: a fixed author-confirmed expectation reviewed by a model against the current screen. It can end unverified when the review cannot run, never a deterministic pass.
 - context.ui.swipe({ from: [x, y], to: [x, y] }) and context.ui.key('Enter' | 'Back' | 'Home' | 'Backspace' | 'Escape' | 'Tab') for gestures and keys
 Use only stable selectors and one linear test body.
-Every assertion must trace to a point and use that point's id as the basis id. Use only the accepted expectation on each supplied point: for basis.type "author", its author-confirmed expected text; for requirement or knowledge, only what the cited evidence supports. Unconfirmed planning check suggestions are not assertions and are never authoritative. Checks marked status "accepted" are author-reviewed semantic assertions; cover them with stable runtime selectors. Exploration nodeRef values and exploration node identity facts (nodeId, nodeText, captionClass) are never runtime selectors; they are only hints for locating the element and choosing stable selectors. Never derive or preserve an expectation from earlier drafts, code, observed UI, unconfirmed planning check suggestions, or example cases. Literal expected values, text, counts, states and navigation targets must be explicitly supported by the point's basis and expected outcome:
+Every assertion must trace to a point and use that point's id as the basis id. Use only the accepted expectation on each supplied point: for basis.type "author", its author-confirmed expected text; for requirement or knowledge, only what the cited evidence supports. Unconfirmed planning check suggestions are not assertions and are never authoritative. Checks marked status "accepted" are author-reviewed semantic assertions. Cover "text" and "checked" with stable runtime selectors. For "inputValue", assert with expect(await locator.inputValue(), 'basis id').toEqual(authorEnteredValue) on a stable selector for that native editable input; the value in the check is the author's explicit entry, use it verbatim. For "visual", pass the check's exact author-confirmed expectation text to context.agent.check(expectation, 'basis id'); never convert a visual expectation into text, value, visibility or other deterministic assertions, and never derive its outcome from observed UI. Exploration nodeRef values and exploration node identity facts (nodeId, nodeText, captionClass) are never runtime selectors; they are only hints for locating the element and choosing stable selectors. Never derive or preserve an expectation from earlier drafts, code, observed UI, unconfirmed planning check suggestions, or example cases. Literal expected values, text, counts, states and navigation targets must be explicitly supported by the point's basis and expected outcome:
 - For basis.type "author", expected is the author-confirmed expectation from task.start confirmations. Assert only what that confirmed expected text states; never replace, broaden, or add to it.
 - For basis.type "user", basis.ref is a verbatim excerpt from the user input or exploration user messages. Assert only what that excerpt states; never add an expectation, destination, validation message or outcome the excerpt does not state.
-- For basis.type "requirement" or "knowledge", basis.ref points to the cited source. Assert only what the cited evidence states, and never let an expected draft broaden it.
+- For basis.type "requirement" or "knowledge", basis.excerpt carries the verbatim expectation text filtered from the retrieved evidence. Assert only what that excerpt states, and never let an expected draft or hit text broaden it.
 - Code hits are context for entry points, selectors, Mock targets and scope only; code behavior or strings are never a business expectation.
 - If the point's basis and expected text together do not state a concrete expectation, do not invent an assertion for it.
-Never call a model from the test. Do not use agent.act. Do not invent helper imports beyond '@vilox/test'.`
+Never call a model from the test except context.agent.check for an author-confirmed visual check. Do not use agent.act. Do not invent helper imports beyond '@vilox/test'.`
 
 func planPrompt(input Input, app map[string]any, evidence, code []SearchHit, cases []CaseSummary, devices []DeviceSummary, mocks map[string]bool, exploration *sessionEvidence) string {
 	var sections []string
@@ -103,7 +106,7 @@ func planPrompt(input Input, app map[string]any, evidence, code []SearchHit, cas
  "devices":["deviceId"],
  "points":[{"text":"","basis":{"type":"requirement|knowledge|user","ref":"exact hit ref or verbatim substring of user text"} or null,
             "expected":"","cases":["cases/path.vilox.ts"],"new":false,"mocks":["host/rule name"],
-            "checks":[{"observationId":"","nodeRef":1,"condition":"text|checked","expected":""}]}],
+            "checks":[{"observationId":"","nodeRef":1,"condition":"text|checked|inputValue|visual","expected":""}]}],
  "mocks":[{"name":"host/rule name","rule":{"ruleId":"stable-id","name":"rule name","match":{"method":"GET","host":"example.test","path":"/api"},"responses":[{"responseId":"stable-response","name":"normal","kind":"replace","status":200,"bodyKind":"json","body":"{}"}]}}]}`)
 	} else {
 		sections = append(sections, `Return:
@@ -142,12 +145,12 @@ func casePrompt(task Task, path string, points []Point, mocks []PlannedMock, exa
 Original input: %s%s
 Target file: %s
 App: %s
-Points to cover (use only each point's accepted expectation: author-confirmed expected text, or what the cited evidence supports; accepted checks are author-reviewed semantic assertions; their exploration nodeRef values and node identity facts (nodeId, nodeText, captionClass) are never runtime selectors, only hints for choosing stable selectors. Do not infer or copy expectations from earlier drafts, code, UI observations, unconfirmed planning check suggestions or examples):
+Points to cover (use only each point's accepted expectation: author-confirmed expected text, or what the cited evidence supports; accepted checks are author-reviewed semantic assertions. Accepted "visual" checks render as context.agent.check with their exact expectation text and stay model reviews, never deterministic text or value assertions; accepted "inputValue" checks use the author-entered value verbatim with locator.inputValue(). Their exploration nodeRef values and node identity facts (nodeId, nodeText, captionClass) are never runtime selectors, only hints for choosing stable selectors. Do not infer or copy expectations from earlier drafts, code, UI observations, unconfirmed planning check suggestions or examples):
 %s
 Assertion basis rules:
 - basis.type "author": expected is the author-confirmed expectation. Assert only what that expected text states; never replace, broaden or add to it.
 - basis.type "user": basis.ref is a verbatim excerpt from the user input or exploration user messages; do not add expected text, destinations, messages or outcomes beyond that excerpt.
-- basis.type "requirement" or "knowledge": basis.ref points to the cited source; do not assert facts beyond the cited evidence, and never let an expected draft broaden it.
+- basis.type "requirement" or "knowledge": basis.excerpt carries the verbatim expectation text filtered from the retrieved evidence; do not assert facts beyond it, and never let an expected draft broaden it.
 - If the point's basis and expected text together do not state a concrete expectation, do not invent one for it.
 New Mocks available to the test:
 %s

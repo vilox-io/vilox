@@ -91,6 +91,7 @@ type sessionObservation struct {
 	ObservationID string        `json:"observationId"`
 	Method        string        `json:"method"`
 	EvidenceRefs  []string      `json:"evidenceRefs,omitempty"`
+	HasScreenshot bool          `json:"hasScreenshot,omitempty"`
 	Nodes         []sessionNode `json:"nodes"`
 	Truncated     bool          `json:"truncated,omitempty"`
 }
@@ -224,6 +225,7 @@ func buildSessionEvidence(session sessionRecord) *sessionEvidence {
 				ObservationID: call.ID,
 				Method:        call.Method,
 				EvidenceRefs:  projectSessionEvidenceRefs(call.Evidence),
+				HasScreenshot: sessionHasScreenshot(call.Evidence),
 				Nodes:         nodes,
 			})
 		case "app.launch", "app.stop", "device.act", "agent.localInput", "web.click", "web.fill", "web.scroll":
@@ -324,6 +326,20 @@ func projectSessionEvidenceRefs(refs []sessionEvidenceRef) []string {
 		}
 	}
 	return result
+}
+
+// sessionHasScreenshot reports whether the observation carried a
+// durable screenshot capture. Visual candidates may only bind such an
+// observation: without captured pixels there is nothing a visual
+// expectation can be reviewed against, and protected or failed captures
+// never reach the evidence store.
+func sessionHasScreenshot(refs []sessionEvidenceRef) bool {
+	for _, ref := range refs {
+		if ref.Kind == "screenshot" && strings.TrimSpace(ref.Ref) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func projectSessionAction(call sessionCall) sessionAction {

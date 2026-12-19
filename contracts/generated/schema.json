@@ -17948,6 +17948,14 @@
         "ref": {
           "type": "string",
           "minLength": 1
+        },
+        "excerpt": {
+          "type": "string",
+          "description": "Server-bound excerpt of the retrieved evidence hit behind this basis. Written only by the plan engine from a hit the task input is entitled to read; authors never supply or edit it."
+        },
+        "commit": {
+          "type": "string",
+          "description": "Server-bound revision of the retrieved evidence hit behind this basis, so readers can tell which version supported the point. Written only by the plan engine from the same hit."
         }
       },
       "required": [
@@ -17992,7 +18000,7 @@
         "nodeRef": {
           "type": "integer",
           "minimum": 1,
-          "description": "Positive integer node ref inside the referenced observation. Exploration-local identity, never a runtime selector."
+          "description": "Positive integer node ref inside the referenced observation. Exploration-local identity, never a runtime selector. Required for node-targeted conditions text, inputValue and checked; never present on visual candidates."
         },
         "nodeId": {
           "type": "string",
@@ -18006,6 +18014,8 @@
           "type": "string",
           "enum": [
             "text",
+            "inputValue",
+            "visual",
             "checked"
           ]
         },
@@ -18018,7 +18028,7 @@
               "type": "boolean"
             }
           ],
-          "description": "Expectation text or checked state, editable by the author through checkReviews. text requires a string; checked requires a boolean."
+          "description": "Expectation text or checked state, editable by the author through checkReviews. text requires a string, checked requires a boolean, and visual requires a non-empty string bound to the observation alone that stays model-reviewed. inputValue candidates carry no expectation: the observed input value is unknowable at plan time, so any planned value would be invented; the author enters the expected string through checkReviews."
         },
         "status": {
           "type": "string",
@@ -18034,10 +18044,98 @@
       "required": [
         "checkId",
         "observationId",
-        "nodeRef",
         "condition",
-        "expected",
         "status"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "const": "visual"
+              }
+            },
+            "required": [
+              "condition"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "nodeRef"
+              ]
+            },
+            "properties": {
+              "expected": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "expected"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "enum": [
+                  "text",
+                  "inputValue",
+                  "checked"
+                ]
+              }
+            },
+            "required": [
+              "condition"
+            ]
+          },
+          "then": {
+            "required": [
+              "nodeRef"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "enum": [
+                  "text",
+                  "checked"
+                ]
+              }
+            },
+            "required": [
+              "condition"
+            ]
+          },
+          "then": {
+            "required": [
+              "expected"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "condition": {
+                "const": "inputValue"
+              }
+            },
+            "required": [
+              "condition"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "expected"
+              ]
+            }
+          }
+        }
       ],
       "additionalProperties": false
     },
@@ -22224,6 +22322,7 @@
       }
     },
     "task.plan": {
+      "lifetime": "caller",
       "scope": "run",
       "mutates": true,
       "human": false,
@@ -22264,6 +22363,7 @@
       }
     },
     "task.start": {
+      "lifetime": "caller",
       "scope": "run",
       "mutates": true,
       "human": false,
@@ -22291,7 +22391,7 @@
                 },
                 "acceptedChecks": {
                   "type": "array",
-                  "description": "Engine-assigned checkId values from the point's suggested checks that the author accepts. Only checks still in status suggested require a decision; checks already accepted or rejected keep their persisted adjudication. The accepted observation, node and condition remain server-validated candidate facts; expected may be overridden through checkReviews.",
+                  "description": "Engine-assigned checkId values from the point's suggested checks that the author accepts. Only checks still in status suggested require a decision; checks already accepted or rejected keep their persisted adjudication. The accepted observation, node and condition remain server-validated candidate facts, and visual candidates are bound to their observation alone with no node; expected may be overridden through checkReviews.",
                   "items": {
                     "type": "string",
                     "minLength": 1
@@ -22309,7 +22409,7 @@
                 },
                 "checkReviews": {
                   "type": "array",
-                  "description": "Expectation overrides for accepted checks. Only expected may be reviewed; observationId, nodeRef and condition remain server-validated candidate facts.",
+                  "description": "Expectation overrides for accepted checks. Only expected may be reviewed; observationId, nodeRef and condition remain server-validated candidate facts. The override must keep the type its condition requires: a string for text, inputValue and visual, non-empty for visual; a boolean for checked.",
                   "items": {
                     "type": "object",
                     "properties": {
@@ -23001,6 +23101,7 @@
       }
     },
     "model.probe": {
+      "lifetime": "caller",
       "scope": "view",
       "mutates": true,
       "human": false,

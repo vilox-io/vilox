@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -39,8 +40,10 @@ type App struct {
 }
 
 type Basis struct {
-	Type string `json:"type"`
-	Ref  string `json:"ref"`
+	Type    string `json:"type"`
+	Ref     string `json:"ref"`
+	Excerpt string `json:"excerpt,omitempty"`
+	Commit  string `json:"commit,omitempty"`
 }
 
 type Point struct {
@@ -61,7 +64,7 @@ type PlanCheck struct {
 	NodeID        string `json:"nodeId,omitempty"`
 	NodeText      string `json:"nodeText,omitempty"`
 	Condition     string `json:"condition"`
-	Expected      any    `json:"expected"`
+	Expected      any    `json:"expected,omitempty"`
 	Status        string `json:"status,omitempty"`
 }
 
@@ -399,6 +402,24 @@ func (s *Service) normalizePlan(root string, planned planModel, input Input, app
 		if !point.New && source.New {
 			task.Warnings = append(task.Warnings, fmt.Sprintf("%s 复用了已有用例，new 已改为 false", point.ID))
 		}
+		// A requirement or knowledge basis on a brand-new point is only
+		// executable when the point's expected outcome is stated verbatim by
+		// the retrieved hit. The model never supplies the evidence text: the
+		// Engine locates the expectation inside the real snippet it retrieved
+		// and persists only a short filtered excerpt. A hit that does not
+		// state the expectation verbatim never backs a new assertion; the
+		// point falls back to the author confirmation path. Points reusing
+		// existing executable cases keep their reference untouched.
+		if point.New && point.Basis != nil && (point.Basis.Type == "requirement" || point.Basis.Type == "knowledge") {
+			excerpt, commit, verbatim := bindEvidenceExcerpt(point.Basis.Ref, point.Expected, evidence)
+			if verbatim {
+				point.Basis.Excerpt = excerpt
+				point.Basis.Commit = commit
+			} else {
+				task.Warnings = append(task.Warnings, fmt.Sprintf("%s 的预期未逐字出现在依据 %s 中，已改为待作者确认", point.ID, point.Basis.Ref))
+				point.Basis = nil
+			}
+		}
 		if len(source.Checks) > 0 {
 			if !point.New {
 				return Task{}, fmt.Errorf("TASK_PLAN_CHECK_NEW_REQUIRED: %s", pointID)
@@ -493,6 +514,93 @@ func validateBasis(source *Basis, input Input, evidenceRefs map[string]bool, ses
 	}
 }
 
+// validatePersistedBasis re-checks a basis already persisted in the task
+// document without rebuilding it. Plan time never keeps model-claimed
+// excerpt or commit values: they are Engine-bound from the retrieved hit or
+// absent. Persisted content is therefore authoritative and must survive the
+// task rewrite that Start performs; only the user-type excerpt rule still
+// needs re-validation against live input text.
+func validatePersistedBasis(source *Basis, input Input, sessionUserMessages []string) *Basis {
+	if source == nil {
+		return nil
+	}
+	if source.Type == "requirement" || source.Type == "knowledge" {
+		if strings.TrimSpace(source.Ref) == "" {
+			return nil
+		}
+		return source
+	}
+	return validateBasis(source, input, nil, sessionUserMessages)
+}
+
+const maxBasisExcerptBytes = 480
+
+// bindEvidenceExcerpt locates the point's expected outcome verbatim inside
+// the retrieved hit's real snippet and keeps the complete matching passage,
+// centered inside the byte budget so the expectation survives wherever it
+// sits in the snippet. The full snippet or page is never persisted. The
+// hit's commit version is bound along with the excerpt when the search
+// backend supplied one. An expectation that cannot fit inside the budget,
+// or a hit whose snippet does not state it verbatim, cannot back a new
+// assertion and falls back to author confirmation.
+func bindEvidenceExcerpt(ref, expected string, hits []SearchHit) (string, string, bool) {
+	expected = strings.TrimSpace(expected)
+	if expected == "" {
+		return "", "", false
+	}
+	if len(expected) > maxBasisExcerptBytes {
+		return "", "", false
+	}
+	var hit *SearchHit
+	for index := range hits {
+		if hits[index].Ref == ref {
+			hit = &hits[index]
+			break
+		}
+	}
+	if hit == nil {
+		return "", "", false
+	}
+	excerpt := verbatimPassage(hit.Snippet, expected, maxBasisExcerptBytes)
+	if excerpt == "" {
+		return "", "", false
+	}
+	return excerpt, hit.Commit, true
+}
+
+// verbatimPassage returns the complete verbatim match inside snippet,
+// bounded to maxBytes without splitting multi-byte characters. The match is
+// centered so trailing expectations survive in long preambles. An empty
+// result means no verbatim match exists.
+func verbatimPassage(snippet, expected string, maxBytes int) string {
+	position := strings.Index(snippet, expected)
+	if position < 0 {
+		return ""
+	}
+	start, stop := position, position+len(expected)
+	if room := maxBytes - len(expected); room > 0 {
+		room /= 2
+		start, stop = start-room, stop+room
+		if start < 0 {
+			stop, start = stop-start, 0
+		}
+		if stop > len(snippet) {
+			start -= stop - len(snippet)
+			if start < 0 {
+				start = 0
+			}
+			stop = len(snippet)
+		}
+	}
+	for start < position && !utf8.RuneStart(snippet[start]) {
+		start++
+	}
+	for stop < len(snippet) && !utf8.RuneStart(snippet[stop]) {
+		stop--
+	}
+	return strings.TrimSpace(snippet[start:stop])
+}
+
 func explorationUserTexts(exploration *sessionEvidence) []string {
 	if exploration == nil {
 		return nil
@@ -530,14 +638,29 @@ func normalizePlanCheck(source rawPlanCheck, exploration *sessionEvidence, point
 	if condition == "" {
 		condition = "text"
 	}
-	// inputValue and visual are deferred as plan candidates: the runtime cannot
-	// yet land them as deterministic assertions.
 	switch condition {
-	case "inputValue", "visual":
-		return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_CONDITION_UNSUPPORTED: %s", locator)
-	case "text", "checked":
+	case "text", "checked", "inputValue", "visual":
 	default:
 		return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_CONDITION_UNSUPPORTED: %s", locator)
+	}
+	if condition == "visual" {
+		// A visual candidate binds the observation itself, never a
+		// node, and the pixels must exist: without a durable screenshot there
+		// is nothing to review the author's visual expectation against. It
+		// stays a model review at run time and never becomes a deterministic
+		// pass by construction.
+		text := strings.TrimSpace(source.NodeRef.String())
+		if text != "" && text != "0" {
+			return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_TARGET_INVALID: %s", locator)
+		}
+		if observation.Method != "device.observe" || !observation.HasScreenshot {
+			return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_CONDITION_UNSUPPORTED: %s", locator)
+		}
+		expected, ok := source.Expected.(string)
+		if !ok || strings.TrimSpace(expected) == "" {
+			return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_EXPECTED_INVALID: %s", locator)
+		}
+		return PlanCheck{CheckID: planCheckID(pointID, index), ObservationID: observationID, Condition: "visual", Expected: expected, Status: "suggested"}, nil
 	}
 	nodeRef, err := parseCheckNodeRef(source.NodeRef)
 	if err != nil {
@@ -570,6 +693,29 @@ func normalizePlanCheck(source rawPlanCheck, exploration *sessionEvidence, point
 			return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_EXPECTED_INVALID: %s", locator)
 		}
 		return PlanCheck{CheckID: planCheckID(pointID, index), ObservationID: observationID, NodeRef: nodeRef, NodeID: nodeID, NodeText: nodeText, Condition: "checked", Expected: expected, Status: "suggested"}, nil
+	case "inputValue":
+		// Only native editable nodes reach this point. The session capture
+		// keeps editable nodes only when their input identity is determined
+		// public at write time; protected and unknown editors are filtered
+		// out before they ever enter the observation evidence, so an
+		// editable node here is exactly that public identity. The observed
+		// value is never projected, and the model cannot know it: any
+		// non-empty expectation at plan time would be invented from outside
+		// the author's input, so the candidate must start valueless. The
+		// author enters the expectation through checkReviews at confirmation.
+		if observation.Method != "device.observe" || !node.Editable {
+			return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_CONDITION_UNSUPPORTED: %s", locator)
+		}
+		switch expected := source.Expected.(type) {
+		case nil:
+		case string:
+			if strings.TrimSpace(expected) != "" {
+				return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_EXPECTED_INVALID: %s", locator)
+			}
+		default:
+			return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_EXPECTED_INVALID: %s", locator)
+		}
+		return PlanCheck{CheckID: planCheckID(pointID, index), ObservationID: observationID, NodeRef: nodeRef, NodeID: nodeID, NodeText: nodeText, Condition: "inputValue", Status: "suggested"}, nil
 	}
 	return PlanCheck{}, fmt.Errorf("TASK_PLAN_CHECK_CONDITION_UNSUPPORTED: %s", locator)
 }
@@ -635,6 +781,22 @@ func resolvePlanChecks(point *Point, confirmation pointConfirmation) error {
 			}
 			check.Expected = reviewed
 		}
+		// An inputValue expectation never exists at plan time: the observed
+		// value is private and the model cannot know what it should be. The
+		// only legitimate source is the author's explicit input through
+		// checkReviews, so accepting without one is not a confirmation at all.
+		if check.Condition == "inputValue" {
+			reviewed, exists := reviews[checkID]
+			if !exists || reviewed == nil {
+				return fmt.Errorf("TASK_CHECK_REVIEW_REQUIRED: %s:%s", point.ID, checkID)
+			}
+		}
+		if check.Condition == "visual" {
+			expectation, ok := check.Expected.(string)
+			if !ok || strings.TrimSpace(expectation) == "" {
+				return fmt.Errorf("TASK_CHECK_REVIEW_INVALID: %s:%s", point.ID, checkID)
+			}
+		}
 		point.Checks[index] = check
 	}
 	return nil
@@ -658,6 +820,15 @@ func validateReviewedCheckExpected(condition string, expected any) error {
 	case "text":
 		if _, ok := expected.(string); !ok {
 			return errors.New("text expectation must be string")
+		}
+	case "inputValue":
+		if _, ok := expected.(string); !ok {
+			return errors.New("inputValue expectation must be string")
+		}
+	case "visual":
+		expectation, ok := expected.(string)
+		if !ok || strings.TrimSpace(expectation) == "" {
+			return errors.New("visual expectation must be a non-empty string")
 		}
 	default:
 		return errors.New("unsupported condition")
@@ -755,7 +926,7 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 				return nil, fmt.Errorf("TASK_EXPECTATION_REQUIRED: %s", point.ID)
 			}
 		} else {
-			point.Basis = validateBasis(point.Basis, task.Input, nil, task.SessionUserMessages)
+			point.Basis = validatePersistedBasis(point.Basis, task.Input, task.SessionUserMessages)
 		}
 		// Expected confirmation applies only to new points whose expected
 		// outcome is not already backed by requirement or knowledge evidence.

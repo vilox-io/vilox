@@ -113,36 +113,63 @@ test("every suggested check must be explicitly accepted or rejected", () => {
   assert.equal(decided.undecidedChecks, 0);
 });
 
-test("legacy inputValue and visual checks are display-only and never need a decision", () => {
+test("inputValue and visual checks need explicit decisions and expectations", () => {
   const points = [point({
     new: false,
     basis: { type: "requirement", ref: "req-1" },
     checks: [
       check({ condition: "visual", nodeRef: undefined, expected: "播放中" }),
-      check({ checkId: "p1.c2", condition: "inputValue", expected: "13800000000" }),
+      check({ checkId: "p1.c2", condition: "inputValue", expected: undefined }),
     ],
   })];
-  const built = buildTaskConfirmations(points, {}, {});
-  assert.equal(built.undecidedChecks, 0);
-  assert.deepEqual(built.confirmations, []);
+  const undecided = buildTaskConfirmations(points, {}, {});
+  assert.equal(undecided.undecidedChecks, 2);
+  assert.deepEqual(undecided.confirmations, []);
+  const unfilled = buildTaskConfirmations(points, {}, {
+    "p1.c1": { accepted: true },
+    "p1.c2": { accepted: true },
+  });
+  assert.equal(unfilled.unfilledChecks, 1);
+  assert.deepEqual(unfilled.confirmations, []);
+  const blankVisual = buildTaskConfirmations(points, {}, {
+    "p1.c1": { accepted: true, expected: "  " },
+    "p1.c2": { accepted: false },
+  });
+  assert.equal(blankVisual.unfilledChecks, 1);
+  assert.deepEqual(blankVisual.confirmations, []);
+  const decided = buildTaskConfirmations(points, {}, {
+    "p1.c1": { accepted: false },
+    "p1.c2": { accepted: true, expected: "" },
+  });
+  assert.equal(decided.undecidedChecks, 0);
+  assert.equal(decided.unfilledChecks, 0);
+  assert.equal(decided.confirmations.length, 1);
+  assert.deepEqual(decided.confirmations[0].acceptedChecks, ["p1.c2"]);
+  assert.deepEqual(decided.confirmations[0].rejectedChecks, ["p1.c1"]);
+  assert.deepEqual(decided.confirmations[0].checkReviews, [
+    { checkId: "p1.c2", expected: "" },
+  ]);
 });
 
-test("legacy checks stay out of confirmation lists even when decisions exist for their ids", () => {
+test("inputValue checks stay in confirmation lists alongside other conditions", () => {
   const points = [point({
     new: false,
     basis: { type: "requirement", ref: "req-1" },
     checks: [
-      check({ condition: "inputValue", expected: "13800000000" }),
+      check({ condition: "inputValue", expected: undefined }),
       check({ checkId: "p1.c2", condition: "text", expected: "首页" }),
     ],
   })];
   const built = buildTaskConfirmations(points, {}, {
-    "p1.c1": { accepted: true },
+    "p1.c1": { accepted: true, expected: "13800000000" },
     "p1.c2": { accepted: true },
   });
   assert.equal(built.confirmations.length, 1);
-  assert.deepEqual(built.confirmations[0].acceptedChecks, ["p1.c2"]);
+  assert.deepEqual(built.confirmations[0].acceptedChecks, ["p1.c1", "p1.c2"]);
   assert.equal(built.confirmations[0].rejectedChecks, undefined);
+  assert.deepEqual(built.confirmations[0].checkReviews, [
+    { checkId: "p1.c1", expected: "13800000000" },
+  ]);
 });
 
 test("rejecting all suggested checks still emits the entry with only rejectedChecks", () => {

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Badge, Button, Drawer, Field, Input, Skeleton } from "../../ui";
 import { call } from "../../bridge";
-import { buildTaskConfirmations, caseApi, taskCheckIsLegacy, taskPointChecks, taskPointNeedsConfirmation, taskPlanPoints } from "./api";
+import { buildTaskConfirmations, caseApi, taskPointChecks, taskPointNeedsConfirmation, taskPlanPoints } from "./api";
 import { TaskExpectation, TaskPlanChecksReview } from "./TaskExpectations";
 import { CodeView } from "./CodeView";
 import {
@@ -993,9 +993,10 @@ export function AiTaskDrawer({
   const confirmations = confirmationBuild.confirmations;
   const pendingExpectations = confirmationBuild.missingExpectations;
   const undecidedChecks = confirmationBuild.undecidedChecks;
-  const pending = pendingExpectations + undecidedChecks;
+  const unfilledChecks = confirmationBuild.unfilledChecks;
+  const pending = pendingExpectations + undecidedChecks + unfilledChecks;
   const candidateCheckCount = points.reduce(
-    (total, point) => total + taskPointChecks(point).filter(check => !taskCheckIsLegacy(check)).length,
+    (total, point) => total + taskPointChecks(point).length,
     0,
   );
   const needsConfirm = points.some(point =>
@@ -1057,6 +1058,8 @@ export function AiTaskDrawer({
                     ? `还有 ${pendingExpectations} 项预期结果待确认`
                     : undecidedChecks
                       ? `还有 ${undecidedChecks} 项候选检查待接受或拒绝`
+                      : unfilledChecks
+                        ? `还有 ${unfilledChecks} 项已接受的检查缺少预期`
                       : undefined}
               onClick={() => void startTask()}
             >{starting ? "启动中…" : needsConfirm ? "确认并运行" : "开始任务"}</Button>
@@ -1146,8 +1149,17 @@ export function AiTaskDrawer({
                     </div>
                     <div className="case-plan-meta">
                       <span>{missingBasis ? "依据：缺少" : `依据：${String(basis?.ref ?? basis?.type ?? "已找到")}`}</span>
+                      {typeof basis?.commit === "string" && basis.commit.trim() && (
+                        <span>提交 <code style={{ overflowWrap: "anywhere" }}>{basis.commit}</code></span>
+                      )}
                       {cases.length > 0 && <code>{cases.join(" · ")}</code>}
                     </div>
+                    {!missingBasis && typeof basis?.excerpt === "string" && basis.excerpt.trim() && (
+                      <details className="case-raw-plan">
+                        <summary>依据原文摘录</summary>
+                        <pre>{basis.excerpt}</pre>
+                      </details>
+                    )}
                     {missingBasis && (
                       <small className="case-muted-line">
                         {point.new

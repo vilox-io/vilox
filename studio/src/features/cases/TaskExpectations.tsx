@@ -1,5 +1,5 @@
 import { Badge, Input } from "../../ui";
-import { taskCheckEffectiveDecision, taskCheckIsLegacy, type DisplayPlanCheck, type TaskCheckDecision } from "./api";
+import { taskCheckEffectiveDecision, type DisplayPlanCheck, type TaskCheckDecision } from "./api";
 
 interface Props {
   value: string;
@@ -39,6 +39,12 @@ export const taskCheckConditionLabels: Record<string, string> = {
   visual: "视觉",
 };
 
+function taskCheckExpectedPlaceholder(condition: string) {
+  if (condition === "inputValue") return "预期输入值，包括空字符串";
+  if (condition === "visual") return "描述整屏画面应满足的预期";
+  return "预期值";
+}
+
 export function taskCheckExpectedText(condition: string, expected: unknown): string {
   if (condition === "checked") {
     if (expected === true) return "选中";
@@ -58,9 +64,9 @@ function shortRef(value: string) {
 // item, and an explicit reject keeps it out of generated assertions. Accepting
 // also allows editing the expectation text or checked state; the observation,
 // node binding and condition always stay the reviewed server-side facts.
-// inputValue/visual checks only exist in task files written before the
-// condition contract narrowed; they render read-only and never re-enter a
-// confirmation, since the engine no longer produces or adjudicates them.
+// inputValue binds only public editable nodes — protected controls never
+// enter the exploration evidence a candidate can reference — and visual
+// checks carry an independent full-screen expectation with no node target.
 export function TaskPlanChecksReview({
   checks,
   decisions,
@@ -70,7 +76,7 @@ export function TaskPlanChecksReview({
   checks: DisplayPlanCheck[];
   decisions: Record<string, TaskCheckDecision>;
   onDecision: (checkId: string, accepted: boolean) => void;
-  onEditExpected: (checkId: string, expected: string | boolean) => void;
+  onEditExpected: (checkId: string, expected: string | boolean | undefined) => void;
 }) {
   if (!checks.length) return null;
   return (
@@ -84,7 +90,6 @@ export function TaskPlanChecksReview({
       </p>
       {checks.map((check, index) => {
         const checkId = check.checkId;
-        const legacy = taskCheckIsLegacy(check);
         const accepted = taskCheckEffectiveDecision(check, decisions[checkId]);
         const editedExpected = decisions[checkId]?.expected;
         const condition: string = typeof check.condition === "string" ? check.condition : "text";
@@ -94,15 +99,9 @@ export function TaskPlanChecksReview({
           <div key={checkId || index} className="case-device-option" style={{ flexDirection: "column", alignItems: "stretch", gap: 6, cursor: "default" }}>
             <div className="case-plan-point-head">
               <span>{taskCheckConditionLabels[condition] ?? condition}检查</span>
-              {legacy ? (
-                <Badge tone="muted">
-                  {accepted === true ? "已接受 · 历史类型" : accepted === false ? "已拒绝 · 历史类型" : "历史类型 · 仅展示"}
-                </Badge>
-              ) : (
-                <Badge tone={accepted === true ? "ok" : accepted === false ? "muted" : "warn"}>
-                  {accepted === true ? "已接受" : accepted === false ? "已拒绝" : "待决定"}
-                </Badge>
-              )}
+              <Badge tone={accepted === true ? "ok" : accepted === false ? "muted" : "warn"}>
+                {accepted === true ? "已接受" : accepted === false ? "已拒绝" : "待决定"}
+              </Badge>
             </div>
             <div className="case-plan-meta" style={{ overflowWrap: "anywhere" }}>
               <span>观察 {shortRef(check.observationId)}</span>
@@ -111,30 +110,54 @@ export function TaskPlanChecksReview({
               )}
               {condition === "visual" && <span>整屏画面</span>}
             </div>
-            {(legacy || accepted !== true) && (
+            {condition === "visual" && (
               <small className="case-muted-line" style={{ overflowWrap: "anywhere" }}>
-                预期：{taskCheckExpectedText(condition, check.expected)}
+                视觉检查由模型审阅运行时的当前画面；模型不可用或证据不足时该项未验证，不算通过。
               </small>
             )}
-            {legacy && (
+            {accepted !== true && (
               <small className="case-muted-line" style={{ overflowWrap: "anywhere" }}>
-                该检查类型引擎已不再产生，仅展示历史记录，不参与本次任务确认。
+                预期：{check.expected === undefined ? "接受时填写" : taskCheckExpectedText(condition, check.expected)}
               </small>
             )}
-            {!legacy && accepted === true && condition !== "checked" && (
+            {condition === "inputValue" && (
+              <small className="case-muted-line" style={{ overflowWrap: "anywhere" }}>
+                输入值检查的计划不预填预期；接受后必须明确输入期望值，需要空值时勾选「预期为空」。
+              </small>
+            )}
+            {accepted === true && condition !== "checked" && (
               <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <Input
                   size="sm"
                   value={editedExpected !== undefined ? String(editedExpected) : String(check.expected ?? "")}
-                  placeholder="预期值"
+                  disabled={editedExpected === ""}
+                  placeholder={taskCheckExpectedPlaceholder(condition)}
                   aria-label={`候选检查 ${index + 1} 的预期值`}
                   autoComplete="off"
                   style={{ flex: 1, minWidth: 0 }}
-                  onChange={event => onEditExpected(checkId, event.target.value)}
+                  onChange={event => {
+                    // Clearing the box must not read as an explicit empty
+                    // expectation: that assertion only exists through the
+                    // 「预期为空」toggle, otherwise the candidate falls back to
+                    // its plan-time value (or stays unfilled for inputValue).
+                    const value = event.target.value;
+                    onEditExpected(checkId, value === "" ? undefined : value);
+                  }}
                 />
+                {condition !== "visual" && (
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+                    <input
+                      type="checkbox"
+                      checked={editedExpected === ""}
+                      aria-label={`候选检查 ${index + 1} 的预期为空`}
+                      onChange={event => onEditExpected(checkId, event.target.checked ? "" : undefined)}
+                    />
+                    <span>预期为空</span>
+                  </label>
+                )}
               </div>
             )}
-            {!legacy && accepted === true && condition === "checked" && (
+            {accepted === true && condition === "checked" && (
               <div
                 role="radiogroup"
                 aria-label={`候选检查 ${index + 1} 的勾选预期`}
@@ -160,32 +183,30 @@ export function TaskPlanChecksReview({
                 </label>
               </div>
             )}
-            {!legacy && (
-              <div
-                role="radiogroup"
-                aria-label={`候选检查 ${index + 1} 的决定`}
-                style={{ display: "flex", alignItems: "center", gap: 16 }}
-              >
-                <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <input
-                    type="radio"
-                    name={radioName}
-                    checked={accepted === true}
-                    onChange={() => onDecision(checkId, true)}
-                  />
-                  <span>接受</span>
-                </label>
-                <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <input
-                    type="radio"
-                    name={radioName}
-                    checked={accepted === false}
-                    onChange={() => onDecision(checkId, false)}
-                  />
-                  <span>拒绝</span>
-                </label>
-              </div>
-            )}
+            <div
+              role="radiogroup"
+              aria-label={`候选检查 ${index + 1} 的决定`}
+              style={{ display: "flex", alignItems: "center", gap: 16 }}
+            >
+              <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <input
+                  type="radio"
+                  name={radioName}
+                  checked={accepted === true}
+                  onChange={() => onDecision(checkId, true)}
+                />
+                <span>接受</span>
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <input
+                  type="radio"
+                  name={radioName}
+                  checked={accepted === false}
+                  onChange={() => onDecision(checkId, false)}
+                />
+                <span>拒绝</span>
+              </label>
+            </div>
           </div>
         );
       })}
