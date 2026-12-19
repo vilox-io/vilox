@@ -242,13 +242,15 @@ type callRecorderKey struct{}
 // Provider round trips inherit the caller context, and session contexts carry
 // no deadline of their own, so without a local budget a stalled provider can
 // hold a session open indefinitely. Generation drafts large TypeScript
-// outputs and receives the wider budget; every other capability keeps the
-// same two-minute round-trip budget the probe samples already use. These are
+// outputs, and vision answers produce detailed descriptions in the same
+// output magnitude; both share the wider budget because the smaller bound
+// fell inside their normal measured cost. Decisions answer in a few hundred
+// tokens, so decide keeps the two-minute round-trip failure bound. These are
 // failure bounds, not targets. The deadline surfaces through the existing
 // context.DeadlineExceeded mapping as MODEL_REQUEST_TIMEOUT.
 const (
-	generateCallTimeout = 5 * time.Minute
-	providerCallTimeout = 2 * time.Minute
+	largeOutputCallTimeout = 5 * time.Minute
+	decideCallTimeout      = 2 * time.Minute
 )
 
 // WithCallRecorder receives the same usage metadata as model.call, without
@@ -259,9 +261,9 @@ func WithCallRecorder(ctx context.Context, record func(map[string]any)) context.
 
 func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, format responseFormat, system, prompt string, images, evidenceRefs []string) (out []byte, callErr error) {
 	capability := capabilityFromContext(ctx)
-	budget := providerCallTimeout
-	if capability == GenerateCapability {
-		budget = generateCallTimeout
+	budget := decideCallTimeout
+	if capability == GenerateCapability || capability == VisionCapability {
+		budget = largeOutputCallTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()

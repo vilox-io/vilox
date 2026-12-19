@@ -40,10 +40,14 @@ const probeSystemPrompt = "You are running a public synthetic capability probe f
 
 // probeSampleTimeout bounds one provider round trip inside a probe with the
 // same two-minute budget the caller transport previously gave the whole
-// probe. A slow sample surfaces as one unverified check with its measured
-// duration instead of starving the remaining samples, and later samples
-// still run. The sample context derives from the caller's, so caller
-// cancellation still interrupts the probe immediately.
+// probe. Probe samples are small synthetic connectivity checks; even the
+// vision ones carry tiny images and one-line answers, nothing like the
+// production vision payload the gateway budgets for, so a sample that needs
+// longer is reporting an unhealthy connection rather than doing useful work.
+// A slow sample surfaces as one unverified check with its measured duration
+// instead of starving the remaining samples, and later samples still run.
+// The sample context derives from the caller's, so caller cancellation still
+// interrupts the probe immediately.
 const probeSampleTimeout = 2 * time.Minute
 
 type probeSample struct {
