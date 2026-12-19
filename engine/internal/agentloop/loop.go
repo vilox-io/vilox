@@ -898,23 +898,26 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	}
 	started := store.Now()
 	var result any
+	var change map[string]any
 	var err error
 	discardedInput := ""
 	localInput := method == "device.act" && stringValue(params["source"]) == "localInput"
 	localInputText := stringValue(params["text"])
-	// A navigation tap can return while the previous native screen is
-	// still visible. Revalidate that decision before opening an inspector.
-	enteringWeb := method == "web.observe" && session.Screen != nil
-	if method == "device.act" || enteringWeb {
-		result, err = s.checkActionScreen(ctx, session)
+	// Only native inputs carry a pre-dispatch revalidation, and only of their
+	// own target domain. Web reads are their own freshest evidence — a native
+	// preview projection cannot judge a DOM decision, so web.observe enters
+	// the inspector directly and its inputs are revalidated at dispatch
+	// against the DOM binding generation.
+	if method == "device.act" {
+		result, change, err = s.checkActionScreen(ctx, session, params)
 		if result != nil {
 			switch source := stringValue(params["source"]); source {
 			case "demonstration", "localInput":
 				discardedInput = source
 			}
 			method = "device.observe"
-			params = map[string]any{"deviceId": params["deviceId"], "tree": true, "beforeInput": true}
-			s.appendMessage(&session, MessageSystem, "页面已变化，已取消上一步操作并重新观察。", nil)
+			params = map[string]any{"deviceId": params["deviceId"], "tree": true, "beforeInput": true, "change": change}
+			s.appendMessage(&session, MessageSystem, screenChangedMessage(change), map[string]any{"change": change})
 		}
 	}
 	changed, saveErr := s.acceptInputs(ctx, &session)
@@ -956,11 +959,6 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	if localInput && method == "device.act" {
 		callMethod = "agent.localInput"
 		callParams = localInputToolParams(params)
-	} else if localInput {
-		// The screen changed before dispatch. This is a re-observation, not an
-		// input action; leaving the input parameters on it would imply the
-		// value reached the device.
-		callParams = map[string]any{"deviceId": params["deviceId"], "tree": true, "beforeInput": true}
 	}
 	call := ToolCall{Turn: session.Turn, ID: store.ID("call"), Method: callMethod, Params: encode(sanitizeResult(callParams)), Status: "running", StartedAt: started}
 	_, settlementGated := appActionPrimitive(method, params)

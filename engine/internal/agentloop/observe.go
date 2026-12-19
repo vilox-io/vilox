@@ -329,28 +329,230 @@ func (s *Service) foregroundFailure(ctx context.Context, workspace, foreground s
 	return fmt.Errorf("AGENT_APP_CHANGED%s", detail)
 }
 
-// A model decision can outlive the screen it addressed. Inspect the current
-// tree before dispatch, and return the new observation instead of applying
-// the stale input. The device still validates the selector at action time.
-func (s *Service) checkActionScreen(ctx context.Context, session Session) (any, error) {
+// A model decision can outlive the screen it addressed. Revalidate the input
+// against a fresh tree before dispatch, and return the new observation
+// instead of applying the stale input when its own target no longer holds.
+// The validation scope is the input's target domain, never whole-screen
+// equality: the device-side act-time guard already re-checks the live
+// target's identity, visibility, enablement, stability and occlusion at
+// dispatch, so the host asks the semantic question — does the selector still
+// resolve to one target carrying the same facts the decision relied on.
+// Whole-screen byte equality cannot answer that question: accessibility
+// metadata like focus drifts without invalidating any input, and virtual
+// WebView trees never settle into two identical projections, which used to
+// cancel every input on a static page until the step budget ran out.
+// Web inputs are outside this surface on purpose: web.observe is itself the
+// freshest read of the page, and web.click/web.fill revalidate their target
+// at dispatch against the DOM binding generation inside webOperation.
+func (s *Service) checkActionScreen(ctx context.Context, session Session, params map[string]any) (any, map[string]any, error) {
 	if session.Screen == nil {
-		return nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
+		return nil, nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
 	}
-	params := map[string]any{"deviceId": session.Screen.DeviceID, "tree": true}
-	result, err := s.callTool(ctx, session, "device.observe", params)
+	observe := map[string]any{"deviceId": session.Screen.DeviceID, "tree": true}
+	result, err := s.callTool(ctx, session, "device.observe", observe)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	view, _ := result.(map[string]any)
-	current := compactScreen(ToolCall{Params: encode(params)}, view)
+	current := compactScreen(ToolCall{Params: encode(observe)}, view)
 	if current == nil {
-		return nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
+		return nil, nil, errors.New("AGENT_LIVE_OBSERVATION_REQUIRED")
 	}
 	if current.AppID != session.Screen.AppID {
-		return nil, errors.New("AGENT_APP_CHANGED")
+		return nil, nil, errors.New("AGENT_APP_CHANGED")
 	}
-	if !sameObservedScreen(current, session.Screen) {
-		return result, nil
+	if change := validateActionTarget(session.Screen, current, params); change != nil {
+		return result, change, nil
 	}
-	return nil, nil
+	return nil, nil, nil
+}
+
+// validateActionTarget compares the input's own target between the deciding
+// observation and a fresh one. A nil result validates the input. The change
+// record names the exact target and the diverged fact, so the model's
+// feedback and the archived observation carry the reason the input was
+// discarded instead of a bare "screen changed" claim — and an empty or
+// contradictory record exposes a bug in this comparison rather than hiding
+// behind noise. Position in the projection is never compared: a rearranged
+// screen does not invalidate an input the target still answers, only the
+// target's own facts do. Focus is excluded from those facts because it
+// drifts without invalidating the input, while checked and selected state
+// flips invert what the same input would do.
+func validateActionTarget(baseline, fresh *liveScreen, params map[string]any) map[string]any {
+	ref, ok := contracts.JSONInteger(params["nodeRef"])
+	if !ok || ref < 1 || ref > int64(len(baseline.Nodes)) {
+		// Inputs without a node target (back, key) have no target domain to
+		// revalidate; the app identity check in checkActionScreen is their
+		// whole validation surface.
+		return nil
+	}
+	node := baseline.Nodes[ref-1]
+	target, resolvable := actionTargetLocator(params)
+	if !resolvable {
+		// A selector form this projection cannot interpret still reaches the
+		// device, whose resolver is authoritative for the dispatch encoding.
+		return nil
+	}
+	matches := resolveScreenTarget(fresh, target)
+	change := map[string]any{
+		"action":  stringValue(params["action"]),
+		"nodeRef": ref,
+		"target":  targetFactsSummary(node),
+	}
+	switch len(matches) {
+	case 1:
+	case 0:
+		change["reason"] = "target_absent"
+		if fresh.Truncated {
+			change["truncated"] = true
+		}
+		return change
+	default:
+		change["reason"] = "target_ambiguous"
+		change["matches"] = len(matches)
+		return change
+	}
+	if fact, before, after, diverged := firstFactChange(node, matches[0]); diverged {
+		change["reason"] = "fact_changed"
+		change["fact"] = fact
+		change["before"] = before
+		change["after"] = after
+		return change
+	}
+	return nil
+}
+
+// actionTargetLocator reads the exact selector the dispatch will carry. The
+// boolean reports whether the form is interpretable at projection level at
+// all; anything else still reaches the device, whose resolver is
+// authoritative for the dispatch encoding.
+func actionTargetLocator(params map[string]any) (map[string]any, bool) {
+	if selector, ok := params["selector"].(map[string]any); ok && len(selector) > 0 {
+		if stringValue(selector["kind"]) == "descendant" {
+			ancestor, _ := selector["ancestor"].(map[string]any)
+			locator, _ := selector["locator"].(map[string]any)
+			return selector, stringValue(ancestor["id"]) != "" && len(locator) > 0
+		}
+		return selector, selector["id"] != nil || selector["text"] != nil || selector["label"] != nil
+	}
+	return nil, false
+}
+
+// resolveScreenTarget applies a dispatch locator to the fresh projection.
+// Repeats are matches like any other: the input was decided against one
+// unique resolution, so a rearranged screen that makes it ambiguous no
+// longer carries the decided meaning.
+func resolveScreenTarget(screen *liveScreen, target map[string]any) []screenNode {
+	if stringValue(target["kind"]) == "descendant" {
+		ancestor, _ := target["ancestor"].(map[string]any)
+		locator, _ := target["locator"].(map[string]any)
+		ancestorID := stringValue(ancestor["id"])
+		var matches []screenNode
+		seen := map[int]bool{}
+		for ref := 1; ref <= len(screen.Nodes); ref++ {
+			if screen.Nodes[ref-1].ID != ancestorID {
+				continue
+			}
+			for descendant := 1; descendant <= len(screen.Nodes); descendant++ {
+				if !seen[descendant] && screen.isDescendant(descendant, ref) && matchTarget(locator, screen.Nodes[descendant-1]) {
+					seen[descendant] = true
+					matches = append(matches, screen.Nodes[descendant-1])
+				}
+			}
+		}
+		return matches
+	}
+	var matches []screenNode
+	for _, node := range screen.Nodes {
+		if matchTarget(target, node) {
+			matches = append(matches, node)
+		}
+	}
+	return matches
+}
+
+// The target facts an input's meaning depends on: what the control is, what
+// it says, and whether the action can still be applied to it. Focus is not
+// among them — it is volatile accessibility metadata, not input semantics.
+func firstFactChange(before, after screenNode) (string, any, any, bool) {
+	if before.ID != after.ID {
+		return "id", before.ID, after.ID, true
+	}
+	if before.Text != after.Text {
+		return "text", before.Text, after.Text, true
+	}
+	if before.Label != after.Label {
+		return "label", before.Label, after.Label, true
+	}
+	if before.Role != after.Role {
+		return "role", before.Role, after.Role, true
+	}
+	if before.Enabled != after.Enabled {
+		return "enabled", before.Enabled, after.Enabled, true
+	}
+	if before.Clickable != after.Clickable {
+		return "clickable", before.Clickable, after.Clickable, true
+	}
+	if before.Editable != after.Editable {
+		return "editable", before.Editable, after.Editable, true
+	}
+	if before.Scrollable != after.Scrollable {
+		return "scrollable", before.Scrollable, after.Scrollable, true
+	}
+	if before.InputProtection != after.InputProtection {
+		return "inputProtection", before.InputProtection, after.InputProtection, true
+	}
+	if !sameBoolState(before.Checked, after.Checked) {
+		return "checked", boolStateValue(before.Checked), boolStateValue(after.Checked), true
+	}
+	if !sameBoolState(before.Selected, after.Selected) {
+		return "selected", boolStateValue(before.Selected), boolStateValue(after.Selected), true
+	}
+	return "", nil, nil, false
+}
+
+func sameBoolState(left, right *bool) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
+}
+
+func boolStateValue(value *bool) any {
+	if value == nil {
+		return nil
+	}
+	return *value
+}
+
+// targetFactsSummary is the privacy-safe identity the change record carries:
+// projected text is empty for protected and unknown editors by construction,
+// so these fields never expose what the model was not allowed to see.
+func targetFactsSummary(node screenNode) map[string]any {
+	summary := map[string]any{}
+	if node.ID != "" {
+		summary["id"] = node.ID
+	}
+	if node.Text != "" {
+		summary["text"] = node.Text
+	}
+	if node.Label != "" {
+		summary["label"] = node.Label
+	}
+	return summary
+}
+
+// screenChangedMessage describes why the pending input was discarded in
+// terms of its own target, so the model can tell a real navigation or state
+// change from an unrelated rearrangement elsewhere on the screen.
+func screenChangedMessage(change map[string]any) string {
+	switch stringValue(change["reason"]) {
+	case "target_absent":
+		return "操作目标已不在当前页面上，已取消上一步操作并重新观察。"
+	case "target_ambiguous":
+		return "操作目标在当前页面不再唯一，已取消上一步操作并重新观察。"
+	case "fact_changed":
+		return fmt.Sprintf("操作目标的 %s 已变化，已取消上一步操作并重新观察。", stringValue(change["fact"]))
+	}
+	return "页面已变化，已取消上一步操作并重新观察。"
 }

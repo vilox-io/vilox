@@ -355,7 +355,11 @@ func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
 			}
 			discarded := decode(call.Params)["beforeInput"] == true
 			if discarded {
-				entry.Params = encode(map[string]bool{"screenChangedInputDiscarded": true})
+				out := map[string]any{"screenChangedInputDiscarded": true}
+				if change := decode(call.Params)["change"]; change != nil {
+					out["change"] = change
+				}
+				entry.Params = encode(out)
 			}
 			layersChanged := hasLayers && layersKnown && !sameStringSet(layers, previousLayers)
 			keep := discarded || description != "" || len(grounding) > 0 || len(call.Observed) > 0 || layersChanged ||
