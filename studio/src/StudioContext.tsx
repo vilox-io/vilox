@@ -362,6 +362,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     let disposed = false;
     let timer = 0;
     const pending = { device: false, run: false };
+    let pendingWorkspace = false;
     const refresh = (event: EngineEvent) => {
       if (event.workspaceId && event.workspaceId !== workspaceRef.current) return;
       for (const listener of eventListeners.current) listener(event);
@@ -372,7 +373,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       // flush, and a later event must not erase an earlier event's scope.
       if (!kind || kind.includes("device") || kind.includes("app")) pending.device = true;
       if (!kind || (kind.includes("run") && !runCell)) pending.run = true;
-      if (!pending.device && !pending.run) return;
+      // The store emits workspace.updated for every workspace write, including
+      // package mappings, application lists and data scope declarations made
+      // through the CLI or another surface. Refreshing the workspace list here
+      // keeps application rows and automation scope badges in step without
+      // polling; unrelated event kinds never trigger it.
+      if (!kind || kind === "workspace.updated") pendingWorkspace = true;
+      if (!pending.device && !pending.run && !pendingWorkspace) return;
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
@@ -380,8 +387,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         const scope = { device: pending.device, run: pending.run };
         pending.device = false;
         pending.run = false;
+        const reloadWorkspaces = pendingWorkspace;
+        pendingWorkspace = false;
         if (scope.device) void loadDevices();
         if (scope.run) void refreshRuns();
+        if (reloadWorkspaces) void loadWorkspaces();
       }, 200);
     };
     // A single operator event stream follows all applications across navigation.
@@ -405,7 +415,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(timer);
       dispose?.();
     };
-  }, [online, connect, loadDevices, refreshRuns]);
+  }, [online, connect, loadDevices, refreshRuns, loadWorkspaces]);
 
   const subscribeEngineEvents = useCallback((listener: (event: EngineEvent) => void) => {
     eventListeners.current.add(listener);

@@ -408,9 +408,10 @@ func withAutomationScopes(w contracts.Workspace) contracts.Workspace {
 // workspaceDataScopeSnapshot computes the binding for one logical app from
 // the workspace record alone. Packages are the verbatim platform mappings,
 // backendOrigins the verbatim declared origins. A network environment is
-// represented by the selection and a digest of the effective environment, so
-// later resolution sees any routing, override or trust change as a mismatch
-// without copying possibly sensitive values into the policy.
+// represented by a digest of the effective environment, plus the selection
+// when it came from a plugin, so later resolution sees any routing, override
+// or trust change as a mismatch without copying possibly sensitive values
+// into the policy.
 func workspaceDataScopeSnapshot(w contracts.Workspace, appID string) (workspaceDataScopeEntry, bool) {
 	targets, found := workspaceApplicationTargets(w, appID)
 	if !found {
@@ -982,8 +983,8 @@ func validateWorkspaceDataScope(w contracts.Workspace) error {
 		}
 		hasSelection := !reflect.DeepEqual(entry.NetworkEnvironmentSelection, contracts.NetworkEnvironmentSelection{})
 		hasDigest := entry.NetworkEnvironmentDigest != ""
-		if hasSelection != hasDigest {
-			return invalid(fmt.Sprintf("entry %d environment selection and digest must appear together", index))
+		if hasSelection && !hasDigest {
+			return invalid(fmt.Sprintf("entry %d networkEnvironmentSelection requires digest", index))
 		}
 		if hasDigest {
 			hexDigest, prefixed := strings.CutPrefix(entry.NetworkEnvironmentDigest, "sha256:")

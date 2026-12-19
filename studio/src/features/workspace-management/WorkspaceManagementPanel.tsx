@@ -133,6 +133,22 @@ export function WorkspaceManagementPanel() {
     }
   }
 
+  // The manual refresh covers both halves of this panel: workspace.list feeds
+  // the application rows and automation scope badges, while the previews feed
+  // the occupancy inventory. Refreshing workspaces first keeps the two in
+  // step; the workspaceKey effect below refetches previews once the reloaded
+  // list lands, and the direct preview read covers the unchanged-id case.
+  async function refreshPanel() {
+    if (!online) return;
+    try {
+      await refreshWorkspaces();
+    } catch {
+      toast("工作区列表刷新失败，请检查引擎连接", "err");
+      return;
+    }
+    await refreshPreviewList();
+  }
+
   useEffect(() => {
     if (!online || !workspaceKey) {
       previewRequest.current++;
@@ -417,7 +433,7 @@ export function WorkspaceManagementPanel() {
             icon={<RefreshCw size={15} strokeWidth={1.8} />}
             disabled={!online || previewsLoading}
             disabledReason={online ? undefined : "引擎未连接"}
-            onClick={() => void refreshPreviewList()}
+            onClick={() => void refreshPanel()}
           >
             {previewsLoading ? "读取中…" : "刷新"}
           </Button>

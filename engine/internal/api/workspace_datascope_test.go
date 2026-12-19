@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -154,10 +155,6 @@ func TestWorkspaceSetDataScopeEnvironmentDigest(t *testing.T) {
 		w.NetworkEnvironment = &contracts.NetworkEnvironment{
 			HostsOverrides: map[string]string{"qa.local": "127.0.0.1"},
 		}
-		w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{
-			PluginID:    "local-env",
-			Environment: "reader",
-		}
 	})
 
 	raw, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{
@@ -167,7 +164,7 @@ func TestWorkspaceSetDataScopeEnvironmentDigest(t *testing.T) {
 		t.Fatalf("workspace.setDataScope: %v", err)
 	}
 	entry := storedDataScopeEntry(t, raw.(contracts.Workspace), "reader")
-	if entry.NetworkEnvironmentSelection.PluginID != "local-env" || entry.NetworkEnvironmentSelection.Environment != "reader" {
+	if !reflect.DeepEqual(entry.NetworkEnvironmentSelection, contracts.NetworkEnvironmentSelection{}) {
 		t.Fatalf("selection snapshot = %#v", entry.NetworkEnvironmentSelection)
 	}
 	if !strings.HasPrefix(entry.NetworkEnvironmentDigest, "sha256:") || len(entry.NetworkEnvironmentDigest) != len("sha256:")+64 {
@@ -187,6 +184,27 @@ func TestWorkspaceSetDataScopeEnvironmentDigest(t *testing.T) {
 	})
 	if _, found, matched, err := resolveWorkspaceDataScope(changed, "reader"); err != nil || !found || matched {
 		t.Fatalf("resolve changed environment = found %v matched %v err %v, want mismatch", found, matched, err)
+	}
+
+	rewriteDataScopeWorkspace(t, server, workspace.WorkspaceID, func(w *contracts.Workspace) {
+		w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{
+			PluginID:    "local-env",
+			Environment: "reader",
+		}
+	})
+
+	raw, err = callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{
+		"appIds": []any{"reader"},
+	})
+	if err != nil {
+		t.Fatalf("workspace.setDataScope plugin environment: %v", err)
+	}
+	entry = storedDataScopeEntry(t, raw.(contracts.Workspace), "reader")
+	if entry.NetworkEnvironmentSelection.PluginID != "local-env" || entry.NetworkEnvironmentSelection.Environment != "reader" {
+		t.Fatalf("selection snapshot = %#v", entry.NetworkEnvironmentSelection)
+	}
+	if !strings.HasPrefix(entry.NetworkEnvironmentDigest, "sha256:") || len(entry.NetworkEnvironmentDigest) != len("sha256:")+64 {
+		t.Fatalf("digest shape = %q", entry.NetworkEnvironmentDigest)
 	}
 
 	cleared := rewriteDataScopeWorkspace(t, server, workspace.WorkspaceID, func(w *contracts.Workspace) {
@@ -414,13 +432,13 @@ func TestValidateWorkspaceDataScopeStrictShape(t *testing.T) {
 	}
 	if err := validate(validEntry(func(e *workspaceDataScopeEntry) {
 		e.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{PluginID: "local-env"}
-	})); err == nil || !strings.Contains(err.Error(), "appear together") {
+	})); err == nil || !strings.Contains(err.Error(), "requires digest") {
 		t.Fatalf("selection without digest error = %v", err)
 	}
 	if err := validate(validEntry(func(e *workspaceDataScopeEntry) {
 		e.NetworkEnvironmentDigest = "sha256:" + strings.Repeat("a", 64)
-	})); err == nil || !strings.Contains(err.Error(), "appear together") {
-		t.Fatalf("digest without selection error = %v", err)
+	})); err != nil {
+		t.Fatalf("manual digest-only entry rejected: %v", err)
 	}
 	if err := validate(validEntry(nil)); err != nil {
 		t.Fatalf("valid entry rejected: %v", err)
