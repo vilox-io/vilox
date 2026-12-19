@@ -2,6 +2,7 @@ package agentloop
 
 import (
 	"errors"
+	"net/url"
 	"reflect"
 	"slices"
 	"strconv"
@@ -9,6 +10,29 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 )
+
+// archivalWebURL is the durable-address boundary. The session's display form
+// keeps emptied query keys for readability; an archive must not even record
+// the key names, so the whole query component is removed. Simple document
+// anchors survive because exact replay needs them; anything sensitive already
+// dropped by webAddressView stays dropped.
+func archivalWebURL(value string) string {
+	address, fragment := webAddressView(value)
+	if address == "" {
+		return ""
+	}
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	parsed.RawQuery = ""
+	parsed.ForceQuery = false
+	out := parsed.String()
+	if fragment != "" {
+		out += "#" + fragment
+	}
+	return out
+}
 
 type webNode struct {
 	FrameURL        string `json:"frameUrl,omitempty"`
@@ -36,6 +60,104 @@ type webScreen struct {
 	Binding       contracts.WebBinding `json:"binding"`
 	Nodes         []webNode            `json:"nodes"`
 	Truncated     bool                 `json:"truncated,omitempty"`
+}
+
+// devaluedElement applies the capture-time privacy boundary to one element:
+// editable and protected content never exposes text or its value anywhere,
+// emptiness survives only as a boolean, and sensitive or clipped text is
+// marked so selectors never trust it. The compact screen projection and the
+// durable archive share these rules; neither reimplements them.
+func devaluedElement(element contracts.WebElement) (text string, empty *bool, truncated bool) {
+	if element.Editable && !element.Protected && element.ValueAvailable && element.Value != nil {
+		blank := *element.Value == ""
+		empty = &blank
+	}
+	text = screenText(element.Text)
+	if element.Editable || element.Protected {
+		text = ""
+	}
+	shortened := len([]rune(strings.TrimSpace(element.Text))) > 120
+	return text, empty, shortened || !element.TextComplete || sensitiveText(text)
+}
+
+// archivedWebElement is the durable per-element projection. It shares the
+// compact screen's de-valuing rules exactly: editable and protected elements
+// never carry text or any form of their value, emptiness survives only as a
+// boolean, and URLs keep the sanitized display form without query keys or
+// sensitive fragments. Frame identity, control ids, geometry and interaction
+// states are the archive's purpose and stay verbatim.
+type archivedWebElement struct {
+	NodeID        string           `json:"nodeId"`
+	Tag           string           `json:"tag"`
+	ID            string           `json:"id,omitempty"`
+	Text          string           `json:"text,omitempty"`
+	FrameURL      string           `json:"frameUrl,omitempty"`
+	ShadowHost    bool             `json:"shadowHost,omitempty"`
+	Protected     bool             `json:"protected,omitempty"`
+	TextComplete  bool             `json:"textComplete"`
+	TextTruncated bool             `json:"textTruncated,omitempty"`
+	Enabled       bool             `json:"enabled"`
+	Visible       bool             `json:"visible"`
+	Editable      bool             `json:"editable,omitempty"`
+	Empty         *bool            `json:"empty,omitempty"`
+	Checked       *bool            `json:"checked,omitempty"`
+	Focused       bool             `json:"focused"`
+	Bounds        contracts.WebBox `json:"bounds"`
+}
+
+func archivedElement(element contracts.WebElement) archivedWebElement {
+	text, empty, truncated := devaluedElement(element)
+	return archivedWebElement{
+		NodeID:        element.NodeID,
+		Tag:           element.Tag,
+		ID:            element.ID,
+		Text:          text,
+		FrameURL:      archivalWebURL(element.FrameURL),
+		ShadowHost:    element.ShadowHost,
+		Protected:     element.Protected,
+		TextComplete:  element.TextComplete,
+		TextTruncated: truncated,
+		Enabled:       element.Enabled,
+		Visible:       element.Visible,
+		Editable:      element.Editable,
+		Empty:         empty,
+		Checked:       element.Checked,
+		Focused:       element.Focused,
+		Bounds:        element.Bounds,
+	}
+}
+
+// archiveWebInspection projects the full snapshot into the durable shape. The
+// raw capture never leaves the transient lane: form values, raw URLs and query
+// strings are dropped here rather than redacted afterwards, so the durable
+// store only ever holds the de-valued projection.
+func archiveWebInspection(capture contracts.WebInspection) map[string]any {
+	elements := make([]archivedWebElement, 0, len(capture.Elements))
+	for _, element := range capture.Elements {
+		elements = append(elements, archivedElement(element))
+	}
+	roots := make([]map[string]any, 0, len(capture.Binding.RootPath))
+	for _, root := range capture.Binding.RootPath {
+		entry := map[string]any{"kind": root.Kind, "selector": root.Selector}
+		if root.ExpectedURL != "" {
+			entry["expectedUrl"] = archivalWebURL(root.ExpectedURL)
+		}
+		roots = append(roots, entry)
+	}
+	return map[string]any{
+		"version":   1,
+		"captureId": capture.CaptureID,
+		"complete":  capture.Complete,
+		"total":     capture.Total,
+		"elements":  elements,
+		"binding": map[string]any{
+			"deviceId":   capture.Binding.DeviceID,
+			"app":        capture.Binding.App,
+			"url":        archivalWebURL(capture.Binding.URL),
+			"documentId": capture.Binding.DocumentID,
+			"rootPath":   roots,
+		},
+	}
 }
 
 // Persist field state for the final report without persisting form values.
@@ -69,16 +191,7 @@ func compactWebScreen(id string, inspection contracts.WebInspection) *webScreen 
 			screen.Truncated = true
 			break
 		}
-		var empty *bool
-		if element.Editable && !element.Protected && element.ValueAvailable && element.Value != nil {
-			blank := *element.Value == ""
-			empty = &blank
-		}
-		text := screenText(element.Text)
-		if element.Editable || element.Protected {
-			text = ""
-		}
-		shortened := len([]rune(strings.TrimSpace(element.Text))) > 120
+		text, empty, truncated := devaluedElement(element)
 		screen.Nodes = append(screen.Nodes, webNode{
 			FrameURL: element.FrameURL, ShadowHost: element.ShadowHost, Empty: empty, Protected: element.Protected,
 			Ref:           len(screen.Nodes) + 1,
@@ -90,7 +203,7 @@ func compactWebScreen(id string, inspection contracts.WebInspection) *webScreen 
 			Editable:      element.Editable,
 			Checked:       element.Checked,
 			Focused:       element.Focused,
-			TextTruncated: shortened || !element.TextComplete || sensitiveText(text),
+			TextTruncated: truncated,
 		})
 	}
 	return screen

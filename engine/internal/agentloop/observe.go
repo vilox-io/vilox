@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/model"
 )
 
@@ -18,15 +19,7 @@ func (s *Service) preserveObservation(ctx context.Context, workspace, method str
 	}
 	refs := []EvidenceRef{}
 	if method == "web.observe" {
-		if id, ok := object["evidenceId"].(string); ok && id != "" {
-			item, err := s.Evidence.Promote(ctx, id, workspace)
-			if err != nil {
-				return nil, nil, err
-			}
-			object["evidenceId"] = item.EvidenceID
-			refs = append(refs, EvidenceRef{Kind: "evidence", Ref: item.EvidenceID})
-		}
-		return object, refs, nil
+		return s.preserveWebSnapshot(ctx, workspace, object, refs)
 	}
 	save := func(kind string, body []byte) error {
 		item, err := s.Evidence.PutDurable(ctx, workspace, kind, body)
@@ -54,6 +47,47 @@ func (s *Service) preserveObservation(ctx context.Context, workspace, method str
 		if err := save("tree", body); err != nil {
 			return nil, refs, err
 		}
+	}
+	return object, refs, nil
+}
+
+// preserveWebSnapshot archives the DOM snapshot web.inspect captured into the
+// transient lane. The raw capture carries form values and raw URLs, so it can
+// never be copied verbatim: the durable record is the de-valued projection
+// built here from one read of the transient bytes. Once the archive exists,
+// the transient original is destroyed; nothing in the engine reads it again.
+func (s *Service) preserveWebSnapshot(ctx context.Context, workspace string, object map[string]any, refs []EvidenceRef) (any, []EvidenceRef, error) {
+	id, ok := object["evidenceId"].(string)
+	if !ok || id == "" {
+		return object, refs, nil
+	}
+	body, _, err := s.Evidence.ReadOwned(ctx, id, workspace)
+	if err != nil {
+		return nil, nil, err
+	}
+	var capture contracts.WebInspection
+	if err := json.Unmarshal(body, &capture); err != nil {
+		s.Evidence.Delete(id)
+		return nil, nil, errors.New("EVIDENCE_ARCHIVE_INVALID")
+	}
+	archived, err := json.Marshal(archiveWebInspection(capture))
+	if err != nil {
+		return nil, nil, errors.New("EVIDENCE_ARCHIVE_INVALID")
+	}
+	stored, err := s.Evidence.PutDurable(ctx, workspace, "dom_snapshot", archived)
+	if err != nil {
+		return nil, nil, err
+	}
+	object["evidenceId"] = stored.EvidenceID
+	refs = append(refs, EvidenceRef{Kind: "evidence", Ref: stored.EvidenceID})
+	// The session record now references only the de-valued durable copy, so
+	// the raw transient capture must not survive the archival point. Only the
+	// exact id this observe read is destroyed; durable rows and other owners'
+	// transient items are never touched. A repeated observe of an unchanged
+	// page dedupes into the same durable row, in which case the ids coincide
+	// and the row is durable, so deletion stays a no-op by construction.
+	if stored.EvidenceID != id {
+		s.Evidence.Delete(id)
 	}
 	return object, refs, nil
 }

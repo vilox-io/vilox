@@ -159,28 +159,6 @@ func (s *Store) PutDurable(ctx context.Context, workspace, kind string, body []b
 	return item, nil
 }
 
-// Promote moves one transient item into durable storage under its
-// content-addressed ID and returns the new reference. The transient copy is
-// removed only after the durable write succeeds.
-func (s *Store) Promote(ctx context.Context, id, workspace string) (contracts.EvidenceItem, error) {
-	body, item, err := s.ReadOwned(ctx, id, workspace)
-	if err != nil {
-		return contracts.EvidenceItem{}, err
-	}
-	s.mu.Lock()
-	_, transient := s.items[id]
-	s.mu.Unlock()
-	if !transient {
-		return item, nil
-	}
-	promoted := evidenceItem(durableID(workspace, item.Kind, body), workspace, item.Kind, body, item.CreatedAt)
-	if err := writeDurable(ctx, s.db, promoted, body); err != nil {
-		return contracts.EvidenceItem{}, err
-	}
-	s.Delete(id)
-	return promoted, nil
-}
-
 // readDurable loads one workspace-owned durable observation. ErrNotFound from
 // the state store maps to the same EVIDENCE_NOT_FOUND callers see for a dead
 // transient reference, while storage corruption surfaces as its own error

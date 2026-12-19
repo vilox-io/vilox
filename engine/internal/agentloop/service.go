@@ -30,15 +30,17 @@ func ToolSessionID(ctx context.Context) string {
 }
 
 // EvidenceSink is the persistence boundary for observations a session records
-// references to. PutDurable stores bytes owned by the session workspace until
-// the workspace is removed; Promote moves a transient item (for example a DOM
-// snapshot captured inside the webview manager) into the same durable lane and
-// returns the durable reference. Only compliant content may enter this sink:
-// protected screens never reach it and editable input values are cleared
-// before preservation.
+// references to. PutDurable stores the de-valued bytes owned by the session
+// workspace until the workspace is removed. ReadOwned reads a transient or
+// durable item inside the same workspace, and DeleteTransient destroys a
+// transient original after its de-valued archive exists. Only compliant
+// content may enter this sink: protected screens never reach it, editable
+// input values are cleared before preservation, and raw DOM captures are
+// projected before they are stored rather than copied.
 type EvidenceSink interface {
 	PutDurable(ctx context.Context, workspace, kind string, body []byte) (contracts.EvidenceItem, error)
-	Promote(ctx context.Context, id, workspace string) (contracts.EvidenceItem, error)
+	ReadOwned(ctx context.Context, id, workspace string) ([]byte, contracts.EvidenceItem, error)
+	Delete(id string)
 }
 
 type PluginReview struct {
