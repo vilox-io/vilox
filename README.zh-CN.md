@@ -71,7 +71,7 @@ vilox lab install --json '{"platforms":["android","ios"]}'
 
 > 打开 Vilox Lab，进入 Login & Forms，把昵称替换为 Vilox，检查页面是否显示“Nickname: Vilox”。
 
-在会话中点 **审阅用例**，选中输入后的观察时点，给 `lab-login-nickname-echo` 填写预期文本 `Nickname: Vilox`。核对生成的 TypeScript，特别是每次运行前如何回到应用首页。点 **保存并检查**，再点 **验证并查看运行**，查看两次独立回放的结果。
+在会话中点 **审阅用例**，选中输入后的观察时点，给 `lab-login-nickname-echo` 填写预期文本 `Nickname: Vilox`。核对生成的 TypeScript，特别是每次运行前如何回到应用首页。点 **保存并检查**，再点 **验证并查看运行**，查看重置后连续回放两次的结果。
 
 ## 使用自己的 App
 

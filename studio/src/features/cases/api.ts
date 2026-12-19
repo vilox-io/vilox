@@ -77,8 +77,12 @@ export const caseApi = {
   read: (workspace: string, path: string) =>
     invoke("case.read", workspace, { path }) as Promise<CaseDetail>,
   history,
-  saveSource: (workspace: string, path: string, source: string) =>
-    invoke("case.save", workspace, { path, source }) as Promise<CaseDetail>,
+  saveSource: (workspace: string, path: string, source: string, options?: { createOnly?: boolean }) =>
+    invoke("case.save", workspace, {
+      path,
+      source,
+      ...(options?.createOnly ? { createOnly: true } : {}),
+    }) as Promise<CaseDetail>,
   check: (workspace: string, path: string) =>
     invoke("case.check", workspace, { path }) as Promise<CaseCheck>,
   qualify: (workspace: string, path: string, deviceIds: string[]) =>

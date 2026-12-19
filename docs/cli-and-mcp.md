@@ -158,7 +158,7 @@ export const launch = fixture<string>("launch", async (context, use) => {
 });
 ```
 
-草稿以 `await context.use(launch)` 替换轨迹开头的启动动作。此选项要求轨迹仅有一次启动且它是第一个执行步骤。请核对草稿中的预期值与应用归属，保存后执行 `case.qualify` 进行两次独立回放。
+草稿以 `await context.use(launch)` 替换轨迹开头的启动动作。此选项要求轨迹仅有一次启动且它是第一个执行步骤。请核对草稿中的预期值与应用归属，保存后执行 `case.qualify`，在同一验证运行中重置后连续回放两次。
 
 如果探索中途由人接管了输入，可以在对应的检查时点添加「本机步骤」。例如，用例需要在点击提交前填入测试密码时，选中填写前的那次观察，指定模块 `./fixtures/sign-in`。CLI 和 MCP 在 `agent.draft` 中传入 `localSteps`，其中的 `observationId` 来自这次会话的观察调用。
 
@@ -177,6 +177,10 @@ export async function apply(context: TestContext) {
   await context.ui.locator({ id: "password" }).fill(value);
 }
 ```
+
+## 任务规划输入
+
+`task.plan` 的 `text`、`issue` 和 `mr` 当前都只是文本输入，会作为检索查询和模型提示文本使用。Vilox 不会读取需求单、拉取 MR、读取变更文件或绑定提交；传入编号或链接字符串也不代表已读取对应来源。需要让计划参考需求或 MR 内容时，请粘贴相关原文。Studio 的「AI 修改」当前只通过 `text` 提交输入。
 
 ## MCP
 

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   buildExplorationDraftRequest,
   explorationDraftUsesVision,
+  explorationNodeCondition,
   parseExplorationDraft,
 } from "../src/features/home/exploration-draft.ts";
 
@@ -88,6 +89,7 @@ test("rejects missing or inconsistent provenance and visual node targets", () =>
 test("builds explicit author checks without leaking visual checks into node targets", () => {
   const observations = [{
     observationId: "obs",
+    source: "native",
     nodes: [
       { ref: 1, editable: false },
       { ref: 2, editable: true },
@@ -118,7 +120,7 @@ test("builds explicit author checks without leaking visual checks into node targ
 });
 
 test("an empty selected or visual expectation stays unfilled", () => {
-  const observations = [{ observationId: "obs", nodes: [{ ref: 1 }] }];
+  const observations = [{ observationId: "obs", source: "native", nodes: [{ ref: 1 }] }];
   const built = buildExplorationDraftRequest(
     observations,
     { obs: { 1: { selected: true } } },
@@ -127,4 +129,88 @@ test("an empty selected or visual expectation stays unfilled", () => {
   );
   assert.equal(built.hasUnfilledCheck, true);
   assert.deepEqual(built.checks, []);
+});
+
+test("resolves node conditions consistently for native and web observations", () => {
+  assert.equal(
+    explorationNodeCondition({ source: "native" }, { ref: 1, editable: true, checked: true }),
+    "checked",
+  );
+  assert.equal(
+    explorationNodeCondition({ source: "native" }, { ref: 1, editable: true, checked: false }),
+    "checked",
+  );
+  assert.equal(
+    explorationNodeCondition({ source: "native" }, { ref: 1, editable: true }),
+    "inputValue",
+  );
+  assert.equal(
+    explorationNodeCondition({ source: "native" }, { ref: 1, checked: false }),
+    "checked",
+  );
+  assert.equal(explorationNodeCondition({ source: "native" }, { ref: 1 }), "text");
+  assert.equal(
+    explorationNodeCondition({ source: "web" }, { ref: 1, editable: true, checked: true }),
+    "text",
+  );
+  assert.equal(
+    explorationNodeCondition({ source: "web" }, { ref: 1, checked: false }),
+    "text",
+  );
+});
+
+test("builds checked expectations for native nodes that are editable and checkable", () => {
+  const observations = [{
+    observationId: "obs-native",
+    source: "native",
+    nodes: [
+      { ref: 1, editable: true, checked: true },
+      { ref: 2, editable: true, checked: false },
+      { ref: 3, editable: true, checked: true },
+    ],
+  }];
+  const built = buildExplorationDraftRequest(
+    observations,
+    {
+      "obs-native": {
+        1: { selected: true, expectedChecked: false },
+        2: { selected: true, expectedChecked: true },
+        3: { selected: true, expected: "should stay unfilled" },
+      },
+    },
+    {},
+    {},
+  );
+  assert.equal(built.hasUnfilledCheck, true);
+  assert.deepEqual(built.checks, [
+    { observationId: "obs-native", nodeRef: 1, condition: "checked", expected: false },
+    { observationId: "obs-native", nodeRef: 2, condition: "checked", expected: true },
+  ]);
+});
+
+test("keeps web observations on text checks even when node flags are present", () => {
+  const observations = [{
+    observationId: "obs-web",
+    source: "web",
+    nodes: [
+      { ref: 1, editable: true, checked: true },
+      { ref: 2, checked: false },
+    ],
+  }];
+  const built = buildExplorationDraftRequest(
+    observations,
+    {
+      "obs-web": {
+        1: { selected: true, expected: "Submit" },
+        2: { selected: true, expected: "Disabled" },
+      },
+    },
+    {},
+    {},
+  );
+  assert.equal(built.hasUnfilledCheck, false);
+  assert.deepEqual(built.checks, [
+    { observationId: "obs-web", nodeRef: 1, condition: "text", expected: "Submit" },
+    { observationId: "obs-web", nodeRef: 2, condition: "text", expected: "Disabled" },
+  ]);
 });

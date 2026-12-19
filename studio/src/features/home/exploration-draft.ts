@@ -6,6 +6,7 @@ import type {
 } from "../../generated/protocol";
 
 export type ExplorationCheckCondition = "text" | "inputValue" | "checked" | "visual";
+export type ExplorationObservationSource = "native" | "web";
 
 export interface ExplorationCheck {
   observationId: string;
@@ -32,9 +33,16 @@ export interface ExplorationCheckInput {
   expectedChecked?: boolean;
 }
 
+export interface ExplorationNodeChoice {
+  ref: number;
+  editable?: boolean;
+  checked?: boolean;
+}
+
 export interface ExplorationObservationChoice {
   observationId: string;
-  nodes: Array<{ ref: number; editable?: boolean; checked?: boolean }>;
+  source: ExplorationObservationSource;
+  nodes: ExplorationNodeChoice[];
 }
 
 export interface ExplorationLocalStep {
@@ -118,6 +126,16 @@ export function parseExplorationDraft(raw: unknown): ExplorationDraft {
   };
 }
 
+export function explorationNodeCondition(
+  observation: Pick<ExplorationObservationChoice, "source">,
+  node: ExplorationNodeChoice,
+): Exclude<ExplorationCheckCondition, "visual"> {
+  if (observation.source !== "native") return "text";
+  if (typeof node.checked === "boolean") return "checked";
+  if (node.editable === true) return "inputValue";
+  return "text";
+}
+
 export function buildExplorationDraftRequest(
   observations: ExplorationObservationChoice[],
   checkInputs: Record<string, Record<number, ExplorationCheckInput>>,
@@ -137,11 +155,7 @@ export function buildExplorationDraftRequest(
     for (const node of observation.nodes) {
       const input = checkInputs[observation.observationId]?.[node.ref];
       if (!input?.selected) continue;
-      const condition: Exclude<ExplorationCheckCondition, "visual"> = node.editable === true
-        ? "inputValue"
-        : node.checked !== undefined
-          ? "checked"
-          : "text";
+      const condition = explorationNodeCondition(observation, node);
       const expected = condition === "checked" ? input.expectedChecked : input.expected;
       if (expected === undefined) {
         hasUnfilledCheck = true;

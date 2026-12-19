@@ -28,6 +28,7 @@ import {
   toast,
 } from "../ui";
 import { useStudio } from "../StudioContext";
+import { StudioError } from "../bridge";
 import { routeHash, routeTarget } from "../navigation";
 import { caseRunSelector } from "../run-submission";
 import { caseApi, type CaseCheck, type CaseDetail, type CasePlatform, type CaseSummary, type DeviceLite } from "./cases/api";
@@ -258,8 +259,13 @@ export default function CasesPage() {
   const [importPath, setImportPath] = useState("");
   const [importText, setImportText] = useState("");
   const [importWorkspace, setImportWorkspace] = useState("");
+  const [importMode, setImportMode] = useState<"file" | "draft">("file");
   const [importError, setImportError] = useState("");
   const [importBusy, setImportBusy] = useState(false);
+  const [importSavedPath, setImportSavedPath] = useState("");
+  const [importCheck, setImportCheck] = useState<CaseCheck>();
+  const [importCheckError, setImportCheckError] = useState("");
+  const [importChecking, setImportChecking] = useState(false);
 
   const listVisit = useRef(0);
   const detailVisit = useRef(0);
@@ -598,7 +604,12 @@ export default function CasesPage() {
     setModal(null);
     setImportOpen(false);
     setImportBusy(false);
+    setImportMode("file");
     setImportError("");
+    setImportSavedPath("");
+    setImportCheck(undefined);
+    setImportCheckError("");
+    setImportChecking(false);
   }, [workspace]);
 
   useEffect(() => {
@@ -1240,16 +1251,25 @@ export default function CasesPage() {
     importVisit.current++;
     setImportWorkspace(selectedWorkspace || workspace || "");
     setImportOpen(true);
+    setImportMode("file");
     setImportName("");
     setImportPath("");
     setImportText("");
     setImportError("");
+    setImportSavedPath("");
+    setImportCheck(undefined);
+    setImportCheckError("");
+    setImportChecking(false);
   }
 
   function closeImport() {
     if (importBusyRef.current) return;
     importVisit.current++;
     setImportOpen(false);
+    setImportSavedPath("");
+    setImportCheck(undefined);
+    setImportCheckError("");
+    setImportChecking(false);
   }
 
   function importDraft(draft: ExplorationDraft) {
@@ -1260,10 +1280,15 @@ export default function CasesPage() {
     const path = draftCasePath(casesRef.current.filter(item => item.workspaceId === owner));
     setImportWorkspace(owner);
     setImportOpen(true);
+    setImportMode("draft");
     setImportName(path.split("/").pop() ?? "探索动作草稿.vilox.ts");
     setImportPath(path);
     setImportText(draft.source);
     setImportError("");
+    setImportSavedPath("");
+    setImportCheck(undefined);
+    setImportCheckError("");
+    setImportChecking(false);
     setModal(null);
   }
 
@@ -1274,6 +1299,9 @@ export default function CasesPage() {
     setImportName("");
     setImportPath("");
     setImportText("");
+    setImportSavedPath("");
+    setImportCheck(undefined);
+    setImportCheckError("");
     if (!file.name.endsWith(".vilox.ts")) {
       setImportError("请选择 .vilox.ts 文件");
       return;
@@ -1300,6 +1328,7 @@ export default function CasesPage() {
       || !importText
       || importBusyRef.current
       || owner !== editor.current.workspace
+      || Boolean(importSavedPath)
     ) return;
     const path = importPath.trim();
     const segments = path.split("/");
@@ -1313,9 +1342,14 @@ export default function CasesPage() {
       return;
     }
     const visit = ++importVisit.current;
+    const draftImport = importMode === "draft";
     importBusyRef.current = true;
     setImportBusy(true);
     setImportError("");
+    setImportSavedPath("");
+    setImportCheck(undefined);
+    setImportCheckError("");
+    setImportChecking(false);
     try {
       if ((dirty || saving) && !(await saveCurrent())) {
         if (visit === importVisit.current && editor.current.workspace === owner) {
@@ -1324,23 +1358,55 @@ export default function CasesPage() {
         return;
       }
       if (visit !== importVisit.current || editor.current.workspace !== owner) return;
-      await caseApi.saveSource(owner, path, importText);
+      try {
+        await caseApi.saveSource(owner, path, importText, draftImport ? { createOnly: true } : undefined);
+      } catch (cause) {
+        if (visit !== importVisit.current || editor.current.workspace !== owner) return;
+        if (draftImport && cause instanceof StudioError && cause.code === "CASE_ALREADY_EXISTS") {
+          setImportError("目标文件已存在，请修改新用例路径后再保存。");
+          return;
+        }
+        throw cause;
+      }
       if (visit !== importVisit.current || editor.current.workspace !== owner) return;
+      if (draftImport) setImportSavedPath(path);
       const items = await loadCaseList(true);
       if (visit !== importVisit.current || editor.current.workspace !== owner) return;
-      setImportOpen(false);
       if (!items) {
-        toast("文件已保存，用例列表刷新失败", "err");
-        return;
+        if (draftImport) {
+          setImportError("文件已保存，用例列表刷新失败，请稍后刷新用例列表。");
+        } else {
+          setImportOpen(false);
+          toast("文件已保存，用例列表刷新失败", "err");
+          return;
+        }
+      } else {
+        const created = items.find(item => item.path === path && item.workspaceId === owner);
+        if (created) focusCase(created, true);
+        else setQuery("");
+        const next = { workspaceId: owner, path, testId: created?.testId };
+        rememberCase(next, items);
+        if (alive.current) replaceCaseRouteSelection(next.workspaceId, next.path, next.testId);
+        setSelected(next);
       }
-      const created = items?.find(item => item.path === path && item.workspaceId === owner);
-      if (created) focusCase(created, true);
-      else setQuery("");
-      const next = { workspaceId: owner, path, testId: created?.testId };
-      rememberCase(next, items);
-      if (alive.current) replaceCaseRouteSelection(next.workspaceId, next.path, next.testId);
-      setSelected(next);
-      toast("用例已导入", "ok");
+      if (draftImport) {
+        setImportChecking(true);
+        try {
+          const check = await caseApi.check(owner, path);
+          if (visit !== importVisit.current || editor.current.workspace !== owner) return;
+          setImportCheck(check);
+        } catch (cause) {
+          if (visit !== importVisit.current || editor.current.workspace !== owner) return;
+          setImportCheckError(
+            `${cause instanceof Error ? cause.message : "检查用例失败"}（文件已保存，可关闭后重新检查。）`,
+          );
+        } finally {
+          if (visit === importVisit.current) setImportChecking(false);
+        }
+      } else {
+        setImportOpen(false);
+        toast("用例已导入", "ok");
+      }
     } catch (cause) {
       if (visit === importVisit.current && editor.current.workspace === owner) {
         setImportError(cause instanceof Error ? cause.message : "导入用例失败");
@@ -1877,52 +1943,98 @@ export default function CasesPage() {
       <Dialog
         open={importOpen}
         onClose={closeImport}
-        title="导入用例"
+        title={importMode === "draft" ? "导入动作草稿" : "导入用例"}
+        closeDisabledReason={importBusy ? "正在保存或检查" : undefined}
         footer={
-          <>
-            <Button variant="ghost" disabled={importBusy} onClick={closeImport}>取消</Button>
+          importSavedPath ? (
             <Button
               variant="primary"
-              disabled={importBusy || !importText}
-              disabledReason={!importText ? "先选择用例文件" : undefined}
-              onClick={() => void submitImport()}
+              disabled={importBusy}
+              disabledReason={importBusy ? "正在保存或检查" : undefined}
+              onClick={closeImport}
             >
-              {importBusy ? "…" : "导入"}
+              {importBusy ? (importChecking ? "检查中…" : "保存中…") : "关闭"}
             </Button>
-          </>
+          ) : (
+            <>
+              <Button variant="ghost" disabled={importBusy} onClick={closeImport}>取消</Button>
+              <Button
+                variant="primary"
+                disabled={importBusy || !importText}
+                disabledReason={!importText ? "先选择用例文件" : undefined}
+                onClick={() => void submitImport()}
+              >
+                {importBusy ? "…" : importMode === "draft" ? "保存并检查" : "导入"}
+              </Button>
+            </>
+          )
         }
       >
         <div className="case-dialog-stack">
-          <input
-            ref={importFile}
-            type="file"
-            accept=".ts"
-            hidden
-            onChange={event => void chooseImportFile(event.target.files?.[0])}
-          />
-          <div className="case-import-file">
-            <Button
-              size="sm"
-              variant="secondary"
-              icon={<Upload size={16} strokeWidth={1.75} />}
-              disabled={importBusy}
-              onClick={() => importFile.current?.click()}
+          {importMode === "file" && (
+            <>
+              <input
+                ref={importFile}
+                type="file"
+                accept=".ts"
+                hidden
+                onChange={event => void chooseImportFile(event.target.files?.[0])}
+              />
+              <div className="case-import-file">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<Upload size={16} strokeWidth={1.75} />}
+                  disabled={importBusy}
+                  onClick={() => importFile.current?.click()}
+                >
+                  选择文件
+                </Button>
+                <span>{importName || "未选择 .vilox.ts 文件"}</span>
+              </div>
+            </>
+          )}
+          {!importSavedPath ? (
+            <Field
+              label="目标路径"
+              hint={`保存到「${importTargetLabel}」，例如 cases/login.vilox.ts。`}
             >
-              选择文件
-            </Button>
-            <span>{importName || "未选择 .vilox.ts 文件"}</span>
-          </div>
-          <Field
-            label="目标路径"
-            hint={`保存到「${importTargetLabel}」，例如 cases/login.vilox.ts。`}
-          >
-            <Input
-              disabled={importBusy}
-              value={importPath}
-              placeholder="cases/example.vilox.ts"
-              onChange={event => setImportPath(event.target.value)}
-            />
-          </Field>
+              <Input
+                disabled={importBusy}
+                value={importPath}
+                placeholder="cases/example.vilox.ts"
+                onChange={event => setImportPath(event.target.value)}
+              />
+            </Field>
+          ) : (
+            <div style={{ display: "grid", gap: 8 }}>
+              <div className="case-plan-head">
+                <Badge tone="info">已保存为新文件</Badge>
+                <code style={{ overflowWrap: "anywhere" }}>{importSavedPath}</code>
+              </div>
+              {importChecking && <p className="case-muted-line">正在检查已保存用例…</p>}
+              {importCheck?.ok && (
+                <p className="case-ok-text">
+                  <CheckCircle2 size={16} strokeWidth={1.75} />
+                  用例检查通过。
+                </p>
+              )}
+              {importCheck && !importCheck.ok && (
+                <>
+                  <p className="case-error-text" role="alert">用例检查未通过：</p>
+                  <ul className="case-check-errors">
+                    {importCheck.errors.map((error, index) => (
+                      <li key={index}>
+                        <span>第 {error.line} 行</span>
+                        <code>{error.message}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {importCheckError && <p className="case-error-text" role="alert">{importCheckError}</p>}
+            </div>
+          )}
           {importError && <p className="case-error-text" role="alert">{importError}</p>}
         </div>
       </Dialog>

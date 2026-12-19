@@ -7,16 +7,22 @@ import { TaskExpectation } from "./TaskExpectations";
 import { CodeView } from "./CodeView";
 import {
   buildExplorationDraftRequest,
+  explorationNodeCondition,
   parseExplorationDraft,
   type ExplorationCheck,
   type ExplorationCheckCondition,
   type ExplorationCheckInput,
   type ExplorationDraft,
-  type ExplorationObservationChoice,
+  type ExplorationObservationSource,
   type ExplorationVisualCheckInput,
 } from "../home/exploration-draft";
 
-export type { ExplorationCheck, ExplorationCheckCondition, ExplorationDraft } from "../home/exploration-draft";
+export type {
+  ExplorationCheck,
+  ExplorationCheckCondition,
+  ExplorationDraft,
+  ExplorationObservationSource,
+} from "../home/exploration-draft";
 
 const statusLabels: Record<string, string> = {
   planned: "已计划",
@@ -31,8 +37,6 @@ export interface ExplorationNode {
   editable?: boolean;
   checked?: boolean;
 }
-
-export type ExplorationObservationSource = "native" | "web";
 
 export interface ExplorationObservation {
   observationId: string;
@@ -51,16 +55,6 @@ export interface ExplorationSession {
 export interface ExplorationLocalStep {
   observationId: string;
   module: string;
-}
-
-export function explorationNodeCondition(
-  observation: ExplorationObservation,
-  node: ExplorationNode,
-): ExplorationCheckCondition {
-  if (observation.source !== "native") return "text";
-  if (typeof node.checked === "boolean") return "checked";
-  if (node.editable === true) return "inputValue";
-  return "text";
 }
 
 export function parseExplorationSession(raw: unknown): ExplorationSession | undefined {

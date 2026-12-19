@@ -33,7 +33,7 @@ MCP 服务 `vilox` 通过 stdio 运行 `vilox mcp`。先从宿主发现当前工
   包括请求失败、超时或回答不符;`unavailable` 表示协议不支持该角色。检查项带
   `durationMs`,并随网关记录带 `errorCode`、`httpStatus`、`inputTokens`、
   `outputTokens`,探测调用计入 `model.call` 用量。
-- `task.plan` 从文本、外部引用(`issue`,如 `PROJ-123` 或链接)或 MR 起草测试任务,`task.start --task-id` 启动
+- `task.plan` 接受 `text`、`issue`、`mr` 文本输入起草测试任务；`issue`/`mr` 当前只是文本输入，不会读取需求单或 MR，`task.start --task-id` 启动
   (计划引入新用例或新 Mock 规则时要求 `confirm: true`),`task.get/list` 查看。
 - `context.sources` 列出已声明的协议、代码和知识来源;`context.search` 搜索,
   `context.read --ref` 读具体引用;`context.publish` 把测试结论发布为知识条目。
