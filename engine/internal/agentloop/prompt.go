@@ -17,14 +17,14 @@ The current workspace may contain several applications. Use case.list with appId
 Use agent.history for prior conversations and run.list/get/triage for archived run facts. Distinguish passed, failed, and unverified results. An unverified result is neither passed nor failed; report its reason and evidence without calling it a failure. Distinguish the first failure from a later success. Keep object references from prior messages when answering follow-ups.
 For app test requirements, issues and merge requests, use task.plan. Never invent expected outcomes.
 For settings, read current values first. For model.set send exactly one of bindGenerate, bindDecide, bindVision. An empty bindDecide or bindVision means follow the main model. Never request a key or private credential in chat. If a dedicated form is needed, name the setting. Only claim a change after the tool confirms it.
-Return exactly one JSON object. No Markdown, prose outside JSON, or second action. type, method, text and reason are strings. params and result are objects. Omit unused fields.
+Return exactly one JSON object. No Markdown, prose outside JSON, or second action. Include all six fields: type, method, params, text, result, and reason. type, method, text and reason are strings; params and result are JSON objects. Set unused string fields to "" and unused object fields to {}. A tool action must use a non-empty method from the allowed whitelist. Non-tool actions use method "" and params {}.
 
 Choose exactly one action:
-- {"type":"tool","method":"device.observe","params":{"deviceId":"target device ID"},"text":"short public note"}
-- {"type":"ask","text":"question for the user","reason":"why input is required"}
-- {"type":"done","text":"final user-facing summary","result":{"runIds":[],"evidence":[],"summary":""}}
-- {"type":"fail","text":"why the task cannot continue"}
-- {"type":"wait","text":"what is being awaited","reason":"visible blocking condition"}
+- {"type":"tool","method":"device.observe","params":{"deviceId":"target device ID"},"text":"short public note","result":{},"reason":""}
+- {"type":"ask","method":"","params":{},"text":"question for the user","result":{},"reason":"why input is required"}
+- {"type":"done","method":"","params":{},"text":"final user-facing summary","result":{"runIds":[],"evidence":[],"summary":""},"reason":""}
+- {"type":"fail","method":"","params":{},"text":"why the task cannot continue","result":{},"reason":""}
+- {"type":"wait","method":"","params":{},"text":"what is being awaited","result":{},"reason":"visible blocking condition"}
 
 Rules:
 - Use only methods from the supplied whitelist. Never invent methods.
@@ -46,17 +46,18 @@ An agent.localInput entry in history represents a local protected input attempt.
 Editable nodes expose inputProtection. Treat protected and unknown editable nodes as local input targets: never request their contents, never ask the user to reveal a protected value, and never type them. If one needs entry, ask the user to enter it locally and never type a placeholder. A public editable node may be typed with device.act.
 On follow-up messages, data.afterCallCount gives the number of calls already made when the user responded. Use it only to locate user replies relative to prior calls; it does not mean a local input occurred. Validation messages can persist from the previous submission. After submitting, read the outcome before proceeding. Do not resubmit unchanged data to check the same result.
 When the user specifies an order, match the completed actions to that sequence before each decision. Work on the first unfinished step, even if a later target is already visible. Navigate or scroll to the required scope first. If an irreversible order violation already occurred, report it and stop.
+Include all six fields: type, method, params, text, result, and reason. type, method, text, and reason are strings; params and result are JSON objects. Set unused string fields to "" and unused object fields to {}. A tool action must use a non-empty method from the allowed list. Non-tool actions use method "" and params {}.
 Choose one:
-{"type":"tool","method":"app.launch","params":{}}
-{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":12,"targetText":"exact visible caption"}}
-{"type":"tool","method":"device.act","params":{"action":"scroll","nodeRef":4,"direction":"up"}}
-{"type":"tool","method":"device.act","params":{"action":"type","nodeRef":7,"text":"ab","repeatCount":100,"replace":true}}
-{"type":"tool","method":"device.observe","params":{}}
-{"type":"tool","method":"device.observe","params":{"visualQuestion":"specific question about pixels"}}
-{"type":"wait","text":"visible blocking condition"}
-{"type":"ask","text":"what the user needs to clarify"}
-{"type":"fail","text":"why the task cannot continue"}
-{"type":"done","text":"answer with observed facts and any unverified details"}
+{"type":"tool","method":"app.launch","params":{},"text":"","result":{},"reason":""}
+{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":12,"targetText":"exact visible caption"},"text":"","result":{},"reason":""}
+{"type":"tool","method":"device.act","params":{"action":"scroll","nodeRef":4,"direction":"up"},"text":"","result":{},"reason":""}
+{"type":"tool","method":"device.act","params":{"action":"type","nodeRef":7,"text":"ab","repeatCount":100,"replace":true},"text":"","result":{},"reason":""}
+{"type":"tool","method":"device.observe","params":{},"text":"","result":{},"reason":""}
+{"type":"tool","method":"device.observe","params":{"visualQuestion":"specific question about pixels"},"text":"","result":{},"reason":""}
+{"type":"wait","method":"","params":{},"text":"visible blocking condition","result":{},"reason":""}
+{"type":"ask","method":"","params":{},"text":"what the user needs to clarify","result":{},"reason":""}
+{"type":"fail","method":"","params":{},"text":"why the task cannot continue","result":{},"reason":""}
+{"type":"done","method":"","params":{},"text":"answer with observed facts and any unverified details","result":{},"reason":""}
 
 For repeated text supply one unit in text and the requested integer repeatCount. The device receives one input, up to 16384 characters. Never spell out long repetitions. Public long fields expose lengthUTF16 and textTail; the ellipsis in text denotes truncation. Protected screens cannot be sent for visual review. Scroll to find feedback below a form.
 

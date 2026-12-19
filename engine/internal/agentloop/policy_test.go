@@ -345,6 +345,79 @@ func TestGenerateDeviceActionRejectedDeterministically(t *testing.T) {
 	}
 }
 
+func TestPerformToolSeparatesMalformedRepliesFromToolPolicy(t *testing.T) {
+	service := newTestService(t)
+	dispatched := 0
+	service.Call = func(ctx context.Context, workspace, method string, params map[string]any) (any, error) {
+		dispatched++
+		return nil, errors.New("SHOULD_NOT_DISPATCH")
+	}
+	cases := []struct {
+		name          string
+		reply         Action
+		wantStatus    string
+		wantError     string
+		wantReturnErr bool
+		wantPending   bool
+	}{
+		{
+			name:        "missing method",
+			reply:       Action{Type: ActionTool},
+			wantStatus:  StatusWaitingUser,
+			wantError:   "AGENT_MODEL_ACTION_INVALID",
+			wantPending: true,
+		},
+		{
+			name:        "unknown method",
+			reply:       Action{Type: ActionTool, Method: "device.explode", Params: rawParams(t, map[string]any{})},
+			wantStatus:  StatusWaitingUser,
+			wantError:   "AGENT_MODEL_ACTION_INVALID",
+			wantPending: true,
+		},
+		{
+			name:        "invalid params on role-disallowed method",
+			reply:       Action{Type: ActionTool, Method: "device.act", Params: json.RawMessage(`[]`)},
+			wantStatus:  StatusWaitingUser,
+			wantError:   "AGENT_MODEL_ACTION_INVALID",
+			wantPending: true,
+		},
+		{
+			name:          "valid role-disallowed method",
+			reply:         Action{Type: ActionTool, Method: "device.act", Params: rawParams(t, map[string]any{"deviceId": "dev-1", "action": "tap", "nodeRef": 1})},
+			wantStatus:    StatusFailed,
+			wantError:     "AGENT_TOOL_NOT_ALLOWED",
+			wantReturnErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			session := Session{
+				ID:          store.ID("agent"),
+				WorkspaceID: "ws-policy",
+				Target:      Target{WorkspaceID: "ws-policy"},
+				Status:      StatusPlanning,
+				Turn:        1,
+			}
+			got, err := service.performTool(context.Background(), session, model.GenerateCapability, tc.reply)
+			if (err != nil) != tc.wantReturnErr {
+				t.Fatalf("performTool error = %v, wantReturnErr = %v", err, tc.wantReturnErr)
+			}
+			if tc.wantReturnErr && err.Error() != tc.wantError {
+				t.Fatalf("performTool error = %v, want %s", err, tc.wantError)
+			}
+			if got.Status != tc.wantStatus || got.Error != tc.wantError {
+				t.Fatalf("session status/error = %s/%s, want %s/%s", got.Status, got.Error, tc.wantStatus, tc.wantError)
+			}
+			if (got.Pending != nil) != tc.wantPending {
+				t.Fatalf("session pending = %#v, wantPending = %v", got.Pending, tc.wantPending)
+			}
+			if dispatched != 0 {
+				t.Fatalf("unexpected tool dispatch: %d", dispatched)
+			}
+		})
+	}
+}
+
 func TestGeneratePlanningToolStillDispatches(t *testing.T) {
 	service := newTestService(t)
 	var (

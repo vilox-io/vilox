@@ -17,8 +17,24 @@ func TestInvalidModelReplyStaysWaitingWithoutAutomaticRetry(t *testing.T) {
 	}{
 		{name: "syntax error", raw: `{"type":`, wantError: "AGENT_MODEL_JSON_INVALID", wantStep: 0},
 		{name: "wrong field type", raw: `{"type":"done","text":123}`, wantError: "AGENT_MODEL_FIELD_INVALID", wantStep: 0},
-		{name: "unknown action type", raw: `{"type":"submit"}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "unknown action type", raw: `{"type":"submit","method":"","params":{},"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
 		{name: "missing action type", raw: `{}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "tool missing method", raw: `{"type":"tool","params":{},"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "tool empty method", raw: `{"type":"tool","method":"","params":{},"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "tool whitespace method", raw: `{"type":"tool","method":"   ","params":{},"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "tool padded known method", raw: `{"type":"tool","method":" device.observe ","params":{},"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "tool null method", raw: `{"type":"tool","method":null,"params":{},"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "tool unknown method", raw: `{"type":"tool","method":"device.explode","params":{},"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "tool numeric method", raw: `{"type":"tool","method":7,"params":{},"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 0},
+		{name: "tool array params", raw: `{"type":"tool","method":"device.observe","params":[],"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "tool null params", raw: `{"type":"tool","method":"device.observe","params":null,"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "tool string params", raw: `{"type":"tool","method":"device.observe","params":"value","text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "malformed params on role-disallowed method", raw: `{"type":"tool","method":"case.list","params":[],"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "non-tool with non-empty method", raw: `{"type":"done","method":"device.observe","params":{},"text":"ok","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "non-tool with non-empty params", raw: `{"type":"wait","method":"","params":{"x":1},"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "non-tool with array params", raw: `{"type":"done","method":"","params":[],"text":"ok","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "non-tool with null tool fields", raw: `{"type":"ask","method":null,"params":null,"text":"","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 1},
+		{name: "non-tool with numeric method", raw: `{"type":"done","method":7,"params":{},"text":"ok","result":{},"reason":""}`, wantError: "AGENT_MODEL_ACTION_INVALID", wantStep: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,5 +90,161 @@ func TestInvalidModelReplyStaysWaitingWithoutAutomaticRetry(t *testing.T) {
 				t.Fatalf("Step retried model or dispatched tools: %d model, %d tools", modelCalls, toolCalls)
 			}
 		})
+	}
+}
+
+func TestLegalNonToolReplyAllowsEmptyToolFields(t *testing.T) {
+	cases := []struct {
+		name        string
+		raw         string
+		wantStatus  string
+		wantError   string
+		wantPending bool
+	}{
+		{
+			name:       "done",
+			raw:        `{"type":"done","method":"","params":{},"text":"observed","result":{"summary":"observed"},"reason":""}`,
+			wantStatus: StatusDone,
+		},
+		{
+			name:        "ask",
+			raw:         `{"type":"ask","method":"","params":{},"text":"need input","result":{},"reason":"clarify"}`,
+			wantStatus:  StatusWaitingUser,
+			wantPending: true,
+		},
+		{
+			name:       "fail",
+			raw:        `{"type":"fail","method":"","params":{},"text":"cannot continue","result":{},"reason":""}`,
+			wantStatus: StatusFailed,
+			wantError:  "cannot continue",
+		},
+		{
+			name:        "wait",
+			raw:         `{"type":"wait","method":"","params":{},"text":"waiting","result":{},"reason":"transition"}`,
+			wantStatus:  StatusWaitingUser,
+			wantPending: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			service := openLiveDecisionService(t)
+			modelCalls, toolCalls := 0, 0
+			service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+				modelCalls++
+				return []byte(tc.raw), nil
+			}
+			service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+				t.Fatal("generate called for live-only non-tool reply")
+				return nil, nil
+			}
+			service.Call = func(ctx context.Context, workspace, method string, params map[string]any) (any, error) {
+				toolCalls++
+				return nil, errors.New("unexpected tool dispatch")
+			}
+
+			session, err := service.Create(context.Background(), "ws-legal-non-tool", map[string]any{
+				"text":     "summarize the task",
+				"target":   map[string]any{"deviceId": "dev-1", "app": "dev.vilox.fixture"},
+				"liveOnly": true,
+			})
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			if session.Status != tc.wantStatus || session.Error != tc.wantError {
+				t.Fatalf("session status/error = %q/%q, want %q/%q", session.Status, session.Error, tc.wantStatus, tc.wantError)
+			}
+			if (session.Pending != nil) != tc.wantPending {
+				t.Fatalf("session pending = %#v, wantPending = %v", session.Pending, tc.wantPending)
+			}
+			if session.Step != 1 || modelCalls != 1 || toolCalls != 0 {
+				t.Fatalf("session step/model/tool calls = %d/%d/%d, want 1/1/0", session.Step, modelCalls, toolCalls)
+			}
+		})
+	}
+}
+
+func TestLegalToolReplyDispatchesWithFullAndOmittedParams(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{name: "full action", raw: `{"type":"tool","method":"device.observe","params":{"deviceId":"dev-1"},"text":"","result":{},"reason":""}`},
+		{name: "empty object params", raw: `{"type":"tool","method":"device.observe","params":{},"text":"","result":{},"reason":""}`},
+		{name: "omitted params", raw: `{"type":"tool","method":"device.observe"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			service := openLiveDecisionService(t)
+			decisions := 0
+			var dispatched []recordedToolDispatch
+			service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+				decisions++
+				if decisions == 1 {
+					return []byte(tc.raw), nil
+				}
+				return []byte(`{"type":"done","method":"","params":{},"text":"observed","result":{"summary":"observed"},"reason":""}`), nil
+			}
+			service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+				t.Fatal("generate called for live-only tool reply")
+				return nil, nil
+			}
+			service.Call = func(ctx context.Context, workspace, method string, params map[string]any) (any, error) {
+				dispatched = append(dispatched, recordedToolDispatch{method: method, params: copyDispatchParams(params)})
+				if method != "device.observe" {
+					t.Fatalf("unexpected dispatch method %q", method)
+				}
+				return liveObservationResult("dev.vilox.fixture"), nil
+			}
+
+			session, err := service.Create(context.Background(), "ws-legal-tool", map[string]any{
+				"text":     "observe the app",
+				"target":   map[string]any{"deviceId": "dev-1", "app": "dev.vilox.fixture"},
+				"liveOnly": true,
+			})
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			if session.Status != StatusDone {
+				t.Fatalf("session status = %q, want done", session.Status)
+			}
+			if decisions != 2 || len(dispatched) != 1 {
+				t.Fatalf("calls = %d model, %d tools; want 2 model and 1 tool", decisions, len(dispatched))
+			}
+			if dispatched[0].method != "device.observe" || dispatched[0].params["deviceId"] != "dev-1" || dispatched[0].params["tree"] != true {
+				t.Fatalf("dispatched observe = %#v", dispatched[0])
+			}
+		})
+	}
+}
+
+func TestLegalDisallowedToolStillFailsPolicy(t *testing.T) {
+	service := openLiveDecisionService(t)
+	modelCalls, toolCalls := 0, 0
+	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+		modelCalls++
+		return []byte(`{"type":"tool","method":"case.list","params":{},"text":"","result":{},"reason":""}`), nil
+	}
+	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+		t.Fatal("generate called for live-only tool reply")
+		return nil, nil
+	}
+	service.Call = func(ctx context.Context, workspace, method string, params map[string]any) (any, error) {
+		toolCalls++
+		return nil, errors.New("unexpected tool dispatch")
+	}
+
+	session, err := service.Create(context.Background(), "ws-disallowed-tool", map[string]any{
+		"text":     "list cases",
+		"target":   map[string]any{"deviceId": "dev-1", "app": "dev.vilox.fixture"},
+		"liveOnly": true,
+	})
+	if err == nil || err.Error() != "AGENT_TOOL_NOT_ALLOWED" {
+		t.Fatalf("Create error = %v, want AGENT_TOOL_NOT_ALLOWED", err)
+	}
+	if session.Status != StatusFailed || session.Error != "AGENT_TOOL_NOT_ALLOWED" {
+		t.Fatalf("session status/error = %q/%q, want failed/AGENT_TOOL_NOT_ALLOWED", session.Status, session.Error)
+	}
+	if session.Pending != nil || modelCalls != 1 || toolCalls != 0 {
+		t.Fatalf("session pending/model/tool calls = %#v/%d/%d, want nil/1/0", session.Pending, modelCalls, toolCalls)
 	}
 }

@@ -2,11 +2,13 @@ package agentloop
 
 import "sort"
 
-// ActionSchema describes the JSON envelope accepted by agentloop.Action.
-// params and result stay open because Action decodes them as dynamic objects;
-// the envelope itself only accepts the fields declared on Action.
+// ActionSchema describes the complete JSON envelope accepted by
+// agentloop.Action. Every field is required so strict structured output does
+// not drop method or params; non-tool actions represent unused fields with
+// empty strings and empty objects. Tool actions must still carry a non-empty
+// whitelisted method, which the Engine enforces on receipt.
 func ActionSchema() map[string]any {
-	methods := make([]string, 0, len(toolWhitelist))
+	methods := []string{""}
 	for method := range toolWhitelist {
 		methods = append(methods, method)
 	}
@@ -33,7 +35,7 @@ func ActionSchema() map[string]any {
 			},
 			"reason": map[string]any{"type": "string"},
 		},
-		"required":             []string{"type"},
+		"required":             []string{"type", "method", "params", "text", "result", "reason"},
 		"additionalProperties": false,
 	}
 }

@@ -363,6 +363,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		return session, err
 	}
 	var reply Action
+	var fields map[string]json.RawMessage
 	trimmedOutput := bytes.TrimSpace(output)
 	if len(trimmedOutput) == 0 || trimmedOutput[0] != '{' {
 		var envelope any
@@ -371,10 +372,19 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		}
 		return s.invalidReply(ctx, session, output, errors.New("AGENT_MODEL_RESULT_INVALID"))
 	}
+	if err = json.Unmarshal(trimmedOutput, &fields); err != nil {
+		return s.invalidReply(ctx, session, output, err)
+	}
 	if err = json.Unmarshal(trimmedOutput, &reply); err != nil {
+		if invalidActionEnvelope(fields) {
+			return s.invalidReply(ctx, session, output, errInvalidModelAction)
+		}
 		return s.invalidReply(ctx, session, output, err)
 	}
 	session.Step++
+	if reply.Type != ActionTool && invalidNonToolFields(fields) {
+		return s.invalidReply(ctx, session, output, errInvalidModelAction)
+	}
 	switch reply.Type {
 	case ActionTool:
 		return s.performTool(ctx, session, capability, reply)
@@ -460,8 +470,8 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 	switch {
 	case errors.Is(cause, errInvalidModelAction):
 		session.Error = "AGENT_MODEL_ACTION_INVALID"
-		details["cause"] = "missing_or_unknown_action_type"
-		message = "模型返回的动作类型缺失或不受支持。"
+		details["cause"] = "invalid_action"
+		message = "模型返回的动作类型、工具名或参数结构不符合协议定义。"
 	case errors.As(cause, &syntax):
 		session.Error = "AGENT_MODEL_JSON_INVALID"
 		details["offset"] = syntax.Offset
@@ -509,16 +519,82 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 	return session, nil
 }
 
+func rawMethodValue(raw json.RawMessage) (string, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if bytes.Equal(trimmed, []byte("null")) {
+		return "", false
+	}
+	var method string
+	if json.Unmarshal(trimmed, &method) != nil {
+		return "", false
+	}
+	return method, true
+}
+
+func invalidNonToolFields(fields map[string]json.RawMessage) bool {
+	if rawMethod, ok := fields["method"]; ok {
+		method, valid := rawMethodValue(rawMethod)
+		if !valid || method != "" {
+			return true
+		}
+	}
+	if rawParams, ok := fields["params"]; ok {
+		trimmed := bytes.TrimSpace(rawParams)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			return true
+		}
+		var params map[string]any
+		if json.Unmarshal(trimmed, &params) != nil || len(params) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// invalidActionEnvelope classifies a decode failure as a malformed action
+// instead of a generic field error when the raw envelope already shows an
+// invalid tool method or invalid tool fields on a non-tool action.
+func invalidActionEnvelope(fields map[string]json.RawMessage) bool {
+	rawType, ok := fields["type"]
+	if !ok {
+		return false
+	}
+	var actionType string
+	if json.Unmarshal(rawType, &actionType) != nil {
+		return false
+	}
+	if actionType == ActionTool {
+		rawMethod, ok := fields["method"]
+		if !ok {
+			return true
+		}
+		method, valid := rawMethodValue(rawMethod)
+		if !valid || method == "" {
+			return true
+		}
+		_, known := toolWhitelist[method]
+		return !known
+	}
+	switch actionType {
+	case ActionAsk, ActionDone, ActionFail, ActionWait:
+		return invalidNonToolFields(fields)
+	}
+	return false
+}
+
 func (s *Service) performTool(ctx context.Context, session Session, capability string, reply Action) (Session, error) {
-	method := strings.TrimSpace(reply.Method)
-	if !session.allowedTool(capability, method) {
-		return s.rejectTool(ctx, session, capability, method)
+	method := reply.Method
+	if _, known := toolWhitelist[method]; !known {
+		return s.invalidReply(ctx, session, []byte(method), errInvalidModelAction)
 	}
 	params := map[string]any{}
 	if len(reply.Params) > 0 {
 		if err := json.Unmarshal(reply.Params, &params); err != nil || params == nil {
-			return s.invalidReply(ctx, session, reply.Params, err)
+			return s.invalidReply(ctx, session, reply.Params, errInvalidModelAction)
 		}
+	}
+	if !session.allowedTool(capability, method) {
+		return s.rejectTool(ctx, session, capability, method)
 	}
 	if method == "app.launch" && SensitiveLaunchParams(params) {
 		session.Status = StatusFailed
