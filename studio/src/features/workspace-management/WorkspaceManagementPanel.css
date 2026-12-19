@@ -911,6 +911,163 @@
   color: var(--warn);
 }
 
+.wm-app-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s3);
+  min-width: 0;
+  padding-top: var(--s2);
+  border-top: var(--border-width) solid var(--border);
+}
+
+.wm-app-scope-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.wm-app-scope-label {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.wm-app-scope-note {
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.wm-app-scope-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.wm-app-scope-dialog {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.wm-app-scope-facts {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+  padding: var(--s3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.wm-app-scope-facts h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.wm-app-scope-note-text {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.wm-datascope-stale-note {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  border: var(--border-width) solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
+.wm-datascope-meta {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.wm-datascope-meta-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.wm-datascope-meta-row > span {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.wm-datascope-meta-row > em {
+  color: var(--text);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 17px;
+}
+
+.wm-datascope-origins {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.wm-datascope-origins code {
+  padding: 1px 6px;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.wm-datascope-acknowledge {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  min-width: 0;
+  padding: var(--s2) var(--s3);
+  border: var(--border-width) solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  cursor: pointer;
+}
+
+.wm-datascope-acknowledge input {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  accent-color: var(--warn);
+}
+
+.wm-datascope-acknowledge span {
+  color: var(--warn);
+  font-size: 11px;
+  line-height: 17px;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 720px) {
   .wm-card-head,
   .wm-app-head {

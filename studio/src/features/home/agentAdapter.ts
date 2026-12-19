@@ -1,6 +1,9 @@
-import type { MethodParams } from "../../generated/protocol";
+import type { AgentDraftAvailability, MethodParams } from "../../generated/protocol";
 import { call, type EngineEvent } from "../../bridge";
 import type {
+  HomeApprovalPreview,
+  HomeApprovalPreviewInput,
+  HomeApprovalPreviewSurface,
   HomeConfirmEntry,
   HomeConfirmOption,
   HomeConversationEntry,
@@ -92,6 +95,7 @@ export interface AgentSession {
   screen?: AgentScreen | null;
   error?: string;
   target?: { workspaceId?: string; deviceId?: string; appId?: string; app?: unknown };
+  draftAvailability?: AgentDraftAvailability;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -216,9 +220,50 @@ function evidenceRef(ref: AgentEvidenceRef): HomeEvidenceRef | undefined {
   };
 }
 
+// Evidence kinds whose bytes live in the agent evidence store and can be
+// fetched through agent.evidence. "evidence" is the generic kind web
+// observations carry. File paths, captured flows and run references
+// are never stamped, so they never offer the on-demand preview.
+const EVIDENCE_STORE_KINDS = new Set(["screenshot", "tree", "evidence"]);
+
+interface EvidenceOwner {
+  workspaceId: string;
+  sessionId: string;
+}
+
+function ownedEvidenceRef(ref: AgentEvidenceRef, owner?: EvidenceOwner): HomeEvidenceRef | undefined {
+  const item = evidenceRef(ref);
+  if (!item || !owner) return item;
+  if (!EVIDENCE_STORE_KINDS.has(ref.kind ?? "")) return item;
+  return { ...item, workspaceId: owner.workspaceId, sessionId: owner.sessionId };
+}
+
+export interface AgentEvidenceBody {
+  kind: string;
+  mediaType: string;
+  bodyBase64: string;
+}
+
+// Read one evidence artifact through the session that recorded it. Callers
+// must pass the exact workspace and session stamped onto the reference at
+// translation time; the engine rejects anything outside that ownership.
+export async function fetchAgentEvidence(
+  workspaceId: string,
+  sessionId: string,
+  evidenceId: string,
+): Promise<AgentEvidenceBody> {
+  const result = await call("agent.evidence", workspaceId, { sessionId, evidenceId }) as Record<string, unknown>;
+  const kind = typeof result?.kind === "string" ? result.kind : "";
+  const mediaType = typeof result?.mediaType === "string" ? result.mediaType : "";
+  const bodyBase64 = typeof result?.bodyBase64 === "string" ? result.bodyBase64 : "";
+  if (!kind || !mediaType || !bodyBase64) throw new Error("AGENT_EVIDENCE_INVALID");
+  return { kind, mediaType, bodyBase64 };
+}
+
 function riskOf(kind?: string): HomeConfirmEntry["risk"] {
   if (kind === "install_app" || kind === "install_ca" || kind === "occupancy_conflict") return "high";
   if (kind === "overwrite_case" || kind === "new_case" || kind === "new_mock") return "medium";
+  if (kind === "app_action") return "high";
   return "low";
 }
 
@@ -280,6 +325,60 @@ function approvalDetail(pending: AgentApproval) {
   return lines.join("\n") || undefined;
 }
 
+function textField(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+// Validate the preview shape crossing the engine boundary. Malformed fields
+// are dropped one by one so a broken field never blocks the rest of the card;
+// nothing here re-exposes raw params.
+function approvalPreview(value: unknown): HomeApprovalPreview | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const raw = value as Record<string, unknown>;
+  const preview: HomeApprovalPreview = {
+    action: textField(raw.action),
+    primitive: textField(raw.primitive),
+    scope: textField(raw.scope),
+    reason: textField(raw.reason),
+    deviceId: textField(raw.deviceId),
+    appId: textField(raw.appId),
+    package: textField(raw.package),
+    impact: textField(raw.impact),
+  };
+  const surface = raw.surface;
+  if (typeof surface === "object" && surface !== null && !Array.isArray(surface)) {
+    const rawSurface = surface as Record<string, unknown>;
+    const shaped: HomeApprovalPreviewSurface = {
+      kind: textField(rawSurface.kind),
+      appId: textField(rawSurface.appId),
+      title: textField(rawSurface.title),
+      url: textField(rawSurface.url),
+    };
+    if (shaped.kind || shaped.appId || shaped.title || shaped.url) preview.surface = shaped;
+  }
+  if (typeof raw.target === "object" && raw.target !== null && !Array.isArray(raw.target)) {
+    const target = raw.target as Record<string, unknown>;
+    if (Object.keys(target).length > 0) preview.target = target;
+  }
+  const input = raw.input;
+  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
+    const rawInput = input as Record<string, unknown>;
+    const shaped: HomeApprovalPreviewInput = {};
+    if (rawInput.present === true) shaped.present = true;
+    if (typeof rawInput.length === "number" && Number.isFinite(rawInput.length) && rawInput.length >= 0) {
+      shaped.length = rawInput.length;
+    }
+    if (rawInput.redacted === true) shaped.redacted = true;
+    const inputPreviewText = textField(rawInput.preview);
+    if (inputPreviewText) shaped.preview = inputPreviewText;
+    if (shaped.present || shaped.length !== undefined || shaped.redacted || shaped.preview) {
+      preview.input = shaped;
+    }
+  }
+  if (!preview.action && !preview.surface && !preview.target) return undefined;
+  return preview;
+}
+
 function approvalOptions(pending: AgentApproval): HomeConfirmOption[] {
   if (pending.kind === "step_budget") {
     return [
@@ -296,20 +395,25 @@ function approvalOptions(pending: AgentApproval): HomeConfirmOption[] {
 
 function approvalEntry(pending: AgentApproval): HomeConfirmEntry | undefined {
   if (!pending.id) return undefined;
-  return {
+  const entry: HomeConfirmEntry = {
     kind: "confirm",
     id: pending.id,
     question: pending.reason || "这个操作需要你的确认。",
-    detail: approvalDetail(pending),
+    detail: pending.kind === "app_action" ? undefined : approvalDetail(pending),
     risk: riskOf(pending.kind),
     options: approvalOptions(pending),
   };
+  if (pending.kind === "app_action") {
+    const preview = approvalPreview(pending.data?.preview);
+    if (preview) entry.preview = preview;
+  }
+  return entry;
 }
 
-function toolEntry(call: AgentToolCall): HomeToolEntry | undefined {
+function toolEntry(call: AgentToolCall, owner?: EvidenceOwner): HomeToolEntry | undefined {
   if (!call.id || !call.method) return undefined;
   const evidence = (call.evidence ?? [])
-    .map(value => evidenceRef(value))
+    .map(value => ownedEvidenceRef(value, owner))
     .filter((item): item is HomeEvidenceRef => Boolean(item));
   const localInput = call.method === "agent.localInput";
   const params = localInput ? undefined : compactJSON(call.params);
@@ -328,10 +432,10 @@ function toolEntry(call: AgentToolCall): HomeToolEntry | undefined {
   };
 }
 
-function reportEntry(message: AgentMessage): HomeReportEntry | undefined {
+function reportEntry(message: AgentMessage, owner?: EvidenceOwner): HomeReportEntry | undefined {
   if (!message.id || !message.text) return undefined;
   const items = (message.data?.evidence as AgentEvidenceRef[] | undefined ?? [])
-    .map(evidenceRef)
+    .map(value => ownedEvidenceRef(value, owner))
     .filter((item): item is HomeEvidenceRef => Boolean(item));
   if (!items.length) return undefined;
   const result = message.data?.result;
@@ -351,7 +455,7 @@ interface Translation {
   userMessageIds: Set<string>;
 }
 
-function translate(session: AgentSession): Translation {
+function translate(session: AgentSession, workspaceId: string): Translation {
   const entries: HomeConversationEntry[] = [];
   const userMessageIds = new Set<string>();
   const seen = new Set<string>();
@@ -360,6 +464,9 @@ function translate(session: AgentSession): Translation {
     seen.add(entry.id);
     entries.push(entry);
   };
+  const owner = session.id && workspaceId
+    ? { workspaceId, sessionId: session.id }
+    : undefined;
   const calls = new Map<string, AgentToolCall>();
   for (const call of session.calls ?? []) {
     if (call.id) calls.set(call.id, call);
@@ -383,7 +490,7 @@ function translate(session: AgentSession): Translation {
         ?? (typeof message.data?.toolCallId === "string" ? message.data.toolCallId : "");
       const call = linked ? calls.get(linked) : undefined;
       if (call) {
-        push(toolEntry(call));
+        push(toolEntry(call, owner));
       }
       continue;
     }
@@ -395,14 +502,14 @@ function translate(session: AgentSession): Translation {
       text: message.text,
       at: message.createdAt,
     });
-    push(reportEntry(message));
+    push(reportEntry(message, owner));
   }
 
   // Tool calls without a linked tool message (for example the currently
   // running call) still need a card; append any not emitted above.
   for (const call of session.calls ?? []) {
     if (!call.id || seen.has(call.id)) continue;
-    push(toolEntry(call));
+    push(toolEntry(call, owner));
   }
 
   if (session.pending) push(approvalEntry(session.pending));
@@ -472,7 +579,12 @@ function entryFingerprint(entry: HomeConversationEntry): string {
     return ["tool", entry.status, entry.summary ?? "", entry.detail ?? "", entry.params ?? "", entry.result ?? "", entry.evidence?.map(item => `${item.kind}:${item.ref ?? ""}:${item.runId ?? ""}`).join(",") ?? "", entry.durationMs ?? 0].join("|");
   }
   if (entry.kind === "confirm") {
-    return ["confirm", entry.question, entry.resolvedOptionId ?? ""].join("|");
+    return [
+      "confirm",
+      entry.question,
+      entry.resolvedOptionId ?? "",
+      JSON.stringify(entry.preview ?? null),
+    ].join("|");
   }
   if (entry.kind === "report") {
     return ["report", entry.summary ?? "", entry.items.map(item => `${item.kind}:${item.ref ?? ""}:${item.runId ?? ""}`).join(",")].join("|");
@@ -482,13 +594,14 @@ function entryFingerprint(entry: HomeConversationEntry): string {
 
   function publish(
     state: {
+      workspaceId: string;
       pushed: Map<string, string>;
       userMessages: Set<string>;
       },
     session: AgentSession,
     onEntry: (entry: HomeConversationEntry) => void,
   ) {
-    const { entries, userMessageIds } = translate(session);
+    const { entries, userMessageIds } = translate(session, state.workspaceId);
     for (const id of userMessageIds) state.userMessages.add(id);
     for (const entry of entries) {
       const fingerprint = entryFingerprint(entry);

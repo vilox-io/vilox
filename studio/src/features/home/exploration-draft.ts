@@ -3,6 +3,7 @@ import type {
   AgentDraftCheckProvenance,
   AgentDraftObservationProvenance,
   AgentDraftProvenance,
+  AgentDraftRequest,
 } from "../../generated/protocol";
 
 export type ExplorationCheckCondition = "text" | "inputValue" | "checked" | "visual";
@@ -20,6 +21,10 @@ export interface ExplorationDraft {
   verified: false;
   checkCount: number;
   provenance: AgentDraftProvenance;
+  // Original agent.draft inputs captured when this preview was generated.
+  // Saving passes them back so Engine can attach the session provenance and
+  // tell the generated baseline apart from edits made in the review drawer.
+  draftRequest?: AgentDraftRequest;
 }
 
 export interface ExplorationVisualCheckInput {

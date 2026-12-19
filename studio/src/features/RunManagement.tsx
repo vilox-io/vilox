@@ -7,6 +7,7 @@ import {
   listRuns,
   runDuration,
   type RunSummary,
+  runNeedsAttention,
 } from "../run-submission";
 import { runStatus, type WorkspaceView } from "../studio-state";
 import { Badge, Button, Dialog, Drawer, EmptyState, Input, SegmentedControl, Skeleton, toast } from "../ui";
@@ -74,9 +75,6 @@ function timeLabel(value?: string) {
   });
 }
 
-function isAttention(run: RunSummary) {
-  return ["failed", "unstable", "unverified", "blocked", "interrupted"].includes(run.status) || Boolean(run.evidenceIncomplete);
-}
 
 function runTitle(run?: RunSummary) {
   if (!run) return "未在运行历史中的记录";
@@ -429,7 +427,7 @@ export function RunManagement({
     return appRows.filter(item => {
       const run = item.run;
       if (statusFilter === "pinned" && !pinnedSet.has(item.key)) return false;
-      if (statusFilter === "attention" && (!run || !isAttention(run))) return false;
+      if (statusFilter === "attention" && (!run || !runNeedsAttention(run))) return false;
       if (statusFilter === "passed" && run?.status !== "passed") return false;
       if (statusFilter === "failed" && !(run && ["failed", "unstable"].includes(run.status))) return false;
       if (statusFilter === "unverified" && run?.status !== "unverified") return false;
@@ -467,7 +465,7 @@ export function RunManagement({
   }, [scopedUsage]);
   const counts = useMemo(() => ({
     all: appRows.length,
-    attention: appRows.filter(item => item.run && isAttention(item.run)).length,
+    attention: appRows.filter(item => item.run && runNeedsAttention(item.run)).length,
     passed: appRows.filter(item => item.run?.status === "passed").length,
     failed: appRows.filter(item => item.run && ["failed", "unstable"].includes(item.run.status)).length,
     unverified: appRows.filter(item => item.run?.status === "unverified").length,

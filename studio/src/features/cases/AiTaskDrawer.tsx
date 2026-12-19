@@ -144,6 +144,7 @@ export function parseExplorationSessions(raw: unknown): ExplorationSession[] {
   if (!Array.isArray(raw)) return [];
   const sessions: ExplorationSession[] = [];
   for (const item of raw) {
+    if (item?.draftAvailability?.available !== true) continue;
     const session = parseExplorationSession(item);
     if (session) sessions.push(session);
   }
@@ -761,18 +762,18 @@ export function useExplorationDraft(): ExplorationDraftController {
     setPreview(undefined);
     try {
       const fixture = launchFixture?.trim();
-      const result = await call(
-        "agent.draft",
-        workspace,
-        {
-          sessionId,
-          ...(fixture ? { launchFixture: fixture } : {}),
-          ...(checks.length ? { checks } : {}),
-          ...(localSteps?.length ? { localSteps } : {}),
-        },
-      );
+      const request = {
+        sessionId,
+        ...(fixture ? { launchFixture: fixture } : {}),
+        ...(checks.length ? { checks } : {}),
+        ...(localSteps?.length ? { localSteps } : {}),
+      };
+      const result = await call("agent.draft", workspace, request);
       if (current !== visit.current) return undefined;
-      const next = parseExplorationDraft(result);
+      const next = {
+        ...parseExplorationDraft(result),
+        draftRequest: { ...request, sessionRevision: result.sessionRevision },
+      };
       setPreview(next);
       return next;
     } catch (cause) {
@@ -899,11 +900,7 @@ export function AiTaskDrawer({
       if (visit !== sessionVisit.current) return;
       const next = parseExplorationSessions(value);
       setSessions(next);
-      setExplorationSessionId(current =>
-        current && next.some(session => session.id === current)
-          ? current
-          : next[0]?.id ?? ""
-      );
+      setExplorationSessionId(current => next.some(session => session.id === current) ? current : "");
       explorationChecks.clear();
       explorationDraft.reset();
       setImportError("");
@@ -922,6 +919,11 @@ export function AiTaskDrawer({
 
   function chooseExplorationSession(id: string) {
     if (id === explorationSessionId) return;
+    taskVisit.current++;
+    setPlan(undefined);
+    setExpectations({});
+    setCheckDecisions({});
+    setError("");
     explorationDraft.invalidate();
     explorationChecks.clear();
     setLaunchFixture("");
@@ -975,6 +977,7 @@ export function AiTaskDrawer({
       const result = await caseApi.taskPlan(
         workspace,
         `当前用例：${path}\n\n${source}\n\n修改要求：${instruction.trim()}`,
+        selectedSession?.id,
       );
       if (visit === taskVisit.current) setPlan(result);
     } catch (cause) {
@@ -1075,7 +1078,7 @@ export function AiTaskDrawer({
           <textarea
             value={instruction}
             rows={4}
-            placeholder="例如：补一条验证暂停广告隐藏的断言"
+            placeholder="例如，检查提交后是否出现成功提示"
             disabled={starting || loading}
             onChange={event => {
               setInstruction(event.target.value);
@@ -1085,6 +1088,22 @@ export function AiTaskDrawer({
             }}
           />
         </label>
+        {online && sessions.length > 0 && (
+          <Field label="参考探索会话（可选）">
+            <select
+              value={explorationSessionId}
+              disabled={loading || starting || sessionsLoading || drafting || importing}
+              onChange={event => chooseExplorationSession(event.target.value)}
+            >
+              <option value="">仅使用当前用例和修改要求</option>
+              {sessions.map(session => (
+                <option key={session.id} value={session.id}>
+                  {session.title} · {session.id.slice(-6)}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         {error && <p className="case-error-text" role="alert">{error}</p>}
         {loading && <Skeleton lines={6} />}
         {plan && (
@@ -1184,13 +1203,13 @@ export function AiTaskDrawer({
             <Button
               size="sm"
               variant="ghost"
-              disabled={!online || sessionsLoading || drafting || importing}
+              disabled={!online || loading || starting || sessionsLoading || drafting || importing}
               disabledReason={!online ? "引擎未连接" : undefined}
               onClick={() => void loadExplorationSessions()}
             >{sessionsLoading ? "读取中…" : "刷新会话"}</Button>
           </div>
           <p className="case-muted-line">
-            原生与网页观察按会话动作顺序排列，默认最后一次观察。节点编号只属于所在时点，切换时点会保留已选检查及预期。
+            选择参考会话后，可从操作轨迹生成独立用例。
           </p>
           {sessionsError && <p className="case-error-text" role="alert">{sessionsError}</p>}
           {!online && <p className="case-muted-line">引擎未连接，暂不能读取探索会话。</p>}
@@ -1198,21 +1217,8 @@ export function AiTaskDrawer({
           {online && sessionsLoaded && !sessions.length && (
             <p className="case-muted-line">当前工作区还没有探索会话。</p>
           )}
-          {online && sessions.length > 0 && (
+          {online && selectedSession && (
             <>
-              <Field label="探索会话">
-                <select
-                  value={explorationSessionId}
-                  disabled={sessionsLoading || drafting || importing}
-                  onChange={event => chooseExplorationSession(event.target.value)}
-                >
-                  {sessions.map(session => (
-                    <option key={session.id} value={session.id}>
-                      {session.title} · {session.id.slice(-6)}
-                    </option>
-                  ))}
-                </select>
-              </Field>
               <ExplorationCheckEditor
                 checks={explorationChecks}
                 disabled={sessionsLoading || drafting || importing}

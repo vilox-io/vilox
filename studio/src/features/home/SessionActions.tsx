@@ -7,7 +7,9 @@ import {
   EXTENSION_TABS, type ExtensionTab, type NavigateParams,
   type Page, type SettingsTab,
 } from "../../navigation";
+import type { AgentDraftAvailability } from "../../generated/protocol";
 import { useStudio } from "../../StudioContext";
+import { needsRerun } from "../../run-submission";
 import "./session-actions.css";
 
 interface AgentCall {
@@ -48,31 +50,11 @@ interface CaseFileLookup {
 
 const MAX_SESSION_LINKS = 6;
 const NO_CALLS: AgentCall[] = [];
-const REDACTED = "[redacted]";
 const CATALOG_TABS: Record<string, ExtensionTab> = {
   plugin: "plugins",
   resource: "resources",
   case: "cases",
 };
-
-// Keep replayability aligned with actionDraftSteps in engine/internal/agentloop/draft.go.
-const USAGE_METRIC_KEYS = new Set(
-  "inputtoken outputtoken totaltoken prompttoken completiontoken reasoningtoken cachedtoken maxtoken tokencount tokenusage apikeyenv apikeyset".split(" "),
-);
-const SENSITIVE_EXACT_KEYS = new Set("pwd xauth otp jwt".split(" "));
-const SENSITIVE_SUFFIXES = [
-  "authorization", "cookie", "apikey", "password", "passwd", "passcode",
-  "privatekey", "secretkey", "accesskey", "authkey", "subscriptionkey",
-  "signingkey", "clientsecret", "verificationcode", "credential", "credentials",
-  "token", "secret", "signature", "密码", "口令", "验证码", "密钥", "令牌",
-];
-const SENSITIVE_SELECTOR_MARKERS = "password passwd passcode 密码 口令 验证码 otp secret token".split(" ");
-const REPLAYABLE_METHODS = new Set(
-  "device.act app.launch app.stop web.click web.fill web.scroll".split(" "),
-);
-const SELECTOR_ACTIONS = new Set(["tap", "click", "longPress"]);
-const LAUNCH_ACTIONS = new Set(["launch", "terminate", "stop"]);
-const ATTENTION_RUN_STATUSES = new Set(["failed", "unstable", "blocked", "interrupted"]);
 
 const asRecord = (value: unknown) =>
   value && typeof value === "object" && !Array.isArray(value)
@@ -87,69 +69,6 @@ const positiveIndex = (value: unknown) =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0
     ? value
     : undefined;
-
-function normalizeKey(value: string) {
-  return value.trim().toLowerCase().replace(/[^\p{L}\p{Nd}]/gu, "");
-}
-
-function isSensitiveName(name: string) {
-  if (USAGE_METRIC_KEYS.has(name)) return false;
-  return SENSITIVE_EXACT_KEYS.has(name)
-    || SENSITIVE_SUFFIXES.some(suffix => name.endsWith(suffix));
-}
-
-function isDraftSensitive(value: unknown): boolean {
-  if (typeof value === "string") return value === REDACTED;
-  if (Array.isArray(value)) return value.some(isDraftSensitive);
-  const object = asRecord(value);
-  if (!object) return false;
-  return Object.entries(object).some(([key, item]) => {
-    const lower = key.toLowerCase();
-    return isSensitiveName(normalizeKey(key))
-      || ((lower === "protected" || lower === "sensitive" || lower === "secure") && item === true)
-      || (lower === "inputprotection" && typeof item === "string" && item.toLowerCase() === "protected")
-      || isDraftSensitive(item);
-  });
-}
-
-function selectorText(value: unknown): string {
-  if (typeof value === "string") return ` ${value.toLowerCase()}`;
-  const values = Array.isArray(value) ? value : Object.values(asRecord(value) ?? {});
-  return values.map(selectorText).join("");
-}
-
-function hasSensitiveSelector(selector: Record<string, unknown>) {
-  const values = selectorText(selector);
-  return SENSITIVE_SELECTOR_MARKERS.some(marker => values.includes(marker));
-}
-
-const hasLaunchTarget = (params: Record<string, unknown>) =>
-  Boolean(text(params.appId) || text(params.app));
-
-function isReplayableCall(call: AgentCall) {
-  if (call.status !== "done") return false;
-  const method = text(call.method);
-  if (!REPLAYABLE_METHODS.has(method)) return false;
-  const params = call.params === undefined ? {} : asRecord(call.params);
-  if (!params || isDraftSensitive(params)) return false;
-  if (method.startsWith("web.")) return true;
-  if (method === "app.launch" || method === "app.stop") return hasLaunchTarget(params);
-  const action = typeof params.action === "string" ? params.action : "";
-  if (!action.trim()) return false;
-  const selector = asRecord(params.selector);
-  const hasSelector = Boolean(selector && Object.keys(selector).length > 0);
-  if (SELECTOR_ACTIONS.has(action)) return hasSelector;
-  if (action === "type") {
-    return Boolean(
-      selector && Object.keys(selector).length > 0
-      && !hasSensitiveSelector(selector)
-      && typeof params.text === "string",
-    );
-  }
-  if (action === "key") return typeof params.key === "string" && params.key !== "";
-  if (action === "back" || action === "home") return true;
-  return LAUNCH_ACTIONS.has(action) && hasLaunchTarget(params);
-}
 
 function splitCellId(value: unknown) {
   const raw = text(value).replace(/\\/g, "/").replace(/\/$/, "");
@@ -218,7 +137,7 @@ function focusRunCell(cells: unknown[]) {
     .filter((cell): cell is Record<string, unknown> => Boolean(cell));
   if (rows.length === 1) return rows[0];
   const attention = rows.filter(cell =>
-    ATTENTION_RUN_STATUSES.has(field(cell, "status")) || cell.evidenceIncomplete === true
+    needsRerun(field(cell, "status")) || cell.evidenceIncomplete === true
   );
   return attention.length === 1 ? attention[0] : undefined;
 }
@@ -670,10 +589,12 @@ function buildSessionActions(
 export function SessionActions({
   workspace,
   calls = NO_CALLS,
+  draft,
   onReview,
 }: {
   workspace: string;
   calls?: AgentCall[];
+  draft?: AgentDraftAvailability;
   onReview: () => void;
 }) {
   const { navigate, workspaceInfo, workspaces, devices } = useStudio();
@@ -684,7 +605,10 @@ export function SessionActions({
     () => buildSessionActions(calls, workspace, currentWorkspaceName, devices),
     [calls, currentWorkspaceName, workspace, devices],
   );
-  const canReview = useMemo(() => calls.some(isReplayableCall), [calls]);
+  // draftAvailability is the single source: Engine rebuilds the recorded
+  // action sequence for the viewed session, so the client does not infer
+  // replayability from raw calls. Absent or unavailable means no entry.
+  const canReview = draft?.available === true;
   if (!actions.length && !canReview) return null;
 
   return (
@@ -720,7 +644,7 @@ export function SessionActions({
             onClick={onReview}
           >
             <FileCheck2 size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span className="home-session-action-label">审阅用例</span>
+            <span className="home-session-action-label">生成用例</span>
           </button>
         </div>
       )}

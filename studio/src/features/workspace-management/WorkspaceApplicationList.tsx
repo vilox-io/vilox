@@ -9,10 +9,12 @@ import {
   type WorkspaceApplication,
 } from "./app-management";
 import { ApplicationTargetsView } from "./ApplicationSummary";
+import { ApplicationScopeControl } from "./WorkspaceDataScope";
 
 export function WorkspaceApplicationList({
   workspace,
   online,
+  refreshWorkspaces,
   onAdd,
   onConfigurePrimary,
   onEdit,
@@ -20,6 +22,7 @@ export function WorkspaceApplicationList({
 }: {
   workspace: WorkspaceView;
   online: boolean;
+  refreshWorkspaces: () => Promise<void>;
   onAdd: () => void;
   onConfigurePrimary?: () => void;
   onEdit: (application: WorkspaceApplication) => void;
@@ -158,6 +161,12 @@ export function WorkspaceApplicationList({
                 </div>
               </div>
               <ApplicationTargetsView targets={application.targets} />
+              <ApplicationScopeControl
+                workspace={workspace}
+                application={application}
+                online={online}
+                refreshWorkspaces={refreshWorkspaces}
+              />
             </article>
           ))}
         </div>

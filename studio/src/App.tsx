@@ -231,7 +231,12 @@ function StudioShell() {
     }
     switch (studio.page) {
       case "devices": return <Devices initialDeviceId={studio.route.deviceId} />;
-      case "cases": return <Cases />;
+      case "cases": return (
+        <Cases onOpenSession={(id, workspaceId) => {
+          studio.navigate("overview", { workspaceId });
+          homeSessions.setSessionId(id, undefined, workspaceId);
+        }} />
+      );
       case "runs": return <Runs />;
       case "network": return <Network />;
       case "extensions": return <Extensions />;

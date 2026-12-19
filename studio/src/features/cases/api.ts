@@ -1,5 +1,6 @@
 import { call } from "../../bridge";
 import type {
+  AgentDraftRequest,
   CaseCheck,
   CaseEntry,
   CaseFile,
@@ -197,11 +198,12 @@ export const caseApi = {
   read: (workspace: string, path: string) =>
     invoke("case.read", workspace, { path }) as Promise<CaseDetail>,
   history,
-  saveSource: (workspace: string, path: string, source: string, options?: { createOnly?: boolean }) =>
+  saveSource: (workspace: string, path: string, source: string, options?: { createOnly?: boolean; draftRequest?: AgentDraftRequest }) =>
     invoke("case.save", workspace, {
       path,
       source,
       ...(options?.createOnly ? { createOnly: true } : {}),
+      ...(options?.draftRequest ? { draftRequest: options.draftRequest } : {}),
     }) as Promise<CaseDetail>,
   check: (workspace: string, path: string) =>
     invoke("case.check", workspace, { path }) as Promise<CaseCheck>,
@@ -220,8 +222,8 @@ export const caseApi = {
       deviceIds,
       ...(options?.requireDevicesIdle ? { requireDevicesIdle: true } : {}),
     }) as Promise<{ runId: string }>,
-  taskPlan: (workspace: string, text: string) =>
-    invoke("task.plan", workspace, { text }) as Promise<TaskPlan>,
+  taskPlan: (workspace: string, text: string, sessionId?: string) =>
+    invoke("task.plan", workspace, { text, ...(sessionId ? { sessionId } : {}) }) as Promise<TaskPlan>,
   taskStart: (
     workspace: string,
     taskId: string,

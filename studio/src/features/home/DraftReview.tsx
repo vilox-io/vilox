@@ -233,7 +233,17 @@ export function DraftReview({
     setPlatforms([]);
     setSelectedDevices([]);
     try {
-      await call("case.save", workspace, { path: target, source, createOnly: true });
+      await call("case.save", workspace, {
+        path: target,
+        source,
+        createOnly: true,
+        // Original agent.draft inputs from the preview; Engine attaches the
+        // session's recorded actions and checks as provenance and keeps them
+        // distinct from whatever the author edited in the drawer.
+        ...(explorationDraft.preview.draftRequest
+          ? { draftRequest: explorationDraft.preview.draftRequest }
+          : {}),
+      });
       if (context !== contextRef.current || visit !== actionVisit.current) return;
       setSavedPath(target);
       setSaving(false);
@@ -468,6 +478,11 @@ export function DraftReview({
                   disabledReason={draftDisabledReason}
                   onClick={() => void generateDraft()}
                 >{explorationDraft.drafting ? "生成中…" : explorationDraft.preview ? "更新预览" : "生成动作草稿"}</Button>
+                {explorationChecks.draftChecks.length === 0 && !explorationChecks.hasUnfilledCheck && (
+                  <p className="case-warning-text" role="status">
+                    未选择任何检查，生成的草稿将不含任何断言，只能回放动作。
+                  </p>
+                )}
               </div>
             )}
             {explorationDraft.error && (

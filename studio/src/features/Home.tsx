@@ -1745,7 +1745,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
           {error && <ConversationError message={error} />}
         </div>
         {sessionId && (
-          <SessionActions workspace={selectedWorkspace} calls={progress?.calls}
+          <SessionActions workspace={selectedWorkspace} calls={progress?.calls} draft={progress?.draftAvailability}
             onReview={() => setReviewOpen(true)} />
         )}
         {composerBlock}

@@ -5,6 +5,7 @@ import {
   CircleAlert,
   CircleX,
   CornerDownLeft,
+  Eye,
   FileBox,
   FileCheck2,
   KeyRound,
@@ -21,10 +22,14 @@ import {
   TriangleAlert,
   Wrench,
 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { formatDuration } from "../../run-submission";
+import { StudioError } from "../../bridge";
 import { Badge, Button, Input, Switch } from "../../ui";
 import { canDemonstrateNode, canLocalInputNode } from "./session";
+import { fetchAgentEvidence } from "./agentAdapter";
 import type {
+  HomeApprovalPreview,
   HomeConfirmEntry,
   HomeConversationEntry,
   HomeDemonstrateAction,
@@ -655,6 +660,146 @@ function ObservationEntry({ entry, onOpenRun }: { entry: HomeToolEntry; onOpenRu
   );
 }
 
+function base64ToText(base64: string) {
+  try {
+    const binary = atob(base64);
+    const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+    return new TextDecoder("utf-8").decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+interface EvidencePreviewContent {
+  kind: string;
+  mediaType: string;
+  bodyBase64: string;
+  imageUrl?: string;
+  text?: string;
+}
+
+function evidencePreviewContent(body: { kind: string; mediaType: string; bodyBase64: string }): EvidencePreviewContent {
+  const content: EvidencePreviewContent = { ...body };
+  if (body.kind === "screenshot") {
+    content.imageUrl = `data:${body.mediaType};base64,${body.bodyBase64}`;
+    return content;
+  }
+  const text = base64ToText(body.bodyBase64);
+  if (text !== undefined) {
+    try {
+      content.text = JSON.stringify(JSON.parse(text), null, 2);
+    } catch {
+      content.text = text;
+    }
+  }
+  return content;
+}
+
+function evidencePreviewErrorCopy(error: unknown) {
+  if (error instanceof StudioError && error.code === "EVIDENCE_NOT_FOUND") {
+    return "这份证据已缺失或过期，无法读取内容。";
+  }
+  if (error instanceof StudioError && error.code === "AGENT_EVIDENCE_INVALID") {
+    return "证据内容格式无效，无法预览。";
+  }
+  return error instanceof Error && error.message ? error.message : "读取证据失败。";
+}
+
+// On-demand preview for evidence-store backed items. Bytes are fetched only
+// when the operator expands the item, through the exact workspace and session
+// the adapter stamped onto the reference, so a session switch can never show
+// another session's artifact. Results cache per item; closing and reopening
+// does not refetch, while an error can be retried explicitly.
+function EvidencePreviewItem({
+  workspaceId,
+  sessionId,
+  evidenceId,
+  label,
+  children,
+}: {
+  workspaceId: string;
+  sessionId: string;
+  evidenceId: string;
+  label: string;
+  children: React.ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [content, setContent] = useState<EvidencePreviewContent | undefined>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | undefined>();
+  const generation = useRef(0);
+  const inflight = useRef(false);
+
+  const load = () => {
+    if (inflight.current) return;
+    inflight.current = true;
+    const ticket = ++generation.current;
+    setLoading(true);
+    setError(undefined);
+    void fetchAgentEvidence(workspaceId, sessionId, evidenceId).then(body => {
+      if (generation.current !== ticket) return;
+      setContent(evidencePreviewContent(body));
+      setLoading(false);
+    }).catch(reason => {
+      if (generation.current !== ticket) return;
+      setError(evidencePreviewErrorCopy(reason));
+      setLoading(false);
+    }).finally(() => {
+      inflight.current = false;
+    });
+  };
+
+  useEffect(() => {
+    if (!expanded || content || error || loading) return;
+    load();
+  }, [expanded]);
+
+  return (
+    <div className="home-evidence-preview-item">
+      <button
+        type="button"
+        className="home-evidence-item home-evidence-item--action"
+        aria-expanded={expanded}
+        title={expanded ? `收起 ${label} 预览` : `预览 ${label}`}
+        aria-label={`${expanded ? "收起" : "预览"} ${label}`}
+        onClick={() => setExpanded(value => !value)}
+      >
+        {children}
+      </button>
+      {expanded && (
+        <div className="home-evidence-preview">
+          {loading && (
+            <p className="home-evidence-preview-status" role="status">
+              <LoaderCircle className="home-tool-spinner" size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>正在读取证据内容…</span>
+            </p>
+          )}
+          {!loading && error && (
+            <div className="home-evidence-preview-error" role="note">
+              <CircleAlert size={13} strokeWidth={1.75} aria-hidden="true" />
+              <span>{error}</span>
+              <Button size="sm" variant="secondary" onClick={load}>重试</Button>
+            </div>
+          )}
+          {!loading && !error && content?.imageUrl && (
+            <img
+              className="home-evidence-preview-image"
+              src={content.imageUrl}
+              alt={`${label} 原图`}
+            />
+          )}
+          {!loading && !error && content && !content.imageUrl && content.text !== undefined && (
+            <pre className="home-evidence-preview-tree">{content.text}</pre>
+          )}
+          {!loading && !error && content && !content.imageUrl && content.text === undefined && (
+            <p className="home-evidence-preview-status">证据内容不是可预览的文本，无法展示。</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function EvidenceItems({ items, onOpenRun }: { items: HomeEvidenceRef[]; onOpenRun: (runId: string) => void }) {
   const unique = dedupeEvidence(items);
   if (unique.length === 0) return null;
@@ -669,6 +814,10 @@ function EvidenceItems({ items, onOpenRun }: { items: HomeEvidenceRef[]; onOpenR
         const statusLabel = evidenceStatusLabel(availability);
         const runId = textValue(item.runId);
         const canOpenRun = Boolean(runId) && !statusLabel;
+        const canPreview = !statusLabel
+          && typeof item.workspaceId === "string" && Boolean(item.workspaceId)
+          && typeof item.sessionId === "string" && Boolean(item.sessionId)
+          && Boolean(textValue(item.ref));
         const body = (
           <>
             <span className={"home-evidence-icon home-evidence-icon--" + item.kind} aria-hidden="true">
@@ -685,7 +834,13 @@ function EvidenceItems({ items, onOpenRun }: { items: HomeEvidenceRef[]; onOpenR
                 </span>
               )}
             </span>
-            {canOpenRun && (
+            {canPreview && (
+              <span className="home-evidence-open" aria-hidden="true">
+                <span className="home-evidence-open-label">预览</span>
+                <Eye size={12} strokeWidth={1.75} />
+              </span>
+            )}
+            {!canPreview && canOpenRun && (
               <span className="home-evidence-open" aria-hidden="true">
                 <span className="home-evidence-open-label">打开运行</span>
                 <ArrowUpRight size={12} strokeWidth={1.75} />
@@ -694,6 +849,19 @@ function EvidenceItems({ items, onOpenRun }: { items: HomeEvidenceRef[]; onOpenR
           </>
         );
         const key = `${item.kind}:${runId ?? item.ref ?? item.label}:${index}`;
+        if (canPreview) {
+          return (
+            <EvidencePreviewItem
+              key={key}
+              workspaceId={item.workspaceId as string}
+              sessionId={item.sessionId as string}
+              evidenceId={item.ref as string}
+              label={label}
+            >
+              {body}
+            </EvidencePreviewItem>
+          );
+        }
         return canOpenRun && runId
           ? (
             <button
@@ -782,6 +950,142 @@ function localInputUnavailableCopy(reason?: string) {
     return "受保护输入框当前不可用。";
   }
   return "当前观察中的受保护输入框无法安全定位。";
+}
+
+const PREVIEW_PRIMITIVE_LABEL: Record<string, string> = {
+  tap: "点按",
+  longPress: "长按",
+  type: "输入文本",
+  key: "按键",
+  back: "返回",
+  home: "回到主屏",
+  act: "界面操作",
+  "web.click": "点击网页元素",
+  "web.fill": "填写网页输入",
+};
+
+// Reason tokens are stable machine codes from the scope resolver; localize
+// the known ones and show unknown tokens verbatim so a new verdict never
+// renders as a misleading explanation.
+const PREVIEW_REASON_LABEL: Record<string, string> = {
+  data_scope_unclassified: "无法确认本次操作涉及的数据范围。",
+  data_scope_resolution_unavailable: "暂时无法读取测试环境配置。",
+  data_scope_not_declared: "当前应用尚未声明可重置的测试环境。",
+  data_scope_declaration_stale: "应用或网络配置已变化，请重新确认测试范围。",
+  data_scope_device_unknown: "当前会话缺少目标设备。",
+  data_scope_receiver_unknown: "无法确认当前接收操作的应用。",
+  data_scope_package_mismatch: "前台应用与已授权的测试应用不一致。",
+  data_scope_document_origin_unverified: "无法确认当前网页来源。",
+  data_scope_frame_origin_unverified: "无法确认嵌入页面来源。",
+  data_scope_origin_not_declared: "网页来源超出已授权的测试范围。",
+};
+
+function previewPrimitiveLabel(primitive?: string) {
+  if (!primitive) return undefined;
+  return PREVIEW_PRIMITIVE_LABEL[primitive] ?? primitive;
+}
+
+function previewTargetCopy(preview: HomeApprovalPreview) {
+  const target = preview.target;
+  if (!target) return undefined;
+  const primary = textValue(target.text) ?? textValue(target.label) ?? textValue(target.id) ?? textValue(target.tag);
+  const meta: string[] = [];
+  const role = textValue(target.role) ?? textValue(target.tag);
+  if (role && role !== primary) meta.push(role);
+  const id = textValue(target.id);
+  if (id && id !== primary) meta.push(id);
+  const selector = selectorLabel(target.selector);
+  if (selector && selector !== primary && !meta.includes(selector)) meta.push(selector);
+  if (!primary && meta.length === 0) return undefined;
+  return { primary: primary ?? meta[0] ?? "", meta: meta.filter(item => item !== primary).join(" · ") };
+}
+
+function previewInputCopy(preview: HomeApprovalPreview) {
+  const input = preview.input;
+  if (!input?.present) return undefined;
+  const length = input.length !== undefined ? `，${input.length} 个字符` : "";
+  if (input.redacted) {
+    return { sensitive: true, text: `受保护内容，已隐去${length}` };
+  }
+  const text = textValue(input.preview);
+  if (!text) return undefined;
+  if (input.length !== undefined) return { sensitive: false, text, meta: `${input.length} 个字符` };
+  return { sensitive: false, text, meta: undefined };
+}
+
+function PreviewFact({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="home-confirm-preview-row">
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+// Structured rendering of pending.data.preview for app_action approvals.
+// Everything shown here comes from the engine's sanitized preview shape; raw
+// dispatch params never reach this card.
+function ApprovalPreviewFacts({ preview }: { preview: HomeApprovalPreview }) {
+  const appId = textValue(preview.appId);
+  const packageId = textValue(preview.package);
+  const deviceId = textValue(preview.deviceId);
+  const surface = preview.surface;
+  const isWeb = surface?.kind === "web";
+  const surfaceApp = !isWeb ? textValue(surface?.appId) : undefined;
+  const target = previewTargetCopy(preview);
+  const input = previewInputCopy(preview);
+  const primitive = previewPrimitiveLabel(preview.primitive);
+  const reason = preview.reason
+    ? PREVIEW_REASON_LABEL[preview.reason] ?? preview.reason
+    : undefined;
+
+  const appLabel = appId && packageId && packageId !== appId
+    ? `${appId}（${packageId}）`
+    : packageId ?? appId;
+  const objectParts: { value: string; code?: boolean }[] = [];
+  if (appLabel) objectParts.push({ value: appLabel, code: true });
+  if (isWeb && surface && (textValue(surface.title) || textValue(surface.url))) {
+    const page = [textValue(surface.title), textValue(surface.url)].filter(Boolean).join(" · ");
+    objectParts.push({ value: page });
+  }
+  if (surfaceApp && surfaceApp !== packageId) objectParts.push({ value: `前台应用 ${surfaceApp}`, code: true });
+  if (deviceId) objectParts.push({ value: `设备 ${deviceId}`, code: true });
+
+  return (
+    <dl className="home-confirm-preview">
+      {objectParts.length > 0 && (
+        <PreviewFact label="操作对象">
+          {objectParts.map((part, index) => (
+            <span className="home-confirm-preview-part" key={index}>
+              {part.code ? <code>{part.value}</code> : part.value}
+            </span>
+          ))}
+        </PreviewFact>
+      )}
+      {primitive && <PreviewFact label="动作">{primitive}</PreviewFact>}
+      {target && (
+        <PreviewFact label="控件">
+          <span className="home-confirm-preview-control">
+            <strong title={target.primary}>{target.primary}</strong>
+            {target.meta && <span title={target.meta}>{target.meta}</span>}
+          </span>
+        </PreviewFact>
+      )}
+      {input && (
+        <PreviewFact label="输入内容">
+          {input.sensitive
+            ? <span className="home-confirm-preview-sensitive">{input.text}</span>
+            : (
+              <span className="home-confirm-preview-control">
+                <code className="home-confirm-preview-input">{input.text}</code>
+                {input.meta && <span>{input.meta}</span>}
+              </span>
+            )}
+        </PreviewFact>
+      )}
+      {reason && <PreviewFact label="原因">{reason}</PreviewFact>}
+    </dl>
+  );
 }
 
 export interface LocalInputControls {
@@ -1040,6 +1344,7 @@ function ConfirmEntry({
   const risk = entry.risk ? RISK[entry.risk] : undefined;
   const showRisk = Boolean(risk && (!isQuestion || entry.risk !== "low"));
   const hasReplyHint = Boolean(entry.detail?.includes("输入框"));
+  const preview = entry.preview;
   const activeDemonstration = isQuestion && demonstration?.pendingId === entry.id
     ? demonstration
     : undefined;
@@ -1060,7 +1365,8 @@ function ConfirmEntry({
             {showRisk && risk && <Badge tone={risk.tone}>{risk.label}</Badge>}
           </div>
           <p>{entry.question}</p>
-          {entry.detail && <span className="home-confirm-detail">{entry.detail}</span>}
+          {preview && <ApprovalPreviewFacts preview={preview} />}
+          {entry.detail && !preview && <span className="home-confirm-detail">{entry.detail}</span>}
         </div>
       </div>
       {!isQuestion && risk?.hint && !resolved && (

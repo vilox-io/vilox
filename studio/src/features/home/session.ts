@@ -29,6 +29,13 @@ export interface HomeEvidenceRef {
   label: string;
   ref?: string;
   runId?: string;
+  /**
+   * Session identity stamped by the agent adapter for evidence-store backed
+   * items. The on-demand preview fetches through exactly this pair, never
+   * through the workspace or session the UI happens to have selected.
+   */
+  workspaceId?: string;
+  sessionId?: string;
 }
 
 export interface HomeReportEntry {
@@ -46,7 +53,36 @@ export interface HomeConfirmOption {
   tone?: HomeConfirmTone;
 }
 
+export interface HomeApprovalPreviewInput {
+  present?: boolean;
+  length?: number;
+  redacted?: boolean;
+  preview?: string;
+}
+
+export interface HomeApprovalPreviewSurface {
+  kind?: string;
+  appId?: string;
+  title?: string;
+  url?: string;
+}
+
+export interface HomeApprovalPreview {
+  action?: string;
+  primitive?: string;
+  scope?: string;
+  reason?: string;
+  deviceId?: string;
+  appId?: string;
+  package?: string;
+  surface?: HomeApprovalPreviewSurface;
+  target?: Record<string, unknown>;
+  input?: HomeApprovalPreviewInput;
+  impact?: string;
+}
+
 export interface HomeConfirmEntry {
+  preview?: HomeApprovalPreview;
   kind: "confirm";
   id: string;
   question: string;

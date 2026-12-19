@@ -558,6 +558,7 @@ export function WorkspaceManagementPanel() {
             key={workspaceInfo.workspaceId}
             workspace={workspaceInfo}
             online={online}
+            refreshWorkspaces={refreshWorkspaces}
             onAdd={openAddApplication}
             onConfigurePrimary={openPrimaryApplication}
             onEdit={openEditApplication}

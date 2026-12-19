@@ -152,6 +152,7 @@ export function friendlyError(reason: unknown, fallback: string) {
   if (text.includes("APPLICATION_DUPLICATE")) return "应用标识已被当前工作区中的其他应用使用。";
   if (text.includes("APPLICATION_TARGET_INVALID")) return "平台或包名格式无效，请检查三端包名和目标平台。";
   if (text.includes("APPLICATION_NOT_FOUND")) return "该应用已不存在，请刷新后重试。";
+  if (text.includes("INVALID_DATA_SCOPE_POLICY")) return "测试数据范围声明不完整，请先为该应用配置平台包名后再确认。";
   if (text.includes("LAB_APPLICATION_MANAGED")) {
     return "Lab 示例的主应用标识与平台映射由示例安装管理；请通过「添加平台」更新，不要手动修改。";
   }

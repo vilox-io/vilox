@@ -218,7 +218,11 @@ function draftCasePath(existing: ScopedCase[]) {
   return path;
 }
 
-export default function CasesPage() {
+interface CasesProps {
+  onOpenSession?: (id: string, workspaceId: string) => void;
+}
+
+export default function CasesPage({ onOpenSession }: CasesProps) {
   const studio = useStudio();
   const { workspace, online, refreshRuns } = studio;
   const currentWorkspace = studio.workspaceInfo as WorkspaceWithApplications | undefined;
@@ -259,6 +263,7 @@ export default function CasesPage() {
   const [importPath, setImportPath] = useState("");
   const [importText, setImportText] = useState("");
   const [importWorkspace, setImportWorkspace] = useState("");
+  const [importRequest, setImportRequest] = useState<ExplorationDraft["draftRequest"]>();
   const [importMode, setImportMode] = useState<"file" | "draft">("file");
   const [importError, setImportError] = useState("");
   const [importBusy, setImportBusy] = useState(false);
@@ -605,6 +610,7 @@ export default function CasesPage() {
     setImportOpen(false);
     setImportBusy(false);
     setImportMode("file");
+    setImportRequest(undefined);
     setImportError("");
     setImportSavedPath("");
     setImportCheck(undefined);
@@ -1252,6 +1258,7 @@ export default function CasesPage() {
     setImportWorkspace(selectedWorkspace || workspace || "");
     setImportOpen(true);
     setImportMode("file");
+    setImportRequest(undefined);
     setImportName("");
     setImportPath("");
     setImportText("");
@@ -1281,6 +1288,7 @@ export default function CasesPage() {
     setImportWorkspace(owner);
     setImportOpen(true);
     setImportMode("draft");
+    setImportRequest(draft.draftRequest);
     setImportName(path.split("/").pop() ?? "探索动作草稿.vilox.ts");
     setImportPath(path);
     setImportText(draft.source);
@@ -1359,7 +1367,7 @@ export default function CasesPage() {
       }
       if (visit !== importVisit.current || editor.current.workspace !== owner) return;
       try {
-        await caseApi.saveSource(owner, path, importText, draftImport ? { createOnly: true } : undefined);
+        await caseApi.saveSource(owner, path, importText, draftImport ? { createOnly: true, draftRequest: importRequest } : undefined);
       } catch (cause) {
         if (visit !== importVisit.current || editor.current.workspace !== owner) return;
         if (draftImport && cause instanceof StudioError && cause.code === "CASE_ALREADY_EXISTS") {
@@ -1790,6 +1798,20 @@ export default function CasesPage() {
                   <div><dt>应用</dt><dd>{selectedAppLabel || "未命名应用"}</dd></div>
                   <div><dt>平台</dt><dd>{platforms.length ? platformList(platforms) : "通用"}</dd></div>
                   <div><dt>目录</dt><dd>{selectedDirectoryLabel}</dd></div>
+                  {detail.draftOrigin && onOpenSession && (
+                    <div>
+                      <dt>来源</dt>
+                      <dd>
+                        <button
+                          type="button"
+                          className="case-link"
+                          onClick={() => onOpenSession(detail.draftOrigin!.provenance.sessionId, selectedWorkspace)}
+                        >
+                          {detail.draftOrigin.edited ? "探索会话（草稿已编辑）" : "探索会话"}
+                        </button>
+                      </dd>
+                    </div>
+                  )}
                   <div><dt>状态</dt><dd>{summary?.verified ? "已验证" : "未验证"}</dd></div>
                 </dl>
               </section>
@@ -2042,6 +2064,6 @@ export default function CasesPage() {
   );
 }
 
-export function Cases() {
-  return <CasesPage />;
+export function Cases(props: CasesProps) {
+  return <CasesPage {...props} />;
 }
