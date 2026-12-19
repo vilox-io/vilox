@@ -24,7 +24,7 @@ func TestOpenAIResponsesBodyJSONMode(t *testing.T) {
 			}
 			body := openAIResponsesBody(tc.model, "json instructions", tc.text, images, jsonObjectResponseFormat)
 
-			if body["model"] != tc.model || body["store"] != false {
+			if body["model"] != tc.model || body["store"] != false || body["tool_choice"] != "none" {
 				t.Fatalf("unexpected Responses envelope: %#v", body)
 			}
 			text, ok := body["text"].(map[string]any)
@@ -108,7 +108,7 @@ func TestOpenAIResponsesBodyActionSchema(t *testing.T) {
 	}
 	body := openAIResponsesBody("responses-model", "json instructions", "decide now", []string{"YWJj"}, actionResponseFormat(schema))
 
-	if body["model"] != "responses-model" || body["store"] != false {
+	if body["model"] != "responses-model" || body["store"] != false || body["tool_choice"] != "none" {
 		t.Fatalf("unexpected Responses envelope: %#v", body)
 	}
 	format := openAIResponsesTextFormat(t, body)

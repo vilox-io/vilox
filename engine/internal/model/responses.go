@@ -46,7 +46,9 @@ func openAIResponsesBody(model, system, prompt string, images []string, format r
 			map[string]any{"role": "developer", "content": []any{map[string]any{"type": "input_text", "text": system}}},
 			map[string]any{"role": "user", "content": parts},
 		},
-		"store": false, "text": map[string]any{"format": format.openAIResponses()},
+		"store":       false,
+		"tool_choice": "none",
+		"text":        map[string]any{"format": format.openAIResponses()},
 	}
 }
 
