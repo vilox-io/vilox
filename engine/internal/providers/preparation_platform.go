@@ -105,8 +105,13 @@ func (p *PlatformProvider) ConnectPrepared(ctx context.Context, r contracts.Prep
 	for _, resource := range r.Resources {
 		if resource.Kind == "native_launcher" {
 			exited := p.Registry.Processes.ExitSignal(ProcessKey(r))
-			// A physical iPhone can keep the Runner process alive after xcodebuild ends its XCTest session.
-			if device.Platform == "ios" && device.Kind == "physical" {
+			// The execution session dies with its host launcher on every
+			// platform that supports recovery: xcodebuild exiting ends the
+			// XCTest channel even where a physical Runner process outlives it,
+			// and adbd kills the instrumentation when its host shell dies.
+			// Harmony is excluded because no reprepare path exists for it yet:
+			// binding the exit there would hide a session nothing can rebuild.
+			if device.Platform == "ios" || device.Platform == "android" {
 				launcherExit = exited
 			}
 			go func() {

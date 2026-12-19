@@ -88,6 +88,9 @@ func (a *Authority) runApp(ctx context.Context, id, action, appID, path string, 
 	if nativeOperation != "" {
 		sequence, seqErr := a.NextNativeSequence(device.DeviceID)
 		if seqErr != nil {
+			if a.runnerDeathEvidence(device, seqErr) {
+				return AppResult{}, a.recoverDeadRunner(ctx, device, seqErr)
+			}
 			return AppResult{}, seqErr
 		}
 		params := map[string]any{"app": request.AppID}
@@ -116,6 +119,13 @@ func (a *Authority) runApp(ctx context.Context, id, action, appID, path string, 
 			TimeoutMs:       int64((15 * time.Second).Milliseconds()),
 		})
 		if execErr != nil {
+			// A launch that never reached the runner is recoverable: rebuild
+			// once under this operation's own lease and report the input as
+			// not executed. A launch whose bytes went out keeps its honest
+			// unknown outcome; nothing is replayed either way.
+			if a.runnerDeathEvidence(device, execErr) && transportUnwritten(execErr) {
+				return AppResult{}, a.recoverDeadRunner(ctx, device, execErr)
+			}
 			return AppResult{}, execErr
 		}
 		if reply.Status != "completed" {

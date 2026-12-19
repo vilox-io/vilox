@@ -11,6 +11,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/model"
+	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
@@ -1044,6 +1045,9 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			_ = s.put(ctx, &session, "agent.session.approval_required", map[string]any{"approval": approval, "toolCallId": call.ID, "error": err.Error()})
 			return session, nil
 		}
+		if !localInput && errors.Is(err, providers.ErrRunnerRecoveredInputSkipped) {
+			return s.observeAfterRunnerRecovery(ctx, session, method, params, call)
+		}
 		session.Status = StatusFailed
 		session.Error = err.Error()
 		s.appendMessage(&session, MessageTool, "工具调用失败。", map[string]any{"toolCallId": call.ID, "method": call.Method, "error": err.Error()})
@@ -1179,6 +1183,37 @@ func (s *Service) updateCall(session *Session, call ToolCall) {
 			return
 		}
 	}
+}
+
+// observeAfterRunnerRecovery continues a session whose input died with the
+// old runner. The dispatcher has already rebuilt the execution session once
+// and reported the input as provably not executed, so the honest continuation
+// is a fresh observation: the model sees the current screen and decides
+// whether to repeat its intent, and nothing replays the lost input. The
+// rebuilt session identity never reaches this layer — the next dispatch
+// resolves the device anew. If the observation itself fails, the session
+// keeps that failure as its terminal error; there is no recovery loop.
+func (s *Service) observeAfterRunnerRecovery(ctx context.Context, session Session, method string, params map[string]any, call ToolCall) (Session, error) {
+	deviceID := stringValue(params["deviceId"])
+	if deviceID == "" {
+		deviceID = session.Target.DeviceID
+	}
+	if deviceID == "" && session.Screen != nil {
+		deviceID = session.Screen.DeviceID
+	}
+	s.appendMessage(&session, MessageTool, "工具调用失败。", map[string]any{"toolCallId": call.ID, "method": call.Method, "error": call.Error})
+	s.appendMessage(&session, MessageSystem, "设备执行环境已重建，本次操作未执行。正在重新观察当前画面。", nil)
+	if deviceID == "" {
+		session.Status = StatusFailed
+		session.Error = "AGENT_LIVE_OBSERVATION_REQUIRED"
+		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
+		return session, errors.New(session.Error)
+	}
+	session.Status = StatusToolCall
+	if err := s.put(ctx, &session, "agent.runner.recovered", map[string]any{"toolCallId": call.ID, "method": method, "error": call.Error}); err != nil {
+		return session, err
+	}
+	return s.executeTool(ctx, session, "device.observe", map[string]any{"deviceId": deviceID, "tree": true})
 }
 
 func terminal(status string) bool {

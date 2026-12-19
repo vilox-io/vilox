@@ -35,6 +35,14 @@ func (r *AgentRegistry) repreparer() RunnerDeathRepreparer {
 	return reprepare
 }
 
+// ErrRunnerRecoveredInputSkipped is the sentinel a device-operation owner
+// returns after it rebuilt a dead runner instead of executing the caller's
+// input. The input provably never reached the runner (no byte was written),
+// the rebuilt session is live, and the caller decides what to do next —
+// nothing is replayed. It is not a failure of the operation's intent; it is
+// the honest report that the operation did not happen.
+var ErrRunnerRecoveredInputSkipped = errors.New("DEVICE_RUNNER_RECOVERED_INPUT_SKIPPED")
+
 // Rebuild only for a refused listener or a broken established session.
 // Resolving a tunnel and waiting for the network can fail with a live runner.
 func runnerDeathFingerprint(err error) bool {
@@ -58,17 +66,31 @@ func RunnerDeathTransport(err error) bool {
 	return runnerDeathFingerprint(err)
 }
 
+// runnerDeathForDevice extends the transport fingerprint with the one registry
+// fact that is not transport-shaped: a call dispatched with a live session
+// identity that finds no binding anymore. The binding disappears only when the
+// launcher exit closed it — a device that was never prepared carries no
+// session identity into a native call in the first place.
+func runnerDeathForDevice(d contracts.Device, err error) bool {
+	if runnerDeathFingerprint(err) {
+		return true
+	}
+	return d.SessionID != "" && errors.Is(err, ErrNativeBindingUnavailable)
+}
+
 // SupportsRunnerRecovery is the shared boundary for runner-death recovery.
 // iOS runners on both physical devices and simulators can die mid-preparation
 // in ways the authority can rebuild — process termination, a broken XCTest
 // daemon channel, or external test-lifecycle teardown. The recovery invariant
 // is platform-independent: an in-flight operation's effect is unknown after
 // the runner dies, the ended cell keeps its original failure, and only cells
-// that have not started may use the rebuilt session. Other platforms must
-// keep their original transport failure rather than an unsupported recovery
-// error.
+// that have not started may use the rebuilt session. Android's instrumentation
+// is the same shape: its listener can die while the process lingers, and the
+// preparation's install step is idempotent, so the same rebuild applies.
+// Harmony keeps its original transport failure rather than an unsupported
+// recovery error.
 func SupportsRunnerRecovery(d contracts.Device) bool {
-	return d.Platform == "ios"
+	return d.Platform == "ios" || d.Platform == "android"
 }
 
 var errRunnerRecoveryPanicked = errors.New("runner recovery panicked")
@@ -347,7 +369,7 @@ func recoveryLeaderCanceled(ctx context.Context, err error) bool {
 // cell. Input is never retried here — act goes through recoverAct, which
 // respects the written-bytes boundary.
 func (r *AgentRegistry) retryIdempotent(ctx context.Context, d contracts.Device, cause error, operation func(contracts.Device) error) error {
-	if !runnerDeathFingerprint(cause) {
+	if !runnerDeathForDevice(d, cause) {
 		return cause
 	}
 	device, err := r.recoverRunner(ctx, d, cause)
@@ -369,7 +391,7 @@ func (r *AgentRegistry) retryIdempotent(ctx context.Context, d contracts.Device,
 // result unknown, and no input is replayed.
 func (r *AgentRegistry) recoverAct(ctx context.Context, d contracts.Device, cause error, operation func(contracts.Device) error) error {
 	var transport *TransportError
-	if !errors.As(cause, &transport) || transport.Written || !runnerDeathFingerprint(cause) {
+	if !errors.As(cause, &transport) || transport.Written || !runnerDeathForDevice(d, cause) {
 		return cause
 	}
 	// Runners treat the act's request identity — not the allocated sequence —

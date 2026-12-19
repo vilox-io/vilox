@@ -17,6 +17,12 @@ import (
 
 var ErrDeviceNotFound = errors.New("DEVICE_NOT_FOUND")
 
+// errDeviceNotPrepared means no live native session is bound to the device.
+// It is one sentinel so the recovery path can tell "never prepared" apart
+// from "prepared and the launcher died underneath it" through the prepared
+// record, which the string alone cannot carry.
+var errDeviceNotPrepared = errors.New("DEVICE_NOT_PREPARED")
+
 // DeviceSummary is the device.list projection. Platform and occupancy fields
 // are read live; Proxy is the fixed capture plan when discovery carries none.
 type DeviceSummary struct {
@@ -253,7 +259,7 @@ func (a *Authority) ReplacePreparedSession(device contracts.Device, hello contra
 	defer a.mu.Unlock()
 	prepared, ok := a.activePreparedLocked(device.DeviceID)
 	if !ok {
-		return contracts.Device{}, errors.New("DEVICE_NOT_PREPARED")
+		return contracts.Device{}, errDeviceNotPrepared
 	}
 	if prepared.PreparationID != device.PreparationID || prepared.PlatformIdentityRef != device.PlatformIdentityRef ||
 		prepared.Platform != hello.Platform || hello.Session.SessionID == "" || hello.Session.State != "idle" {
@@ -275,7 +281,7 @@ func (a *Authority) NextNativeSequence(deviceID string) (string, error) {
 	defer a.mu.Unlock()
 	device, ok := a.activePreparedLocked(deviceID)
 	if !ok {
-		return "", errors.New("DEVICE_NOT_PREPARED")
+		return "", errDeviceNotPrepared
 	}
 	device.NativeSequence++
 	a.prepared[deviceID] = device

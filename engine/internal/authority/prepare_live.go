@@ -18,12 +18,12 @@ func (a *Authority) PrepareDevice(ctx context.Context, id string, preparation pr
 }
 
 // ReprepareHeld rebuilds a dead runner for a device the caller already write-
-// leases — a run whose batch owns the device. Taking the occupancy hold here
-// would self-deadlock against that lease, so this path skips exactly the
-// acquisition and nothing else: the preparation mutex still fences device-
-// page prepares, and every preparation step runs identically. iOS physical
-// runners are the only carriers proven to die mid-hold; other platforms keep
-// their honest failure until evidence says otherwise.
+// leases — a run batch owning the Execute lease, or a manual operation
+// (Studio or agent session) inside its Operate lease. Both hold shapes are
+// exclusive writers, so taking the occupancy hold here would self-deadlock
+// against the caller's own lease; this path skips exactly the acquisition
+// and nothing else: the preparation mutex still fences device-page prepares,
+// and every preparation step runs identically.
 func (a *Authority) ReprepareHeld(ctx context.Context, device contracts.Device) (contracts.Device, error) {
 	if !providers.SupportsRunnerRecovery(device) {
 		return contracts.Device{}, errors.New("RUNNER_RECOVERY_UNSUPPORTED")

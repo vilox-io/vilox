@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image/jpeg"
 	"image/png"
+	"log/slog"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -150,6 +152,79 @@ func actTransportError(err error) error {
 	return actOutcomeError{cause: err, facts: nativeTransportActFacts(err)}
 }
 
+// launcherDead reports whether the retained preparation's host launcher has
+// exited. It reads the raw prepared record rather than the session merge:
+// the exit is exactly what hides the session there.
+func (a *Authority) launcherDead(deviceID string) bool {
+	a.mu.Lock()
+	prepared, ok := a.prepared[deviceID]
+	a.mu.Unlock()
+	return ok && prepared.launcherExit.Closed()
+}
+
+// runnerDeathEvidence decides whether one failed device operation proves the
+// runner dead. Two facts qualify. The transport itself can prove death: a
+// refused dial or a broken established session. Or the failure is a dead
+// binding — the agent vanished from the registry, or the session hid itself
+// — while the retained launcher exit confirms the process died underneath.
+// A binding failure on a device nobody prepared, or any failure beside a
+// live launcher, is not death evidence.
+func (a *Authority) runnerDeathEvidence(device contracts.Device, err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if !providers.SupportsRunnerRecovery(device) {
+		return false
+	}
+	if providers.RunnerDeathTransport(err) {
+		return true
+	}
+	if errors.Is(err, errDeviceNotPrepared) || errors.Is(err, providers.ErrNativeBindingUnavailable) {
+		return a.launcherDead(device.DeviceID)
+	}
+	return false
+}
+
+// recoverDeadRunner rebuilds the runner under the write lease the caller
+// already holds. The operation that met the dead runner is never replayed:
+// a rebuild success answers with the input-skipped sentinel so the caller can
+// report that nothing executed, while a rebuild failure joins its cause onto
+// the original error and leaves the operation as failed as it was. This is
+// one deterministic lifecycle action, not a retry of the input.
+func (a *Authority) recoverDeadRunner(ctx context.Context, device contracts.Device, err error) error {
+	slog.WarnContext(ctx, "runner_death_detected", "deviceId", device.DeviceID, "preparationId", device.PreparationID, "stage", "operation", "causes", providers.FailureCauses(err))
+	slog.InfoContext(ctx, "reprepare_started", "deviceId", device.DeviceID, "stage", "operation")
+	rebuilt, repErr := a.ReprepareHeld(ctx, device)
+	if repErr != nil {
+		slog.WarnContext(ctx, "reprepare_failed", "deviceId", device.DeviceID, "stage", "operation", "causes", providers.FailureCauses(repErr))
+		return fmt.Errorf("DEVICE_RUNNER_RECOVERY_FAILED: rebuild failed, runner remains dead: %w", errors.Join(err, repErr))
+	}
+	slog.InfoContext(ctx, "reprepare_succeeded", "deviceId", device.DeviceID, "preparationId", rebuilt.PreparationID, "stage", "operation")
+	return fmt.Errorf("%w: runner rebuilt, input not executed (cause %v)", providers.ErrRunnerRecoveredInputSkipped, err)
+}
+
+// transportUnwritten reports whether a transport-level failure provably never
+// put a byte of the input on the wire. Binding and preparation refusals never
+// reach the transport at all, so they are unwritten by construction.
+func transportUnwritten(err error) bool {
+	var transport *providers.TransportError
+	if errors.As(err, &transport) {
+		return !transport.Written
+	}
+	return true
+}
+
+// recoveredInputError reports a recovered runner death with the one fact the
+// recovery itself proves: the input never executed. The generic transport
+// facts cannot say this for binding-level failures (they stay unknown out of
+// caution), but recovery only fires where execution never began.
+func recoveredInputError(err error) error {
+	return actOutcomeError{
+		cause: err,
+		facts: inputFactMap("rejected_before_effect", "", false, "", "", false),
+	}
+}
+
 type Point struct {
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
@@ -290,6 +365,9 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 		}
 	}
 	if err != nil {
+		if a.runnerDeathEvidence(device, err) {
+			return ActResult{}, recoveredInputError(a.recoverDeadRunner(ctx, device, err))
+		}
 		return ActResult{}, err
 	}
 	if request.ExpectedApp != "" && request.ExpectedApp != app {
@@ -368,6 +446,9 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	params["action"] = action
 	sequence, err := a.NextNativeSequence(device.DeviceID)
 	if err != nil {
+		if a.runnerDeathEvidence(device, err) {
+			return ActResult{}, recoveredInputError(a.recoverDeadRunner(ctx, device, err))
+		}
 		return ActResult{}, err
 	}
 	command := contracts.NativeCommand{
@@ -381,6 +462,9 @@ func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest
 	}
 	reply, err := provider.Execute(ctx, device, command)
 	if err != nil {
+		if a.runnerDeathEvidence(device, err) && transportUnwritten(err) {
+			return ActResult{}, recoveredInputError(a.recoverDeadRunner(ctx, device, err))
+		}
 		return ActResult{}, actTransportError(err)
 	}
 	result := ActResult{Selector: canonicalSelector, Facts: nativeActFacts(reply), Execution: reply}
