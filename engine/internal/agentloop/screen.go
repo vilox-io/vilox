@@ -549,6 +549,22 @@ func (session *Session) observedScreen(call ToolCall, object map[string]any) *li
 	return screen
 }
 
+func (s *liveScreen) localInputLabelRef(label string) int {
+	if s == nil || label == "" {
+		return 0
+	}
+	ref := 0
+	for _, node := range s.Nodes {
+		if node.LocalInputAvailable && node.LocalInputLabel == label {
+			if ref != 0 {
+				return 0
+			}
+			ref = node.Ref
+		}
+	}
+	return ref
+}
+
 // Local input only addresses a protected or unknown editable control by a
 // unique observed ID. It never falls back to text, labels or coordinates.
 func (s *liveScreen) localInputSelector(ref int) (map[string]any, contracts.NativeActTargetIdentity, error) {

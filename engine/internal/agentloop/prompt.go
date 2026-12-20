@@ -15,7 +15,7 @@ const decisionVerificationRules = `
 Verification rules:
 - Before comparing pixels across states, capture a visual observation of the same region before changing the screen. Keep an independent visual observation for every state that must be verified. Without a pre-change baseline of that region, report the visual comparison as unverified instead of claiming it.
 - If keyboardVisible and coveredByKeyboard are true, reveal the target and check a fresh observation before tapping. Scroll a suitable container. Enter can submit a form: use it only when that submission is authorized and safe. Never guess coordinates or repeat a covered tap.
-- For protected or unknown inputs, match localInputLabel to the requested field. With no label, use a ref only if the current screen uniquely identifies the intended field. Never guess by position. If ambiguous, ask for clarification with empty result. Otherwise request local input using ask with empty method and params, and result {"localInputNodeRef":12} using the current nodeRef. Never send the value or a placeholder.`
+- For protected or unknown inputs, match localInputLabel to the requested field. With declared fields, use ask with empty method and params and result {"localInputLabel":"field name"} only when that label is visible. The host selects its current ref. If the target scrolled out of view, scroll a suitable container to reveal it: up reveals later content, down reveals earlier content. Never bind the request to a different field. Without declared fields, use a ref only if the current screen uniquely identifies the intended field, and put result {"localInputNodeRef":12} with the current nodeRef. Never guess by position. If ambiguous, ask for clarification with empty result. Never send the value or a placeholder.`
 
 const systemPrompt = `You are Vilox's mobile test and device-operation agent loop.
 You are not a general coding agent. Do not edit user source code and never request a shell.
@@ -174,7 +174,17 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 	roleHeader := "Model capability: " + capability + ".\n"
 	// Prompt ordering is semantic, not security; method enforcement is in policy.go.
 	if session.liveDecision() {
-		return roleHeader + "Allowed methods: " + strings.Join(whitelist, ", ") + ". For type add text and set replace=true to overwrite an existing value, for key add key, for scrolling use a scrollable nodeRef and finger direction (up reveals later content, down reveals earlier content, left or right). Never guess screen coordinates. Never ask for a protected field’s contents and never type a protected or unknown editable node; ask the user to enter it locally. Only an agent.localInput entry with status done means that local input was applied; a failed or interrupted entry never reached the device and must be requested again.\nSession:\n" + string(raw)
+		header := roleHeader + "Allowed methods: " + strings.Join(whitelist, ", ") + ". For type add text and set replace=true to overwrite an existing value, for key add key, for scrolling use a scrollable nodeRef and finger direction (up reveals later content, down reveals earlier content, left or right). Never guess screen coordinates. Never ask for a protected field’s contents and never type a protected or unknown editable node; ask the user to enter it locally. Only an agent.localInput entry with status done means that local input was applied; a failed or interrupted entry never reached the device and must be requested again.\n"
+		if len(session.LocalInputFields) > 0 {
+			names := make([]string, 0, len(session.LocalInputFields))
+			for _, name := range session.LocalInputFields {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			encoded, _ := json.Marshal(names)
+			header += "Declared local input field names: " + string(encoded) + ". Request one only while its localInputLabel appears in the current screen.\n"
+		}
+		return header + "Session:\n" + string(raw)
 	}
 	if session.Library {
 		return roleHeader + "This is a read-only conversation covering applications in the current workspace. Use runId for run details and path for case details. For an action, ask the user which app to target.\nAllowed methods:\n" + methodCatalog(whitelist) + "\nSession:\n" + string(raw)

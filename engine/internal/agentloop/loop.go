@@ -451,13 +451,27 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 			return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
 		}
 		var data map[string]any
-		if rawRef, requested := result["localInputNodeRef"]; requested {
-			// Resolve identity from the current screen. The model only selects a node.
-			ref, valid := contracts.JSONInteger(rawRef)
-			if capability != model.DecideCapability || len(result) != 1 || !valid {
+		rawRef, byRef := result["localInputNodeRef"]
+		rawLabel, byLabel := result["localInputLabel"]
+		if byRef || byLabel {
+			if capability != model.DecideCapability || len(result) != 1 || byLabel != (len(session.LocalInputFields) > 0) {
 				return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
 			}
-			data = session.Screen.localInputPendingData(int(ref))
+			var ref int
+			if byLabel {
+				var label string
+				if json.Unmarshal(rawLabel, &label) != nil {
+					return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
+				}
+				ref = session.Screen.localInputLabelRef(label)
+			} else {
+				number, valid := contracts.JSONInteger(rawRef)
+				if !valid {
+					return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
+				}
+				ref = int(number)
+			}
+			data = session.Screen.localInputPendingData(ref)
 			if data == nil {
 				return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
 			}
@@ -728,7 +742,8 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 			data := map[string]any{"reason": err.Error()}
 			message := "当前页面无法唯一确认操作目标，请重新观察或示范。"
 			if err.Error() == "AGENT_PROTECTED_INPUT" {
-				if nodeRef, ok := contracts.JSONInteger(params["nodeRef"]); ok {
+				// A rejected type action cannot stand in for a named input request.
+				if nodeRef, ok := contracts.JSONInteger(params["nodeRef"]); ok && len(session.LocalInputFields) == 0 {
 					for key, value := range session.Screen.localInputPendingData(int(nodeRef)) {
 						data[key] = value
 					}
