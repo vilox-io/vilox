@@ -253,6 +253,18 @@ func screenText(text string) string {
 	return string(runes)
 }
 
+// Resolve a static caption to the matching control used for action dispatch.
+func (s *liveScreen) sameTextControlParent(ref int) int {
+	node := s.Nodes[ref-1]
+	if node.Parent > 0 && !node.Clickable && !node.Editable && node.ID == "" && node.Text != "" {
+		parent := s.Nodes[node.Parent-1]
+		if parent.Text == node.Text && (parent.Clickable || parent.Role == "button" || parent.Checked != nil) {
+			return parent.Ref
+		}
+	}
+	return ref
+}
+
 func (s *liveScreen) selector(ref int) (map[string]any, error) {
 	if ref < 1 || ref > len(s.Nodes) {
 		return nil, errors.New("AGENT_NODE_NOT_OBSERVED")
@@ -264,13 +276,8 @@ func (s *liveScreen) selector(ref int) (map[string]any, error) {
 	if !n.Enabled {
 		return nil, errors.New("AGENT_NODE_DISABLED")
 	}
-	// A native control and its static caption can have identical text.
-	// Address the control, leaving unrelated repeated labels ambiguous.
-	if n.Parent > 0 && !n.Clickable && !n.Editable && n.ID == "" && n.Text != "" {
-		parent := s.Nodes[n.Parent-1]
-		if parent.Text == n.Text && (parent.Clickable || parent.Role == "button" || parent.Checked != nil) {
-			return s.selector(parent.Ref)
-		}
+	if parentRef := s.sameTextControlParent(ref); parentRef != ref {
+		return s.selector(parentRef)
 	}
 	textTarget := safeTarget("text", n.Text)
 	if n.Editable {

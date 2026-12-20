@@ -386,13 +386,24 @@ func validateActionTarget(baseline, fresh *liveScreen, params map[string]any) ma
 		// whole validation surface.
 		return nil
 	}
-	node := baseline.Nodes[ref-1]
 	target, resolvable := actionTargetLocator(params)
 	if !resolvable {
 		// A selector form this projection cannot interpret still reaches the
 		// device, whose resolver is authoritative for the dispatch encoding.
 		return nil
 	}
+	// The selector may dispatch a caption node through its parent control.
+	// Compare that same baseline control with the fresh selector result while
+	// retaining the original nodeRef for diagnosis.
+	dispatchRef := int(ref)
+	for {
+		parentRef := baseline.sameTextControlParent(dispatchRef)
+		if parentRef == dispatchRef {
+			break
+		}
+		dispatchRef = parentRef
+	}
+	node := baseline.Nodes[dispatchRef-1]
 	matches := resolveScreenTarget(fresh, target)
 	change := map[string]any{
 		"action":  stringValue(params["action"]),
