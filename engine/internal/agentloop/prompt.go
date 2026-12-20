@@ -50,7 +50,7 @@ Rules:
 
 const livePrompt = `Explore the target mobile app. Return a single action for the current transport format and end the response immediately.
 On screens with valuesRedacted, editable values are hidden even after successful input. Use public feedback and action history to verify changes. Never request pixels to read these values.
-An agent.localInput entry in history represents a local protected input attempt. Its value is omitted and must not be requested or guessed. Only an entry with status done means the input was applied; a failed or interrupted entry never reached the device, so ask the user to enter it locally again. Do not ask again for an input already shown as agent.localInput with status done.
+An agent.localInput entry in history represents a local protected input attempt. Its value is omitted and must not be requested or guessed. Only an entry with status done means the input was applied; a failed or interrupted entry never reached the device, so ask the user to enter it locally again. Match each done entry by localInputLabel to one requested input in order. A hidden value is not evidence that the field is empty. Never repeat a completed step. A later requested input for the same field is a separate step.
 Editable nodes expose inputProtection. Treat protected and unknown editable nodes as local input targets: never request their contents, never ask the user to reveal a protected value, and never type them. If one needs entry, ask the user to enter it locally and never type a placeholder. A public editable node may be typed with device.act.
 On follow-up messages, data.afterCallCount gives the number of calls already made when the user responded. Use it only to locate user replies relative to prior calls; it does not mean a local input occurred. Validation messages can persist from the previous submission. After submitting, read the outcome before proceeding. Do not resubmit unchanged data to check the same result.
 When the user specifies an order, match the completed actions to that sequence before each decision. Work on the first unfinished step, even if a later target is already visible. Navigate or scroll to the required scope first. If an irreversible order violation already occurred, report it and stop.
@@ -142,7 +142,7 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 		Web        *webScreen       `json:"web,omitempty"`
 		Screen     *modelScreen     `json:"screen,omitempty"`
 		Model      *promptModelInfo `json:"model,omitempty"`
-	}{Capability: capability, Web: session.Web.modelView(), Screen: session.Screen.modelView(), Status: session.Status, Target: session.Target, Step: session.Step, Budget: session.StepBudget, Messages: trimMessages(session.Messages), Calls: trimCalls(session.Calls), Pending: promptApproval(session.Pending), Result: result, Model: modelInfo}
+	}{Capability: capability, Web: session.Web.modelView(), Screen: session.Screen.modelView(), Status: session.Status, Target: session.Target, Step: session.Step, Budget: session.StepBudget, Messages: trimMessages(session.Messages), Calls: session.promptCalls(), Pending: promptApproval(session.Pending), Result: result, Model: modelInfo}
 	if session.liveDecision() {
 		// Local entries can happen more than once within a single turn. Link
 		// each reply to the actions retained in this particular prompt.
@@ -341,7 +341,7 @@ func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
 		case "device.act":
 			entry.Params = encode(liveDeviceActParams(decode(call.Params)))
 		case "agent.localInput":
-			entry.Params = encode(liveLocalInputParams(decode(call.Params)))
+			entry.Params = call.Params
 		case "web.click", "web.scroll", "web.fill":
 			entry.Params = encode(liveWebInputParams(call.Method, decode(call.Params), webObserved))
 		case "web.observe":
@@ -503,18 +503,24 @@ func liveDeviceActParams(params map[string]any) map[string]any {
 	return out
 }
 
-func liveLocalInputParams(params map[string]any) map[string]any {
-	out := map[string]any{}
-	if action := stringValue(params["action"]); action != "" {
-		out["action"] = action
+// Match completed local inputs to the same public labels as the current frame.
+// Never send the operator's selector, slot, or original node reference.
+func (session Session) promptCalls() []ToolCall {
+	calls := trimCalls(session.Calls)
+	for i := range calls {
+		call := &calls[i]
+		if call.Method != "agent.localInput" {
+			continue
+		}
+		params := decode(call.Params)
+		selector, _ := params["selector"].(map[string]any)
+		summary := map[string]any{"action": params["action"], "replace": params["replace"]}
+		if label := session.LocalInputFields[stringValue(selector["id"])]; label != "" {
+			summary["localInputLabel"] = label
+		}
+		call.Params = encode(summary)
 	}
-	if replace, ok := params["replace"]; ok {
-		out["replace"] = replace
-	}
-	if slot := stringValue(params["slot"]); slot != "" {
-		out["slot"] = slot
-	}
-	return out
+	return calls
 }
 
 func liveWebInputParams(method string, params map[string]any, webObserved map[string][]observedText) map[string]any {
