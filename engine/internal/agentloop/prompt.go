@@ -10,6 +10,12 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/model"
 )
 
+const decisionVerificationRules = `
+
+Verification rules:
+- Before comparing pixels across states, capture a visual observation of the same region before changing the screen. Keep an independent visual observation for every state that must be verified. Without a pre-change baseline of that region, report the visual comparison as unverified instead of claiming it.
+- To request local input for a protected or unknown editable node, return ask with empty method and empty params, and put only the current target node reference in result as {"localInputNodeRef":12}, replacing 12 with the current nodeRef. Never include the value, a placeholder or any tool input in that ask. Any other ask keeps result empty.`
+
 const systemPrompt = `You are Vilox's mobile test and device-operation agent loop.
 You are not a general coding agent. Do not edit user source code and never request a shell.
 Answer in the user's language. Lead with the result and scope. Cite actual evidence. Say what remains unknown. A query about existing results must not launch apps, operate devices or rerun tests.
@@ -70,7 +76,7 @@ const decideCapabilityPrompt = `Current model capability: decide (live device de
 
 func capabilityPrompt(capability string) string {
 	if capability == model.DecideCapability {
-		return decideCapabilityPrompt
+		return decideCapabilityPrompt + decisionVerificationRules
 	}
 	return generateCapabilityPrompt
 }

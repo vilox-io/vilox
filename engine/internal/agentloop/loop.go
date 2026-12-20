@@ -405,9 +405,25 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	case ActionTool:
 		return s.performTool(ctx, session, capability, reply)
 	case ActionAsk:
+		var result map[string]json.RawMessage
+		if len(reply.Result) > 0 && json.Unmarshal(reply.Result, &result) != nil {
+			return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
+		}
+		var data map[string]any
+		if rawRef, requested := result["localInputNodeRef"]; requested {
+			// Resolve identity from the current screen. The model only selects a node.
+			ref, valid := contracts.JSONInteger(rawRef)
+			if capability != model.DecideCapability || len(result) != 1 || !valid {
+				return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
+			}
+			data = session.Screen.localInputPendingData(int(ref))
+			if data == nil {
+				return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
+			}
+		}
 		s.appendMessage(&session, MessageAssistant, reply.Text, map[string]any{"reason": reply.Reason})
 		session.Status = StatusWaitingUser
-		session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: firstNonEmpty(reply.Reason, reply.Text), CreatedAt: store.Now()}
+		session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: firstNonEmpty(reply.Reason, reply.Text), Data: data, CreatedAt: store.Now()}
 		err = s.put(ctx, &session, "agent.session.waiting_user", map[string]any{"approval": session.Pending})
 		return session, err
 	case ActionDone:
@@ -1071,6 +1087,12 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			// miss the WebView node. The boundary fact is session memory; only
 			// the frame evidence itself is per-frame.
 			session.WebBoundarySeen = true
+		}
+		if session.Screen != nil {
+			// Historical calls must distinguish withheld evidence from lost evidence.
+			object["protected"] = session.Screen.Protected
+			object["valuesRedacted"] = session.Screen.ValuesRedacted
+			object["truncated"] = session.Screen.Truncated
 		}
 		if session.Screen == nil || session.Screen.Protected {
 			delete(object, "screenshot")
