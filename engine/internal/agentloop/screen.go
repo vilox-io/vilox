@@ -33,6 +33,7 @@ type screenNode struct {
 	InputProtection     string `json:"inputProtection,omitempty"`
 	LocalInputAvailable bool   `json:"localInputAvailable,omitempty"`
 	LocalInputReason    string `json:"localInputReason,omitempty"`
+	CoveredByKeyboard   bool   `json:"coveredByKeyboard,omitempty"`
 }
 
 type liveScreen struct {
@@ -45,16 +46,18 @@ type liveScreen struct {
 	Protected         bool                                      `json:"protected,omitempty"`
 	Truncated         bool                                      `json:"truncated,omitempty"`
 	ValuesRedacted    bool                                      `json:"valuesRedacted,omitempty"`
+	KeyboardVisible   bool                                      `json:"keyboardVisible,omitempty"`
 }
 
 type modelScreen struct {
-	ObservationID  string `json:"observationId"`
-	DeviceID       string `json:"deviceId"`
-	AppID          string `json:"appId"`
-	Nodes          []any  `json:"nodes"`
-	Protected      bool   `json:"protected,omitempty"`
-	Truncated      bool   `json:"truncated,omitempty"`
-	ValuesRedacted bool   `json:"valuesRedacted,omitempty"`
+	ObservationID   string `json:"observationId"`
+	DeviceID        string `json:"deviceId"`
+	AppID           string `json:"appId"`
+	Nodes           []any  `json:"nodes"`
+	Protected       bool   `json:"protected,omitempty"`
+	Truncated       bool   `json:"truncated,omitempty"`
+	ValuesRedacted  bool   `json:"valuesRedacted,omitempty"`
+	KeyboardVisible bool   `json:"keyboardVisible,omitempty"`
 }
 
 type redactedScreenNode struct {
@@ -91,12 +94,12 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 		return nil
 	}
 	screen := &liveScreen{
-		ObservationID:   call.ID,
-		DeviceID:        stringValue(decode(call.Params)["deviceId"]),
-		AppID:           stringValue(object["appId"]),
-		WebViewBoundary: hasWebViewBoundary(roots),
-		Protected:       contracts.HasProtectedInput(roots),
+		ObservationID: call.ID,
+		DeviceID:      stringValue(decode(call.Params)["deviceId"]),
+		AppID:         stringValue(object["appId"]),
+		Protected:     contracts.HasProtectedInput(roots),
 	}
+	keyboardRects := screen.scanFrame(roots, nil)
 	if redactSensitiveEditors(roots) {
 		screen.ValuesRedacted = true
 		object["tree"] = roots
@@ -105,6 +108,11 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 	var visit func([]contracts.UINode, int)
 	visit = func(nodes []contracts.UINode, parent int) {
 		for _, node := range nodes {
+			// Keyboard keys are system input chrome, never action targets,
+			// and their captions stay out of the model projection.
+			if isKeyboardNode(node) {
+				continue
+			}
 			if !includeScreenNode(node) {
 				continue
 			}
@@ -123,8 +131,9 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 				Parent: parent, ID: id, Enabled: node.Enabled, Clickable: node.Clickable,
 				Editable: node.Editable != nil && *node.Editable, Scrollable: node.Scrollable != nil && *node.Scrollable,
 				Focused: node.Focused, Checked: node.Checked, Selected: node.Selected,
-				Protected:       node.InputProtection == "protected",
-				InputProtection: node.InputProtection,
+				Protected:         node.InputProtection == "protected",
+				InputProtection:   node.InputProtection,
+				CoveredByKeyboard: keyboardCovered(node.Bounds, keyboardRects),
 			}
 			if item.InputProtection == "" && item.Editable {
 				item.InputProtection = "unknown"
@@ -191,15 +200,39 @@ func isWebViewNode(node contracts.UINode) bool {
 	return node.TypeName == "webView" || node.Class == "android.webkit.WebView" || node.Class == "Web" || node.Class == "rootWebArea"
 }
 
-// Decide the page boundary from the complete frame before screen compaction.
-// A visible WebView beyond the first 120 model nodes is still a real boundary;
-// truncating the model view must not turn web tools off.
-func hasWebViewBoundary(nodes []contracts.UINode) bool {
+func isKeyboardNode(node contracts.UINode) bool {
+	return node.TypeName == "keyboard" || node.Role != nil && *node.Role == "keyboard"
+}
+
+// Scan the full frame before the 120-node model limit. The keyboard may
+// follow the controls it covers, and an embedded web view can occur late.
+func (s *liveScreen) scanFrame(nodes []contracts.UINode, keyboards [][]int64) [][]int64 {
 	for _, node := range nodes {
 		if node.Visible != nil && !*node.Visible {
 			continue
 		}
-		if isWebViewNode(node) || hasWebViewBoundary(node.Children) {
+		if isKeyboardNode(node) {
+			if node.Visible != nil {
+				s.KeyboardVisible = true
+				if b := node.Bounds; len(b) == 4 && b[0] < b[2] && b[1] < b[3] {
+					keyboards = append(keyboards, b)
+				}
+			}
+			continue
+		}
+		s.WebViewBoundary = s.WebViewBoundary || isWebViewNode(node)
+		keyboards = s.scanFrame(node.Children, keyboards)
+	}
+	return keyboards
+}
+
+// Leave partially covered controls to the platform's native hit test.
+func keyboardCovered(bounds []int64, rects [][]int64) bool {
+	if len(bounds) != 4 || bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
+		return false
+	}
+	for _, rect := range rects {
+		if rect[0] <= bounds[0] && bounds[2] <= rect[2] && rect[1] <= bounds[1] && bounds[3] <= rect[3] {
 			return true
 		}
 	}
@@ -552,13 +585,14 @@ func (s *liveScreen) modelView() *modelScreen {
 		return nil
 	}
 	view := &modelScreen{
-		ObservationID:  s.ObservationID,
-		DeviceID:       s.DeviceID,
-		AppID:          s.AppID,
-		Nodes:          make([]any, len(s.Nodes)),
-		Protected:      s.Protected,
-		Truncated:      s.Truncated,
-		ValuesRedacted: s.ValuesRedacted,
+		ObservationID:   s.ObservationID,
+		DeviceID:        s.DeviceID,
+		AppID:           s.AppID,
+		Nodes:           make([]any, len(s.Nodes)),
+		Protected:       s.Protected,
+		Truncated:       s.Truncated,
+		ValuesRedacted:  s.ValuesRedacted,
+		KeyboardVisible: s.KeyboardVisible,
 	}
 	for index, node := range s.Nodes {
 		if node.modelProtected() {
@@ -635,6 +669,9 @@ func (session Session) resolveAction(params map[string]any) error {
 			return errors.New("AGENT_NODE_NOT_OBSERVED")
 		}
 		node := screen.Nodes[int(ref)-1]
+		if (action == "tap" || action == "longPress") && node.CoveredByKeyboard {
+			return errors.New("AGENT_NODE_COVERED_BY_KEYBOARD")
+		}
 		if action == "scroll" && !node.Scrollable {
 			return errors.New("AGENT_SCROLL_CONTAINER_REQUIRED")
 		}
@@ -665,7 +702,8 @@ func recoverableActionSelectionError(err error) bool {
 	switch err.Error() {
 	case "AGENT_LIVE_OBSERVATION_REQUIRED", "AGENT_SCROLL_CONTAINER_REQUIRED", "AGENT_NODE_NOT_OBSERVED",
 		"AGENT_NODE_TEXT_MISMATCH", "AGENT_TARGET_TEXT_NOT_APPLICABLE", "AGENT_NODE_DISABLED",
-		"AGENT_NODE_NEEDS_ANCHOR", "AGENT_NODE_AMBIGUOUS", "AGENT_WEBVIEW_NODE_USE_DOM":
+		"AGENT_NODE_NEEDS_ANCHOR", "AGENT_NODE_AMBIGUOUS", "AGENT_WEBVIEW_NODE_USE_DOM",
+		"AGENT_NODE_COVERED_BY_KEYBOARD":
 		return true
 	}
 	return false

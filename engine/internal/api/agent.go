@@ -104,7 +104,8 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 				// Business frames skip even the device lookup — the
 				// cross-platform package gate is a string comparison.
 				systemForeground := false
-				if observation.Source == "live" && orchestrator.SystemDialogOwnerCandidate(observation.AppID) {
+				// Diagnostic readback after an uncertain write must never answer a dialog.
+				if observation.Source == "live" && !boolean(params, "readOnly") && orchestrator.SystemDialogOwnerCandidate(observation.AppID) {
 					// The candidate gate already proves a system package owns
 					// the foreground; the exact device lookup refines it and
 					// performs the answer. A failed lookup still owes the

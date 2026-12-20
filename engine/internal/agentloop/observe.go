@@ -163,6 +163,7 @@ func sameObservedScreen(current, previous *liveScreen) bool {
 		return false
 	}
 	return current.Truncated == previous.Truncated &&
+		current.KeyboardVisible == previous.KeyboardVisible &&
 		current.WebViewBoundary == previous.WebViewBoundary &&
 		current.Protected == previous.Protected &&
 		current.ValuesRedacted == previous.ValuesRedacted &&
@@ -667,6 +668,9 @@ func firstFactChange(before, after screenNode) (string, any, any, bool) {
 	}
 	if before.Clickable != after.Clickable {
 		return "clickable", before.Clickable, after.Clickable, true
+	}
+	if before.CoveredByKeyboard != after.CoveredByKeyboard {
+		return "coveredByKeyboard", before.CoveredByKeyboard, after.CoveredByKeyboard, true
 	}
 	if before.Editable != after.Editable {
 		return "editable", before.Editable, after.Editable, true

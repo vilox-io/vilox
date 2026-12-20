@@ -1186,6 +1186,7 @@ func (session *Session) projectNativeObservation(call *ToolCall, result any) {
 		object["protected"] = session.Screen.Protected
 		object["valuesRedacted"] = session.Screen.ValuesRedacted
 		object["truncated"] = session.Screen.Truncated
+		object["keyboardVisible"] = session.Screen.KeyboardVisible
 	}
 	if session.Screen == nil || session.Screen.Protected {
 		delete(object, "screenshot")
@@ -1203,7 +1204,7 @@ func (session *Session) projectNativeObservation(call *ToolCall, result any) {
 // the original write's settlement if the device cannot supply a fresh frame.
 func (s *Service) readbackAfterUnconfirmedTextMutation(ctx context.Context, session *Session, params map[string]any) {
 	session.Screen, session.Web = nil, nil
-	request := map[string]any{"deviceId": params["deviceId"], "tree": true}
+	request := map[string]any{"deviceId": params["deviceId"], "tree": true, "readOnly": true}
 	call := ToolCall{ID: store.ID("call"), Turn: session.Turn, Method: "device.observe",
 		Params: encode(request), StartedAt: store.Now(), Status: "failed"}
 	defer func() {
