@@ -312,7 +312,34 @@ For a per-case comparison, add `--baseline /path/to/previous/run` to the audit.
 Review slow cells, unexpected errors and missing logs in `quality.json` even
 when the aggregate P95 passes. Keep this diagnostic report local.
 
-The summary carries the run ID, six device roles, case and pass counts, build
+### Version-scoped acceptance
+
+The default above is the strict matrix: one simulator and one physical device
+per platform. A release may instead use a scope named in
+`ACCEPTANCE_SCOPES` in `packaging/acceptance.py`, where each scope is bound to
+exactly one candidate version. For v0.4.0 the scope `simulators-v0.4.0` accepts
+one simulator per platform for 195 passing cells, with physical devices optional.
+Declare it once when collecting the inventory; collection rejects the scope for
+any other candidate version:
+
+```sh
+python3 packaging/acceptance.py collect --runtime "$VILOX_RUNTIME" --lab "$LAB_ROOT" \
+  --scope simulators-v0.4.0 > "$STAGE/lab-cases.json"
+```
+
+The audit and summary commands are unchanged. The scope recorded in the
+inventory flows into the summary, and the promotion-time `check` re-validates it
+against the verified candidate version, so a run must cover exactly the scoped
+devices: a missing simulator role, an additional physical device, a scope whose
+version does not match the candidate, or a build or archive digest from another
+candidate all fail the gate. Case identity and digest, per-role timing baselines,
+overlapping device windows, evidence completeness, cleanup, and attempt matrix
+coverage are enforced exactly as in the default matrix. The same scope cannot be
+reused by a later version; narrowing another release requires a new named entry.
+Running the full six-device matrix remains a valid acceptance for every version,
+including v0.4.0.
+
+The summary carries the run ID, device roles, case and pass counts, build
 ID and archive digest. Keep the raw run directory for review. The workflow
 checks the maintainer-supplied summary against the signed candidate and records
 the accepted run in the Actions job summary. It cannot independently attest to

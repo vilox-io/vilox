@@ -24,14 +24,39 @@ BASELINE_CASE_COUNT = 65
 BASELINE_CASE_DIGEST = "83408539ac8ea8b35ed13f810c82e3760972548356aaaf860bc79953aba36594"
 AUDIT_THRESHOLDS = {"attemptMs": 30000, "automationActionMs": 5000}
 
+# Named, version-bound acceptance scopes. Each scope narrows the device matrix
+# for exactly one candidate version. The default (no scope) remains the strict
+# six-device matrix: one simulator and one physical device per platform.
+ACCEPTANCE_SCOPES = {
+    "simulators-v0.4.0": {
+        "version": "0.4.0",
+        "roles": {"android/simulator", "ios/simulator", "harmony/simulator"},
+    },
+}
+
+
+def acceptance_scope(name, version):
+    """Resolve the declared scope against the candidate version. Scopes are the only
+    way to narrow the device matrix, and each is valid for exactly one version."""
+    if name is None:
+        return None, ROLES
+    scope = ACCEPTANCE_SCOPES.get(name)
+    if scope is None:
+        raise SystemExit(f"Unknown Lab acceptance scope: {name}")
+    if version != scope["version"]:
+        raise SystemExit(f"Lab acceptance scope {name} is limited to version {scope['version']}, not {version}")
+    return name, scope["roles"]
+
 
 def inventory_digest(cases):
     return hashlib.sha256(json.dumps(sorted(cases), separators=(",", ":")).encode()).hexdigest()
 
 
-def collect(runtime, lab):
+def collect(runtime, lab, scope_name=None):
     """Freeze the Lab selection with the same Worker that ships in the candidate."""
     lab = lab.resolve()
+    manifest = json.loads((runtime / "manifest.json").read_text())
+    scope, _ = acceptance_scope(scope_name, manifest.get("version"))
     top = subprocess.check_output(["git", "-C", lab, "rev-parse", "--show-toplevel"], text=True).strip()
     if Path(top).resolve() != lab:
         raise SystemExit("Collect from the root of the independent Lab checkout")
@@ -56,8 +81,10 @@ def collect(runtime, lab):
             "collect", request, Path(directory) / "snapshot.json",
         ])
     tests = json.loads(output)["manifest"]
-    return {"buildId": json.loads((runtime / "manifest.json").read_text())["buildId"], "labRevision": revision,
-            "cases": sorted(f'{test["file"]}#{test["testId"]}' for test in tests)}
+    inventory = {"buildId": manifest["buildId"], "labRevision": revision,
+                 "cases": sorted(f'{test["file"]}#{test["testId"]}' for test in tests),
+                 "scope": scope}
+    return inventory
 
 
 def distribution(samples):
@@ -466,18 +493,21 @@ def verify_lab_inputs(lab, run_dir, suite, run_id):
         raise SystemExit("Lab input archive is missing test sources")
 
 
-def summarize(report, candidate, cases):
+def summarize(report, candidate, cases, scope_name=None):
     run = report["run"]
     result = report["result"]
     snapshot = run["snapshot"]
+    scope, roles = acceptance_scope(scope_name, candidate["version"])
     if any(record["status"] != "passed" or record.get("cleanupErrors") or record.get("evidenceIncomplete")
            for record in (run, result)):
         raise SystemExit("Lab requires a passing run with complete evidence and successful cleanup")
     if run["runId"] != result["runId"] or run["kind"] != "run" or run.get("rerunOf"):
         raise SystemExit("Use one complete Lab run for acceptance")
     devices = {d["deviceId"]: f'{d["platform"]}/{d["kind"]}' for d in snapshot["devices"]}
-    if set(devices.values()) != ROLES or len(devices) != len(ROLES) or set(run["devices"]) != devices.keys():
-        raise SystemExit("Run Lab on one simulator and one physical device per platform")
+    if set(devices.values()) != roles or len(devices) != len(roles) or set(run["devices"]) != devices.keys():
+        if scope is None:
+            raise SystemExit("Run Lab on one simulator and one physical device per platform")
+        raise SystemExit(f"Run Lab on exactly the devices of acceptance scope {scope}: {', '.join(sorted(roles))}")
     if sorted(case["caseId"] for case in run["cases"]) != cases or any(
             case["caseId"] != f'{case["path"]}#{case["testId"]}' for case in run["cases"]):
         raise SystemExit("Run the exact Lab cases collected from the candidate")
@@ -500,8 +530,8 @@ def summarize(report, candidate, cases):
         raise SystemExit("The Lab report has an incomplete attempt count")
     remaining = {(pair, number) for pair in expected for number in range(1, repeat + 1)}
     starts, ends = {}, {}
-    automation = {role: [] for role in ROLES}
-    reviews = {role: [] for role in ROLES}
+    automation = {role: [] for role in roles}
+    reviews = {role: [] for role in roles}
     for cell in attempts:
         attempt = key(cell), cell["attempt"]
         if attempt not in remaining:
@@ -526,28 +556,32 @@ def summarize(report, candidate, cases):
         ends[device] = max(ends.get(device, end), end)
     if max(starts.values()) >= min(ends.values()):
         raise SystemExit("Device execution windows must overlap")
-    return {"runId": run["runId"], "buildId": snapshot["runtime"]["buildId"],
+    return {"runId": run["runId"], "buildId": snapshot["runtime"]["buildId"], "scope": scope,
             "sha256": candidate["sha256"], "roles": sorted(devices.values()),
             "cases": len(cases), "passed": len(matrix), "repeat": repeat,
-            "automation": {role: distribution(automation[role]) for role in sorted(ROLES)},
-            "ai": {role: distribution(reviews[role]) for role in sorted(ROLES)}}
+            "automation": {role: distribution(automation[role]) for role in sorted(roles)},
+            "ai": {role: distribution(reviews[role]) for role in sorted(roles)}}
 
 
 def check(receipt, candidate):
     if not re.fullmatch(r"[a-f0-9]{40}", receipt.get("labRevision", "")):
         raise SystemExit("Missing Lab checkout revision")
+    scope, roles = acceptance_scope(receipt.get("scope"), candidate["version"])
     if receipt.get("inventorySha256") != BASELINE_CASE_DIGEST:
         raise SystemExit("Acceptance inventory differs from the reviewed baseline")
     if receipt["buildId"] != candidate["buildId"] or receipt["sha256"] != candidate["sha256"]:
         raise SystemExit("Lab acceptance belongs to a different build or archive")
     if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", receipt["runId"]):
         raise SystemExit("A Lab run ID is required")
-    if receipt["roles"] != sorted(ROLES) or receipt["cases"] != BASELINE_CASE_COUNT or receipt["passed"] != len(ROLES) * BASELINE_CASE_COUNT:
-        raise SystemExit("Expected the complete six-device Lab matrix")
+    if receipt["roles"] != sorted(roles) or receipt["cases"] != BASELINE_CASE_COUNT or receipt["passed"] != len(roles) * BASELINE_CASE_COUNT:
+        if scope is None:
+            raise SystemExit("Expected the complete six-device Lab matrix")
+        raise SystemExit(f"Expected the complete Lab matrix of acceptance scope {scope}")
     repeat = receipt.get("repeat", 0)
     if not isinstance(repeat, int) or repeat < 1:
         raise SystemExit("Missing Lab repeat count")
-    for role, baseline in BASELINE_MS.items():
+    for role in sorted(roles):
+        baseline = BASELINE_MS[role]
         stats = receipt.get("automation", {}).get(role, {})
         ai = receipt.get("ai", {}).get(role, {})
         if stats.get("count") != BASELINE_CASE_COUNT * repeat or ai.get("count", 0) < repeat:
@@ -566,6 +600,8 @@ def main():
     inventory = commands.add_parser("collect")
     inventory.add_argument("--runtime", type=Path, required=True)
     inventory.add_argument("--lab", type=Path, required=True, help="Independent Lab checkout")
+    inventory.add_argument("--scope", choices=sorted(ACCEPTANCE_SCOPES),
+                           help="Named, version-bound acceptance scope; omitted keeps the six-device matrix")
     audit = commands.add_parser("audit")
     audit.add_argument("--report", type=Path, required=True, help="Lab run JSON output")
     audit.add_argument("--run-dir", type=Path, required=True, help="raw run directory")
@@ -579,7 +615,7 @@ def main():
         command.add_argument("--verify", type=Path, required=True, help="release.py verify output")
     args = parser.parse_args()
     if args.command == "collect":
-        print(json.dumps(collect(args.runtime, args.lab), indent=2))
+        print(json.dumps(collect(args.runtime, args.lab, args.scope), indent=2))
         return
     if args.command == "audit":
         print(json.dumps(audit_run(args), indent=2, sort_keys=True))
@@ -594,7 +630,7 @@ def main():
         cases = suite["cases"]
         if suite["buildId"] != candidate["buildId"] or not cases or len(cases) != len(set(cases)):
             raise SystemExit("Expected a unique Lab case list from this candidate")
-        receipt = summarize(json.loads(args.report.read_text()), candidate, cases)
+        receipt = summarize(json.loads(args.report.read_text()), candidate, cases, suite.get("scope"))
         verify_lab_inputs(args.lab, args.run_dir, suite, receipt["runId"])
         receipt["inventorySha256"] = inventory_digest(cases)
         receipt["labRevision"] = suite["labRevision"]
