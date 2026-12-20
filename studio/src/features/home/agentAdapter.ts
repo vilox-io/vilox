@@ -94,6 +94,7 @@ export interface AgentSession {
   pending?: AgentApproval | null;
   screen?: AgentScreen | null;
   error?: string;
+  outcomeBlocked?: boolean;
   target?: { workspaceId?: string; deviceId?: string; appId?: string; app?: unknown };
   draftAvailability?: AgentDraftAvailability;
   createdAt?: string;
@@ -455,6 +456,14 @@ interface Translation {
   userMessageIds: Set<string>;
 }
 
+function sessionFailureText(session: AgentSession) {
+  if (!session.outcomeBlocked) return `会话失败：${session.error}`;
+  const detail = session.error === "TEXT_MUTATION_UNCONFIRMED"
+    ? "无法确认文字是否已追加"
+    : "无法确认操作结果";
+  return `${detail}。为避免重复操作，会话已停止。请先查看设备状态。`;
+}
+
 function translate(session: AgentSession, workspaceId: string): Translation {
   const entries: HomeConversationEntry[] = [];
   const userMessageIds = new Set<string>();
@@ -519,7 +528,7 @@ function translate(session: AgentSession, workspaceId: string): Translation {
       kind: "text",
       id: `${session.id ?? "session"}:error`,
       role: "assistant",
-      text: `会话失败：${session.error}`,
+      text: sessionFailureText(session),
     });
   }
 

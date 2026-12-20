@@ -469,27 +469,14 @@ type dispatchSettlement struct {
 	scope      string
 }
 
-// errorOutcome reads the structured settlement outcome an error carries
-// through its OutcomeData channel. Error strings are prose and never
-// evidence: a settlement failure only counts as unknown when the dispatcher
-// itself reported that the input may have reached the target.
-func errorOutcome(err error) string {
-	if err == nil {
-		return ""
-	}
+// Only dispatcher facts can establish that a write may have reached the device.
+func errorOutcomeData(err error) map[string]any {
 	var carrier interface{ OutcomeData() any }
 	if !errors.As(err, &carrier) {
-		return ""
+		return nil
 	}
-	data, ok := carrier.OutcomeData().(map[string]any)
-	if !ok {
-		return ""
-	}
-	switch outcome := stringValue(data["outcome"]); outcome {
-	case OutcomeUnknown, OutcomeApplied, OutcomeRejectedBeforeEffect:
-		return outcome
-	}
-	return ""
+	data, _ := carrier.OutcomeData().(map[string]any)
+	return data
 }
 
 // actionOutcome reads the structured settlement fact once the device and

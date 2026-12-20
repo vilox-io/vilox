@@ -1036,10 +1036,10 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		}
 	}
 	if err != nil {
+		facts := errorOutcomeData(err)
 		if settlementGated {
-			outcome := errorOutcome(err)
 			if call.Outcome == "" {
-				call.Outcome = outcome
+				call.Outcome = actionOutcome(facts)
 			}
 			if call.Outcome == OutcomeUnknown {
 				session.OutcomeBlocked = true
@@ -1062,6 +1062,12 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		if !localInput && errors.Is(err, providers.ErrRunnerRecoveredInputSkipped) {
 			return s.observeAfterRunnerRecovery(ctx, session, method, params, call)
 		}
+		if call.Outcome == OutcomeUnknown && method == "device.act" && params["action"] == "type" &&
+			!localInput && params["replace"] != true && params["sensitive"] != true && !sensitiveText(stringValue(params["text"])) &&
+			facts["code"] == "TEXT_MUTATION_UNCONFIRMED" && facts["outcome"] == OutcomeUnknown &&
+			facts["written"] == true && facts["partial"] == true && facts["status"] == "completed" {
+			s.readbackAfterUnconfirmedTextMutation(ctx, &session, params)
+		}
 		session.Status = StatusFailed
 		session.Error = err.Error()
 		s.appendMessage(&session, MessageTool, "工具调用失败。", map[string]any{"toolCallId": call.ID, "method": call.Method, "error": err.Error()})
@@ -1079,31 +1085,7 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			call.Params = encode(sanitizeResult(params))
 		}
 	} else if method == "device.observe" {
-		session.Web = nil
-		object, _ := result.(map[string]any)
-		session.Screen = compactScreen(call, object)
-		if session.Screen != nil && session.Screen.WebViewBoundary {
-			// Frame proof is transient: a loading or mid-navigation frame can
-			// miss the WebView node. The boundary fact is session memory; only
-			// the frame evidence itself is per-frame.
-			session.WebBoundarySeen = true
-		}
-		if session.Screen != nil {
-			// Historical calls must distinguish withheld evidence from lost evidence.
-			object["protected"] = session.Screen.Protected
-			object["valuesRedacted"] = session.Screen.ValuesRedacted
-			object["truncated"] = session.Screen.Truncated
-		}
-		if session.Screen == nil || session.Screen.Protected {
-			delete(object, "screenshot")
-			delete(object, "tree")
-		}
-		call.Observed = session.Screen.observedText()
-		if visible := projectedLayerIDs(session.Screen); visible != nil {
-			// Textless nodes can carry the only evidence of a transient layer.
-			// Preserve their presence separately from assertable text.
-			object["visibleLayers"] = visible
-		}
+		session.projectNativeObservation(&call, result)
 	} else if method == "device.act" || method == "app.launch" || method == "app.stop" || isWebInput(method) {
 		session.Screen = nil
 		session.Web = nil
@@ -1187,6 +1169,76 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		return s.executeTool(readbackCtx, session, "device.observe", readback)
 	}
 	return s.step(ctx, session.WorkspaceID, session.ID)
+}
+
+func (session *Session) projectNativeObservation(call *ToolCall, result any) {
+	session.Web = nil
+	object, _ := result.(map[string]any)
+	session.Screen = compactScreen(*call, object)
+	if session.Screen != nil && session.Screen.WebViewBoundary {
+		// Frame proof is transient: a loading or mid-navigation frame can
+		// miss the WebView node. The boundary fact is session memory; only
+		// the frame evidence itself is per-frame.
+		session.WebBoundarySeen = true
+	}
+	if session.Screen != nil {
+		// Historical calls must distinguish withheld evidence from lost evidence.
+		object["protected"] = session.Screen.Protected
+		object["valuesRedacted"] = session.Screen.ValuesRedacted
+		object["truncated"] = session.Screen.Truncated
+	}
+	if session.Screen == nil || session.Screen.Protected {
+		delete(object, "screenshot")
+		delete(object, "tree")
+	}
+	call.Observed = session.Screen.observedText()
+	if visible := projectedLayerIDs(session.Screen); visible != nil {
+		// Textless nodes can carry the only evidence of a transient layer.
+		// Preserve their presence separately from assertable text.
+		object["visibleLayers"] = visible
+	}
+}
+
+// Capture one frame for review. Never re-enter the decision loop or change
+// the original write's settlement if the device cannot supply a fresh frame.
+func (s *Service) readbackAfterUnconfirmedTextMutation(ctx context.Context, session *Session, params map[string]any) {
+	session.Screen, session.Web = nil, nil
+	request := map[string]any{"deviceId": params["deviceId"], "tree": true}
+	call := ToolCall{ID: store.ID("call"), Turn: session.Turn, Method: "device.observe",
+		Params: encode(request), StartedAt: store.Now(), Status: "failed"}
+	defer func() {
+		call.EndedAt = store.Now()
+		session.Calls = append(session.Calls, call)
+	}()
+	value, err := s.Call(ctx, session.WorkspaceID, call.Method, request)
+	if err != nil {
+		call.Error = err.Error()
+		return
+	}
+	result, err := jsonValue(value)
+	object, _ := result.(map[string]any)
+	if err != nil || object["source"] != "live" || object["stale"] != false || object["tree"] == nil {
+		call.Error = "AGENT_LIVE_OBSERVATION_REQUIRED"
+		return
+	}
+	if app := stringValue(params["expectedApp"]); app == "" || stringValue(object["appId"]) != app {
+		call.Error = "AGENT_APP_CHANGED"
+		return
+	}
+	delete(object, "screenshot")
+	session.projectNativeObservation(&call, object)
+	if session.Screen == nil {
+		call.Error = "AGENT_LIVE_OBSERVATION_REQUIRED"
+		return
+	}
+	preserved, refs, err := s.preserveObservation(ctx, session.WorkspaceID, call.Method, object)
+	if err != nil {
+		call.Error = "AGENT_EVIDENCE_SAVE_FAILED"
+		return
+	}
+	call.Status = "done"
+	call.Result = encode(sanitizeResult(preserved))
+	call.Evidence = mergeEvidenceRefs(refs, evidenceRefs(preserved))
 }
 
 func (s *Service) updateCall(session *Session, call ToolCall) {
