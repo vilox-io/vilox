@@ -16,7 +16,6 @@ import {
 } from "./api";
 import {
   displayRevision,
-  sourceFor,
   type MarketPackageView,
   type MarketSource,
 } from "./market";
@@ -55,15 +54,43 @@ const PLAN_ACTION_TONE: Record<
   reuse: "muted",
 };
 
+function sameEntry(left: CatalogEntryRef, right: CatalogEntryRef) {
+  return left.sourceId === right.sourceId
+    && left.kind === right.kind
+    && left.entryId === right.entryId;
+}
+
+function planRevisionValue(item: CatalogPlanItem) {
+  const fromRevision = item.fromRevision?.trim() || "";
+  const toRevision = item.toRevision?.trim() || item.entry.revision;
+  return fromRevision && toRevision && fromRevision !== toRevision
+    ? `${fromRevision} → ${toRevision}`
+    : toRevision;
+}
+
 function planRevisionLabel(item: CatalogPlanItem) {
-  if (
-    item.fromRevision
-    && item.toRevision
-    && item.fromRevision !== item.toRevision
-  ) {
-    return `${displayRevision(item.fromRevision)} → ${displayRevision(item.toRevision)}`;
+  const fromRevision = item.fromRevision?.trim() || "";
+  const toRevision = item.toRevision?.trim() || item.entry.revision;
+  if (fromRevision && toRevision && fromRevision !== toRevision) {
+    return `${displayRevision(fromRevision)} → ${displayRevision(toRevision)}`;
   }
-  return displayRevision(item.toRevision || item.entry.revision) || "未声明";
+  return displayRevision(toRevision);
+}
+
+function planItemVersionLabel(
+  item: CatalogPlanItem,
+  isPrimary: boolean,
+  installedVersion: string,
+  targetVersion: string,
+) {
+  const itemVersion = item.entry.version?.trim() || "";
+  if (isPrimary && item.action === "upgrade") {
+    if (!installedVersion) return targetVersion || itemVersion;
+    return targetVersion && targetVersion !== installedVersion
+      ? `${installedVersion} → ${targetVersion}`
+      : `${installedVersion}（内容更新）`;
+  }
+  return itemVersion;
 }
 
 export function PluginPlanDialog({
@@ -82,34 +109,33 @@ export function PluginPlanDialog({
   onConfirm: () => void;
 }) {
   if (!draft) return null;
-  const source = sourceFor(draft.pkg.sourceId, sources);
-  const actionLabel =
-    draft.action === "upgrade"
-      ? "更新"
-      : draft.action === "remove"
-        ? "移除"
-        : draft.pkg.installed ? "添加到工作区" : "安装";
-  const title =
-    draft.action === "remove"
-      ? `从当前工作区移除 ${draft.pkg.name}`
-      : draft.pkg.installed
-        ? `将 ${draft.pkg.name} 添加到当前工作区`
-        : `${actionLabel} ${draft.pkg.name}`;
+  const primarySourceName =
+    sources.find((source) => source.id === draft.entry.sourceId)?.name.trim()
+    || "";
+  const primaryPlanItem = draft.plan?.items.find((item) =>
+    sameEntry(item.entry, draft.entry)
+  );
+  const planAction = primaryPlanItem?.action ?? draft.action;
+  const addsToWorkspace = primaryPlanItem
+    ? planAction === "mount" || planAction === "reuse"
+    : draft.action === "install" && draft.pkg.installed;
+  const actionLabel = addsToWorkspace
+    ? "添加到工作区"
+    : PLAN_ACTION_LABEL[planAction];
+  const title = planAction === "remove"
+    ? `从当前工作区移除 ${draft.pkg.name}`
+    : addsToWorkspace
+      ? `将 ${draft.pkg.name} 添加到当前工作区`
+      : `${actionLabel} ${draft.pkg.name}`;
   const confirmLabel =
-    draft.action === "remove"
+    planAction === "remove"
       ? "确认从当前工作区移除"
       : `确认${actionLabel}`;
   const blockers = planBlockers(draft.plan);
   const hasItems = Boolean(draft.plan?.items.length);
-  const installedVersion = draft.pkg.installedPlugin?.version ?? "";
-  const workspaceVersion = draft.entry.version || "";
-  const workspaceRevision = displayRevision(draft.entry.revision);
-  const targetVersion = draft.pkg.version || "";
-  const versionLabel = installedVersion
-    ? targetVersion && targetVersion !== installedVersion
-      ? `${installedVersion} → ${targetVersion}`
-      : `${installedVersion}（内容更新）`
-    : targetVersion || "最新版本";
+  const installedVersion = draft.pkg.installedPlugin?.version?.trim() ?? "";
+  const targetVersion =
+    primaryPlanItem?.entry.version?.trim() || draft.pkg.version.trim();
   const canConfirm = Boolean(
     draft.plan
     && hasItems
@@ -155,7 +181,7 @@ export function PluginPlanDialog({
           )}
           {draft.plan && !draft.loading && (
             <Button
-              variant={draft.action === "remove" ? "danger" : "primary"}
+              variant={planAction === "remove" ? "danger" : "primary"}
               disabled={!canConfirm}
               disabledReason={canConfirm ? undefined : confirmReason}
               onClick={onConfirm}
@@ -168,15 +194,8 @@ export function PluginPlanDialog({
     >
       <div className="catalog-detail plugin-plan">
         <p className="catalog-detail-description">
-          当前工作区：{workspaceName || "未命名工作区"} · {source.name}
-          {draft.action === "remove"
-            ? ` · 工作区版本 ${workspaceVersion || "未声明"}`
-              + (workspaceRevision ? ` · 修订 ${workspaceRevision}` : "")
-            : draft.action === "upgrade" && installedVersion
-              ? ` · ${versionLabel}`
-              : targetVersion
-                ? ` · ${targetVersion}`
-                : ""}
+          当前工作区：{workspaceName || "未命名工作区"}
+          {primarySourceName ? ` · ${primarySourceName}` : ""}
         </p>
         {draft.loading ? (
           <div className="plugin-plan-loading">
@@ -198,7 +217,23 @@ export function PluginPlanDialog({
                 {hasItems ? (
                   <ul className="plugin-plan-list">
                     {draft.plan.items.map((item, index) => {
-                      const itemSource = sourceFor(item.entry.sourceId, sources);
+                      const isPrimary = sameEntry(item.entry, draft.entry);
+                      const itemSourceName =
+                        item.entry.sourceId !== draft.entry.sourceId
+                          ? sources.find((source) => source.id === item.entry.sourceId)
+                            ?.name.trim() || ""
+                          : "";
+                      const itemName = isPrimary
+                        ? draft.pkg.name
+                        : item.entry.displayName?.trim() || item.entry.entryId;
+                      const itemVersion = planItemVersionLabel(
+                        item,
+                        isPrimary,
+                        installedVersion,
+                        targetVersion,
+                      );
+                      const revisionValue = planRevisionValue(item);
+                      const revisionLabel = planRevisionLabel(item);
                       return (
                         <li
                           key={
@@ -213,13 +248,26 @@ export function PluginPlanDialog({
                             {PLAN_ACTION_LABEL[item.action]}
                           </Badge>
                           <div className="plugin-plan-copy">
-                            <strong>
-                              {item.entry.displayName || item.entry.entryId}
-                            </strong>
+                            <strong>{itemName}</strong>
                             <p>
-                              {itemSource.name} ·{" "}
-                              {item.entry.version || "未声明版本"} ·{" "}
-                              {planRevisionLabel(item)}
+                              {itemSourceName && <>{itemSourceName} · </>}
+                              {itemVersion ? (
+                                <span
+                                  title={revisionValue || undefined}
+                                  aria-label={revisionValue
+                                    ? `${itemVersion} · ${revisionValue}`
+                                    : undefined}
+                                >
+                                  {itemVersion}
+                                </span>
+                              ) : revisionLabel ? (
+                                <code
+                                  title={revisionValue}
+                                  aria-label={revisionValue}
+                                >
+                                  {revisionLabel}
+                                </code>
+                              ) : "未声明版本"}
                             </p>
                           </div>
                         </li>
@@ -248,7 +296,7 @@ export function PluginPlanDialog({
                 )}
                 {blockers.length === 0 && hasItems && (
                   <p className="catalog-muted">
-                    {draft.action === "remove"
+                    {planAction === "remove"
                       ? "确认后仅从当前工作区移除该插件的选择，不删除共享插件包，也不影响其他工作区。"
                       : "确认后由 Engine 在当前工作区内应用变更；失败时该工作区保持原有状态。"}
                   </p>

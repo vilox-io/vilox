@@ -570,6 +570,7 @@ export function PluginDetail({
                 </li>
               ))}
               {pkg.requires.map((requirement, index) => {
+                const revision = requirement.entry?.revision ?? "";
                 const title = requirement.entry
                   ? `依赖 ${
                       requirement.entry.displayName
@@ -580,14 +581,9 @@ export function PluginDetail({
                         : ""
                     }`
                   : "依赖约束";
-                const detail = [
-                  requirement.versionConstraint
-                    ? `版本约束 ${requirement.versionConstraint}`
-                    : "",
-                  requirement.entry?.revision
-                    ? `基线 ${displayRevision(requirement.entry.revision)}`
-                    : "",
-                ].filter(Boolean).join(" · ");
+                const detail = requirement.versionConstraint
+                  ? `版本约束 ${requirement.versionConstraint}`
+                  : "";
                 return (
                   <li
                     key={
@@ -599,7 +595,20 @@ export function PluginDetail({
                     </Badge>
                     <div className="plugin-requirement-copy">
                       <strong>{title}</strong>
-                      {detail && <p>{detail}</p>}
+                      {(detail || revision) && (
+                        <p>
+                          {detail}
+                          {detail && revision ? " · " : ""}
+                          {revision && (
+                            <>
+                              基线{" "}
+                              <code title={revision} aria-label={revision}>
+                                {displayRevision(revision)}
+                              </code>
+                            </>
+                          )}
+                        </p>
+                      )}
                       {requirement.permissions
                         && requirement.permissions.length > 0 && (
                         <div className="plugin-permission-list">

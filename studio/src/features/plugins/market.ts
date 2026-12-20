@@ -241,7 +241,12 @@ function stringValue(value: unknown) {
 }
 
 export function displayRevision(value: string, length = 8) {
-  return value ? value.slice(0, length) : "";
+  if (!value) return "";
+  const prefix = /^sha256:/i.exec(value)?.[0] ?? "";
+  const revision = value.slice(prefix.length);
+  const shortened = revision.slice(0, length);
+  const suffix = revision.length > length ? "…" : "";
+  return `${prefix}${shortened}${suffix}`;
 }
 
 export function shortRepository(value: string) {
