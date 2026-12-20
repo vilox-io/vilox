@@ -327,6 +327,7 @@ func trimCalls(calls []ToolCall) []ToolCall {
 // IDs and full dispatch receipts stay in the session, outside the decision.
 func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
 	history := make([]ToolCall, 0, len(calls))
+	webObserved := make(map[string][]observedText)
 	var previousLayers []string
 	layersKnown := false
 	for _, call := range calls {
@@ -340,8 +341,11 @@ func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
 		case "agent.localInput":
 			entry.Params = encode(liveLocalInputParams(decode(call.Params)))
 		case "web.click", "web.scroll", "web.fill":
-			entry.Params = encode(liveWebInputParams(call.Method, decode(call.Params)))
+			entry.Params = encode(liveWebInputParams(call.Method, decode(call.Params), webObserved))
 		case "web.observe":
+			if call.Status == "done" && call.ID != "" {
+				webObserved[call.ID] = call.Observed
+			}
 			state := decode(call.Result)
 			delete(state, "evidenceId")
 			entry.Result = encode(state)
@@ -511,7 +515,7 @@ func liveLocalInputParams(params map[string]any) map[string]any {
 	return out
 }
 
-func liveWebInputParams(method string, params map[string]any) map[string]any {
+func liveWebInputParams(method string, params map[string]any, webObserved map[string][]observedText) map[string]any {
 	out := map[string]any{}
 	switch method {
 	case "web.fill":
@@ -525,8 +529,37 @@ func liveWebInputParams(method string, params map[string]any) map[string]any {
 		if readback, ok := params["readback"].(string); ok && readback != "" {
 			out["readback"] = readback
 		}
+		if target := liveWebClickTarget(params, webObserved[stringValue(params["observationId"])]); target != "" {
+			out["targetText"] = target
+		}
 	}
 	return out
+}
+
+// Describe a completed click only when the same observation already exposed
+// exactly one non-sensitive caption for that node. Refs and selectors stay out
+// of the model history because they expire with the next observation.
+func liveWebClickTarget(params map[string]any, observed []observedText) string {
+	ref, ok := contracts.JSONInteger(params["nodeRef"])
+	if !ok {
+		return ""
+	}
+	for _, item := range observed {
+		if item.Ref != int(ref) || item.Text == "" {
+			continue
+		}
+		matches := 0
+		for _, candidate := range observed {
+			if candidate.Text == item.Text {
+				matches++
+			}
+		}
+		if matches == 1 {
+			return item.Text
+		}
+		return ""
+	}
+	return ""
 }
 
 func visibleLayerSet(value any) ([]string, bool) {

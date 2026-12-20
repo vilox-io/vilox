@@ -29,7 +29,10 @@ var (
 	credentialPattern = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s,;，；&]+`)
 	cookiePattern     = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])(cookie|set[-_ ]?cookie)(\s*[:=：]\s*)[^\s,;，；]+(?:;\s*[^\s=;,，；]+\s*=\s*[^\s,;，；]+)*`)
 	urlPattern        = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s<>"']+`)
-	secretPattern     = regexp.MustCompile(`(?i)(["']?(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|password|passwd|passcode|token|access[ _-]?token|refresh[ _-]?token|id[ _-]?token|session[ _-]?token|auth[ _-]?token|api[ _-]?key|apikey|secret|client[ _-]?secret|private[ _-]?key|access[ _-]?key|secret[ _-]?key|subscription[ _-]?key|otp|verification[ _-]?code|credentials?|密码|口令|验证码|密钥|令牌)["']?)(?:\s*[:=：]\s*|\s*(?:是|为)\s*|\s+is\s+)[^\r\n,，;；]+`)
+	// Only a complete empty-field instruction qualifies. Never exempt an
+	// assignment because its value starts with an empty-looking word.
+	emptyInputInstruction = regexp.MustCompile(`^(?:密码|口令|验证码|密钥|令牌)为空(?:时|后)?(?:提交|登录|点击提交|点击登录)(?:一次|两次)?[。！？]?$`)
+	secretPattern         = regexp.MustCompile(`(?i)(["']?(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|password|passwd|passcode|token|access[ _-]?token|refresh[ _-]?token|id[ _-]?token|session[ _-]?token|auth[ _-]?token|api[ _-]?key|apikey|secret|client[ _-]?secret|private[ _-]?key|access[ _-]?key|secret[ _-]?key|subscription[ _-]?key|otp|verification[ _-]?code|credentials?|密码|口令|验证码|密钥|令牌)["']?)(?:\s*[:=：]\s*|\s*(?:是|为)\s*|\s+is\s+)[^\r\n,，;；]+`)
 
 	sensitiveSuffixes = []string{
 		"authorization", "cookie", "apikey", "password", "passwd", "passcode",
@@ -233,7 +236,12 @@ func RedactText(value string) string {
 func redactSecrets(value string) string {
 	value = credentialPattern.ReplaceAllString(value, "${1} "+Redacted)
 	value = cookiePattern.ReplaceAllString(value, "${1}${2}${3}"+Redacted)
-	return secretPattern.ReplaceAllString(value, "${1}="+Redacted)
+	return secretPattern.ReplaceAllStringFunc(value, func(match string) string {
+		if emptyInputInstruction.MatchString(match) {
+			return match
+		}
+		return secretPattern.FindStringSubmatch(match)[1] + "=" + Redacted
+	})
 }
 
 func BoundString(value string, maxBytes int) string {
