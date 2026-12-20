@@ -1,11 +1,18 @@
 package android
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vilox-io/vilox/engine/internal/providers"
 )
+
+const androidInstallVersionDowngradeMarker = "INSTALL_FAILED_VERSION_DOWNGRADE"
+const androidInstallVersionDowngradeCode = "ANDROID_INSTALL_VERSION_DOWNGRADE"
 
 // Vendor package installers gate adb installation behind a manual risk or
 // account confirmation. On vivo/oppo/xiaomi/huawei the confirmation surfaces
@@ -119,5 +126,34 @@ func runInstallWithAutoAccept(ctx context.Context, transport *lifecycleTransport
 	stop := make(chan struct{})
 	defer close(stop)
 	go answerInstallDialogs(ctx, transport, stop)
-	return install()
+	output, err := install()
+	if downgrade := androidInstallVersionDowngradeError(output, err); downgrade != nil {
+		return nil, downgrade
+	}
+	return output, err
+}
+
+func androidInstallVersionDowngradeError(output []byte, err error) error {
+	if androidInstallVersionDowngradeOutput(output) {
+		cause := err
+		if cause == nil {
+			cause = errors.New(androidInstallVersionDowngradeMarker)
+		}
+		return &providers.CodedCause{Code: androidInstallVersionDowngradeCode, Cause: cause}
+	}
+
+	var commandError *providers.CommandError
+	if !errors.As(err, &commandError) {
+		return nil
+	}
+	if androidInstallVersionDowngradeOutput(commandError.Stdout) ||
+		androidInstallVersionDowngradeOutput(commandError.Stderr) {
+		return &providers.CodedCause{Code: androidInstallVersionDowngradeCode, Cause: err}
+	}
+	return nil
+}
+
+func androidInstallVersionDowngradeOutput(output []byte) bool {
+	return bytes.Contains(output, []byte("Failure [INSTALL_FAILED_VERSION_DOWNGRADE:")) ||
+		bytes.Contains(output, []byte("Failure [INSTALL_FAILED_VERSION_DOWNGRADE]"))
 }
