@@ -8,6 +8,19 @@
 
 最终契约方法（已进 `contracts/schema.json` 并生成）：`agent.create` / `agent.get` / `agent.list` / `agent.message` / `agent.step` / `agent.approve` / `agent.cancel`。MCP 映射为 `vilox_agent`。
 
+若同一页有多个受保护输入框，调用方可以在固定设备和应用的 `liveOnly` 会话中声明字段用途。例如，任务为“填写账号和密码”时，可在 `agent.create` 中提供以下参数片段。
+
+```json
+{
+  "localInputFields": {
+    "account-field": "账号",
+    "secret-field": "密码"
+  }
+}
+```
+
+键是本机可定位的稳定控件 ID。字段名须来自脱敏后的任务原文，每个名称只对应一个控件。决策模型在当前帧通过 `localInputLabel` 区分可用目标，仍需请求本机输入。调用方核对 `pending.data.localInput` 的观察 ID 和节点编号，再用 `agent.localInput` 提交本机值。无法唯一定位时需操作者确认，字段顺序不能证明目标身份。
+
 与本稿原建议（`session.*`）的差异及理由：
 
 - 命名用 `agent.*` 而非 `session.*`：contract、CLI（`vilox agent`）、MCP（`vilox_agent`）与实现统一演化成本最低；"会话"语义由 Session 结构体承载，方法域名叫 agent 不产生歧义。

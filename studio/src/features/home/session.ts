@@ -106,6 +106,7 @@ export interface HomeScreenNode {
   inputProtection?: string;
   localInputAvailable?: boolean;
   localInputReason?: string;
+  localInputLabel?: string;
 }
 
 export function canDemonstrateNode(node: HomeScreenNode) {
@@ -128,9 +129,15 @@ export interface HomeScreenSnapshot {
   valuesRedacted?: boolean;
 }
 
+export interface HomeLocalInputTarget {
+  observationId: string;
+  nodeRef: number;
+}
+
 export interface HomeDemonstration {
   pendingId: string;
   screen: HomeScreenSnapshot;
+  localInputTarget?: HomeLocalInputTarget;
 }
 
 export type HomeModelCapability = "generate" | "decide" | "vision";

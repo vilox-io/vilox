@@ -17,6 +17,7 @@ import (
 // WithDraftAvailability projects a full session for Studio. Summary
 // listings and the stored session don't need to rebuild the action sequence.
 func (session Session) WithDraftAvailability() Session {
+	session = projectSession(session)
 	availability := contracts.AgentDraftAvailability{}
 	session.DraftAvailability = &availability
 	if session.Library || !terminal(session.Status) {

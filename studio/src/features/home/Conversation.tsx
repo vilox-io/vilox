@@ -934,11 +934,12 @@ function demonstrationNodeCopy(node: HomeScreenNode) {
 }
 
 function localInputNodeCopy(node: HomeScreenNode) {
+  const localLabel = node.localInputLabel?.trim() ?? "";
   const label = node.label?.trim() ?? "";
   const role = node.role?.trim() ?? "";
   const id = node.id?.trim() ?? "";
-  const primary = label || id || role || "受保护输入框";
-  const meta = [role, id].filter(value => value && value !== primary).join(" · ");
+  const primary = localLabel || label || id || role || "受保护输入框";
+  const meta = [role, !localLabel ? id : ""].filter(value => value && value !== primary).join(" · ");
   return { primary, meta };
 }
 
@@ -1114,11 +1115,16 @@ function DemonstrationPicker({
   onDemonstrate: (observationId: string, nodeRef: number, action: HomeDemonstrateAction) => void;
 }) {
   const nodes = demonstration.screen.nodes.filter(canDemonstrateNode);
-  const localNodes = localInput ? demonstration.screen.nodes.filter(canLocalInputNode) : [];
+  const pinned = demonstration.localInputTarget;
+  const localNodes = localInput ? demonstration.screen.nodes.filter(node =>
+    canLocalInputNode(node) && (!pinned || pinned.nodeRef === node.ref)) : [];
   const unavailableLocalNodes = localInput
     ? demonstration.screen.nodes.filter(node => Boolean(node.localInputReason))
     : [];
-  const localInputBlockedReason = Boolean(localInput)
+  const localInputBlockedReason = localInput && pinned &&
+    (pinned.observationId !== demonstration.screen.observationId || localNodes.length !== 1)
+    ? "输入目标已变化，请重新观察后再输入。"
+    : Boolean(localInput)
     && demonstration.screen.truncated
     && Boolean(demonstration.screen.protected || demonstration.screen.valuesRedacted)
     ? "本次观察已截断，无法唯一定位受保护输入框。请重新观察完整页面后再输入。"
@@ -1126,6 +1132,7 @@ function DemonstrationPicker({
       ? localInputUnavailableCopy(unavailableLocalNodes[0].localInputReason)
       : undefined;
   const partialLocalInputNote = !localInputBlockedReason
+    && !pinned
     && localNodes.length > 0
     && unavailableLocalNodes.length > 0
     ? "部分受保护输入框缺少唯一可定位的节点 ID，未列入可选目标。"

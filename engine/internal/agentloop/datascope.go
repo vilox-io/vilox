@@ -456,6 +456,8 @@ func projectSession(session Session) Session {
 	if session.Pending != nil && session.Pending.Kind == ApprovalAppAction {
 		session.Pending = publicApproval(*session.Pending)
 	}
+	// Keep the caller’s ID mapping local to the stored session.
+	session.LocalInputFields = nil
 	return session
 }
 

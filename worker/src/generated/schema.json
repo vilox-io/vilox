@@ -22629,6 +22629,15 @@
             "type": "boolean",
             "description": "Explore a fixed device and app using only live observations and device actions. Excludes saved cases, history, knowledge and plugins."
           },
+          "localInputFields": {
+            "type": "object",
+            "description": "For a liveOnly session, map stable native field IDs to distinct public labels already present in the task. Only a uniquely bound protected field exposes its label to the decision model. Supply values separately through agent.localInput.",
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 32
+            }
+          },
           "mainConnectionId": {
             "type": "string",
             "minLength": 1,

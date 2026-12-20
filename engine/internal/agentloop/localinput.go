@@ -63,6 +63,17 @@ func (s *Service) LocalInput(ctx context.Context, workspace string, params map[s
 	if !ok || ref < 1 || ref > int64(len(screen.Nodes)) {
 		return Session{}, errors.New("AGENT_NODE_NOT_OBSERVED")
 	}
+	// A pause that named a protected field pins the reply to that exact
+	// observation and node. A refreshed screen or a different ref means the
+	// value would land in another field, so the user must be asked again.
+	if session.Pending != nil {
+		if localInput, ok := session.Pending.Data["localInput"].(map[string]any); ok {
+			pinnedRef, validRef := contracts.JSONInteger(localInput["nodeRef"])
+			if stringValue(localInput["observationId"]) != screen.ObservationID || !validRef || pinnedRef != ref {
+				return Session{}, errors.New("AGENT_LOCAL_INPUT_TARGET_CHANGED")
+			}
+		}
+	}
 	selector, targetIdentity, err := screen.localInputSelector(int(ref))
 	if err != nil {
 		return Session{}, err

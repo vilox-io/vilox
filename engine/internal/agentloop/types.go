@@ -71,10 +71,14 @@ type Session struct {
 	Pending          *Approval        `json:"pending,omitempty"`
 	OutcomeBlocked   bool             `json:"outcomeBlocked,omitempty"`
 	Result           map[string]any   `json:"result,omitempty"`
-	Error            string           `json:"error,omitempty"`
-	CreatedAt        string           `json:"createdAt"`
-	UpdatedAt        string           `json:"updatedAt"`
-	Revision         int64            `json:"revision,omitempty"`
+	// LocalInputFields binds stable native control IDs to field names the
+	// caller published in the task text. It is internal session state only:
+	// projectSession strips it from anything leaving the engine.
+	LocalInputFields map[string]string `json:"localInputFields,omitempty"`
+	Error            string            `json:"error,omitempty"`
+	CreatedAt        string            `json:"createdAt"`
+	UpdatedAt        string            `json:"updatedAt"`
+	Revision         int64             `json:"revision,omitempty"`
 
 	DraftAvailability *contracts.AgentDraftAvailability `json:"draftAvailability,omitempty"`
 }

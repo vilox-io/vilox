@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/model"
@@ -55,6 +57,10 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 			return Session{}, errors.New("AGENT_LIVE_TARGET_REQUIRED")
 		}
 	}
+	inputFields, err := validateLocalInputFields(params["localInputFields"], text, liveOnly)
+	if err != nil {
+		return Session{}, err
+	}
 	if err := s.validateApplication(ctx, workspace, target); err != nil {
 		return Session{}, err
 	}
@@ -65,6 +71,7 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 		LiveOnly:         liveOnly,
 		Library:          library,
 		MainConnectionID: stringValue(params["mainConnectionId"]),
+		LocalInputFields: inputFields,
 		ID:               store.ID("agent"), WorkspaceID: workspace, Title: firstLine(text), Status: StatusInput,
 		Target: target, StepBudget: budget, Messages: []Message{}, Calls: []ToolCall{}, CreatedAt: now, UpdatedAt: now,
 	}
@@ -84,6 +91,40 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 		return s.executeTool(ctx, session, "app.launch", setup)
 	}
 	return s.step(ctx, workspace, session.ID)
+}
+
+var publicFieldName = regexp.MustCompile(`^\pL[\pL\p{Nd} _-]{0,31}$`)
+
+// The caller can label fields only with names already visible in the redacted task.
+func validateLocalInputFields(raw any, task string, liveOnly bool) (map[string]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	invalid := errors.New("AGENT_LOCAL_INPUT_FIELDS_INVALID")
+	object, ok := raw.(map[string]any)
+	if !ok || !liveOnly {
+		return nil, invalid
+	}
+	published := redactSensitiveText(task)
+	fields := make(map[string]string, len(object))
+	seen := make(map[string]bool, len(object))
+	for id, value := range object {
+		if strings.TrimSpace(id) == "" || strings.IndexFunc(id, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+			return nil, invalid
+		}
+		name, ok := value.(string)
+		if !ok || strings.TrimSpace(name) != name || !publicFieldName.MatchString(name) ||
+			sensitiveText(name) || !strings.Contains(published, name) {
+			return nil, invalid
+		}
+		folded := strings.ToLower(name)
+		if _, isID := object[name]; isID || seen[folded] {
+			return nil, invalid
+		}
+		fields[id] = name
+		seen[folded] = true
+	}
+	return fields, nil
 }
 
 func (s *Service) Get(ctx context.Context, workspace string, params map[string]any) (Session, error) {
@@ -1174,7 +1215,7 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 func (session *Session) projectNativeObservation(call *ToolCall, result any) {
 	session.Web = nil
 	object, _ := result.(map[string]any)
-	session.Screen = compactScreen(*call, object)
+	session.Screen = session.observedScreen(*call, object)
 	if session.Screen != nil && session.Screen.WebViewBoundary {
 		// Frame proof is transient: a loading or mid-navigation frame can
 		// miss the WebView node. The boundary fact is session memory; only

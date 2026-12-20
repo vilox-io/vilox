@@ -270,7 +270,7 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 			// either an undeclared system surface or a genuinely different
 			// foreground, and both fail the input they were about to validate.
 		case wait:
-			next := compactScreen(ToolCall{Params: encode(params)}, view)
+			next := session.observedScreen(ToolCall{Params: encode(params)}, view)
 			if next == nil || next.AppID != session.Screen.AppID || !sameObservedScreen(next, session.Screen) {
 				return value, nil
 			}

@@ -224,6 +224,9 @@ function localInputErrorForCode(code?: string) {
   if (code === "AGENT_LIVE_OBSERVATION_REQUIRED" || code === "AGENT_LOCAL_INPUT_SCREEN_CHANGED") {
     return "画面已变化，请在最新画面重新选择输入字段";
   }
+  if (code === "AGENT_LOCAL_INPUT_TARGET_CHANGED") {
+    return "本次输入请求已过期或目标字段已变化，请重新观察后再输入";
+  }
   return undefined;
 }
 
@@ -502,6 +505,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     ? `${demonstration.key}\u0000${demonstration.pendingId}\u0000${demonstration.screen.observationId}`
     : "";
 
+  const effectiveLocalInputTarget = demonstration?.key === activeUsageKey
+    ? demonstration.localInputTarget ?? localInputTarget
+    : undefined;
+
   useLayoutEffect(() => {
     activeSelection.current = { sessionId, workspace: selectedWorkspace, adapter };
   }, [sessionId, selectedWorkspace, adapter]);
@@ -551,6 +558,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     ) return;
     const node = active.screen.nodes.find(item => item.ref === nodeRef);
     if (!node || !canLocalInputNode(node)) return;
+    const pinned = active.localInputTarget;
+    if (pinned && (pinned.nodeRef !== nodeRef || pinned.observationId !== observationId)) return;
     if (localInputTarget?.observationId === observationId && localInputTarget.nodeRef === nodeRef) return;
     setLocalInputTarget({ observationId, nodeRef });
     setLocalInputText("");
@@ -1191,7 +1200,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     ) return;
     const active = demonstration;
     const current = progress;
-    const target = localInputTarget;
+    const target = effectiveLocalInputTarget;
     const key = attachmentKey(selectedWorkspace, sessionId);
     if (
       !active
@@ -1293,8 +1302,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
               ? "正在提交本机输入"
               : undefined;
   const localInputControls: LocalInputControls = {
-    observationId: localInputTarget?.observationId,
-    nodeRef: localInputTarget?.nodeRef,
+    observationId: effectiveLocalInputTarget?.observationId,
+    nodeRef: effectiveLocalInputTarget?.nodeRef,
     text: localInputText,
     replace: localInputReplace,
     disabledReason: conversationDisabledReason,

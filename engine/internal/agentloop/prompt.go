@@ -15,7 +15,7 @@ const decisionVerificationRules = `
 Verification rules:
 - Before comparing pixels across states, capture a visual observation of the same region before changing the screen. Keep an independent visual observation for every state that must be verified. Without a pre-change baseline of that region, report the visual comparison as unverified instead of claiming it.
 - If keyboardVisible and coveredByKeyboard are true, reveal the target and check a fresh observation before tapping. Scroll a suitable container. Enter can submit a form: use it only when that submission is authorized and safe. Never guess coordinates or repeat a covered tap.
-- To request local input for a protected or unknown editable node, return ask with empty method and empty params, and put only the current target node reference in result as {"localInputNodeRef":12}, replacing 12 with the current nodeRef. Never include the value, a placeholder or any tool input in that ask. Any other ask keeps result empty.`
+- For protected or unknown inputs, match localInputLabel to the requested field. With no label, use a ref only if the current screen uniquely identifies the intended field. Never guess by position. If ambiguous, ask for clarification with empty result. Otherwise request local input using ask with empty method and params, and result {"localInputNodeRef":12} using the current nodeRef. Never send the value or a placeholder.`
 
 const systemPrompt = `You are Vilox's mobile test and device-operation agent loop.
 You are not a general coding agent. Do not edit user source code and never request a shell.

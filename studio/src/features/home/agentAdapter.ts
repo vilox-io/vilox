@@ -11,6 +11,7 @@ import type {
   HomeDemonstration,
   HomeEvidenceKind,
   HomeEvidenceRef,
+  HomeLocalInputTarget,
   HomeModelCall,
   HomeModelCapability,
   HomeReportEntry,
@@ -70,6 +71,7 @@ interface AgentScreenNode {
   inputProtection?: string;
   localInputAvailable?: boolean;
   localInputReason?: string;
+  localInputLabel?: string;
 }
 
 interface AgentScreen {
@@ -294,6 +296,9 @@ function screenSnapshot(raw?: AgentScreen | null): HomeScreenSnapshot | undefine
       ...(typeof node.localInputReason === "string" && node.localInputReason
         ? { localInputReason: node.localInputReason }
         : {}),
+      ...(typeof node.localInputLabel === "string" && node.localInputLabel.trim()
+        ? { localInputLabel: node.localInputLabel }
+        : {}),
     });
   }
   if (!nodes.length) return undefined;
@@ -306,13 +311,27 @@ function screenSnapshot(raw?: AgentScreen | null): HomeScreenSnapshot | undefine
   };
 }
 
+function localInputTargetOf(value: unknown): HomeLocalInputTarget | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { observationId, nodeRef } = value as Record<string, unknown>;
+  if (typeof observationId !== "string" || typeof nodeRef !== "number" || !Number.isInteger(nodeRef)) {
+    return undefined;
+  }
+  return { observationId, nodeRef };
+}
+
 function demonstrationOf(session: AgentSession): HomeDemonstration | undefined {
   if (session.status !== "waiting_user") return undefined;
   const pending = session.pending;
   if (!pending?.id || !pending.kind || !DEMONSTRATION_PENDING_KINDS.has(pending.kind)) return undefined;
   const screen = screenSnapshot(session.screen);
   if (!screen) return undefined;
-  return { pendingId: pending.id, screen };
+  const pinned = localInputTargetOf(pending.data?.localInput);
+  return {
+    pendingId: pending.id,
+    screen,
+    ...(pinned ? { localInputTarget: pinned } : {}),
+  };
 }
 
 function approvalDetail(pending: AgentApproval) {

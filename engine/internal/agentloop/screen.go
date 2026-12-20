@@ -33,6 +33,7 @@ type screenNode struct {
 	InputProtection     string `json:"inputProtection,omitempty"`
 	LocalInputAvailable bool   `json:"localInputAvailable,omitempty"`
 	LocalInputReason    string `json:"localInputReason,omitempty"`
+	LocalInputLabel     string `json:"localInputLabel,omitempty"`
 	CoveredByKeyboard   bool   `json:"coveredByKeyboard,omitempty"`
 }
 
@@ -64,6 +65,7 @@ type redactedScreenNode struct {
 	Ref             int    `json:"ref"`
 	Protected       bool   `json:"protected,omitempty"`
 	InputProtection string `json:"inputProtection,omitempty"`
+	LocalInputLabel string `json:"localInputLabel,omitempty"`
 }
 
 // Some native trees cannot identify secure editors. Keep the control
@@ -530,6 +532,23 @@ func (s *liveScreen) annotateLocalInput() {
 	}
 }
 
+// Use the same labels in the decision frame and in wait-for-change comparisons.
+func (session *Session) observedScreen(call ToolCall, object map[string]any) *liveScreen {
+	screen := compactScreen(call, object)
+	if screen == nil || len(session.LocalInputFields) == 0 ||
+		screen.AppID == "" || screen.AppID != stringValue(session.Target.App) ||
+		screen.DeviceID == "" || screen.DeviceID != session.Target.DeviceID {
+		return screen
+	}
+	for i := range screen.Nodes {
+		node := &screen.Nodes[i]
+		if node.LocalInputAvailable {
+			node.LocalInputLabel = session.LocalInputFields[node.ID]
+		}
+	}
+	return screen
+}
+
 // Local input only addresses a protected or unknown editable control by a
 // unique observed ID. It never falls back to text, labels or coordinates.
 func (s *liveScreen) localInputSelector(ref int) (map[string]any, contracts.NativeActTargetIdentity, error) {
@@ -575,6 +594,9 @@ func (s *liveScreen) localInputPendingData(ref int) map[string]any {
 	} else {
 		target["localInputAvailable"] = true
 	}
+	if node.LocalInputLabel != "" {
+		target["localInputLabel"] = node.LocalInputLabel
+	}
 	return map[string]any{"localInput": target}
 }
 
@@ -608,6 +630,7 @@ func (s *liveScreen) modelView() *modelScreen {
 				Ref:             node.Ref,
 				Protected:       node.Protected || protection == "protected",
 				InputProtection: protection,
+				LocalInputLabel: node.LocalInputLabel,
 			}
 			continue
 		}
