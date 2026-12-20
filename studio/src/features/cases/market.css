@@ -519,6 +519,15 @@
   line-height: 18px;
 }
 
+.market-binding-list li {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.market-binding-list strong,
+.market-binding-list small {
+  overflow-wrap: anywhere;
+}
+
 .market-muted {
   margin: 0;
   color: var(--text-muted);
