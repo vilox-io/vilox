@@ -3348,7 +3348,15 @@ static id<XCUIElementSnapshot> ViloxVisibleScrollTarget(XCUIElement *element, XC
         // Event synthesis may finish while the App is still applying the last
         // characters. Postconditions use the latest complete snapshot of the
         // same editor; preflight still requires an unchanged value throughout.
-        NSString *text = latestValue || expectedValue != nil ? ViloxCanonicalReadValue(after, fullAfter, fullAfter, after) :
+        // The postcondition edge snapshots bracket an actively changing value:
+        // a truncated edge prefix can already be longer than the complete value
+        // while deletion is still propagating, so cross-instant agreement here
+        // races and falsely reports the read unavailable. fullAfter is one
+        // same-identity verified untruncated snapshot; its raw value is the
+        // authoritative latest content. Empty means exactly zero length —
+        // a value equal to the placeholder is user content, never empty.
+        NSString *text = latestValue ? ViloxRawString(fullAfter[@"value"]) :
+            expectedValue != nil ? ViloxCanonicalReadValue(after, fullAfter, fullAfter, after) :
             ViloxCanonicalReadValue(before, full, fullAfter, after);
         if (!text) {
             if (error) *error = ViloxEventError(secure ? @"Native secure text state unavailable" : @"Native complete text value unavailable");

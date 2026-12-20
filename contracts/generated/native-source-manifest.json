@@ -133,7 +133,7 @@
     ]
   },
   "ios": {
-    "sourceHash": "7100aac9c04569f1a0c816613f2c2d23e70113cae2eb2c251d8dd66a47fd2315",
+    "sourceHash": "85f9bfb02ef6cd78debafea2c4584fcdc63578a6aaacf1fdca2b9e33ef3b6a85",
     "files": [
       {
         "path": "device/ios/Agent.storyboard",
@@ -169,7 +169,7 @@
       },
       {
         "path": "device/ios/Runner/NativeEvents.m",
-        "sha256": "efd769cd1944e20423855cf6ed3ff115c07a6334428fee6ec58d61509ffd662b"
+        "sha256": "20afb4a2565dd184817d25c2cdbf8d392c0d8e38b8b1ad919f90b74b4827329c"
       },
       {
         "path": "device/ios/Runner/NativeExecutor.swift",
