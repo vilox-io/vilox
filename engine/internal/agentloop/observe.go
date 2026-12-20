@@ -364,7 +364,182 @@ func (s *Service) checkActionScreen(ctx context.Context, session Session, params
 	if change := validateActionTarget(session.Screen, current, params); change != nil {
 		return result, change, nil
 	}
+	if change := s.overlayClearedChange(ctx, session, current, params); change != nil {
+		return result, change, nil
+	}
 	return nil, nil, nil
+}
+
+// projectedLayerIDs is the exact textless-node set the recorded observation
+// reports as visibleLayers. Validation must compare the same projection the
+// archive carries; inventing a second definition here would compare against
+// evidence nobody can reproduce.
+func projectedLayerIDs(screen *liveScreen) []string {
+	if screen == nil || screen.Truncated {
+		return nil
+	}
+	visible := []string{}
+	for _, node := range screen.Nodes {
+		if node.ID != "" && node.Text == "" && !node.Editable && !node.Protected {
+			visible = append(visible, node.ID)
+		}
+	}
+	return visible
+}
+
+// overlayClearedChange recognizes the one stale-decision case target facts
+// cannot see: the control the input addresses is unchanged, but a covering
+// candidate the deciding frame carried over it has disappeared while the
+// model waited. Layer membership and geometry cannot prove z-order, so this
+// never claims an actual occlusion existed; it proves a covering candidate
+// changed, and a changed covering candidate is enough to distrust a tap
+// decided against the earlier frame. The input is cancelled and the fresh
+// frame becomes the decision basis — the same path target invalidation
+// already takes. The proof is deliberately narrow: exactly one projected
+// layer disappears with every other layer unchanged in order, and the
+// deciding frame's archived tree shows that layer as a visible, clickable,
+// textless node fully containing the tap target outside both subtrees.
+// Geometry stays inside validation and the draft gate; neither the model
+// projection nor the change record carries bounds.
+func (s *Service) overlayClearedChange(ctx context.Context, session Session, fresh *liveScreen, params map[string]any) map[string]any {
+	if stringValue(params["action"]) != "tap" {
+		return nil
+	}
+	selector, resolvable := actionTargetLocator(params)
+	if !resolvable || stringValue(selector["kind"]) == "descendant" {
+		return nil
+	}
+	targetID := stringValue(selector["id"])
+	if targetID == "" || s.Evidence == nil {
+		return nil
+	}
+	deciding := decidingObservation(session)
+	if deciding == nil || deciding.Method != "device.observe" || deciding.Status != "done" {
+		return nil
+	}
+	layer := disappearedLayerIDs(projectedLayerIDs(session.Screen), projectedLayerIDs(fresh))
+	if layer == "" || layer == targetID {
+		return nil
+	}
+	var treeRef string
+	for _, ref := range deciding.Evidence {
+		if ref.Kind == "tree" && ref.Ref != "" {
+			treeRef = ref.Ref
+			break
+		}
+	}
+	if treeRef == "" {
+		return nil
+	}
+	body, _, err := s.Evidence.ReadOwned(ctx, treeRef, session.WorkspaceID)
+	if err != nil {
+		return nil
+	}
+	var roots []contracts.UINode
+	if json.Unmarshal(body, &roots) != nil {
+		return nil
+	}
+	if !overlayCoversTarget(roots, layer, targetID) {
+		return nil
+	}
+	node := baselineTargetNode(session.Screen, params)
+	change := map[string]any{
+		"action":  stringValue(params["action"]),
+		"nodeRef": params["nodeRef"],
+		"target":  targetFactsSummary(node),
+		"reason":  "overlay_cleared",
+		"layer":   layer,
+	}
+	return change
+}
+
+// decidingObservation names the call whose frame the input was decided
+// against. A chain of beforeInput revalidations always revalidates against
+// the latest recorded observation, which is exactly the last device.observe
+// in the session record.
+func decidingObservation(session Session) *ToolCall {
+	if session.Screen == nil || session.Screen.ObservationID == "" {
+		return nil
+	}
+	for index := len(session.Calls) - 1; index >= 0; index-- {
+		call := &session.Calls[index]
+		if call.ID == session.Screen.ObservationID {
+			return call
+		}
+	}
+	return nil
+}
+
+// baselineTargetNode resolves the control an input actually dispatches
+// against: the selector may address a caption node through its parent
+// control, so the comparison walks to that control while the original
+// nodeRef stays available for diagnosis.
+func baselineTargetNode(baseline *liveScreen, params map[string]any) screenNode {
+	ref, ok := contracts.JSONInteger(params["nodeRef"])
+	if !ok || ref < 1 || ref > int64(len(baseline.Nodes)) {
+		return screenNode{}
+	}
+	dispatchRef := int(ref)
+	for {
+		parentRef := baseline.sameTextControlParent(dispatchRef)
+		if parentRef == dispatchRef {
+			break
+		}
+		dispatchRef = parentRef
+	}
+	return baseline.Nodes[dispatchRef-1]
+}
+
+// overlayCoversTarget checks the covering-candidate facts inside one archived
+// frame in a single walk: the layer node is visible, clickable and textless,
+// the tap target's bounds are non-empty, valid and fully contained in the
+// layer's, and neither node sits inside the other's subtree. Sibling order
+// is never consulted — containment plus the layer set is the entire proof,
+// and it says nothing about actual z-order.
+func overlayCoversTarget(roots []contracts.UINode, layerID, targetID string) bool {
+	type located struct {
+		node   contracts.UINode
+		inside bool
+	}
+	var layer, target located
+	layerCount, targetCount := 0, 0
+	var walk func(nodes []contracts.UINode, insideLayer, insideTarget bool)
+	walk = func(nodes []contracts.UINode, insideLayer, insideTarget bool) {
+		for _, node := range nodes {
+			nowInLayer := insideLayer || node.ID == layerID
+			nowInTarget := insideTarget || node.ID == targetID
+			if node.ID == layerID {
+				layerCount++
+				layer = located{node: node, inside: insideTarget}
+			}
+			if node.ID == targetID {
+				targetCount++
+				target = located{node: node, inside: insideLayer}
+			}
+			walk(node.Children, nowInLayer, nowInTarget)
+		}
+	}
+	walk(roots, false, false)
+	if layerCount != 1 || targetCount != 1 {
+		return false
+	}
+	// A layer inside the target's own subtree cannot occlude it, and a layer
+	// that contains the target as its descendant is a page structure, not a
+	// sibling overlay.
+	if layer.inside || target.inside {
+		return false
+	}
+	if layer.node.Visible == nil || !*layer.node.Visible || !layer.node.Clickable || layer.node.Text != "" {
+		return false
+	}
+	if len(layer.node.Bounds) != 4 || len(target.node.Bounds) != 4 {
+		return false
+	}
+	lb, tb := layer.node.Bounds, target.node.Bounds
+	if tb[2] <= tb[0] || tb[3] <= tb[1] || lb[2] <= lb[0] || lb[3] <= lb[1] {
+		return false
+	}
+	return lb[0] <= tb[0] && lb[1] <= tb[1] && lb[2] >= tb[2] && lb[3] >= tb[3]
 }
 
 // validateActionTarget compares the input's own target between the deciding
@@ -392,18 +567,7 @@ func validateActionTarget(baseline, fresh *liveScreen, params map[string]any) ma
 		// device, whose resolver is authoritative for the dispatch encoding.
 		return nil
 	}
-	// The selector may dispatch a caption node through its parent control.
-	// Compare that same baseline control with the fresh selector result while
-	// retaining the original nodeRef for diagnosis.
-	dispatchRef := int(ref)
-	for {
-		parentRef := baseline.sameTextControlParent(dispatchRef)
-		if parentRef == dispatchRef {
-			break
-		}
-		dispatchRef = parentRef
-	}
-	node := baseline.Nodes[dispatchRef-1]
+	node := baselineTargetNode(baseline, params)
 	matches := resolveScreenTarget(fresh, target)
 	change := map[string]any{
 		"action":  stringValue(params["action"]),
@@ -564,6 +728,8 @@ func screenChangedMessage(change map[string]any) string {
 		return "操作目标在当前页面不再唯一，已取消上一步操作并重新观察。"
 	case "fact_changed":
 		return fmt.Sprintf("操作目标的 %s 已变化，已取消上一步操作并重新观察。", stringValue(change["fact"]))
+	case "overlay_cleared":
+		return "操作目标上的覆盖层已消失，画面状态与决策时不同，已取消上一步操作并重新观察。"
 	}
 	return "页面已变化，已取消上一步操作并重新观察。"
 }

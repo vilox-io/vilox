@@ -1077,15 +1077,9 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			delete(object, "tree")
 		}
 		call.Observed = session.Screen.observedText()
-		if session.Screen != nil && !session.Screen.Truncated {
+		if visible := projectedLayerIDs(session.Screen); visible != nil {
 			// Textless nodes can carry the only evidence of a transient layer.
 			// Preserve their presence separately from assertable text.
-			visible := []string{}
-			for _, node := range session.Screen.Nodes {
-				if node.ID != "" && node.Text == "" && !node.Editable && !node.Protected {
-					visible = append(visible, node.ID)
-				}
-			}
 			object["visibleLayers"] = visible
 		}
 	} else if method == "device.act" || method == "app.launch" || method == "app.stop" || isWebInput(method) {

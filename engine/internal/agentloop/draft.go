@@ -295,8 +295,8 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 		)
 		switch call.Method {
 		case "device.observe", "web.observe":
-			if index > 0 && call.Method == "device.observe" && decode(call.Params)["waitForChange"] == true {
-				if layer := disappearedLayer(session.Calls[index-1], call); layer != "" {
+			if index > 0 && call.Method == "device.observe" {
+				if layer := replayableWaitLayer(session.Calls[index-1], call); layer != "" {
 					if selector := confirmedTransition(session.Calls, index, byObservation); selector != nil {
 						appendAction(recording.Step{Operation: "waitVisible", Params: map[string]any{"selector": selector}}, call.ID, call.ID, 0)
 					}
@@ -488,7 +488,41 @@ func disappearedLayer(before, after ToolCall) string {
 		old.AppID == "" || old.AppID != next.AppID || old.Source != "live" || next.Source != "live" {
 		return ""
 	}
-	previous, current := old.Layers, next.Layers
+	return disappearedLayerIDs(old.Layers, next.Layers)
+}
+
+// replayableWaitLayer names the one layer a replay must wait out before the
+// steps that follow this observation. Two evidenced sources qualify. A model
+// wait (waitForChange) accepts the disappeared layer the model itself waited
+// for. A validation discard (beforeInput) is not a model wait and must never
+// be reported as one: the frame instead carries the covering-candidate layer
+// the pre-dispatch check proved over the cancelled input's target, and only
+// when the frame pair evidences exactly that layer as disappeared does the
+// wait the discarded input silently needed become replayable.
+func replayableWaitLayer(before, after ToolCall) string {
+	params := decode(after.Params)
+	layer := disappearedLayer(before, after)
+	if layer == "" {
+		return ""
+	}
+	if params["waitForChange"] == true {
+		return layer
+	}
+	if params["beforeInput"] != true {
+		return ""
+	}
+	change, ok := params["change"].(map[string]any)
+	if !ok || stringValue(change["reason"]) != "overlay_cleared" || stringValue(change["layer"]) != layer {
+		return ""
+	}
+	return layer
+}
+
+// disappearedLayerIDs accepts exactly one layer leaving the projection while
+// every other layer stays in place and in order. Anything more — navigation,
+// rearrangement, simultaneous appearance — is not a layer closing and must
+// not be mistaken for one.
+func disappearedLayerIDs(previous, current []string) string {
 	if current == nil || len(previous) > arrayBudget || len(previous) != len(current)+1 {
 		return ""
 	}
