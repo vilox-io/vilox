@@ -1003,7 +1003,7 @@ func TestGatewayResponsesNonActionCallsKeepJSONObject(t *testing.T) {
 		fixture := newModelGatewayFixture(t)
 		shot := fixture.put(t, "screenshot", testPNG(t))
 		server := newLoopbackModelServer(t, func(map[string]any) (int, string) {
-			return http.StatusOK, openAIResponsesResponse(`{"description":"Orders screen","evidenceRef":"` + shot.EvidenceID + `"}`)
+			return http.StatusOK, openAIResponsesResponse(`{"description":"Orders screen","evidenceRef":"` + shot.EvidenceID + `","regions":[]}`)
 		})
 		fixture.configureResponses(t, server.server.URL, "")
 		if _, err := fixture.gateway.DescribeScreen(context.Background(), fixture.workspace, "owner", shot.EvidenceID, "Describe"); err != nil {
@@ -1012,8 +1012,25 @@ func TestGatewayResponsesNonActionCallsKeepJSONObject(t *testing.T) {
 		if server.count() != 1 {
 			t.Fatalf("DescribeScreen model calls = %d, want 1", server.count())
 		}
-		if format := openAIResponsesTextFormat(t, server.last(t).body); format["type"] != "json_object" || len(format) != 1 {
-			t.Fatalf("DescribeScreen text.format = %#v, want json_object", format)
+		format := openAIResponsesTextFormat(t, server.last(t).body)
+		if format["type"] != "json_schema" || format["name"] != "vilox_screen_grounding" || format["strict"] != true {
+			t.Fatalf("DescribeScreen text.format = %#v, want strict vilox_screen_grounding json_schema", format)
+		}
+		schema, _ := format["schema"].(map[string]any)
+		if schema["additionalProperties"] != false {
+			t.Fatalf("DescribeScreen schema leaves the root object open: %#v", schema)
+		}
+		required, _ := schema["required"].([]any)
+		if len(required) != 3 {
+			t.Fatalf("DescribeScreen schema required = %#v, want all three root fields", required)
+		}
+		input, _ := server.last(t).body["input"].([]any)
+		developer, _ := input[0].(map[string]any)
+		content, _ := developer["content"].([]any)
+		part, _ := content[0].(map[string]any)
+		text, _ := part["text"].(string)
+		if strings.Contains(text, actionEncodingInstruction) {
+			t.Fatalf("DescribeScreen system input carried the Action encoding instruction: %q", text)
 		}
 	})
 

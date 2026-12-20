@@ -27,6 +27,57 @@ type ScreenGrounding struct {
 	Regions     []ScreenGroundingRegion `json:"regions,omitempty"`
 }
 
+// screenGroundingSchema is the strict structured-output contract for vision
+// screen descriptions. The Responses wire derivation closes the root object
+// and requires every root property, so the model always emits regions as an
+// array, empty when nothing localizes. Local validation below still owns the
+// semantics a schema cannot express: trimmed non-empty description, box
+// ordering, and the evidence ref binding.
+func screenGroundingSchema(evidenceID string) map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"description": map[string]any{
+				"type":        "string",
+				"description": "Visible screen content relevant to the question, never empty.",
+			},
+			"evidenceRef": map[string]any{
+				"type":        "string",
+				"description": "The supplied screenshot evidence id, verbatim.",
+				"const":       evidenceID,
+			},
+			"regions": map[string]any{
+				"type":        "array",
+				"description": "Visible regions localized on the screenshot, empty when none.",
+				"maxItems":    MaxScreenGroundingRegions,
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"label": map[string]any{
+							"type":        "string",
+							"description": "Short visible label of the region, never empty.",
+						},
+						"box": map[string]any{
+							"type":     "array",
+							"minItems": 4,
+							"maxItems": 4,
+							"items": map[string]any{
+								"type":    "number",
+								"minimum": 0,
+								"maximum": 1000,
+							},
+						},
+					},
+					"required":             []string{"box", "label"},
+					"additionalProperties": false,
+				},
+			},
+		},
+		"required":             []string{"description", "evidenceRef", "regions"},
+		"additionalProperties": false,
+	}
+}
+
 // DescribeScreenGrounding reads the image selected by the host. A description is
 // observation data, not permission to act or an assertion verdict.
 func (g *Gateway) DescribeScreenGrounding(ctx context.Context, workspace, owner, evidenceID, question string) (ScreenGrounding, error) {
@@ -50,12 +101,14 @@ func (g *Gateway) DescribeScreenGrounding(ctx context.Context, workspace, owner,
 			"Return only one JSON object with exactly these fields: "+
 			`{"description":"...","evidenceRef":%q,"regions":[{"label":"...","box":[x1,y1,x2,y2]}]}. `+
 			"evidenceRef must be exactly the supplied screenshot evidence id. "+
-			"regions is optional; include only visible regions you can localize, at most %d. "+
+			"regions is always present; use an empty array when nothing localizes, include only visible regions you can localize, at most %d. "+
 			"Box coordinates are numbers from 0 to 1000 relative to the full image, with (0,0) top-left and (1000,1000) bottom-right; "+
 			"x1 must be less than x2 and y1 less than y2. Do not output Markdown, extra fields, or coordinates you cannot support.",
 		evidenceID, MaxScreenGroundingRegions,
 	)
-	raw, err := g.call(ctx, workspace, owner, config, jsonObjectResponseFormat, system, question, []string{base64.StdEncoding.EncodeToString(data)}, []string{evidenceID})
+	schema := screenGroundingSchema(evidenceID)
+	format := responseFormat{kind: "json_schema", name: "vilox_screen_grounding", schema: schema, wireSchema: schema, strict: true}
+	raw, err := g.call(ctx, workspace, owner, config, format, system, question, []string{base64.StdEncoding.EncodeToString(data)}, []string{evidenceID})
 	if err != nil {
 		return ScreenGrounding{}, err
 	}

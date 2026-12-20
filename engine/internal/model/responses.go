@@ -16,6 +16,11 @@ type responseFormat struct {
 	schema     map[string]any
 	wireSchema map[string]any
 	strict     bool
+	// actionEncoding marks formats whose schema carries the Action contract
+	// with dynamic object fields, so the Responses request must explain the
+	// serialized-object wire encoding. Other strict structured outputs never
+	// speak the Action encoding contract.
+	actionEncoding bool
 }
 
 var jsonObjectResponseFormat = responseFormat{kind: "json_object"}
@@ -77,7 +82,7 @@ const strictDynamicObjectHint = "Dynamic object encoded as one JSON object in a 
 // objects. It applies only to Action json_schema formats; plain JSON
 // requests never carry Action encoding rules.
 func nativeEncodingSuffix(format responseFormat) string {
-	if format.kind == "json_schema" && format.schema != nil {
+	if format.kind == "json_schema" && format.actionEncoding {
 		return actionNativeEncodingInstruction
 	}
 	return ""
@@ -88,7 +93,7 @@ func nativeEncodingSuffix(format responseFormat) string {
 // keeps its internal dynamic-object contract; the Responses wire form is
 // derived from it.
 func actionResponseFormat(schema map[string]any) responseFormat {
-	return responseFormat{kind: "json_schema", name: "vilox_action", schema: schema, wireSchema: strictActionWireSchema(schema), strict: true}
+	return responseFormat{kind: "json_schema", name: "vilox_action", schema: schema, wireSchema: strictActionWireSchema(schema), strict: true, actionEncoding: true}
 }
 
 // strictActionWireSchema derives the provider-facing strict schema for the
@@ -211,7 +216,7 @@ func (format responseFormat) openAIResponses() map[string]any {
 // Responses uses its own wire format at the explicitly configured endpoint.
 // It shares the caller's session and transport with the other protocols.
 func openAIResponsesBody(model, system, prompt string, images []string, format responseFormat) map[string]any {
-	if format.kind == "json_schema" {
+	if format.kind == "json_schema" && format.actionEncoding {
 		system += actionEncodingInstruction
 	}
 	parts := []any{map[string]any{"type": "input_text", "text": prompt}}

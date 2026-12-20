@@ -88,6 +88,7 @@ func ActExecutionReply(actionID, sessionID string, result contracts.NativeActRes
 	case "unknown":
 		if result.Failure == "" && result.Diagnostics.LastInput.Code == "TEXT_MUTATION_UNCONFIRMED" {
 			reply.Status, reply.Partial = "completed", true
+			reply.Code = result.Diagnostics.LastInput.Code
 		} else {
 			reply.Status, reply.Partial = "interrupted", true
 		}
