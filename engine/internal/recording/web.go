@@ -126,6 +126,26 @@ const localWebPageHelper = `async function localPage(title: string, filename: st
   return context.web.page({ url, targetId: target.targetId });
 }`
 
+const httpWebPageHelper = `async function httpPage(url: string) {
+  const expected = new URL(url);
+  const target = await context.agent.waitFor(async () => {
+    const candidates = (await context.web.targets()).flatMap(page => {
+      if (typeof page.url !== 'string' || !page.url || !URL.canParse(page.url)) return [];
+      const current = new URL(page.url);
+      if (current.origin !== expected.origin || current.pathname !== expected.pathname ||
+          current.search !== expected.search) return [];
+      return [{ page, exact: current.href === expected.href }];
+    });
+    // Prefer exact URLs. A unique base-URL match handles a stale WebKit
+    // fragment listing while the final bind keeps the recorded full URL.
+    const exact = candidates.filter(candidate => candidate.exact);
+    const matches = exact.length > 0 ? exact : candidates;
+    if (matches.length > 1) throw new Error('WEB_TARGET_AMBIGUOUS');
+    return matches[0]?.page ?? false;
+  }, { projection: 'none', timeoutMs: context.timeouts.remainingMs() });
+  return context.web.page({ url, targetId: target.targetId });
+}`
+
 func renderWebPage(rawURL, title string, roots []contracts.WebRoot) (string, error) {
 	if len(roots) > maxWebRootDepth {
 		return "", errors.New("RECORDED_WEB_ROOT_UNSUPPORTED")
@@ -135,7 +155,12 @@ func renderWebPage(rawURL, title string, roots []contracts.WebRoot) (string, err
 		return "", errors.New("RECORDED_WEB_URL_UNSUPPORTED")
 	}
 	expression := "context.web.page(" + literal(map[string]any{"url": rawURL}) + ")"
-	if parsed.Scheme == "file" || parsed.Scheme == "resource" {
+	if parsed.Scheme == "http" || parsed.Scheme == "https" {
+		if parsed.Host == "" {
+			return "", errors.New("RECORDED_WEB_URL_UNSUPPORTED")
+		}
+		expression = "httpPage(" + literal(rawURL) + ")"
+	} else if parsed.Scheme == "file" || parsed.Scheme == "resource" {
 		file := path.Base(parsed.EscapedPath())
 		if file == "." || file == "/" || strings.TrimSpace(title) == "" {
 			return "", errors.New("RECORDED_WEB_TARGET_INCOMPLETE")

@@ -243,6 +243,7 @@ func RenderBody(steps []Step, indent string) (string, error) {
 	}
 	lines := make([]string, 0, len(steps))
 	needsLocalPage := false
+	needsHTTPPage := false
 	for _, step := range steps {
 		line, err := RenderStep(step)
 		if err != nil {
@@ -251,7 +252,14 @@ func RenderBody(steps []Step, indent string) (string, error) {
 		if strings.HasPrefix(step.Operation, "web.") && strings.Contains(line, "await localPage(") {
 			needsLocalPage = true
 		}
+		if strings.HasPrefix(step.Operation, "web.") && strings.Contains(line, "await httpPage(") {
+			needsHTTPPage = true
+		}
 		lines = append(lines, indent+line)
+	}
+	if needsHTTPPage {
+		helper := indent + strings.ReplaceAll(httpWebPageHelper, "\n", "\n"+indent)
+		lines = append([]string{helper, ""}, lines...)
 	}
 	if needsLocalPage {
 		helper := indent + strings.ReplaceAll(localWebPageHelper, "\n", "\n"+indent)
