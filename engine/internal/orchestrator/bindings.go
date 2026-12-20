@@ -376,25 +376,6 @@ func sortedCaseEntries(entries map[string]contracts.CatalogEntryRef) []contracts
 	return result
 }
 
-func validateRunBindings(bindings contracts.RunBindings) error {
-	for _, entry := range bindings.Plugins {
-		if entry.Kind != "plugin" || entry.SourceID == "" || entry.EntryID == "" || entry.Revision == "" || entry.Version == "" {
-			return errors.New("RUN_BINDINGS_INVALID")
-		}
-	}
-	for _, binding := range bindings.Resources {
-		if binding.Input == "" || binding.EntryRef.Kind != "resource" || binding.EntryRef.SourceID == "" || binding.EntryRef.EntryID == "" || binding.EntryRef.Revision == "" || binding.VersionPolicy == "" || binding.ResolvedRevision == "" {
-			return errors.New("RUN_BINDINGS_INVALID")
-		}
-	}
-	for _, entry := range bindings.Cases {
-		if entry.Kind != "case" || entry.SourceID == "" || entry.EntryID == "" || entry.Revision == "" {
-			return errors.New("RUN_BINDINGS_INVALID")
-		}
-	}
-	return nil
-}
-
 func missingBindingText(missing []string) string {
 	return strings.Join(missing, ", ")
 }

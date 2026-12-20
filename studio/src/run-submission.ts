@@ -90,6 +90,8 @@ export type DeviceLike = DeviceSummary;
 export interface RunGet {
   timingSummary?: GeneratedRunDetails["timingSummary"];
   externalExecution?: GeneratedRunDetails["externalExecution"];
+  bindings?: GeneratedRunDetails["bindings"];
+  bindingsError?: GeneratedRunDetails["bindingsError"];
   rerunResolution?: GeneratedRunDetails["rerunResolution"];
   deviceStats: GeneratedRunDetails["deviceStats"];
   timings?: GeneratedRunDetails["timings"];

@@ -27,6 +27,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
 	"github.com/vilox-io/vilox/engine/internal/providers"
@@ -436,7 +437,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			}
 		}
 	}
-	if err = validateRunBindings(bindings); err != nil {
+	if err = rundir.ValidateBindings(bindings); err != nil {
 		return "", err
 	}
 	environment := map[string]any{}
@@ -875,6 +876,18 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	details := map[string]any{
 		"run": record, "result": result, "matrix": matrix, "asOf": record.FinishedAt,
 		"timings": timings, "deviceStats": deviceStats,
+	}
+	bindings, bindingsErr := rundir.ReadBindings(w.Root, runID)
+	if bindingsErr == nil {
+		details["bindings"] = bindings
+	} else {
+		code := errs.CodeOf(bindingsErr)
+		switch code {
+		case "RUN_BINDINGS_NOT_FOUND", "RUN_BINDINGS_INVALID":
+			details["bindingsError"] = code
+		default:
+			details["bindingsError"] = "RUN_BINDINGS_READ_FAILED"
+		}
 	}
 	if fromDisk && !rundir.Terminal(record.Status) {
 		details["externalExecution"] = true

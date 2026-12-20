@@ -1171,6 +1171,8 @@ function RunDetail({
   appName,
   run,
   cell,
+  bindings,
+  bindingsError,
   devices,
   cells,
   attachments,
@@ -1187,6 +1189,8 @@ function RunDetail({
   appName: string;
   run: RunPlan;
   cell: RunCell;
+  bindings?: RunGet["bindings"];
+  bindingsError?: RunGet["bindingsError"];
   devices: readonly RunDeviceSnapshot[];
   cells: RunCell[];
   attachments: RunAttachment[];
@@ -1476,7 +1480,8 @@ function RunDetail({
       <RunBindingsDrawer
         open={bindingsOpen}
         runId={run.runId}
-        workspace={workspace}
+        bindings={bindings}
+        bindingsError={bindingsError}
         onClose={() => setBindingsOpen(false)}
       />
       <Drawer
@@ -2688,6 +2693,8 @@ export default function RunsPage() {
             appName={selectedCellAppName || detailAppName}
             run={selectedRun}
             cell={selectedCellWithTitle}
+            bindings={loaded?.bindings}
+            bindingsError={loaded?.bindingsError}
             devices={deviceList}
             cells={matrix.cells}
             attempts={attempts}

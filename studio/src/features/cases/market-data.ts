@@ -1,5 +1,4 @@
 import { call } from "../../bridge";
-import { readEngineText } from "../../report-download";
 import type {
   CaseEntry,
   CatalogEntryDetail,
@@ -11,7 +10,6 @@ import type {
   PublishPreview,
   PublishResult,
   ResourceBinding,
-  RunBindings,
 } from "../../generated/protocol";
 
 export type MarketKind = CatalogEntryRef["kind"];
@@ -495,8 +493,4 @@ export function appendPublishRecord(record: PublishRecord) {
   const records = [record, ...loadPublishRecords()];
   localStorage.setItem(publishKey, JSON.stringify(records));
   return records;
-}
-
-export async function loadRunBindings(workspace: string, runId: string) {
-  return JSON.parse(await readEngineText(workspace, `runs/${runId}/bindings.json`)) as RunBindings;
 }

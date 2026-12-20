@@ -12280,6 +12280,20 @@
     "run": {
      "$ref": "#/$defs/Run"
     },
+    "bindings": {
+     "$ref": "#/$defs/RunBindings",
+     "x-preserve-presence": true,
+     "description": "The exact plugin, resource and case bindings persisted with this run. Read from its bindings.json and never recomputed from the current workspace selection."
+    },
+    "bindingsError": {
+     "type": "string",
+     "enum": [
+      "RUN_BINDINGS_NOT_FOUND",
+      "RUN_BINDINGS_INVALID",
+      "RUN_BINDINGS_READ_FAILED"
+     ],
+     "description": "Why this run's persisted bindings could not be returned. Missing files include historical runs and reads before the binding file is written. The rest of the run report remains available."
+    },
     "rerunResolution": {
      "$ref": "#/$defs/RunRerunResolution"
     },
@@ -12384,7 +12398,7 @@
     "asOf"
    ],
    "additionalProperties": false,
-   "description": "Raw attempts in result.cells and one aggregate per case and device in matrix. Mixed pass and failure is unstable; a failure or unverified attempt takes precedence over a pass."
+   "description": "Raw attempts in result.cells and one aggregate per case and device in matrix, with persisted run bindings when readable. Mixed pass and failure is unstable; a failure or unverified attempt takes precedence over a pass."
   },
   "RunPlan": {
    "type": "object",

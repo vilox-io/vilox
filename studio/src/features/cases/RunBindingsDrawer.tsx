@@ -1,48 +1,37 @@
-import { useEffect, useState } from "react";
 import { Boxes, FileText, Layers3, PackageCheck } from "lucide-react";
-import type { RunBindings } from "../../generated/protocol";
+import type { RunDetails } from "../../generated/protocol";
 import { Drawer, Skeleton } from "../../ui";
-import { loadRunBindings } from "./market-data";
+import { displayRevision } from "../plugins/market";
 
-function Revision({ value }: { value: string }) {
-  return <code title={value}>{value.slice(0, 12)}</code>;
-}
+type RunBindings = NonNullable<RunDetails["bindings"]>;
+type RunBindingsError = NonNullable<RunDetails["bindingsError"]>;
+
+const bindingsErrorText: Record<RunBindingsError, string> = {
+  RUN_BINDINGS_NOT_FOUND: "没有这次运行的绑定记录。旧版本产生的运行不包含绑定快照，刚启动的运行也可能尚未写入。",
+  RUN_BINDINGS_INVALID: "这次运行的绑定记录已损坏，无法还原当时使用的插件、资源与用例。",
+  RUN_BINDINGS_READ_FAILED: "这次运行的绑定记录读取失败。",
+};
 
 export function RunBindingsDrawer({
   open,
   runId,
-  workspace,
+  bindings,
+  bindingsError,
   onClose,
 }: {
   open: boolean;
   runId: string;
-  workspace: string;
+  bindings?: RunBindings;
+  bindingsError?: RunBindingsError;
   onClose: () => void;
 }) {
-  const [bindings, setBindings] = useState<RunBindings>();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!open || !runId || !workspace) return;
-    setLoading(true);
-    setError("");
-    setBindings(undefined);
-    void loadRunBindings(workspace, runId)
-      .then(setBindings)
-      .catch(cause => setError(cause instanceof Error ? cause.message : "读取运行绑定失败"))
-      .finally(() => setLoading(false));
-  }, [open, runId, workspace]);
-
   return (
     <Drawer open={open} onClose={onClose} title="当时使用的协议与资源" width={560}>
       <div className="market-run-bindings">
         <p className="market-run-bindings-lead">
           运行 <code>{runId}</code> 使用的插件、资源与用例修订快照。
         </p>
-        {loading && <Skeleton lines={8} />}
-        {error && <p className="market-error-text" role="alert">{error}</p>}
-        {bindings && (
+        {bindings ? (
           <>
             <section>
               <h3><Boxes size={16} strokeWidth={1.75} />插件</h3>
@@ -54,7 +43,7 @@ export function RunBindingsDrawer({
                       <strong>{plugin.displayName ?? plugin.entryId}</strong>
                       <small>{plugin.version ?? "版本未声明"} · {plugin.sourceId}</small>
                     </span>
-                    <Revision value={plugin.revision} />
+                    <code title={plugin.revision}>{displayRevision(plugin.revision)}</code>
                   </li>
                 ))}
               </ul>
@@ -69,7 +58,9 @@ export function RunBindingsDrawer({
                       <strong>{resource.entryRef.displayName ?? resource.entryRef.entryId}</strong>
                       <small>{resource.input} · {resource.versionPolicy}</small>
                     </span>
-                    <Revision value={resource.resolvedRevision ?? resource.entryRef.revision} />
+                    <code title={resource.resolvedRevision ?? resource.entryRef.revision}>
+                      {displayRevision(resource.resolvedRevision ?? resource.entryRef.revision)}
+                    </code>
                   </li>
                 ))}
               </ul>
@@ -84,12 +75,16 @@ export function RunBindingsDrawer({
                       <strong>{item.displayName ?? item.entryId}</strong>
                       <small>{item.version ?? "版本未声明"} · {item.sourceId}</small>
                     </span>
-                    <Revision value={item.revision} />
+                    <code title={item.revision}>{displayRevision(item.revision)}</code>
                   </li>
                 ))}
               </ul>
             </section>
           </>
+        ) : bindingsError ? (
+          <p className="market-muted">{bindingsErrorText[bindingsError]}</p>
+        ) : (
+          <Skeleton lines={8} />
         )}
         <div className="market-run-bindings-source">
           <PackageCheck size={15} strokeWidth={1.75} />

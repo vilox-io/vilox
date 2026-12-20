@@ -74,9 +74,6 @@ func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive str
 	if err != nil {
 		return nil, err
 	}
-	if err = validateRunBindings(bindings); err != nil {
-		return nil, err
-	}
 	if err = rundir.StageInputsWorkspace(stage); err != nil {
 		return nil, err
 	}

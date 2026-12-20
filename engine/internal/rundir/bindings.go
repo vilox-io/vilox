@@ -17,7 +17,7 @@ func WriteBindings(run *Run, bindings contracts.RunBindings) error {
 	if run == nil {
 		return errors.New("RUN_REQUIRED")
 	}
-	if bindings.Plugins == nil || bindings.Resources == nil || bindings.Cases == nil {
+	if err := ValidateBindings(bindings); err != nil {
 		return errors.New("RUN_BINDINGS_INVALID")
 	}
 	raw, err := json.MarshalIndent(bindings, "", "  ")
@@ -51,8 +51,34 @@ func DecodeBindings(raw []byte) (contracts.RunBindings, error) {
 	if err := decoder.Decode(new(any)); err != io.EOF {
 		return contracts.RunBindings{}, errors.New("RUN_BINDINGS_INVALID")
 	}
-	if bindings.Plugins == nil || bindings.Resources == nil || bindings.Cases == nil {
+	if err := ValidateBindings(bindings); err != nil {
 		return contracts.RunBindings{}, errors.New("RUN_BINDINGS_INVALID")
 	}
 	return bindings, nil
+}
+
+// ValidateBindings checks the semantic shape JSON decoding cannot prove:
+// the three binding lists exist and every entry carries the keys the schema
+// requires. Plugin packageDigest stays optional because directory sources
+// never produce one.
+func ValidateBindings(bindings contracts.RunBindings) error {
+	if bindings.Plugins == nil || bindings.Resources == nil || bindings.Cases == nil {
+		return errors.New("RUN_BINDINGS_INVALID")
+	}
+	for _, entry := range bindings.Plugins {
+		if entry.Kind != "plugin" || entry.SourceID == "" || entry.EntryID == "" || entry.Revision == "" || entry.Version == "" {
+			return errors.New("RUN_BINDINGS_INVALID")
+		}
+	}
+	for _, binding := range bindings.Resources {
+		if binding.Input == "" || binding.EntryRef.Kind != "resource" || binding.EntryRef.SourceID == "" || binding.EntryRef.EntryID == "" || binding.EntryRef.Revision == "" || binding.VersionPolicy == "" || binding.ResolvedRevision == "" {
+			return errors.New("RUN_BINDINGS_INVALID")
+		}
+	}
+	for _, entry := range bindings.Cases {
+		if entry.Kind != "case" || entry.SourceID == "" || entry.EntryID == "" || entry.Revision == "" {
+			return errors.New("RUN_BINDINGS_INVALID")
+		}
+	}
+	return nil
 }

@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "5b3437d1aceee5cef89028d6dbee4966459564fadb82a81163298fb7a7552edb"
+const SchemaHash = "fc47bdcbcce1dc2468977da5af37ca752549ef8f0dc1cc0afda52373a19177cb"
 const NativeSchemaHash = "b58dfe3b1ababc9b8aefbf2feacdca6c2d1d5839ef6189c7c311d7d662340e9e"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2450,6 +2450,8 @@ type RunDetails struct {
 	TimingSummary     *RunTimingSummary  `json:"timingSummary,omitempty,omitzero"`
 	ExternalExecution bool               `json:"externalExecution,omitempty,omitzero"`
 	Run               Run                `json:"run"`
+	Bindings          *RunBindings       `json:"bindings,omitempty,omitzero"`
+	BindingsError     string             `json:"bindingsError,omitempty,omitzero"`
 	RerunResolution   RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
 	Result            map[string]any     `json:"result"`
 	Matrix            []RunCell          `json:"matrix"`
