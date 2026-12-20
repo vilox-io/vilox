@@ -1350,7 +1350,9 @@ final class NativeExecutor {
             terminal("rejected", "NATIVE_TARGET_CHANGED"); return
         } catch { terminal("rejected", "NATIVE_PREFLIGHT_REJECTED"); return }
         perform(steps, task: task, check: { try self.checkCommand(task) }) { status, code, completed, _ in
-            terminal(status, code, partial: completed > 0)
+            // Partial means some records completed but the whole action did not.
+            // A fully completed action is settled even though every record ran.
+            terminal(status, code, partial: status != "completed" && completed > 0)
         }
     }
 
