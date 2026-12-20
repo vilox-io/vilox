@@ -21,6 +21,8 @@
 
 键是本机可定位的稳定控件 ID。字段名须来自脱敏后的任务原文，每个名称只对应一个控件。声明映射后，决策模型用 `localInputLabel` 请求字段，本机只在当前画面中查找同名且唯一的可输入控件。若滚动后原字段已离开屏幕，应先让它重新可见。调用方核对 `pending.data.localInput` 的字段名、观察 ID 和节点编号，再用 `agent.localInput` 提交本机值。无法唯一定位时需操作者确认，字段顺序不能证明目标身份。
 
+在平台无法区分普通编辑框和密码框时，测试作者可以给已命名的非秘密测试字段提供 `agent.localInput.expectedText`。它表示本次输入完成后整个字段的预期文本。例如验证输入长度上限时，先填入达到上限的文本，再追加一个字符，两次分别与作者给出的预期全文比较。比较使用本次操作紧随的界面树，保留 `localInputCallId` 及 `localTextCheck` 结果。只有 `matched` 表示全文相等。`mismatched` 表示实际文本不同，`unavailable` 表示证据不足。密码等敏感数据不得使用此选项。
+
 与本稿原建议（`session.*`）的差异及理由：
 
 - 命名用 `agent.*` 而非 `session.*`：contract、CLI（`vilox agent`）、MCP（`vilox_agent`）与实现统一演化成本最低；"会话"语义由 Session 结构体承载，方法域名叫 agent 不产生歧义。

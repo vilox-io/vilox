@@ -18,6 +18,12 @@ import (
 )
 
 func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
+	if _, check := r.Params["expectedText"]; r.Method == "agent.localInput" && check {
+		transport, _ := ctx.Value(transportKey{}).(transportIdentity)
+		if !transport.Verified || !transport.Operator {
+			return nil, errors.New("AGENT_LOCAL_INPUT_CHECK_OPERATOR_REQUIRED")
+		}
+	}
 	if r.Method == "agent.history" && r.WorkspaceID == "" {
 		apps, err := s.allowedWorkspaces(ctx, p)
 		if err != nil {
@@ -120,7 +126,8 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 					}
 				}
 				return map[string]any{
-					"tree": observation.Tree, "appId": observation.AppID, "stale": observation.Stale,
+					"tree": observation.Tree, "treeComplete": observation.TreeComplete,
+					"appId": observation.AppID, "stale": observation.Stale,
 					"source": observation.Source, "capturedAt": observation.CapturedAt,
 					"systemForeground": systemForeground,
 				}, nil

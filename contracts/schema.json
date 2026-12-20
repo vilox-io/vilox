@@ -19435,6 +19435,7 @@
      "observationId": {"type":"string","minLength":1,"description":"Current observation from this session."},
      "nodeRef": {"type":"integer","minimum":1,"description":"Protected editable node chosen on the current screen."},
      "text": {"type":"string","description":"Protected input content for this session. Supply it only through the local same-user channel; it is never persisted."},
+     "expectedText": {"type":"string","description":"Optional full value expected after this input. Only for a named, non-secret test field with unknown platform protection. Compared locally on the immediate readback. Only the comparison outcome and input call reference are recorded. Never use for passwords."},
      "replace": {"type":"boolean","default":false,"description":"Replace the current input value instead of appending. Defaults to false."},
      "slot": {"type":"string","description":"Optional non-sensitive slot name supplied by the caller to identify the field's business meaning."}
     },

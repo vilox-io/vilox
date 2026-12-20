@@ -22910,6 +22910,10 @@
             "type": "string",
             "description": "Protected input content for this session. Supply it only through the local same-user channel; it is never persisted."
           },
+          "expectedText": {
+            "type": "string",
+            "description": "Optional full value expected after this input. Only for a named, non-secret test field with unknown platform protection. Compared locally on the immediate readback. Only the comparison outcome and input call reference are recorded. Never use for passwords."
+          },
           "replace": {
             "type": "boolean",
             "default": false,

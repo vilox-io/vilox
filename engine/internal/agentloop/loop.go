@@ -953,10 +953,10 @@ func (s *Service) recordCalls(ctx context.Context, session *Session, step int, t
 }
 
 func (s *Service) executeTool(ctx context.Context, session Session, method string, params map[string]any, settlement ...dispatchSettlement) (Session, error) {
-	return s.executeToolWithReadback(ctx, session, method, params, nil, settlement...)
+	return s.executeToolWithReadback(ctx, session, method, params, nil, nil, settlement...)
 }
 
-func (s *Service) executeToolWithReadback(ctx context.Context, session Session, method string, params map[string]any, stopReadback func(), settlements ...dispatchSettlement) (Session, error) {
+func (s *Service) executeToolWithReadback(ctx context.Context, session Session, method string, params map[string]any, stopReadback func(), check *localTextCheck, settlements ...dispatchSettlement) (Session, error) {
 	live := session.liveDecision() || liveObservationRequired(ctx)
 	finishReadback := func() {
 		if stopReadback != nil {
@@ -986,6 +986,7 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			switch source := stringValue(params["source"]); source {
 			case "demonstration", "localInput":
 				discardedInput = source
+				check = nil
 			}
 			method = "device.observe"
 			params = map[string]any{"deviceId": params["deviceId"], "tree": true, "beforeInput": true, "change": change}
@@ -1106,6 +1107,9 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		}
 		call.Status = "failed"
 		call.Error = err.Error()
+		if method == "device.observe" && check != nil {
+			call.Result = encode(map[string]any{"localTextCheck": "unavailable", "localInputCallId": check.InputID})
+		}
 		s.updateCall(&session, call)
 		if !localInput && occupancyConflict(err) {
 			approval := &Approval{ID: store.ID("approval"), Kind: ApprovalOccupancyConflict, Reason: "设备正被其他执行或手动操作占用；需要你确认是否继续等待/改用当前设备。", CreatedAt: store.Now()}
@@ -1131,6 +1135,7 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		return session, err
 	}
 	call.Status = "done"
+	var checkResult string
 	if method == "web.observe" {
 		if session.Web != nil {
 			session.Screen = nil
@@ -1141,6 +1146,14 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			call.Params = encode(sanitizeResult(params))
 		}
 	} else if method == "device.observe" {
+		if check != nil {
+			object, _ := result.(map[string]any)
+			checkResult = verifyLocalText(check, session, object)
+			if object != nil {
+				object["localTextCheck"] = checkResult
+				object["localInputCallId"] = check.InputID
+			}
+		}
 		session.projectNativeObservation(&call, result)
 	} else if method == "device.act" || method == "app.launch" || method == "app.stop" || isWebInput(method) {
 		session.Screen = nil
@@ -1153,6 +1166,16 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	} else if question := stringValue(params["visualQuestion"]); method == "device.observe" && question != "" {
 		problem = "视觉观察失败。"
 		err = s.describeObservation(s.recordCalls(ctx, &session, session.Step, call.ID), session, preserved, preservedRefs, question)
+	}
+	if captureErr == nil && (checkResult == "mismatched" || checkResult == "unavailable") {
+		call.Result = encode(sanitizeResult(preserved))
+		if checkResult == "mismatched" {
+			problem = "本机读回的文本与预期不一致。"
+			err = errors.New("AGENT_LOCAL_INPUT_TEXT_MISMATCH")
+		} else {
+			problem = "无法在当前画面核实输入内容。"
+			err = errors.New("AGENT_LOCAL_INPUT_TEXT_UNVERIFIED")
+		}
 	}
 	if err != nil {
 		call.EndedAt = store.Now()
@@ -1219,10 +1242,10 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	}
 	if nativeReadback {
 		readback := map[string]any{"deviceId": params["deviceId"], "tree": true}
-		if launchWatch != nil {
-			return s.executeToolWithReadback(readbackCtx, session, "device.observe", readback, launchWatch)
+		if check != nil {
+			check.InputID = call.ID
 		}
-		return s.executeTool(readbackCtx, session, "device.observe", readback)
+		return s.executeToolWithReadback(readbackCtx, session, "device.observe", readback, launchWatch, check)
 	}
 	return s.step(ctx, session.WorkspaceID, session.ID)
 }

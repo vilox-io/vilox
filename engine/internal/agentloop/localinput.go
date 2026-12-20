@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -79,6 +80,25 @@ func (s *Service) LocalInput(ctx context.Context, workspace string, params map[s
 		return Session{}, err
 	}
 
+	var verify *localTextCheck
+	if raw, requested := params["expectedText"]; requested {
+		expected, valid := raw.(string)
+		if !valid {
+			return Session{}, errors.New("AGENT_LOCAL_INPUT_TEXT_REQUIRED")
+		}
+		node := screen.Nodes[int(ref)-1]
+		if node.LocalInputLabel == "" || node.InputProtection != "unknown" || sensitiveText(expected) {
+			return Session{}, errors.New("AGENT_LOCAL_INPUT_CHECK_INELIGIBLE")
+		}
+		verify = &localTextCheck{
+			Expected: expected,
+			Device:   session.Target.DeviceID,
+			App:      screen.AppID,
+			ID:       targetIdentity.ID,
+			Class:    targetIdentity.Class,
+		}
+	}
+
 	replace, _ := params["replace"].(bool)
 	actParams := map[string]any{
 		"deviceId":       session.Target.DeviceID,
@@ -100,7 +120,54 @@ func (s *Service) LocalInput(ctx context.Context, workspace string, params map[s
 	session.Pending = nil
 	session.Step = 0
 	session.Error = ""
-	return s.executeTool(ctx, session, "device.act", actParams)
+	return s.executeToolWithReadback(ctx, session, "device.act", actParams, nil, verify)
+}
+
+// Kept only on the stack until the input's own live readback. Never sent to the device.
+type localTextCheck struct {
+	Expected string
+	Device   string
+	App      string
+	ID       string
+	Class    string
+	InputID  string
+}
+
+// callTool has normalized the tree to JSON values. Compare before compactScreen
+// removes protected text, without serializing the unredacted tree again.
+func verifyLocalText(check *localTextCheck, session Session, object map[string]any) string {
+	if object["treeComplete"] != true || object["source"] != "live" || object["stale"] != false ||
+		check.Device == "" || session.Target.DeviceID != check.Device ||
+		check.App == "" || object["appId"] != check.App || stringValue(session.Target.App) != check.App {
+		return "unavailable"
+	}
+	var target map[string]any
+	matches := 0
+	var visit func(any)
+	visit = func(tree any) {
+		nodes, _ := tree.([]any)
+		for _, item := range nodes {
+			node, _ := item.(map[string]any)
+			if node["id"] == check.ID {
+				target = node
+				matches++
+			}
+			visit(node["children"])
+		}
+	}
+	visit(object["tree"])
+	if matches != 1 || target["class"] != check.Class || target["editable"] != true ||
+		target["inputProtection"] != "unknown" || target["visible"] == false {
+		return "unavailable"
+	}
+	text, present := target["text"].(string)
+	if !present || slices.Contains(stringSlice(target["unavailableFields"]), "text") {
+		return "unavailable"
+	}
+	if text != check.Expected {
+		return "mismatched"
+	}
+	return "matched"
 }
 
 func localInputToolParams(params map[string]any) map[string]any {

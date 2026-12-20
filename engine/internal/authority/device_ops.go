@@ -19,6 +19,7 @@ import (
 type Observation struct {
 	Screenshot    []byte
 	Tree          []contracts.UINode
+	TreeComplete  bool
 	AppID         string
 	Source        string
 	Stale         bool
@@ -322,7 +323,8 @@ func liveObservation(native providers.RawObservation) Observation {
 	}
 	return Observation{
 		Screenshot: screenshot, Tree: native.Tree, AppID: native.AppContext,
-		Source: "live", Stale: false, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		TreeComplete: native.TreeComplete != nil && *native.TreeComplete,
+		Source:       "live", Stale: false, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 }
 
