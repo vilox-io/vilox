@@ -2396,7 +2396,7 @@ extension NativeExecutor {
             if let visible = frame.keyboardVisible {
                 if !visible { summary["keyboardRects"] = [[Int]]() }
                 else {
-                    let keyboards = frame.nodes.filter { $0["class"] as? String == String(XCUIElement.ElementType.keyboard.rawValue) && $0["visible"] as? Bool == true }
+                    let keyboards = frame.nodes.filter(Self.isVisibleInputSurface)
                     let rectangles = keyboards.compactMap { node -> [Int]? in
                         guard Set(node["unavailableFields"] as? [String] ?? []).isDisjoint(with: ["visible", "bounds"]),
                               let bounds = node["bounds"] as? [Int], bounds.count == 4 else { return nil }
@@ -2452,11 +2452,15 @@ extension NativeExecutor {
         // content includes the assistant bar, which is not a descendant of the
         // keyboard element itself. Keep scroll visibility in the scroll
         // coordinate system and compare against that real input surface.
+        private static func isVisibleInputSurface(_ node: [String: Any]) -> Bool {
+            guard node["visible"] as? Bool == true else { return false }
+            return node["class"] as? String == String(XCUIElement.ElementType.keyboard.rawValue) ||
+                node["id"] as? String == "SystemInputAssistantView"
+        }
+
         private func occludedByInputSystem(_ frame: Capture, _ effective: [Int]) -> Bool {
-            let keyboardClass = String(XCUIElement.ElementType.keyboard.rawValue)
-            return frame.nodes.contains { node in
-                guard node["class"] as? String == keyboardClass || node["id"] as? String == "SystemInputAssistantView",
-                      node["visible"] as? Bool == true,
+            frame.nodes.contains { node in
+                guard Self.isVisibleInputSurface(node),
                       let bounds = node["bounds"] as? [Int], bounds.count == 4,
                       Set(node["unavailableFields"] as? [String] ?? []).isDisjoint(with: ["visible", "bounds"]) else { return false }
                 return Self.intersects(effective, bounds)
@@ -2510,7 +2514,7 @@ extension NativeExecutor {
             let ancestorIDs = Set(ancestry.map { $0["nodeId"] as! String })
             var keyboardRects: [[Int]] = []
             if keyboardVisible {
-                let keyboards = frame.nodes.filter { $0["class"] as? String == String(XCUIElement.ElementType.keyboard.rawValue) && $0["visible"] as? Bool == true }
+                let keyboards = frame.nodes.filter(Self.isVisibleInputSurface)
                 guard !keyboards.isEmpty else { return unavailable("keyboard_nodes_unavailable") }
                 for keyboard in keyboards where !ancestorIDs.contains(keyboard["nodeId"] as! String) {
                     guard let box = bounds(keyboard),
@@ -2667,8 +2671,7 @@ extension NativeExecutor {
             if includeKeyboard && frame.keyboardVisible == true {
                 // AX frames can extend behind the keyboard. A container hit
                 // point proves one reachable location, not that whole frame.
-                let keyboardClass = String(XCUIElement.ElementType.keyboard.rawValue)
-                let keyboards = frame.nodes.filter { $0["class"] as? String == keyboardClass && $0["visible"] as? Bool == true }
+                let keyboards = frame.nodes.filter(Self.isVisibleInputSurface)
                 guard !keyboards.isEmpty else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
                 for keyboard in keyboards where !path.contains(where: { $0["nodeId"] as? String == keyboard["nodeId"] as? String }) {
                     guard let cut = keyboard["bounds"] as? [Int], cut.count == 4,
