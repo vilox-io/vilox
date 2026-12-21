@@ -49,30 +49,50 @@ private class AppendReadback(
     val after: String? = null,
     val readbackErrorType: String? = null,
     val atTextLimit: Boolean = false,
+    val samples: Int = 1,
 )
 
-private fun readAppendResult(
+private fun NativeCapture.readAppendResult(
     node: AccessibilityNodeInfo,
     completion: InputCompletion,
     maxTextLengthBefore: Int,
     protectedInput: Boolean,
     baseline: String?,
+    actionDeadline: Long,
+    current: () -> Unit,
 ): AppendReadback {
+    // Compose may acknowledge ACTION_PASTE before publishing its new AX text.
+    // Observe the original editor only, within the caller's remaining budget.
+    val deadline = minOf(actionDeadline, SystemClock.uptimeMillis() + 500L)
+    val editorId = node.viewIdResourceName
+    val editorClass = node.className
+    val window = node.windowId
     var refreshed = false
-    return try {
-        refreshed = node.refresh()
-        if (!refreshed) return AppendReadback(false)
-        val after = TextEdit.exposedValue(node.text?.toString(), node.isEditable,
-            AccessibilityNodeInfoCompat.wrap(node).isShowingHintText)
-        // An accepted paste can legitimately leave a full editor unchanged.
-        // Require the same explicit UTF-16 limit on both sides of the paste.
-        val atLimit = completion.status == "completed" && completion.effect == "applied" &&
-            !completion.partial && !protectedInput && !node.isPassword && node.isEditable &&
-            node.isFocused && maxTextLengthBefore > 0 && node.maxTextLength == maxTextLengthBefore &&
-            baseline?.length == maxTextLengthBefore && after == baseline
-        AppendReadback(true, after, atTextLimit = atLimit)
+    var samples = 0
+    try {
+        while (true) {
+            val beforeRead = generation()
+            samples++
+            refreshed = node.refresh()
+            if (!refreshed || node.windowId != window || node.viewIdResourceName != editorId ||
+                node.className != editorClass || !node.isEditable || node.isPassword != protectedInput) {
+                return AppendReadback(refreshed, samples = samples)
+            }
+            val after = TextEdit.exposedValue(node.text?.toString(), true,
+                AccessibilityNodeInfoCompat.wrap(node).isShowingHintText)
+            if (completion.status != "completed" || completion.effect != "applied" || completion.partial ||
+                protectedInput || !node.isFocused || after != baseline) {
+                return AppendReadback(true, after, samples = samples)
+            }
+            val atLimit = maxTextLengthBefore > 0 && node.maxTextLength == maxTextLengthBefore &&
+                baseline?.length == maxTextLengthBefore
+            if (atLimit || SystemClock.uptimeMillis() >= deadline) {
+                return AppendReadback(true, after, atTextLimit = atLimit, samples = samples)
+            }
+            waitActChange(beforeRead, deadline, current)
+        }
     } catch (error: Exception) {
-        AppendReadback(refreshed, readbackErrorType = nativeDiagnosticExceptionType(error))
+        return AppendReadback(refreshed, readbackErrorType = nativeDiagnosticExceptionType(error), samples = samples)
     }
 }
 
@@ -178,7 +198,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 // Press and scrollUntil contacts validate scope at each DOWN
                 // boundary. Other operations retain per-step scoped checks.
                 current()
-                return actDriver.inputWithControlCheck(action, target, destination, scopedCurrent, current)
+                return actDriver.inputWithControlCheck(action, target, destination, scopedCurrent, current, task.deadlineMs)
             }
         }
         val timing = if (request.action.kind in setOf("tap", "doubleTap", "setChecked")) mutableListOf<PointerTiming>() else null
@@ -293,7 +313,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             inputWithControlCheck(action, target, destination, current, current)
 
         fun inputWithControlCheck(action: NativeActAction, target: ActTarget?, destination: ActTarget?,
-                                  current: () -> Unit, checkpoint: () -> Unit): InputCompletion {
+                                  current: () -> Unit, checkpoint: () -> Unit, deadline: Long? = null): InputCompletion {
             // Waiting inside the admitted gesture needs cancellation/owner
             // checks. Press and scrollUntil DOWN boundaries validate the live
             // target; closing UP does not reselect an open contact's receiver.
@@ -527,7 +547,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             }
             fun settleAppend(completion: InputCompletion): InputCompletion {
                 if (appendNode == null) return completion
-                val readback = readAppendResult(appendNode!!, completion, appendMaxTextLength, appendProtected, appendBaseline)
+                val readback = capture.readAppendResult(appendNode!!, completion, appendMaxTextLength, appendProtected,
+                    appendBaseline, deadline ?: SystemClock.uptimeMillis(), checkpoint)
                 android.util.Log.i("ViloxTiming", JSONObject()
                     .put("event", "act_text_input")
                     .put("actionId", activeAct?.actionId ?: JSONObject.NULL)
@@ -540,6 +561,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                     .put("refresh", readback.refresh)
                     .put("readbackErrorType", readback.readbackErrorType ?: JSONObject.NULL)
                     .put("atTextLimit", readback.atTextLimit)
+                    .put("readbackSamples", readback.samples)
                     .toString())
                 val mutationUnconfirmed = completion.status == "completed" &&
                     !readback.atTextLimit && (readback.after == null || readback.after == appendBaseline)
@@ -1034,7 +1056,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             ?: InputSequence(sink, current, capture::generation).run(body)
         var readback: AppendReadback? = null
         if (appendNode != null) {
-            readback = readAppendResult(appendNode!!, completion, appendMaxTextLength, appendProtected, appendBaseline)
+            readback = capture.readAppendResult(appendNode!!, completion, appendMaxTextLength, appendProtected,
+                appendBaseline, checkNotNull(admitted.deadlineMs), current)
             android.util.Log.i("ViloxTiming", JSONObject()
                 .put("event", "act_text_input")
                 .put("requestId", command.getString("requestId"))
@@ -1047,6 +1070,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 .put("refresh", readback.refresh)
                 .put("readbackErrorType", readback.readbackErrorType ?: JSONObject.NULL)
                 .put("atTextLimit", readback.atTextLimit)
+                .put("readbackSamples", readback.samples)
                 .toString())
         }
         val outcome = executeCompletionOutcome(completion, appendNode != null, readback?.after, appendBaseline,
