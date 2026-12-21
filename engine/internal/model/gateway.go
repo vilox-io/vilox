@@ -179,7 +179,26 @@ func reviewSchemaHint(suppliedRefs, requiredRefs []string) string {
 }
 
 func (g *Gateway) reviewDecision(ctx context.Context, workspace, owner string, c Config, schemaHint, prompt string, images, suppliedRefs, requiredRefs []string) (map[string]any, error) {
-	out, e := g.call(ctx, workspace, owner, c, jsonObjectResponseFormat, schemaHint, prompt, images, suppliedRefs)
+	// Constrain the provider's citation choices to this request. Keep the
+	// local scope and coverage checks below for every protocol, including
+	// providers that accept a schema but return unconstrained JSON.
+	format := responseFormat{
+		kind: "json_schema", name: "vilox_review", strict: true,
+		wireSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"status":            map[string]any{"type": "string", "enum": []string{"pass", "fail", "unverified"}},
+				"publicExplanation": map[string]any{"type": "string"},
+				"evidenceRefs": map[string]any{
+					"type":  "array",
+					"items": map[string]any{"type": "string", "enum": suppliedRefs},
+				},
+			},
+			"required":             []string{"status", "publicExplanation", "evidenceRefs"},
+			"additionalProperties": false,
+		},
+	}
+	out, e := g.call(ctx, workspace, owner, c, format, schemaHint, prompt, images, suppliedRefs)
 	if e != nil {
 		return nil, e
 	}

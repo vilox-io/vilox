@@ -440,7 +440,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	}
 	session.Step++
 	if reply.Type != ActionTool && invalidNonToolFields(fields) {
-		return s.invalidReply(ctx, session, output, invalidActionStage("non_tool_fields"))
+		return s.rejectDecisionParams(ctx, session, output, invalidActionStage("non_tool_fields"))
 	}
 	switch reply.Type {
 	case ActionTool:
@@ -473,7 +473,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 			}
 			data = session.Screen.localInputPendingData(ref)
 			if data == nil {
-				return s.invalidReply(ctx, session, reply.Result, invalidActionStage("local_input_target"))
+				return s.rejectDecisionParams(ctx, session, reply.Result, invalidActionStage("local_input_target"))
 			}
 		}
 		s.appendMessage(&session, MessageAssistant, reply.Text, map[string]any{"reason": reply.Reason})

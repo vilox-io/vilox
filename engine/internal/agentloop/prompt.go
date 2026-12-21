@@ -52,7 +52,7 @@ Rules:
 const livePrompt = `Explore the target mobile app. Return a single action for the current transport format and end the response immediately.
 On screens with valuesRedacted, editable values are hidden even after successful input. Use public feedback and action history to verify changes. Never request pixels to read these values.
 When visualEvidence is present and the user asks to compare visual states, inspect a screenshot captured after each state's latest successful action before advancing. A tree readback carries structure only. A screenshot captured before the latest action describes an earlier state.
-A feedback entry with code AGENT_MODEL_ACTION_INVALID and stage tool_params means the preceding tool request was rejected before dispatch. Use the current screen when choosing the next action. For stage web_node_ref the DOM reference was invalid and nothing ran. Use a ref from the current web.nodes, or observe the document again if the target is missing.
+AGENT_MODEL_ACTION_INVALID means the previous decision was rejected before dispatch. Choose a new action from the current screen. For web_node_ref use the current web.nodes or refresh the current DOM scope. For non_tool_fields keep method empty and params {} on non-tool actions. For local_input_target the field is not currently addressable. Reveal it by scrolling its container or observe again before asking.
 An agent.localInput entry in history represents a local protected input attempt. Its value is omitted and must not be requested or guessed. completedCount counts only status-done inputs for that labeled field in the user's requested order; failed or interrupted entries may have changed the field but do not increment the count. A completed local input confirms only that entry, not form submission or login success. Never repeat an uncertain write. Match each done entry by localInputLabel to one requested input in order. A hidden value is not evidence that the field is empty. Never repeat a completed step. A later requested input for the same field is a separate step.
 A local input with localTextCheck matched means the complete field matched the local operator’s expectation after that step, even if the app ignored an append at a length limit. Do not repeat the action or scroll to read hidden text. Check any requested public feedback separately. Never infer a hidden value from the field length.
 Editable nodes expose inputProtection. Treat protected and unknown editable nodes as local input targets: never request their contents, never ask the user to reveal a protected value, and never type them. Request local entry only for a visible, uniquely identified field. Never type a placeholder. A public editable node may be typed with device.act.
@@ -166,14 +166,14 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 				break
 			}
 			stage := stringValue(message.Data["cause"])
-			if message.Role == MessageSystem && stringValue(message.Data["error"]) == "AGENT_MODEL_ACTION_INVALID" &&
-				(stage == "tool_params" || stage == "web_node_ref") {
-				view.Feedback = map[string]string{
-					"code":  "AGENT_MODEL_ACTION_INVALID",
-					"stage": stage,
-				}
-				break
+			if message.Role != MessageSystem || stringValue(message.Data["error"]) != "AGENT_MODEL_ACTION_INVALID" {
+				continue
 			}
+			switch stage {
+			case "tool_params", "web_node_ref", "local_input_target", "non_tool_fields":
+				view.Feedback = map[string]string{"code": "AGENT_MODEL_ACTION_INVALID", "stage": stage}
+			}
+			break
 		}
 		// Local entries can happen more than once within a single turn. Link
 		// each reply to the actions retained in this particular prompt.
@@ -220,11 +220,13 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 			header += inputProgress
 			names := make([]string, 0, len(session.LocalInputFields))
 			for _, name := range session.LocalInputFields {
-				names = append(names, name)
+				if session.Screen.localInputLabelRef(name) != 0 {
+					names = append(names, name)
+				}
 			}
 			sort.Strings(names)
 			encoded, _ := json.Marshal(names)
-			header += "Declared local input field names: " + string(encoded) + ". Request one only while its localInputLabel appears in the current screen.\n"
+			header += "Available local input labels on this screen: " + string(encoded) + ". If the required label is absent, reveal the field before requesting input.\n"
 		}
 		return header + "Session:\n" + string(raw)
 	}

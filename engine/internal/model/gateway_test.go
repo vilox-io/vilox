@@ -965,7 +965,7 @@ func TestGatewayChatCompletionsActionKeepsJSONObject(t *testing.T) {
 	}
 }
 
-func TestGatewayResponsesNonActionCallsKeepJSONObject(t *testing.T) {
+func TestGatewayResponsesNonActionFormats(t *testing.T) {
 	t.Run("review", func(t *testing.T) {
 		fixture := newModelGatewayFixture(t)
 		shot := fixture.put(t, "screenshot", testPNG(t))
@@ -987,8 +987,15 @@ func TestGatewayResponsesNonActionCallsKeepJSONObject(t *testing.T) {
 			t.Fatalf("Review model calls = %d, want 1", server.count())
 		}
 		body := server.last(t).body
-		if format := openAIResponsesTextFormat(t, body); format["type"] != "json_object" || len(format) != 1 {
-			t.Fatalf("Review text.format = %#v, want json_object", format)
+		format := openAIResponsesTextFormat(t, body)
+		if format["type"] != "json_schema" || format["name"] != "vilox_review" || format["strict"] != true {
+			t.Fatalf("Review text.format = %#v, want strict review schema", format)
+		}
+		schema := format["schema"].(map[string]any)
+		properties := schema["properties"].(map[string]any)
+		items := properties["evidenceRefs"].(map[string]any)["items"].(map[string]any)
+		if schema["additionalProperties"] != false || !reflect.DeepEqual(items["enum"], []any{shot.EvidenceID}) {
+			t.Fatalf("Review schema must restrict citations to the supplied evidence: %#v", schema)
 		}
 		if body["store"] != false {
 			t.Fatalf("Review store = %#v, want false", body["store"])
