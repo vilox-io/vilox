@@ -37,6 +37,7 @@ type inspectorWire struct {
 	write       sync.Mutex
 	mu          sync.Mutex
 	apps        map[string]inspectorApp
+	appsListed  bool
 	pages       map[string]map[string]inspectorPage
 	listing     map[string]uint64
 	changed     chan struct{}
@@ -282,6 +283,7 @@ func (w *inspectorWire) receive(message map[string]any) error {
 				delete(w.pages, id)
 			}
 		}
+		w.appsListed = true
 		w.notify()
 	case "_rpc_applicationConnected:", "_rpc_applicationUpdated:":
 		id := text(argument["WIRApplicationIdentifierKey"])
@@ -455,23 +457,30 @@ func NewWebKitBrowser(ctx context.Context, app string, dial func(context.Context
 		return nil, err
 	}
 	b := &WebKitBrowser{app: app, dial: dial, verify: verify, wire: wire, pages: map[*webKitPage]struct{}{}}
-	if _, err := b.application(ctx, wire); err != nil {
+	if _, err := b.application(ctx, wire, true); err != nil {
 		return nil, joinCloseError(err, wire.close())
 	}
 	return b, nil
 }
-func (b *WebKitBrowser) application(ctx context.Context, wire *inspectorWire) (inspectorApp, error) {
+func (b *WebKitBrowser) application(ctx context.Context, wire *inspectorWire, discovery bool) (inspectorApp, error) {
 	pid, err := b.verify(ctx)
 	if err != nil {
 		return inspectorApp{}, err
 	}
 	id := "PID:" + pid
-	if err := wire.wait(ctx, func() bool { _, found := wire.apps[id]; return found }); err != nil {
+	// A complete inventory can precede registration of a newly launched
+	// WebView. Only discovery may report absence from this snapshot.
+	var app inspectorApp
+	var found bool
+	if err := wire.wait(ctx, func() bool {
+		app, found = wire.apps[id]
+		return found || discovery && wire.appsListed
+	}); err != nil {
 		return inspectorApp{}, err
 	}
-	wire.mu.Lock()
-	app := wire.apps[id]
-	wire.mu.Unlock()
+	if !found {
+		return inspectorApp{}, ErrNoTargets
+	}
 	// The relay routes by its own PID. The adapter already confirmed the installed
 	// App is foreground; the relay's Bundle field can be a process label on
 	// Simulator and is not treated as installed-bundle identity.
@@ -495,7 +504,7 @@ func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 	if closed {
 		return Inventory{}, errors.New("WEBKIT_BROWSER_CLOSED")
 	}
-	app, err := b.application(ctx, b.wire)
+	app, err := b.application(ctx, b.wire, false)
 	if err != nil {
 		return Inventory{}, err
 	}
@@ -542,7 +551,7 @@ func (b *WebKitBrowser) attach(ctx context.Context, inventoryApp inspectorApp, e
 	}
 	stop := context.AfterFunc(ctx, func() { _ = wire.close() })
 	defer stop()
-	app, err := b.application(ctx, wire)
+	app, err := b.application(ctx, wire, false)
 	if err != nil {
 		return nil, joinCloseError(err, wire.close())
 	}
