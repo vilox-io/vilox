@@ -148,6 +148,16 @@ func RenderStep(step Step) (string, error) {
 			args += ", " + literal(map[string]any{"app": app})
 		}
 		return "await " + locator + ".scroll(" + args + ");", nil
+	case "scrollIntoViewIfNeeded":
+		if selectorParam(params) == nil {
+			return "", errors.New("RECORDED_SELECTOR_REQUIRED")
+		}
+		container, _ := params["container"].(map[string]any)
+		containerID, _ := container["id"].(string)
+		if strings.TrimSpace(containerID) == "" {
+			return "", errors.New("RECORDED_SCROLL_CONTAINER_ID_REQUIRED")
+		}
+		return "await " + locator + ".scrollIntoViewIfNeeded({ container: context.ui.locator(" + literal(container) + ") });", nil
 	case "key":
 		key, _ := params["key"].(string)
 		if key == "" {

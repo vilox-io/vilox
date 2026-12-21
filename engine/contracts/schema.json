@@ -187,6 +187,10 @@
             "minLength": 1
           },
           "description": "Durable evidence references recorded on the observation. Raw screenshots and model responses are never copied."
+        },
+        "scroll": {
+          "$ref": "#/$defs/AgentDraftCheckScrollProvenance",
+          "description": "Optional generated locator step grounded in the final native observation and an earlier successful scroll."
         }
       },
       "required": [
@@ -196,6 +200,38 @@
         "observationId",
         "authorSource",
         "evidenceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "AgentDraftCheckScrollProvenance": {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Zero-based index of the generated scrollIntoViewIfNeeded step."
+        },
+        "containerNodeRef": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Node ref of the unique scrollable ancestor in the final observation."
+        },
+        "historyCallId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Successful recorded scroll call that used the same container ID."
+        },
+        "historyObservationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Recorded observation bound to the successful scroll call."
+        }
+      },
+      "required": [
+        "step",
+        "containerNodeRef",
+        "historyCallId",
+        "historyObservationId"
       ],
       "additionalProperties": false
     },

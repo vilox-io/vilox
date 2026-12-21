@@ -155,13 +155,27 @@ type draftObservationProvenance struct {
 }
 
 type draftCheckProvenance struct {
-	Step          int      `json:"step"`
-	ObligationID  string   `json:"obligationId"`
-	Condition     string   `json:"condition"`
-	ObservationID string   `json:"observationId"`
-	NodeRef       int      `json:"nodeRef,omitempty"`
-	AuthorSource  string   `json:"authorSource"`
-	EvidenceRefs  []string `json:"evidenceRefs"`
+	Step          int                         `json:"step"`
+	ObligationID  string                      `json:"obligationId"`
+	Condition     string                      `json:"condition"`
+	ObservationID string                      `json:"observationId"`
+	NodeRef       int                         `json:"nodeRef,omitempty"`
+	AuthorSource  string                      `json:"authorSource"`
+	EvidenceRefs  []string                    `json:"evidenceRefs"`
+	Scroll        *draftCheckScrollProvenance `json:"scroll,omitempty"`
+}
+
+type draftCheckScrollProvenance struct {
+	Step                 int    `json:"step"`
+	ContainerNodeRef     int    `json:"containerNodeRef"`
+	HistoryCallID        string `json:"historyCallId"`
+	HistoryObservationID string `json:"historyObservationId"`
+}
+
+type draftScrollSource struct {
+	Container            screenNode
+	HistoryCallID        string
+	HistoryObservationID string
 }
 
 func normalizeDraftCheck(check draftCheck) (draftCheck, error) {
@@ -258,13 +272,13 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 			ObservationID: observationID, NodeRef: nodeRef,
 		})
 	}
-	appendCheck := func(step recording.Step, check draftCheck, obligationID string, evidenceRefs []string) {
+	appendCheck := func(step recording.Step, check draftCheck, obligationID string, evidenceRefs []string, scroll *draftCheckScrollProvenance) {
 		stepIndex := len(steps)
 		steps = append(steps, step)
 		provenance.Checks = append(provenance.Checks, draftCheckProvenance{
 			Step: stepIndex, ObligationID: obligationID, Condition: check.Condition,
 			ObservationID: check.ObservationID, NodeRef: check.NodeRef,
-			AuthorSource: "author", EvidenceRefs: evidenceRefs,
+			AuthorSource: "author", EvidenceRefs: evidenceRefs, Scroll: scroll,
 		})
 	}
 	localInputObservations := make(map[string]int)
@@ -315,7 +329,7 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 						"expectation": check.Expected, "obligationId": obligationID,
 					}}, draftCheck{
 						ObservationID: call.ID, Condition: "visual", Expected: check.Expected,
-					}, obligationID, evidenceRefs)
+					}, obligationID, evidenceRefs, nil)
 					continue
 				}
 				var target *observedText
@@ -348,13 +362,28 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 				assertions++
 				obligationID := fmt.Sprintf("check%d", assertions)
 				evidenceRefs := addObservation(call.ID)
+				var scroll *draftCheckScrollProvenance
+				if positiveNativeTextCheck(check) {
+					if source, ok := draftScrollSourceForCheck(session, index, call, *target); ok {
+						stepIndex := len(steps)
+						steps = append(steps, recording.Step{Operation: "scrollIntoViewIfNeeded", Params: map[string]any{
+							"selector":  map[string]any{"id": target.ID},
+							"container": map[string]any{"id": source.Container.ID},
+						}})
+						scroll = &draftCheckScrollProvenance{
+							Step: stepIndex, ContainerNodeRef: source.Container.Ref,
+							HistoryCallID: source.HistoryCallID, HistoryObservationID: source.HistoryObservationID,
+						}
+						addObservation(source.HistoryObservationID)
+					}
+				}
 				if call.Method == "web.observe" {
 					web := decode(call.Params)
 					appendCheck(recording.Step{Operation: "web.assert", Params: map[string]any{
 						"url": web["url"], "fragment": web["fragment"], "rootPath": web["rootPath"], "title": web["title"],
 						"selector": map[string]any{"steps": []any{map[string]any{"kind": "css", "value": "#" + escapeCSSIdentifier(target.ID)}}},
 						"expected": check.Expected, "obligationId": obligationID,
-					}}, check, obligationID, evidenceRefs)
+					}}, check, obligationID, evidenceRefs, nil)
 					continue
 				}
 				selector := map[string]any{"id": target.ID}
@@ -364,7 +393,7 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 				appendCheck(recording.Step{Operation: "assert", Params: map[string]any{
 					"selector": selector, "condition": check.Condition,
 					"expected": check.Expected, "obligationId": obligationID,
-				}}, check, obligationID, evidenceRefs)
+				}}, check, obligationID, evidenceRefs, scroll)
 			}
 			delete(byObservation, call.ID)
 			if localInputObservations[call.ID] == 0 {
@@ -418,6 +447,84 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 		return nil, draftProvenance{}, errors.New("AGENT_DRAFT_NO_ACTIONS")
 	}
 	return steps, provenance, nil
+}
+
+func positiveNativeTextCheck(check draftCheck) bool {
+	expected, ok := check.Expected.(string)
+	return check.Condition == "text" && ok && strings.TrimSpace(expected) != ""
+}
+
+func draftScrollSourceForCheck(session Session, callIndex int, call ToolCall, target observedText) (draftScrollSource, bool) {
+	if call.Method != "device.observe" || call.ID == "" || session.Screen == nil ||
+		session.Screen.ObservationID != call.ID || session.Screen.Truncated ||
+		target.Ref < 1 || target.Ref > len(session.Screen.Nodes) || target.ID == "" {
+		return draftScrollSource{}, false
+	}
+
+	screen := session.Screen
+	targetNode := screen.Nodes[target.Ref-1]
+	if targetNode.Ref != target.Ref || targetNode.ID != target.ID || screen.countIDs(target.ID) != 1 ||
+		targetNode.Parent <= 0 {
+		return draftScrollSource{}, false
+	}
+
+	parentRef := targetNode.Parent
+	childRef := targetNode.Ref
+	for parentRef != 0 {
+		if parentRef < 0 || parentRef >= childRef || parentRef > len(screen.Nodes) {
+			return draftScrollSource{}, false
+		}
+		parent := screen.Nodes[parentRef-1]
+		if parent.Ref != parentRef {
+			return draftScrollSource{}, false
+		}
+		if parent.Scrollable {
+			if parent.ID == "" || screen.countIDs(parent.ID) != 1 {
+				return draftScrollSource{}, false
+			}
+			source, ok := recordedScrollForContainer(session.Calls, callIndex, parent)
+			if !ok {
+				return draftScrollSource{}, false
+			}
+			return source, true
+		}
+		childRef = parentRef
+		parentRef = parent.Parent
+	}
+	return draftScrollSource{}, false
+}
+
+func recordedScrollForContainer(calls []ToolCall, beforeIndex int, container screenNode) (draftScrollSource, bool) {
+	for index := beforeIndex - 1; index >= 0; index-- {
+		call := calls[index]
+		if call.Method != "device.act" || call.Status != "done" {
+			continue
+		}
+		params := decode(call.Params)
+		if stringValue(params["action"]) != "scroll" || intParam(params["nodeRef"]) < 1 {
+			continue
+		}
+		selector, _ := params["selector"].(map[string]any)
+		observationID := stringValue(params["observationId"])
+		if stringValue(selector["id"]) != container.ID || observationID == "" ||
+			!hasCompletedObservationBefore(calls, index, observationID) {
+			continue
+		}
+		return draftScrollSource{
+			Container: container, HistoryCallID: call.ID, HistoryObservationID: observationID,
+		}, true
+	}
+	return draftScrollSource{}, false
+}
+
+func hasCompletedObservationBefore(calls []ToolCall, beforeIndex int, observationID string) bool {
+	for index := 0; index < beforeIndex; index++ {
+		call := calls[index]
+		if call.ID == observationID && call.Method == "device.observe" && call.Status == "done" {
+			return true
+		}
+	}
+	return false
 }
 
 // A caption shown on an action container in the compact view still belongs
