@@ -591,9 +591,8 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 	return session, nil
 }
 
-func (s *Service) invalidObserveParams(ctx context.Context, session Session, raw []byte) (Session, error) {
-	cause := invalidActionStage("tool_params")
-	if !session.liveDecision() || session.Screen == nil {
+func (s *Service) rejectDecisionParams(ctx context.Context, session Session, raw []byte, cause invalidActionStage) (Session, error) {
+	if !session.liveDecision() || (session.Screen == nil && session.Web == nil) {
 		return s.invalidReply(ctx, session, raw, cause)
 	}
 
@@ -699,7 +698,7 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 				valid = ok && strings.TrimSpace(question) != ""
 			}
 			if !valid {
-				return s.invalidObserveParams(ctx, session, reply.Params)
+				return s.rejectDecisionParams(ctx, session, reply.Params, invalidActionStage("tool_params"))
 			}
 		}
 	}
@@ -716,6 +715,11 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 	if strings.HasPrefix(method, "web.") {
 		webParams, err := session.webParams(method, params)
 		if err != nil {
+			// An invalid DOM ref was rejected before dispatch. The model can
+			// inspect the current scope again without repeating an input.
+			if session.Web != nil && session.liveDecision() && errors.Is(err, errWebNodeNotObserved) {
+				return s.rejectDecisionParams(ctx, session, reply.Params, invalidActionStage("web_node_ref"))
+			}
 			session.Status = StatusWaitingUser
 			session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: err.Error(), CreatedAt: store.Now()}
 			s.appendMessage(&session, MessageAssistant, "当前网页无法确认操作目标，请核对页面和控件。", map[string]any{"reason": err.Error()})

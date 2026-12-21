@@ -52,7 +52,7 @@ Rules:
 const livePrompt = `Explore the target mobile app. Return a single action for the current transport format and end the response immediately.
 On screens with valuesRedacted, editable values are hidden even after successful input. Use public feedback and action history to verify changes. Never request pixels to read these values.
 When visualEvidence is present and the user asks to compare visual states, inspect a screenshot captured after each state's latest successful action before advancing. A tree readback carries structure only. A screenshot captured before the latest action describes an earlier state.
-A feedback entry with code AGENT_MODEL_ACTION_INVALID and stage tool_params means the preceding tool request was rejected before dispatch. Use the current screen when choosing the next action.
+A feedback entry with code AGENT_MODEL_ACTION_INVALID and stage tool_params means the preceding tool request was rejected before dispatch. Use the current screen when choosing the next action. For stage web_node_ref the DOM reference was invalid and nothing ran. Use a ref from the current web.nodes, or observe the document again if the target is missing.
 An agent.localInput entry in history represents a local protected input attempt. Its value is omitted and must not be requested or guessed. completedCount counts only status-done inputs for that labeled field in the user's requested order; failed or interrupted entries may have changed the field but do not increment the count. A completed local input confirms only that entry, not form submission or login success. Never repeat an uncertain write. Match each done entry by localInputLabel to one requested input in order. A hidden value is not evidence that the field is empty. Never repeat a completed step. A later requested input for the same field is a separate step.
 A local input with localTextCheck matched means the complete field matched the local operator’s expectation after that step, even if the app ignored an append at a length limit. Do not repeat the action or scroll to read hidden text. Check any requested public feedback separately. Never infer a hidden value from the field length.
 Editable nodes expose inputProtection. Treat protected and unknown editable nodes as local input targets: never request their contents, never ask the user to reveal a protected value, and never type them. Request local entry only for a visible, uniquely identified field. Never type a placeholder. A public editable node may be typed with device.act.
@@ -165,12 +165,12 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 			if message.Role == MessageUser || message.Role == MessageTool {
 				break
 			}
-			if message.Role == MessageSystem &&
-				stringValue(message.Data["error"]) == "AGENT_MODEL_ACTION_INVALID" &&
-				stringValue(message.Data["cause"]) == "tool_params" {
+			stage := stringValue(message.Data["cause"])
+			if message.Role == MessageSystem && stringValue(message.Data["error"]) == "AGENT_MODEL_ACTION_INVALID" &&
+				(stage == "tool_params" || stage == "web_node_ref") {
 				view.Feedback = map[string]string{
 					"code":  "AGENT_MODEL_ACTION_INVALID",
-					"stage": "tool_params",
+					"stage": stage,
 				}
 				break
 			}
@@ -237,6 +237,7 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 // Scrolling to the next control doesn't undo an input. Reuse only the
 // public label and count already present in the sanitized decision history.
 func recentLocalInputProgress(calls []ToolCall, turn int, history []ToolCall, positions map[string]int) string {
+	tapped := false
 	for i := len(calls) - 1; i >= 0; i-- {
 		call := calls[i]
 		if call.Turn != turn || call.Status != "done" {
@@ -246,8 +247,14 @@ func recentLocalInputProgress(calls []ToolCall, turn int, history []ToolCall, po
 		case "device.observe":
 			continue
 		case "device.act":
-			if stringValue(decode(call.Params)["action"]) == "scroll" {
+			switch stringValue(decode(call.Params)["action"]) {
+			case "scroll":
 				continue
+			case "tap":
+				if !tapped {
+					tapped = true
+					continue
+				}
 			}
 		case "agent.localInput":
 			pos := positions[call.ID]
@@ -260,6 +267,9 @@ func recentLocalInputProgress(calls []ToolCall, turn int, history []ToolCall, po
 			check := stringValue(input["localTextCheck"])
 			if label == "" || count < 1 || (check != "" && check != "matched") {
 				return ""
+			}
+			if tapped {
+				return fmt.Sprintf("Local entry %d for %q completed, followed by one tap. Check the outcome before acting again. If feedback is offscreen, scroll to reveal it. A hidden value is not a request to repeat input.\n", count, label)
 			}
 			return fmt.Sprintf("Local entry %d for %q completed. Only observation or scrolling followed. Continue with the next requested step. Do not request the same entry again or infer submission from input.\n", count, label)
 		}
