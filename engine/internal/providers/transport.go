@@ -339,27 +339,23 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 		client = a.Read
 	}
 	observation, observing := out.(*RawObservation)
-	var progress *time.Timer
-	var stalled error
-	if observing && method == "observe" {
-		// A single deadline still bounds the case, assertion or manual read.
-		// Within it bound the wait for headers and each gap in the body.
-		var cancel context.CancelCauseFunc
+	observing = observing && method == "observe"
+	var cancel context.CancelCauseFunc
+	if observing {
+		// The device collects the frame before sending headers. The caller's
+		// deadline (or the default above) owns that work.
 		ctx, cancel = context.WithCancelCause(r.Context())
 		defer cancel(nil)
 		r = r.WithContext(ctx)
-		stalled = fmt.Errorf("NATIVE_OBSERVATION_STALLED: %w", context.DeadlineExceeded)
-		progress = time.AfterFunc(NativeReadTimeout, func() { cancel(stalled) })
-		defer progress.Stop()
 		observation.ResponseStage = "headers"
 	}
 	requested := time.Now()
 	resp, e := client.Do(r)
-	if progress != nil {
+	if observing {
 		observation.ResponseWaitMs = time.Since(requested).Milliseconds()
 		if e != nil && errors.Is(context.Cause(ctx), ErrObservationWaitDeadline) {
 			observation.ResponseStage = "waitExpired"
-		} else if e != nil && context.Cause(ctx) == stalled {
+		} else if e != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			observation.ResponseStage = "headersStalled"
 		}
 	}
@@ -396,12 +392,13 @@ func (a *Agent) Call(ctx context.Context, method string, in, out any) error {
 	readStarted := time.Now()
 	readBody := executiontrace.Stage(ctx, "native.response_body")
 	var reader io.Reader = resp.Body
-	if progress != nil {
+	var progress *time.Timer
+	var stalled error
+	if observing {
 		observation.ResponseStage = "body"
 		observation.ResponseLength = resp.ContentLength
-		if progress.Stop() {
-			progress.Reset(NativeReadTimeout)
-		}
+		stalled = fmt.Errorf("NATIVE_OBSERVATION_STALLED: %w", context.DeadlineExceeded)
+		progress = time.AfterFunc(NativeReadTimeout, func() { cancel(stalled) })
 		reader = progressReader{Reader: resp.Body, timer: progress}
 	}
 	body, e := io.ReadAll(io.LimitReader(reader, limit+1))

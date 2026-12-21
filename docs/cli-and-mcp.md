@@ -97,7 +97,7 @@ Studio 的「运行 → 耗时」、CLI 的 `run get` 和 MCP 的 `vilox_run` �
 | `steps.jsonl` 中的 `evidenceTiming` | 有此字段时，步骤 `durationMs` 包含操作结束后用于取证和归档的 `evidenceTiming.durationMs`。两者之差为操作耗时，包含操作内部的采集和模型等待。 |
 | `steps.jsonl` 中的 `transfers[]` | 每次原生观察记录等待响应头的 `waitMs`、读取响应体的 `readMs`、实际接收的 `receivedBytes` 和声明的 `expectedBytes`。等待包含设备端采集。字节数按传输编码计算。 |
 
-`transfers[].stage` 的 `headers` 和 `body` 标明读取中断的位置，`headersStalled` 和 `bodyStalled` 标明 10 秒内没有取得相应进展。`decode` 表示解析未完成，`complete` 表示已读完并解析。没有收到响应头时声明长度为 0，服务端未声明长度时为 -1。Studio 选中步骤后显示合计耗时和数据量，逐次明细随原始步骤导出。操作结束后的补采另计。
+`transfers[].stage` 的 `headers` 和 `body` 标明读取中断的位置，`headersStalled` 表示采集在调用截止前未返回响应头。调用方未设截止时间时，默认读取预算为 10 秒。条件等待自身到期记作 `waitExpired`。`bodyStalled` 表示收到响应头后连续 10 秒未读到新数据。`decode` 表示解析未完成，`complete` 表示已读完并解析。没有收到响应头时声明长度为 0，服务端未声明长度时为 -1。Studio 选中步骤后显示合计耗时和数据量，逐次明细随原始步骤导出。操作结束后的补采另计。
 
 设备采集分项以毫秒为单位。`screenRead` 计量系统截屏调用，鸿蒙的系统调用包含 PNG 编码。Android 和 iOS 可单独测量 `screenEncode`。`responseRead` 计量响应体读取，`responseDecode` 计量协议解析，`archiveImage` 包含截图解码、缩放、JPEG 编码及写盘。读取响应体只覆盖响应头返回后的读操作。采集分项可能落在同一观察区间内。
 
