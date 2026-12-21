@@ -252,10 +252,10 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 				return Status{Instance: prior}, err
 			}
 		} else {
-			l.WebListen, err = availableWebListen(5123)
-			if err != nil {
-				return Status{}, err
-			}
+			// The auto marker asks the Engine to select and bind the first
+			// available loopback port starting at 5123. The parent must not
+			// probe and release a candidate before the child binds it.
+			l.WebListen = "127.0.0.1:auto"
 		}
 	}
 	if l.Binary == "" {
@@ -367,23 +367,6 @@ func publishedWebListen(value string) (string, error) {
 		return "", errors.New("RUNTIME_WEB_ENDPOINT_INVALID")
 	}
 	return endpoint.Host, nil
-}
-
-func availableWebListen(first int) (string, error) {
-	// The Engine binds this address itself; the probe only selects a fresh,
-	// predictable loopback port before the child process starts.
-	for port := first; port <= 65535; port++ {
-		address := "127.0.0.1:" + strconv.Itoa(port)
-		listener, err := net.Listen("tcp", address)
-		if err != nil {
-			continue
-		}
-		if err = listener.Close(); err != nil {
-			return "", err
-		}
-		return address, nil
-	}
-	return "", errors.New("RUNTIME_WEB_LISTEN_UNAVAILABLE")
 }
 
 // NotifyReady is a one-shot notification, not the Engine's lifetime owner.

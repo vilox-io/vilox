@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/internal/client"
@@ -43,14 +44,35 @@ func openStudio(c config, inherited *net.TCPListener, screen http.HandlerFunc,
 			result = errors.Join(result, s.Close())
 		}
 	}()
-	addr, err := net.ResolveTCPAddr("tcp", c.webAddress)
+	autoAddress := c.webAddress == "127.0.0.1:auto"
+	address := c.webAddress
+	if autoAddress {
+		address = "127.0.0.1:0"
+	}
+	addr, err := net.ResolveTCPAddr("tcp", address)
 	if err != nil {
 		return nil, err
 	}
 	if inherited == nil {
-		s.listener, err = net.ListenTCP("tcp", addr)
-		if err != nil {
-			return nil, err
+		if autoAddress {
+			for port := 5123; port <= 65535; port++ {
+				addr.Port = port
+				s.listener, err = net.ListenTCP("tcp", addr)
+				if err == nil {
+					break
+				}
+				if !errors.Is(err, syscall.EADDRINUSE) {
+					return nil, err
+				}
+			}
+			if s.listener == nil {
+				return nil, errors.New("RUNTIME_WEB_LISTEN_UNAVAILABLE")
+			}
+		} else {
+			s.listener, err = net.ListenTCP("tcp", addr)
+			if err != nil {
+				return nil, err
+			}
 		}
 	} else {
 		actual := inherited.Addr().(*net.TCPAddr)

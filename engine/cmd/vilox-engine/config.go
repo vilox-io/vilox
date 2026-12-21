@@ -55,7 +55,7 @@ func parseConfig(args []string) (config, error) {
 	flags.StringVar(&c.iosWebInspector, "ios-webinspector", "", "matching payload iOS WebInspector")
 	flags.StringVar(&c.worker, "worker", "", "matching worker bootstrap")
 	flags.StringVar(&c.payloadManifest, "payload-manifest", "", "exact packaged runtime manifest")
-	flags.StringVar(&c.webAddress, "web-listen", "", "loopback Studio endpoint (for example 127.0.0.1:5123)")
+	flags.StringVar(&c.webAddress, "web-listen", "", "loopback Studio endpoint; 127.0.0.1:auto selects the first available port from 5123, while port 0 uses the system-assigned port")
 	flags.StringVar(&c.webAssets, "web-assets", "", "built Studio UI directory")
 	flags.StringVar(&c.node, "node", "node", "Node runtime path")
 	if err = flags.Parse(args); err != nil {
