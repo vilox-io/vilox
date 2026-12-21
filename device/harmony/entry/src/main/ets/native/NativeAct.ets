@@ -145,16 +145,46 @@ function clipped(frame: ActFrame, node: UINode, requireEnabled: boolean = true,
   if (box[2] <= box[0] || box[3] <= box[1]) { throw new ActFailure('TARGET_NOT_VISIBLE'); }
   return box;
 }
-function swipeParams(box: Array<number>, direction: string, durationMs?: number): Record<string, Object> {
+// A nested text area can consume the entire gesture, including at its own
+// scroll boundary. Start on the parent side of the gesture, outside editors.
+function verticalScrollStart(region: UINode, x: number, start: number, low: number, high: number): number {
+  const editors: Array<Array<number>> = [];
+  const visit = (child: UINode): void => {
+    const rect = child.bounds;
+    if (child.visible && child.editable && rect[0] <= x && x < rect[2] && rect[1] < high && rect[3] > low) {
+      editors.push(rect);
+    }
+    child.children?.forEach(visit);
+  };
+  region.children?.forEach(visit);
+  if (!editors.some((rect: Array<number>) => rect[1] <= start && start < rect[3])) { return start; }
+  editors.sort((a: Array<number>, b: Array<number>) => a[1] - b[1]);
+  let cursor = low;
+  let widest = 0;
+  let origin = start;
+  const consider = (limit: number): void => {
+    if (limit - cursor > widest) {
+      widest = limit - cursor;
+      origin = cursor + Math.floor(widest / 2);
+    }
+  };
+  for (const rect of editors) {
+    consider(rect[1]);
+    cursor = Math.max(cursor, rect[3]);
+  }
+  consider(high);
+  return origin;
+}
+function swipeParams(region: UINode, box: Array<number>, direction: string, durationMs?: number): Record<string, Object> {
   const x = Math.floor((box[0] + box[2]) / 2); const y = Math.floor((box[1] + box[3]) / 2);
   const left = Math.floor(box[0] + (box[2] - box[0]) / 5); const right = Math.floor(box[2] - (box[2] - box[0]) / 5);
   const top = Math.floor(box[1] + (box[3] - box[1]) / 5); const bottom = Math.floor(box[3] - (box[3] - box[1]) / 5);
   let from: Array<number>; let to: Array<number>;
   switch (direction) {
-    case 'down': from = [x, top]; to = [x, bottom]; break;
+    case 'down': from = [x, verticalScrollStart(region, x, top, box[1], y)]; to = [x, bottom]; break;
     case 'left': from = [right, y]; to = [left, y]; break;
     case 'right': from = [left, y]; to = [right, y]; break;
-    case 'up': from = [x, bottom]; to = [x, top]; break;
+    case 'up': from = [x, verticalScrollStart(region, x, bottom, y, box[3])]; to = [x, top]; break;
     default: throw new ActFailure('INVALID_REQUEST');
   }
   const result: Record<string, Object> = {}; result['from'] = from; result['to'] = to;
@@ -546,7 +576,7 @@ export class NativeAct {
                   const box = clipped(frame, resolvedScroll.node, false);
                   summary.regionClip = box;
                   if (summary.decision === 'continue' && (action.maxSwipes === undefined || swipes < action.maxSwipes)) {
-                    const planned = swipeParams(box, action.direction!, action.durationMs);
+                    const planned = swipeParams(resolvedScroll.node, box, action.direction!, action.durationMs);
                     summary.plannedFrom = planned['from'] as Array<number>;
                     summary.plannedTo = planned['to'] as Array<number>;
                   }
@@ -701,7 +731,7 @@ export class NativeAct {
               if (action.durationMs !== undefined) { params['durationMs'] = action.durationMs; }
             } else {
               if (target?.node === undefined) { throw new ActFailure('TARGET_REQUIRED'); }
-              const swipe = swipeParams(target.bounds, action.direction!, action.durationMs);
+              const swipe = swipeParams(target.node, target.bounds, action.direction!, action.durationMs);
               for (const key of Object.keys(swipe)) { params[key] = swipe[key]; }
             }
             break;
