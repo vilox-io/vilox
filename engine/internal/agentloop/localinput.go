@@ -125,12 +125,19 @@ func (s *Service) LocalInput(ctx context.Context, workspace string, params map[s
 
 // Kept only on the stack until the input's own live readback. Never sent to the device.
 type localTextCheck struct {
-	Expected string
-	Device   string
-	App      string
-	ID       string
-	Class    string
-	InputID  string
+	Expected    string
+	Device      string
+	App         string
+	ID          string
+	Class       string
+	InputID     string
+	TargetFacts *localInputTargetFacts
+}
+
+type localInputTargetFacts struct {
+	Enabled  bool
+	Visible  bool
+	Editable bool
 }
 
 // callTool has normalized the tree to JSON values. Compare before compactScreen
@@ -167,7 +174,28 @@ func verifyLocalText(check *localTextCheck, session Session, object map[string]a
 	if text != check.Expected {
 		return "mismatched"
 	}
+	check.TargetFacts = targetFactsForLocalInput(target)
 	return "matched"
+}
+
+func targetFactsForLocalInput(target map[string]any) *localInputTargetFacts {
+	unavailable := stringSlice(target["unavailableFields"])
+	for _, field := range []string{"id", "class", "enabled", "visible", "editable"} {
+		if slices.Contains(unavailable, field) {
+			return nil
+		}
+	}
+	enabled, enabledKnown := target["enabled"].(bool)
+	visible, visibleKnown := target["visible"].(bool)
+	editable, editableKnown := target["editable"].(bool)
+	if !enabledKnown || !visibleKnown || !editableKnown {
+		return nil
+	}
+	return &localInputTargetFacts{
+		Enabled:  enabled,
+		Visible:  visible,
+		Editable: editable,
+	}
 }
 
 func localInputToolParams(params map[string]any) map[string]any {

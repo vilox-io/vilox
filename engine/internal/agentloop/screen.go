@@ -48,6 +48,12 @@ type liveScreen struct {
 	Truncated         bool                                      `json:"truncated,omitempty"`
 	ValuesRedacted    bool                                      `json:"valuesRedacted,omitempty"`
 	KeyboardVisible   bool                                      `json:"keyboardVisible,omitempty"`
+	observedBools     map[int]nativeObservedBooleans            `json:"-"`
+}
+
+type nativeObservedBooleans struct {
+	Enabled *bool
+	Visible *bool
 }
 
 type modelScreen struct {
@@ -92,9 +98,11 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 		return nil
 	}
 	var roots []contracts.UINode
-	if json.Unmarshal(encode(object["tree"]), &roots) != nil {
+	rawTree := encode(object["tree"])
+	if json.Unmarshal(rawTree, &roots) != nil {
 		return nil
 	}
+	rawRoots, _ := object["tree"].([]any)
 	screen := &liveScreen{
 		ObservationID: call.ID,
 		DeviceID:      stringValue(decode(call.Params)["deviceId"]),
@@ -107,9 +115,14 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 		object["tree"] = roots
 		delete(object, "screenshot")
 	}
-	var visit func([]contracts.UINode, int)
-	visit = func(nodes []contracts.UINode, parent int) {
-		for _, node := range nodes {
+	var visit func([]contracts.UINode, []any, int)
+	visit = func(nodes []contracts.UINode, rawNodes []any, parent int) {
+		aligned := len(nodes) == len(rawNodes)
+		for index, node := range nodes {
+			var rawNode map[string]any
+			if aligned {
+				rawNode, _ = rawNodes[index].(map[string]any)
+			}
 			// Keyboard keys are system input chrome, never action targets,
 			// and their captions stay out of the model projection.
 			if isKeyboardNode(node) {
@@ -136,6 +149,10 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 				Protected:         node.InputProtection == "protected",
 				InputProtection:   node.InputProtection,
 				CoveredByKeyboard: keyboardCovered(node.Bounds, keyboardRects),
+			}
+			facts := nativeObservedBooleans{Enabled: observedEnabled(node, rawNode)}
+			if !unavailableNodeField(node, "visible") {
+				facts.Visible = node.Visible
 			}
 			if item.InputProtection == "" && item.Editable {
 				item.InputProtection = "unknown"
@@ -189,13 +206,50 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 				}
 				screen.Nodes = append(screen.Nodes, item)
 				next = item.Ref
+				if facts.Enabled != nil || facts.Visible != nil {
+					if screen.observedBools == nil {
+						screen.observedBools = make(map[int]nativeObservedBooleans)
+					}
+					screen.observedBools[item.Ref] = facts
+				}
 			}
-			visit(node.Children, next)
+			var rawChildren []any
+			if rawNode != nil {
+				rawChildren, _ = rawNode["children"].([]any)
+			}
+			visit(node.Children, rawChildren, next)
 		}
 	}
-	visit(roots, 0)
+	visit(roots, rawRoots, 0)
 	screen.annotateLocalInput()
 	return screen
+}
+
+func observedEnabled(node contracts.UINode, rawNode map[string]any) *bool {
+	if unavailableNodeField(node, "enabled") {
+		return nil
+	}
+	if rawNode != nil {
+		value, ok := rawNode["enabled"].(bool)
+		if !ok {
+			return nil
+		}
+		return &value
+	}
+	if node.Enabled {
+		value := true
+		return &value
+	}
+	return nil
+}
+
+func unavailableNodeField(node contracts.UINode, field string) bool {
+	for _, unavailable := range node.UnavailableFields {
+		if unavailable == field {
+			return true
+		}
+	}
+	return false
 }
 
 func isWebViewNode(node contracts.UINode) bool {
@@ -767,7 +821,11 @@ func (s *liveScreen) observedText() []observedText {
 		if !node.Editable && node.Text == "" && node.Checked == nil {
 			continue
 		}
-		entry := observedText{Ref: node.Ref, ID: node.ID, Editable: node.Editable, Checked: node.Checked}
+		facts := s.observedBools[node.Ref]
+		entry := observedText{
+			Ref: node.Ref, ID: node.ID, Editable: node.Editable, Checked: node.Checked,
+			Enabled: facts.Enabled, Visible: facts.Visible,
+		}
 		if !node.Editable {
 			entry.Text = node.Text
 			entry.CaptionClass = node.CaptionClass

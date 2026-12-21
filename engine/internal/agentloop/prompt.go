@@ -50,7 +50,8 @@ Rules:
 
 const livePrompt = `Explore the target mobile app. Return a single action for the current transport format and end the response immediately.
 On screens with valuesRedacted, editable values are hidden even after successful input. Use public feedback and action history to verify changes. Never request pixels to read these values.
-An agent.localInput entry in history represents a local protected input attempt. Its value is omitted and must not be requested or guessed. Only an entry with status done means the input was applied; a failed or interrupted entry may have changed the field. Never repeat an uncertain write. Match each done entry by localInputLabel to one requested input in order. A hidden value is not evidence that the field is empty. Never repeat a completed step. A later requested input for the same field is a separate step.
+A feedback entry with code AGENT_MODEL_ACTION_INVALID and stage tool_params means the preceding tool request was rejected before dispatch. Use the current screen when choosing the next action.
+An agent.localInput entry in history represents a local protected input attempt. Its value is omitted and must not be requested or guessed. completedCount counts only status-done inputs for that labeled field in the user's requested order; failed or interrupted entries may have changed the field but do not increment the count. A completed local input confirms only that entry, not form submission or login success. Never repeat an uncertain write. Match each done entry by localInputLabel to one requested input in order. A hidden value is not evidence that the field is empty. Never repeat a completed step. A later requested input for the same field is a separate step.
 A local input with localTextCheck matched means the complete field matched the local operator’s expectation after that step, even if the app ignored an append at a length limit. Do not repeat the action or scroll to read hidden text. Check any requested public feedback separately. Never infer a hidden value from the field length.
 Editable nodes expose inputProtection. Treat protected and unknown editable nodes as local input targets: never request their contents, never ask the user to reveal a protected value, and never type them. Request local entry only for a visible, uniquely identified field. Never type a placeholder. A public editable node may be typed with device.act.
 On follow-up messages, data.afterCallCount gives the number of calls already made when the user responded. Use it only to locate user replies relative to prior calls; it does not mean a local input occurred. Validation messages can persist from the previous submission. After submitting, read the outcome before proceeding. Do not resubmit unchanged data to check the same result.
@@ -62,8 +63,8 @@ Choose one:
 - tool device.act, scroll: action scroll, nodeRef 4, direction up
 - tool device.act, type: action type, nodeRef 7, text ab, repeatCount 100, replace true
 - tool device.act, key: action key, key Enter (only for an authorized keyboard action)
-- tool device.observe: no logical parameters
-- tool device.observe, vision: visualQuestion a specific question about pixels
+- tool device.observe: params may be omitted. Supported keys are deviceId (string), tree (boolean) and visualQuestion (non-blank string)
+- tool device.observe visual request: set params directly to {"visualQuestion":"a specific question about pixels"}. Omit visualQuestion for a tree-only read
 - wait: the visible blocking condition
 - ask: what the user needs to clarify
 - fail: why the task cannot continue
@@ -135,20 +136,36 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 		}
 	}
 	view := struct {
-		Capability string           `json:"capability"`
-		Status     string           `json:"status"`
-		Target     Target           `json:"target"`
-		Step       int              `json:"step"`
-		Budget     int              `json:"stepBudget"`
-		Messages   []Message        `json:"messages"`
-		Calls      []ToolCall       `json:"calls"`
-		Pending    *Approval        `json:"pending,omitempty"`
-		Result     map[string]any   `json:"result,omitempty"`
-		Web        *webScreen       `json:"web,omitempty"`
-		Screen     *modelScreen     `json:"screen,omitempty"`
-		Model      *promptModelInfo `json:"model,omitempty"`
+		Capability string            `json:"capability"`
+		Status     string            `json:"status"`
+		Target     Target            `json:"target"`
+		Step       int               `json:"step"`
+		Budget     int               `json:"stepBudget"`
+		Messages   []Message         `json:"messages"`
+		Calls      []ToolCall        `json:"calls"`
+		Pending    *Approval         `json:"pending,omitempty"`
+		Result     map[string]any    `json:"result,omitempty"`
+		Web        *webScreen        `json:"web,omitempty"`
+		Screen     *modelScreen      `json:"screen,omitempty"`
+		Model      *promptModelInfo  `json:"model,omitempty"`
+		Feedback   map[string]string `json:"feedback,omitempty"`
 	}{Capability: capability, Web: session.Web.modelView(), Screen: session.Screen.modelView(), Status: session.Status, Target: session.Target, Step: session.Step, Budget: session.StepBudget, Messages: trimMessages(session.Messages), Calls: session.promptCalls(), Pending: promptApproval(session.Pending), Result: result, Model: modelInfo}
 	if session.liveDecision() {
+		for index := len(session.Messages) - 1; index >= 0; index-- {
+			message := session.Messages[index]
+			if message.Role == MessageUser || message.Role == MessageTool {
+				break
+			}
+			if message.Role == MessageSystem &&
+				stringValue(message.Data["error"]) == "AGENT_MODEL_ACTION_INVALID" &&
+				stringValue(message.Data["cause"]) == "tool_params" {
+				view.Feedback = map[string]string{
+					"code":  "AGENT_MODEL_ACTION_INVALID",
+					"stage": "tool_params",
+				}
+				break
+			}
+		}
 		// Local entries can happen more than once within a single turn. Link
 		// each reply to the actions retained in this particular prompt.
 		positions := make(map[string]int)
@@ -241,7 +258,7 @@ func methodCatalog(whitelist []string) string {
 			continue
 		}
 		if method == "device.observe" {
-			lines = append(lines, "- device.observe: deviceId, optional visualQuestion for a specific question about pixels.")
+			lines = append(lines, `- device.observe: params may be omitted. Supported keys are deviceId (string), tree (boolean) and direct visualQuestion (non-blank string). For a visual observation use params {"visualQuestion":"a specific question about pixels"}. Omit visualQuestion for a tree-only observation.`)
 			continue
 		}
 		schema := contracts.MethodSchema(method)
@@ -354,7 +371,11 @@ func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
 	webObserved := make(map[string][]observedText)
 	var previousLayers []string
 	layersKnown := false
+	afterNativeAction := false
 	for _, call := range calls {
+		// Older actions can survive call trimming without their readbacks.
+		actionReadback := call.Method == "device.observe" && afterNativeAction
+		afterNativeAction = call.Method == "device.act" || call.Method == "app.launch"
 		entry := ToolCall{Method: call.Method, Status: call.Status, Observed: call.Observed}
 		if call.Status == "failed" && call.Error != "" {
 			entry.Error = redactSensitiveText(call.Error)
@@ -376,10 +397,17 @@ func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
 		case "device.observe":
 			readback := decode(call.Result)
 			layers, hasLayers := visibleLayerSet(readback["visibleLayers"])
+			params := decode(call.Params)
+			screenshotRequested := params["pixels"] == true ||
+				stringValue(params["mode"]) == "vision" ||
+				stringValue(params["visualQuestion"]) != ""
+			screenshotCaptured := observationScreenshotRef(readback, call.Evidence) != ""
 			summary := map[string]any{}
 			if hasLayers {
 				summary["visibleLayers"] = readback["visibleLayers"]
 			}
+			summary["screenshotRequested"] = screenshotRequested
+			summary["screenshotCaptured"] = screenshotCaptured
 			description, grounding := observationGroundingSummary(readback, call.Evidence)
 			if description != "" {
 				summary["description"] = description
@@ -396,8 +424,8 @@ func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
 				entry.Params = encode(out)
 			}
 			layersChanged := hasLayers && layersKnown && !sameStringSet(layers, previousLayers)
-			keep := discarded || description != "" || len(grounding) > 0 || len(call.Observed) > 0 || layersChanged ||
-				call.Status == "failed" || (hasLayers && !layersKnown)
+			keep := actionReadback || screenshotCaptured || discarded || description != "" || len(grounding) > 0 ||
+				len(call.Observed) > 0 || layersChanged || call.Status == "failed" || (hasLayers && !layersKnown)
 			if hasLayers {
 				previousLayers, layersKnown = layers, true
 			} else {
@@ -530,6 +558,7 @@ func liveDeviceActParams(params map[string]any) map[string]any {
 func (session Session) promptCalls() []ToolCall {
 	checks := localInputResults(session.Calls)
 	calls := trimCalls(session.Calls)
+	completedByField := make(map[string]int)
 	for i := range calls {
 		call := &calls[i]
 		if call.Method != "agent.localInput" {
@@ -537,14 +566,19 @@ func (session Session) promptCalls() []ToolCall {
 		}
 		params := decode(call.Params)
 		selector, _ := params["selector"].(map[string]any)
+		fieldID := stringValue(selector["id"])
 		summary := map[string]any{"action": params["action"]}
 		if params["replace"] == true {
 			summary["mode"] = "replace"
 		} else {
 			summary["mode"] = "append"
 		}
-		if label := session.LocalInputFields[stringValue(selector["id"])]; label != "" {
+		if label := session.LocalInputFields[fieldID]; label != "" {
 			summary["localInputLabel"] = label
+			if call.Status == "done" {
+				completedByField[fieldID]++
+			}
+			summary["completedCount"] = completedByField[fieldID]
 		}
 		if check := checks[call.ID]; check != "" {
 			summary["localTextCheck"] = check

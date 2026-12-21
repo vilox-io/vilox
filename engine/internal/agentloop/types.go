@@ -99,6 +99,8 @@ type observedText struct {
 	ID           string `json:"id"`
 	Text         string `json:"text,omitempty"`
 	Editable     bool   `json:"editable,omitempty"`
+	Enabled      *bool  `json:"enabled,omitempty"`
+	Visible      *bool  `json:"visible,omitempty"`
 	Checked      *bool  `json:"checked,omitempty"`
 }
 

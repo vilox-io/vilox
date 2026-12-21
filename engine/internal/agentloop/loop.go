@@ -591,6 +591,27 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 	return session, nil
 }
 
+func (s *Service) invalidObserveParams(ctx context.Context, session Session, raw []byte) (Session, error) {
+	cause := invalidActionStage("tool_params")
+	if !session.liveDecision() || session.Screen == nil {
+		return s.invalidReply(ctx, session, raw, cause)
+	}
+
+	details := map[string]any{"error": cause.Error(), "cause": string(cause)}
+	session.Status = StatusPlanning
+	session.Pending = nil
+	s.appendMessage(&session, MessageSystem, "模型返回的动作类型、工具名或参数结构不符合协议定义。", details)
+	if len(session.ModelCalls) > 0 {
+		call := session.ModelCalls[len(session.ModelCalls)-1]
+		call["errorCode"] = cause.Error()
+		call["outputInvalidStage"] = string(cause)
+	}
+	if err := s.put(ctx, &session, "agent.session.message", details); err != nil {
+		return session, err
+	}
+	return s.step(ctx, session.WorkspaceID, session.ID)
+}
+
 func rawMethodValue(raw json.RawMessage) (string, bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if bytes.Equal(trimmed, []byte("null")) {
@@ -663,6 +684,23 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 	if len(reply.Params) > 0 {
 		if err := json.Unmarshal(reply.Params, &params); err != nil || params == nil {
 			return s.invalidReply(ctx, session, reply.Params, invalidActionStage("tool_params"))
+		}
+	}
+	if method == "device.observe" {
+		for key, value := range params {
+			valid := false
+			switch key {
+			case "deviceId":
+				_, valid = value.(string)
+			case "tree":
+				_, valid = value.(bool)
+			case "visualQuestion":
+				question, ok := value.(string)
+				valid = ok && strings.TrimSpace(question) != ""
+			}
+			if !valid {
+				return s.invalidObserveParams(ctx, session, reply.Params)
+			}
 		}
 	}
 	if !session.allowedTool(capability, method) {
@@ -1158,6 +1196,13 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			object, _ := result.(map[string]any)
 			checkResult = verifyLocalText(check, session, object)
 			if object != nil {
+				if checkResult == "matched" && check.TargetFacts != nil {
+					object["localInputTarget"] = map[string]any{
+						"enabled":  check.TargetFacts.Enabled,
+						"visible":  check.TargetFacts.Visible,
+						"editable": check.TargetFacts.Editable,
+					}
+				}
 				object["localTextCheck"] = checkResult
 				object["localInputCallId"] = check.InputID
 			}
