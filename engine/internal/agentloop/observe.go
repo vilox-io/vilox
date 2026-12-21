@@ -398,7 +398,7 @@ func projectedLayerIDs(screen *liveScreen) []string {
 // frame becomes the decision basis — the same path target invalidation
 // already takes. The proof is deliberately narrow: exactly one projected
 // layer disappears with every other layer unchanged in order, and the
-// deciding frame's archived tree shows that layer as a visible, clickable,
+// deciding frame's archived tree shows that layer as a visible,
 // textless node fully containing the tap target outside both subtrees.
 // Geometry stays inside validation and the draft gate; neither the model
 // projection nor the change record carries bounds.
@@ -492,7 +492,7 @@ func baselineTargetNode(baseline *liveScreen, params map[string]any) screenNode 
 }
 
 // overlayCoversTarget checks the covering-candidate facts inside one archived
-// frame in a single walk: the layer node is visible, clickable and textless,
+// frame in a single walk: the layer node is visible and textless,
 // the tap target's bounds are non-empty, valid and fully contained in the
 // layer's, and neither node sits inside the other's subtree. Sibling order
 // is never consulted — containment plus the layer set is the entire proof,
@@ -530,7 +530,9 @@ func overlayCoversTarget(roots []contracts.UINode, layerID, targetID string) boo
 	if layer.inside || target.inside {
 		return false
 	}
-	if layer.node.Visible == nil || !*layer.node.Visible || !layer.node.Clickable || layer.node.Text != "" {
+	// A pointer interceptor need not expose an accessibility click action.
+	// Revalidate on disappearance without assuming that the layer took a tap.
+	if layer.node.Visible == nil || !*layer.node.Visible || layer.node.Text != "" {
 		return false
 	}
 	if len(layer.node.Bounds) != 4 || len(target.node.Bounds) != 4 {
