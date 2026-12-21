@@ -371,7 +371,7 @@ func (s *Service) checkActionScreen(ctx context.Context, session Session, params
 	return nil, nil, nil
 }
 
-// projectedLayerIDs is the exact textless-node set the recorded observation
+// projectedLayerIDs is the exact textless-leaf set the recorded observation
 // reports as visibleLayers. Validation must compare the same projection the
 // archive carries; inventing a second definition here would compare against
 // evidence nobody can reproduce.
@@ -379,9 +379,18 @@ func projectedLayerIDs(screen *liveScreen) []string {
 	if screen == nil || screen.Truncated {
 		return nil
 	}
+	children := make(map[int]struct{}, len(screen.Nodes))
+	for _, node := range screen.Nodes {
+		if node.Parent != 0 {
+			children[node.Parent] = struct{}{}
+		}
+	}
 	visible := []string{}
 	for _, node := range screen.Nodes {
 		if node.ID != "" && node.Text == "" && !node.Editable && !node.Protected {
+			if _, hasChildren := children[node.Ref]; hasChildren {
+				continue
+			}
 			visible = append(visible, node.ID)
 		}
 	}
@@ -492,7 +501,7 @@ func baselineTargetNode(baseline *liveScreen, params map[string]any) screenNode 
 }
 
 // overlayCoversTarget checks the covering-candidate facts inside one archived
-// frame in a single walk: the layer node is visible and textless,
+// frame in a single walk: the layer node is visible, textless and childless,
 // the tap target's bounds are non-empty, valid and fully contained in the
 // layer's, and neither node sits inside the other's subtree. Sibling order
 // is never consulted — containment plus the layer set is the entire proof,
@@ -533,6 +542,9 @@ func overlayCoversTarget(roots []contracts.UINode, layerID, targetID string) boo
 	// A pointer interceptor need not expose an accessibility click action.
 	// Revalidate on disappearance without assuming that the layer took a tap.
 	if layer.node.Visible == nil || !*layer.node.Visible || layer.node.Text != "" {
+		return false
+	}
+	if len(layer.node.Children) != 0 {
 		return false
 	}
 	if len(layer.node.Bounds) != 4 || len(target.node.Bounds) != 4 {
