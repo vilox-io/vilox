@@ -34,23 +34,36 @@ class ViloxInstrumentation : Instrumentation() {
         start()
     }
 
+    private fun publishDiagnostic(preparationId: String, port: Int, errorClass: String = "") {
+        val directory = targetContext.filesDir
+        val pending = File(directory, "native-diagnostic.pending")
+        val diagnostic = JSONObject()
+            .put("phase", if (errorClass.isEmpty()) "listening" else "startup_failed")
+            .put("preparationId", preparationId)
+            .put("errorClass", errorClass)
+            .put("pid", android.os.Process.myPid())
+            .put("listenPort", port)
+        pending.writeText(diagnostic.toString())
+        check(pending.renameTo(File(directory, "native-diagnostic.json")))
+    }
+
     override fun onStart() {
         val context = targetContext
         var native: NativeRuntime? = null
         var listener: ServerSocket? = null
+        var starting: String? = null
         if (destroyed) return
         try {
             val config = BootstrapConfig.parse(JSONObject(File(context.filesDir, "bootstrap.json").readText()))
+            starting = config.preparationId
             if (destroyed) return
             uiAutomation.serviceInfo = uiAutomation.serviceInfo.apply {
                 flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
             }
             native = NativeRuntime(uiAutomation, config, context, requireNotNull(userId))
             listener = ServerSocket(config.port, 8, InetAddress.getByName(config.listenHost))
-            val pending = File(context.filesDir, "native-diagnostic.pending")
-            pending.writeText(JSONObject().put("phase", "listening").put("preparationId", config.preparationId)
-                .put("errorClass", "").put("pid", android.os.Process.myPid()).put("listenPort", listener.localPort).toString())
-            check(pending.renameTo(File(context.filesDir, "native-diagnostic.json")))
+            publishDiagnostic(config.preparationId, listener.localPort)
+            starting = null
             synchronized(lifecycle) {
                 if (destroyed) return
                 this.native = native
@@ -63,7 +76,11 @@ class ViloxInstrumentation : Instrumentation() {
                 catch (_: java.util.concurrent.RejectedExecutionException) { connections.remove(connection); connection.close() }
             }
         } catch (error: Exception) {
-            if (!destroyed) android.util.Log.e("Vilox", "Executor stopped: ${error.javaClass.simpleName}")
+            if (!destroyed) {
+                val errorClass = error.javaClass.simpleName
+                android.util.Log.e("Vilox", "Executor stopped: $errorClass")
+                starting?.let { publishDiagnostic(it, 0, errorClass) }
+            }
         } finally {
             listener?.close()
             synchronized(lifecycle) { this.listener = null; this.native = null }
