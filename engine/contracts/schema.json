@@ -22958,6 +22958,10 @@
           "slot": {
             "type": "string",
             "description": "Optional non-sensitive slot name supplied by the caller to identify the field's business meaning."
+          },
+          "finalForField": {
+            "type": "boolean",
+            "description": "After successful entry, close this named field to further local input requests for the current user turn. Does not establish submission or success."
           }
         },
         "required": [

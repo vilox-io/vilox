@@ -80,6 +80,13 @@ func (s *Service) LocalInput(ctx context.Context, workspace string, params map[s
 		return Session{}, err
 	}
 
+	label := session.LocalInputFields[stringValue(selector["id"])]
+	if params["finalForField"] == true && label == "" {
+		return Session{}, errors.New("AGENT_LOCAL_INPUT_LABEL_REQUIRED")
+	}
+	if session.localInputComplete(label) {
+		return Session{}, errors.New("AGENT_LOCAL_INPUT_COMPLETE")
+	}
 	var verify *localTextCheck
 	if raw, requested := params["expectedText"]; requested {
 		expected, valid := raw.(string)
@@ -115,6 +122,9 @@ func (s *Service) LocalInput(ctx context.Context, workspace string, params map[s
 	}
 	if slot := strings.TrimSpace(stringValue(params["slot"])); slot != "" {
 		actParams["slot"] = slot
+	}
+	if params["finalForField"] == true {
+		actParams["finalForField"] = true
 	}
 
 	session.Pending = nil
@@ -198,6 +208,29 @@ func targetFactsForLocalInput(target map[string]any) *localInputTargetFacts {
 	}
 }
 
+// Only the local operator knows when a sequence of entries is exhausted.
+// Derive that fact from completed calls, scoped to the current user turn.
+func (session Session) localInputComplete(label string) bool {
+	if label == "" {
+		return false
+	}
+	for i := len(session.Calls) - 1; i >= 0; i-- {
+		call := session.Calls[i]
+		if call.Turn != session.Turn {
+			break
+		}
+		if call.Method != "agent.localInput" || call.Status != "done" {
+			continue
+		}
+		params := decode(call.Params)
+		selector, _ := params["selector"].(map[string]any)
+		if params["finalForField"] == true && session.LocalInputFields[stringValue(selector["id"])] == label {
+			return true
+		}
+	}
+	return false
+}
+
 func localInputToolParams(params map[string]any) map[string]any {
 	out := map[string]any{
 		"action":       firstNonEmpty(stringValue(params["action"]), "type"),
@@ -207,6 +240,9 @@ func localInputToolParams(params map[string]any) map[string]any {
 	}
 	if selector, ok := params["selector"]; ok {
 		out["selector"] = selector
+	}
+	if params["finalForField"] == true {
+		out["finalForField"] = true
 	}
 	if observationID := stringValue(params["observationId"]); observationID != "" {
 		out["observationId"] = observationID

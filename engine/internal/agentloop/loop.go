@@ -463,6 +463,9 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 				if json.Unmarshal(rawLabel, &label) != nil {
 					return s.invalidReply(ctx, session, reply.Result, invalidActionStage("local_input_label"))
 				}
+				if session.localInputComplete(label) {
+					return s.rejectDecisionParams(ctx, session, reply.Result, invalidActionStage("local_input_complete"))
+				}
 				ref = session.Screen.localInputLabelRef(label)
 			} else {
 				number, valid := contracts.JSONInteger(rawRef)
@@ -1106,6 +1109,7 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		if localInput {
 			delete(dispatchParams, "source")
 			delete(dispatchParams, "slot")
+			delete(dispatchParams, "finalForField")
 			delete(dispatchParams, "observationId")
 			delete(dispatchParams, "nodeRef")
 		}

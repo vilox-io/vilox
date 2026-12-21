@@ -597,7 +597,12 @@ func (session *Session) observedScreen(call ToolCall, object map[string]any) *li
 	for i := range screen.Nodes {
 		node := &screen.Nodes[i]
 		if node.LocalInputAvailable {
-			node.LocalInputLabel = session.LocalInputFields[node.ID]
+			label := session.LocalInputFields[node.ID]
+			if session.localInputComplete(label) {
+				node.LocalInputAvailable = false
+				continue
+			}
+			node.LocalInputLabel = label
 		}
 	}
 	return screen

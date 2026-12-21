@@ -31,6 +31,8 @@
 - `agent.cancel` 只停 loop，不级联取消它已发起的 run；取消运行走 `run.cancel` 显式操作。
 - approve 的人类闸门语义依赖部署拓扑：operator socket 是同用户 Unix socket，UI 的批准动作就是人类操作；autonomous agent 走 MCP 时 `vilox_agent` 的 `agent.approve` 在 scope 上属 `run`，是否收紧为 human-only 留待真实多宿主场景再评估。
 
+本机调用方可在某个已命名字段的最后一次 `agent.localInput` 中传入 `finalForField: true`。只有动作成功，Engine 才会在当前用户轮次内停止为该字段请求输入。其他字段和下一轮任务仍可正常填写。这个标记只说明本轮输入已用完，提交结果仍需依据新观察核验。
+
 ### 插件市场：catalog 接管浏览、安装与更新
 
 2026-12-07 最终落地：

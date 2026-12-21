@@ -170,7 +170,7 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 				continue
 			}
 			switch stage {
-			case "tool_params", "web_node_ref", "local_input_target", "non_tool_fields":
+			case "tool_params", "web_node_ref", "local_input_target", "local_input_complete", "non_tool_fields":
 				view.Feedback = map[string]string{"code": "AGENT_MODEL_ACTION_INVALID", "stage": stage}
 			}
 			break
@@ -219,14 +219,24 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 		if len(session.LocalInputFields) > 0 {
 			header += inputProgress
 			names := make([]string, 0, len(session.LocalInputFields))
+			var completed []string
 			for _, name := range session.LocalInputFields {
+				if session.localInputComplete(name) {
+					completed = append(completed, name)
+					continue
+				}
 				if session.Screen.localInputLabelRef(name) != 0 {
 					names = append(names, name)
 				}
 			}
 			sort.Strings(names)
+			if len(completed) > 0 {
+				sort.Strings(completed)
+				closed, _ := json.Marshal(completed)
+				header += "All local entries completed for this turn: " + string(closed) + ". Do not request these fields again. Submission and the resulting state must still be verified separately.\n"
+			}
 			encoded, _ := json.Marshal(names)
-			header += "Available local input labels on this screen: " + string(encoded) + ". If the required label is absent, reveal the field before requesting input.\n"
+			header += "Available local input labels on this screen: " + string(encoded) + ". Reveal an offscreen field only if it still needs input.\n"
 		}
 		return header + "Session:\n" + string(raw)
 	}
