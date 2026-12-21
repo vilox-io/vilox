@@ -831,12 +831,15 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 		result["act"] = reply.Act
 		outcome.NativeTiming = &reply.Act.Timing
 	}
-	switch reply.Status {
+	status, code := reply.Status, reply.Code
+	if interruption := nativeCompletionInterruption(reply); interruption != "" {
+		status, code = "interrupted", interruption
+	}
+	switch status {
 	case "completed":
 		result["status"] = "succeeded"
 		return outcome
 	case "rejected", "failed":
-		code := reply.Code
 		if code == "" {
 			code = "NATIVE_ACTION_FAILED"
 		}
@@ -845,7 +848,6 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 		outcome.Err = actOutcomeError{code: code, outcome: result}
 		return outcome
 	case "interrupted":
-		code := reply.Code
 		if code == "" {
 			code = "NATIVE_ACTION_INTERRUPTED"
 		}
@@ -904,11 +906,7 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 	input.Execution = reply
 	switch reply.Status {
 	case "completed":
-		if nativeCompletionUnsettled(reply) {
-			code := reply.Code
-			if !nativeCompletionCodeUnsettled(code) {
-				code = "NATIVE_ACTION_INTERRUPTED"
-			}
+		if code := nativeCompletionInterruption(reply); code != "" {
 			input.Settlement = "interrupted"
 			input.Partial = true
 			input.ErrorCode = code
@@ -956,8 +954,17 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 
 // A device may report completed while still flagging an unconfirmed mutation
 // or partial dispatch. Only a settled completion may claim settled_ok.
-func nativeCompletionUnsettled(reply contracts.NativeExecutionReply) bool {
-	return reply.Partial || nativeCompletionCodeUnsettled(reply.Code)
+func nativeCompletionInterruption(reply contracts.NativeExecutionReply) string {
+	if reply.Status != "completed" {
+		return ""
+	}
+	if nativeCompletionCodeUnsettled(reply.Code) {
+		return reply.Code
+	}
+	if reply.Partial {
+		return "NATIVE_ACTION_INTERRUPTED"
+	}
+	return ""
 }
 
 func nativeCompletionCodeUnsettled(code string) bool {
