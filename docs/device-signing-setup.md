@@ -276,12 +276,10 @@ the Engine and should be private to that user.
    first when Vilox signs the two executor HAPs for `dev.vilox.mobile`.
 2. `~/.vilox/harmony-signing/<bundle>.json` is the preferred complete identity
    for one application under test. The file name must be the bundle name plus
-   `.json`, and its `profile` must authorize that same bundle. When this file
-   is absent, Vilox falls back to the legacy global `harmony` object in
-   `~/.vilox/device-signing.json`; that object's `profiles` map is still
-   honored per bundle.
-3. `~/.vilox/device-signing.json` remains the compatibility source and the
-   place for manually managed shared material.
+   `.json`, and its `profile` must authorize that same bundle.
+3. Automatic signing writes shared keys and certificates to
+   `~/.vilox/device-signing.json`. The `harmony.profiles` map selects the
+   exact bundle when a dedicated document is absent.
 
 The executor stays independent even when an application under test reuses the
 same keystore or certificate. Do not copy a `dev.vilox.mobile` profile into an
@@ -304,7 +302,7 @@ A complete per-application document has the same fields as the global
 }
 ```
 
-The legacy global shape remains valid:
+Shared signing material uses this format:
 
 ```json
 {
@@ -314,7 +312,6 @@ The legacy global shape remains valid:
     "keyAlias": "debugKey",
     "keyPassword": "<plaintext or DevEco-encrypted hex>",
     "certPath": "/absolute/path/to/your-app.cer",
-    "profile": "/absolute/path/to/dev-vilox-mobile.p7b",
     "signAlg": "SHA256withECDSA",
     "materialDir": "/absolute/path/to/material",
     "profiles": {
@@ -342,7 +339,7 @@ profile, the new `.cer` no longer matches the old `.p7b`. Do **not** repair
 this by generating yet another key and CSR. In AppGallery Connect, apply for
 a new debug profile for the same bundle while selecting the same debug
 certificate named by `certPath`, download that `.p7b`, and update the
-executor document, the bundle's `<bundle>.json`, or the legacy
+executor document, the bundle's `<bundle>.json`, or the shared
 `harmony.profiles` entry that applies to it.
 
 ### Signing an application under test
@@ -351,7 +348,7 @@ When a run installs or freshens an unsigned application on a physical device,
 Vilox first looks for `~/.vilox/harmony-signing/<bundle>.json`. Create that
 file when the application needs a complete independent identity, for example
 when it uses a different certificate or keystore from the executor. If it is
-absent, the legacy global `harmony` object is read and `profiles[bundle]`
+absent, the shared `harmony` object is read and `profiles[bundle]`
 selects the application's `.p7b` while the surrounding keystore, certificate,
 and passwords are reused. Without either source, installation fails with
 `HARMONY_SIGNING_PROFILE_NOT_CONFIGURED`. Simulators install unsigned HAPs and

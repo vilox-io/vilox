@@ -87,15 +87,12 @@ func managedCLIReplacement() (string, bool, error) {
 	return cli, executable != cli, nil
 }
 
-func followManagedCLI() (bool, error) {
+func followManagedCLI() error {
 	cli, replace, err := managedCLIReplacement()
-	if err != nil {
-		return false, err
+	if err != nil || !replace {
+		return err
 	}
-	if replace {
-		return false, syscall.Exec(cli, append([]string{cli}, os.Args[1:]...), os.Environ())
-	}
-	return cli != "", nil
+	return syscall.Exec(cli, append([]string{cli}, os.Args[1:]...), os.Environ())
 }
 
 func followMCPUpdate() error {

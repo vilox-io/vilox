@@ -1,7 +1,6 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -372,74 +371,6 @@ export default defineConfig({
 	if err != nil || !found ||
 		updatedRecord.Platforms["android"].Artifact != "apps/lab-android.apk" {
 		t.Fatalf("updated record: found=%v record=%#v err=%v", found, updatedRecord, err)
-	}
-}
-
-func TestLabInstallLegacyConfigWithoutAppBuildsParseableConfig(t *testing.T) {
-	release := newLabTestRelease(t, "1.1.0", labTestArchiveSpec{
-		platform: "ios",
-		appID:    "dev.vilox.fixture",
-		artifact: "apps/lab-ios.app",
-	})
-	server := newLabTestServer(t)
-	existingArtifact := []byte("legacy android artifact")
-	customConfig := []byte(`import { defineConfig } from '@vilox/test';
-
-const id = 'dev.vilox.fixture';
-
-// keep outer config
-export default defineConfig({
-  run: { timeoutMs: 7654, note: 'keep, } text' },
-});
-`)
-	customCase := []byte("// legacy case\n")
-	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android": "dev.vilox.fixture",
-	}, map[string][]byte{
-		"apps/legacy-android.apk": existingArtifact,
-		labExampleManifest:        []byte(`{"name":"Legacy Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.fixture"}}`),
-		labExampleConfig:          customConfig,
-		labExampleCase:            customCase,
-	}, nil)
-	oldArtifact := setOldFileModTime(t, "apps/legacy-android.apk", workspace.Root)
-	oldCase := setOldFileModTime(t, labExampleCase, workspace.Root)
-
-	result := labInstallViaDispatch(t, server, workspace.WorkspaceID, map[string]any{
-		"platforms": []string{"ios"},
-	})
-	if got := strings.Join(release.archiveRequests(), ","); got != "ios.tar.gz" {
-		t.Fatalf("legacy add downloaded %s, want only ios.tar.gz", got)
-	}
-	if result.Version != "" || result.Tag != "" {
-		t.Fatalf("legacy add reported fabricated version %q / %q", result.Version, result.Tag)
-	}
-	if _, err := os.Stat(filepath.Join(workspace.Root, filepath.FromSlash(labInstallRecordPath))); !os.IsNotExist(err) {
-		t.Fatalf("legacy add fabricated install record: %v", err)
-	}
-	assertFileUnchanged(t, "apps/legacy-android.apk", workspace.Root, existingArtifact, oldArtifact)
-	assertFileUnchanged(t, labExampleCase, workspace.Root, customCase, oldCase)
-
-	configRaw, err := os.ReadFile(filepath.Join(workspace.Root, labExampleConfig))
-	if err != nil {
-		t.Fatalf("read merged config: %v", err)
-	}
-	config := string(configRaw)
-	if !strings.Contains(config, "// keep outer config") ||
-		!strings.Contains(config, "timeoutMs: 7654") ||
-		!strings.Contains(config, "note: 'keep, } text'") {
-		t.Fatalf("outer config fields or comments lost:\n%s", config)
-	}
-	assertLabConfigPlatforms(t, configRaw, map[string]labConfigPlatformFields{
-		"android": {AppID: "dev.vilox.fixture", Artifact: "apps/legacy-android.apk"},
-		"ios":     {AppID: "dev.vilox.fixture", Artifact: "apps/lab-ios.app"},
-	})
-
-	exampleRaw, err := os.ReadFile(filepath.Join(workspace.Root, labExampleManifest))
-	if err != nil {
-		t.Fatalf("read merged example: %v", err)
-	}
-	if !bytes.Contains(exampleRaw, []byte(`"ios": "dev.vilox.fixture"`)) {
-		t.Fatalf("legacy example not merged:\n%s", exampleRaw)
 	}
 }
 

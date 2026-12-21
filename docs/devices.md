@@ -97,7 +97,7 @@ Vilox 发布未签名的 Android APK、鸿蒙 HAP 和 iOS 真机执行器。Andr
     "keyAlias": "debugKey",
     "keyPassword": "密钥密码或 DevEco 加密值",
     "certPath": "~/.ohos/config/your-app.cer",
-    "profile": "~/.ohos/config/your-app.p7b",
+    "profiles": { "dev.vilox.mobile": "~/.ohos/config/your-app.p7b" },
     "signAlg": "SHA256withECDSA",
     "materialDir": "~/.ohos/config/material"
   }

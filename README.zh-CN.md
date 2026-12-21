@@ -22,7 +22,6 @@
 
 本文适用于 Vilox 0.4.0。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
 
-已有旧版 CLI 时，请先阅读[升级说明](#升级)。
 
 ```sh
 brew install openssl@3
@@ -226,7 +225,7 @@ vilox engine start
 ```
 
 Runtime 更新后，在每台设备下次运行前重新准备设备。重启已打开的 MCP 进程，让它加载新的工具目录。
-独立 CLI 即使选中了新 Runtime 仍会固定运行旧程序，因此需要[迁移一次](packaging/upgrade.md#migrate-a-standalone-cli-once)，并让 shell 与 MCP 宿主都指向启动器。
+让 shell 和 MCP 宿主都指向受管启动器。
 遇到 `ENGINE_HANDSHAKE_FAILED` 时，[核对 CLI 与 Engine 的契约](docs/troubleshooting.md#engine_handshake_failed)。
 
 ## 源码构建

@@ -85,8 +85,7 @@ func helpCommand(args []string) int {
 }
 
 func run() int {
-	managed, err := followManagedCLI()
-	if err != nil {
+	if err := followManagedCLI(); err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
 	}
@@ -237,7 +236,7 @@ func run() int {
 	// vilox update publishes a verified payload locally and only then nudges
 	// the Engine; the download/verify/stage chain never lives inside the RPC.
 	if args[0] == "update" {
-		return updateCommand(*root, *socket, args[1:], managed)
+		return updateCommand(*root, *socket, args[1:])
 	}
 	method, params, parseErr := catalogInvocation(args)
 	if parseErr != nil {

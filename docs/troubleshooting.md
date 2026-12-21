@@ -267,27 +267,11 @@ iOS 特有：无障碍树给出了目标的位置，但屏幕像素上该位置�
 
 ## Engine 与权限
 
-### 迁移旧版独立 CLI
-
-v0.0.8 和 v0.0.9 的旧安装器复制了独立可执行文件。`vilox update` 切换 Runtime 后，旧 CLI 和 MCP 宿主仍可能使用旧契约。使用独立 CLI 时，更新结果中的 `cliMigration` 会提示迁移。
-
-从 v0.1.0 起，官方安装器提供受管启动器。准备好 OpenSSL 3 或更新版本，选一个 **Runtime 目录之外的空目录**作为 `VILOX_BIN`。以下示例适用于已使用正式包 v0.0.9、希望保留该版本的用户。若示例目录已占用，请换一个新目录。
-
-```sh
-export VILOX_BIN="$HOME/.local/vilox/bin"
-curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | VILOX_VERSION=0.0.9 sh
-export PATH="$VILOX_BIN:$PATH"
-command -v vilox
-vilox version
-```
-
-安装输出应包含 `installed with the managed launcher`，`command -v vilox` 应指向新目录。将该目录放在 shell 启动配置的 `PATH` 最前面。将 MCP 宿主的命令设为启动器的绝对路径，参数为 `mcp`。后续通过 `vilox update` 升级，更新后重启已打开的 MCP 进程。[安装与迁移指南](../packaging/upgrade.md#migrate-a-standalone-cli-once)
-
 ### `ENGINE_HANDSHAKE_FAILED`
 
 CLI 或 MCP 调用 Engine 时会同时校验 `protocolVersion` 和 `schemaHash`。即使两边协议版本都是 `2.0.0`，契约哈希不同也会导致握手失败。
 
-1. 用 `command -v vilox` 核对入口。用 `vilox version` 比较 `version` 和 `runtime.version`。若命中旧独立 CLI，按[一次性迁移步骤](#迁移旧版独立-cli)切换到启动器。
+1. 用 `command -v vilox` 核对入口。用 `vilox version` 比较 `version` 和 `runtime.version`。确认 shell 和 MCP 宿主使用同一个受管启动器。
 2. Engine 可连接时，比较顶层 `protocolVersion`、`schemaHash` 与 `daemon` 中的同名字段。刚升级且 Engine 仍有任务时，等请求和设备会话结束，再检查交接结果。缺少 `daemon` 时用 `vilox engine status` 查看实例状态。
 3. 用 `vilox workspace list` 验证 CLI。MCP 宿主重启进程后，调用 `vilox_workspace` 并传入 `{"action":"list"}` 验证连接。`tools/list` 只读取客户端本地目录。
 

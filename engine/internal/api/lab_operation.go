@@ -53,11 +53,9 @@ type labInstallRequest struct {
 }
 
 type labWorkspaceState struct {
-	workspace   contracts.Workspace
-	found       bool
-	record      labInstallRecord
-	recordFound bool
-	platforms   map[string]labInstalledPlatform
+	workspace contracts.Workspace
+	found     bool
+	record    labInstallRecord
 }
 
 func (s *Server) labOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
@@ -150,10 +148,7 @@ func (s *Server) labInstall(ctx context.Context, p authz.Principal, r contracts.
 		}
 		casePresent = present && len(bytes.TrimSpace(raw)) > 0
 	}
-	existingVersion := ""
-	if initial.found && initial.recordFound {
-		existingVersion = initial.record.Version
-	}
+	existingVersion := initial.record.Version
 	fetchVersion := request.version
 	if fetchVersion == "" && existingVersion != "" {
 		fetchVersion = existingVersion
@@ -161,10 +156,10 @@ func (s *Server) labInstall(ctx context.Context, p authz.Principal, r contracts.
 	// Adding a platform keeps the installed Lab release version and existing
 	// platforms. An explicit different version replaces every installed
 	// platform so a recorded Lab never reports a mixed version.
-	wholeUpdate := initial.found && request.version != "" && (!initial.recordFound || request.version != existingVersion)
+	wholeUpdate := initial.found && request.version != "" && request.version != existingVersion
 	targets := append([]string{}, request.platforms...)
 	if wholeUpdate {
-		for _, platform := range canonicalLabPlatforms(initial.platforms) {
+		for _, platform := range canonicalLabPlatforms(initial.record.Platforms) {
 			found := false
 			for _, target := range targets {
 				if target == platform {
@@ -180,7 +175,7 @@ func (s *Server) labInstall(ctx context.Context, p authz.Principal, r contracts.
 	}
 	var needed []string
 	for _, platform := range targets {
-		entry := initial.platforms[platform]
+		entry := initial.record.Platforms[platform]
 		if !wholeUpdate && initial.found && casePresent &&
 			labInstalledPlatformReady(initial.workspace.Root, platform, entry) {
 			continue
@@ -188,13 +183,10 @@ func (s *Server) labInstall(ctx context.Context, p authz.Principal, r contracts.
 		needed = append(needed, platform)
 	}
 	if len(needed) == 0 && initial.found {
-		version, tag := "", ""
-		if initial.recordFound {
-			version, tag = initial.record.Version, initial.record.Tag
-		}
-		projected, changed := projectLabWorkspace(initial.workspace, initial.platforms, version)
+		version, tag := initial.record.Version, initial.record.Tag
+		projected, changed := projectLabWorkspace(initial.workspace, initial.record.Platforms, version)
 		if !changed {
-			return labInstallResult(projected, initial.platforms, version, tag), nil
+			return labInstallResult(projected, initial.record.Platforms, version, tag), nil
 		}
 	}
 	var release labReleaseMetadata
@@ -300,7 +292,6 @@ func (s *Server) loadLabWorkspaceState(ctx context.Context, p authz.Principal, w
 		}
 	}
 	if !state.found {
-		state.platforms = map[string]labInstalledPlatform{}
 		return state, nil
 	}
 	if err := checkManagedRoot(s.Store.Root, state.workspace.Root); err != nil {
@@ -310,19 +301,10 @@ func (s *Server) loadLabWorkspaceState(ctx context.Context, p authz.Principal, w
 	if err != nil {
 		return state, err
 	}
+	if !found {
+		return state, errors.New("LAB_INSTALL_METADATA_INVALID")
+	}
 	state.record = record
-	state.recordFound = found
-	state.platforms = map[string]labInstalledPlatform{}
-	if found {
-		for platform, entry := range record.Platforms {
-			state.platforms[platform] = entry
-		}
-	}
-	for platform, entry := range s.discoverLabBundledPlatforms(ctx, state.workspace.Root, state.workspace.Apps) {
-		if _, exists := state.platforms[platform]; !exists {
-			state.platforms[platform] = entry
-		}
-	}
 	return state, nil
 }
 
@@ -409,7 +391,10 @@ func (s *Server) commitLabInstall(
 		if err != nil {
 			return err
 		}
-		if recordFound && len(prepared) > 0 && existingRecord.Version != release.Version {
+		if !recordFound || existingRecord.Version != state.record.Version {
+			return errors.New("LAB_INSTALL_CHANGED")
+		}
+		if len(prepared) > 0 && existingRecord.Version != release.Version {
 			ready := map[string]bool{}
 			for _, item := range prepared {
 				ready[item.platform] = true
@@ -421,7 +406,7 @@ func (s *Server) commitLabInstall(
 			}
 		}
 		entries := map[string]labInstalledPlatform{}
-		for platform, entry := range state.platforms {
+		for platform, entry := range existingRecord.Platforms {
 			entries[platform] = entry
 		}
 		for _, item := range prepared {
@@ -430,28 +415,10 @@ func (s *Server) commitLabInstall(
 		if len(entries) == 0 {
 			return errors.New("LAB_INSTALL_EMPTY")
 		}
-		wholeUpdate := request.version != "" && len(prepared) > 0 &&
-			(!recordFound || request.version != existingRecord.Version)
-
-		version, tag := "", ""
-		if recordFound {
-			version, tag = existingRecord.Version, existingRecord.Tag
-		}
-		writeRecord := false
+		wholeUpdate := request.version != "" && len(prepared) > 0 && request.version != existingRecord.Version
+		version, tag := existingRecord.Version, existingRecord.Tag
 		if len(prepared) > 0 {
-			switch {
-			case wholeUpdate:
-				version, tag = release.Version, release.Tag
-				writeRecord = true
-			case recordFound:
-				if releaseFetched && release.Version != existingRecord.Version {
-					return errors.New("LAB_INSTALL_CHANGED")
-				}
-				writeRecord = true
-			case len(state.platforms) == 0:
-				version, tag = release.Version, release.Tag
-				writeRecord = true
-			}
+			version, tag = release.Version, release.Tag
 		}
 		updated, _ = projectLabWorkspace(state.workspace, entries, version)
 		if err := validateWorkspace(updated); err != nil {
@@ -496,20 +463,15 @@ func (s *Server) commitLabInstall(
 				}
 			}
 
-			// A legacy Lab without a marker keeps its existing platforms without
-			// claiming they came from this release. Only a clean install or an
-			// explicit whole-Lab version update writes a record.
-			if writeRecord {
-				record := labInstallRecord{
-					Version:   version,
-					Tag:       tag,
-					Case:      labExampleCase,
-					Platforms: entries,
-				}
-				recordBytes, err = renderLabInstallRecord(record)
-				if err != nil {
-					return err
-				}
+			record := labInstallRecord{
+				Version:   version,
+				Tag:       tag,
+				Case:      labExampleCase,
+				Platforms: entries,
+			}
+			recordBytes, err = renderLabInstallRecord(record)
+			if err != nil {
+				return err
 			}
 		}
 		backupDir, err = s.applyLabWorkspaceUpdate(

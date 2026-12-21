@@ -46,52 +46,29 @@ type HarmonySigningConfig struct {
 	Profile       string `json:"profile"`
 	SignAlg       string `json:"signAlg"`
 	MaterialDir   string `json:"materialDir"`
-	// Profiles maps a bundle name to its own debug profile. A HarmonyOS debug
-	// profile authorizes exactly one bundle, so the executor profile that signs
-	// dev.vilox.mobile cannot sign an application under test. Operators reuse the
-	// same keystore, certificate, and passwords across bundles and only add one
-	// .p7b per bundle here. The legacy single Profile field remains valid for the
-	// executor bundle so an existing configuration keeps working unchanged.
-	Profiles map[string]string `json:"profiles,omitempty"`
 }
 
-// harmonyExecutorBundle is the fixed bundle name of the vilox device executor.
-// The legacy single-profile configuration is interpreted as authorizing this
-// bundle, which is exactly what executor preparation has always signed.
 const harmonyExecutorBundle = "dev.vilox.mobile"
 
-// ResolveProfile selects the debug profile for one target bundle. A bundle
-// present in the per-bundle map wins; otherwise the legacy single profile is
-// the answer for the executor bundle only, never a fallback for an application
-// under test. Using the executor profile for a foreign bundle would fail
-// validation anyway, so the honest answer for an unconfigured application is
-// the empty path, which the caller surfaces as a missing-profile instruction.
-func (c HarmonySigningConfig) ResolveProfile(bundle string) string {
-	if c.Profiles != nil {
-		if profile, ok := c.Profiles[bundle]; ok {
-			return profile
-		}
-	}
-	if bundle == harmonyExecutorBundle {
-		return c.Profile
-	}
-	return ""
-}
-
-// LoadHarmonySigningConfig reads the user-level HarmonyOS signing selection:
-// ~/.vilox/device-signing.json {"harmony":{"storeFile":...,"storePassword":...,
-// "keyAlias":...,"keyPassword":...,"certPath":...,"profile":...,"signAlg":...}}.
-func LoadHarmonySigningConfig() (HarmonySigningConfig, error) {
+// Auto-signing shares a keystore, but each profile authorizes one bundle.
+func loadSharedHarmonySigningConfig(bundle string) (HarmonySigningConfig, error) {
 	var document struct {
-		Harmony *HarmonySigningConfig `json:"harmony"`
+		Harmony struct {
+			HarmonySigningConfig
+			Profiles map[string]string `json:"profiles"`
+		} `json:"harmony"`
 	}
 	if err := deviceSigningDocument(&document); errors.Is(err, os.ErrNotExist) {
 		return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_REQUIRED")
 	} else if err != nil {
 		return HarmonySigningConfig{}, err
 	}
-	config := document.Harmony
-	return validateHarmonySigningConfig(config)
+	config := document.Harmony.HarmonySigningConfig
+	config.Profile = document.Harmony.Profiles[bundle]
+	if config.Profile == "" && bundle != harmonyExecutorBundle {
+		return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_PROFILE_NOT_CONFIGURED")
+	}
+	return validateHarmonySigningMaterial(&config)
 }
 
 func LoadHarmonyExecutorSigningConfig() (HarmonySigningConfig, error) {
@@ -101,16 +78,15 @@ func LoadHarmonyExecutorSigningConfig() (HarmonySigningConfig, error) {
 	}
 	var config HarmonySigningConfig
 	if err := readJSONFile(path, 1<<20, &config); errors.Is(err, os.ErrNotExist) {
-		return LoadHarmonySigningConfig()
+		return loadSharedHarmonySigningConfig(harmonyExecutorBundle)
 	} else if err != nil {
 		return HarmonySigningConfig{}, err
 	}
-	return validateHarmonySigningConfig(&config)
+	return validateHarmonySigningMaterial(&config)
 }
 
 func ValidateHarmonyExecutorSigningConfig(config HarmonySigningConfig) (HarmonySigningConfig, error) {
-	config.Profiles = nil
-	return validateHarmonySigningConfig(&config)
+	return validateHarmonySigningMaterial(&config)
 }
 
 func saveHarmonySigningConfig(path, tempPattern string, config HarmonySigningConfig) error {
@@ -164,30 +140,15 @@ func harmonyAppSigningPath(bundle string) (string, error) {
 }
 
 // ValidateHarmonyAppSigningConfig validates one application bundle's complete
-// signing identity. Unlike the legacy executor config, the profile is selected
-// by the enclosing per-bundle document, so it must be present in Profile.
-// The returned in-memory config binds that profile to the enclosing bundle so
-// the shared ResolveProfile path can consume it directly.
+// signing identity before importing its bundle-specific document.
 func ValidateHarmonyAppSigningConfig(bundle string, config HarmonySigningConfig) (HarmonySigningConfig, error) {
 	if err := validateHarmonySigningBundle(bundle); err != nil {
 		return HarmonySigningConfig{}, err
 	}
-	if config.Profile == "" {
-		return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_REQUIRED")
-	}
-	config.Profiles = nil
-	validated, err := validateHarmonySigningMaterial(&config)
-	if err != nil {
-		return HarmonySigningConfig{}, err
-	}
-	validated.Profiles = map[string]string{bundle: validated.Profile}
-	return validated, nil
+	return validateHarmonySigningMaterial(&config)
 }
 
-// LoadHarmonyAppSigningConfig reads ~/.vilox/harmony-signing/<bundle>.json.
-// When no per-application document exists, the legacy global harmony document
-// remains the compatibility source; its per-bundle Profiles map is still
-// honored by ResolveProfile.
+// LoadHarmonyAppSigningConfig prefers the identity imported for this bundle.
 func LoadHarmonyAppSigningConfig(bundle string) (HarmonySigningConfig, error) {
 	path, err := harmonyAppSigningPath(bundle)
 	if err != nil {
@@ -195,7 +156,7 @@ func LoadHarmonyAppSigningConfig(bundle string) (HarmonySigningConfig, error) {
 	}
 	var config HarmonySigningConfig
 	if err := readJSONFile(path, 1<<20, &config); errors.Is(err, os.ErrNotExist) {
-		return LoadHarmonySigningConfig()
+		return loadSharedHarmonySigningConfig(bundle)
 	} else if err != nil {
 		return HarmonySigningConfig{}, err
 	}
@@ -207,10 +168,6 @@ func SaveHarmonyAppSigningConfig(bundle string, config HarmonySigningConfig) err
 	if err != nil {
 		return err
 	}
-	// Profiles is only the in-memory binding that lets ResolveProfile consume
-	// a single-bundle document. The document itself stores the one Profile
-	// field named by its file name.
-	config.Profiles = nil
 	return saveHarmonySigningConfig(path, ".harmony-app-signing-*", config)
 }
 
@@ -222,23 +179,8 @@ func harmonyExecutorSigningPath() (string, error) {
 	return filepath.Join(home, ".vilox", "harmony-runner-signing.json"), nil
 }
 
-func validateHarmonySigningConfig(config *HarmonySigningConfig) (HarmonySigningConfig, error) {
-	validated, err := validateHarmonySigningMaterial(config)
-	if err != nil {
-		return HarmonySigningConfig{}, err
-	}
-	// The executor bundle must always be signable, either through the legacy
-	// single profile or through its per-bundle entry. A configuration that can
-	// sign applications but not the executor leaves preparation itself broken,
-	// which is a configuration defect rather than a runtime answer.
-	if validated.ResolveProfile(harmonyExecutorBundle) == "" {
-		return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_REQUIRED")
-	}
-	return validated, nil
-}
-
 func validateHarmonySigningMaterial(config *HarmonySigningConfig) (HarmonySigningConfig, error) {
-	if config == nil || config.StoreFile == "" || config.StorePassword == "" || config.KeyAlias == "" ||
+	if config == nil || config.Profile == "" || config.StoreFile == "" || config.StorePassword == "" || config.KeyAlias == "" ||
 		config.KeyPassword == "" || config.CertPath == "" {
 		return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_REQUIRED")
 	}
@@ -247,7 +189,7 @@ func validateHarmonySigningMaterial(config *HarmonySigningConfig) (HarmonySignin
 			return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_INVALID")
 		}
 	}
-	if config.Profile != "" && strings.ContainsAny(config.Profile, "\x00\r\n") {
+	if strings.ContainsAny(config.Profile, "\x00\r\n") {
 		return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_INVALID")
 	}
 	var err error
@@ -262,20 +204,8 @@ func validateHarmonySigningMaterial(config *HarmonySigningConfig) (HarmonySignin
 	if config.CertPath, err = CleanLocalSigningPath(config.CertPath); err != nil {
 		return HarmonySigningConfig{}, fmt.Errorf("HARMONY_SIGNING_CERT_INVALID: %w", err)
 	}
-	if config.Profile != "" {
-		if config.Profile, err = CleanLocalSigningPath(config.Profile); err != nil {
-			return HarmonySigningConfig{}, fmt.Errorf("HARMONY_SIGNING_PROFILE_INVALID: %w", err)
-		}
-	}
-	for bundle, profile := range config.Profiles {
-		if strings.ContainsAny(bundle, "\x00\r\n") || strings.ContainsAny(profile, "\x00\r\n") {
-			return HarmonySigningConfig{}, errors.New("HARMONY_SIGNING_CONFIG_INVALID")
-		}
-		clean, cleanErr := CleanLocalSigningPath(profile)
-		if cleanErr != nil {
-			return HarmonySigningConfig{}, fmt.Errorf("HARMONY_SIGNING_PROFILE_INVALID: %w", cleanErr)
-		}
-		config.Profiles[bundle] = clean
+	if config.Profile, err = CleanLocalSigningPath(config.Profile); err != nil {
+		return HarmonySigningConfig{}, fmt.Errorf("HARMONY_SIGNING_PROFILE_INVALID: %w", err)
 	}
 	if config.SignAlg == "" {
 		config.SignAlg = "SHA256withECDSA"

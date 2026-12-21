@@ -553,9 +553,6 @@ func writeSigningConfig(paths materialPaths, password, bundle, profilePath strin
 	}
 	profiles[bundle] = profilePath
 	harmony["profiles"] = profiles
-	if bundle == "dev.vilox.mobile" {
-		harmony["profile"] = profilePath
-	}
 	document["harmony"] = harmony
 	raw, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {

@@ -1,9 +1,7 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -158,57 +156,5 @@ func TestWorkspaceProjectionUsesInstallRecordVersion(t *testing.T) {
 	listed = listedWorkspace(t, listWorkspacesViaDispatch(t, server), workspace.WorkspaceID)
 	if listed.ExampleVersion != "1.2.3" {
 		t.Fatalf("workspace list after update = %q, want 1.2.3", listed.ExampleVersion)
-	}
-}
-
-func TestWorkspaceLegacyLabWithoutRecordHasUnknownVersion(t *testing.T) {
-	server := newLabTestServer(t)
-	workspace := seedLabWorkspace(t, server, labApplicationID, map[string]string{
-		"android": "dev.vilox.fixture",
-	}, map[string][]byte{
-		"apps/legacy-android.apk": []byte("legacy android artifact"),
-		labExampleManifest:        []byte(`{"name":"Lab","case":"cases/first-run.vilox.ts","apps":{"android":"dev.vilox.fixture"}}`),
-		labExampleConfig:          []byte(archiveConfig("android", "dev.vilox.fixture", "apps/legacy-android.apk")),
-		labExampleCase:            []byte(labTestCaseSource),
-	}, nil)
-	ctx := context.Background()
-
-	got, err := server.workspace(ctx, workspace.WorkspaceID)
-	if err != nil {
-		t.Fatalf("read legacy Lab workspace: %v", err)
-	}
-	if got.ExampleVersion != "" {
-		t.Fatalf("legacy workspace read fabricated version %q", got.ExampleVersion)
-	}
-	listed := listedWorkspace(t, listWorkspacesViaDispatch(t, server), workspace.WorkspaceID)
-	if listed.ExampleVersion != "" {
-		t.Fatalf("legacy workspace list fabricated version %q", listed.ExampleVersion)
-	}
-	encoded, err := json.Marshal(listed)
-	if err != nil {
-		t.Fatalf("marshal legacy workspace: %v", err)
-	}
-	if bytes.Contains(encoded, []byte(`"exampleVersion"`)) {
-		t.Fatalf("legacy workspace JSON contains exampleVersion: %s", encoded)
-	}
-
-	raw, err := server.workspaceOperation(ctx, authz.Operator(), contracts.APIRequest{
-		Method:      "workspace.update",
-		WorkspaceID: workspace.WorkspaceID,
-		Params: map[string]any{
-			"workspaceId": workspace.WorkspaceID,
-			"name":        "Legacy Lab Renamed",
-		},
-	})
-	if err != nil {
-		t.Fatalf("workspace.update legacy Lab: %v", err)
-	}
-	updated := raw.(contracts.Workspace)
-	if updated.ExampleVersion != "" {
-		t.Fatalf("legacy workspace.update fabricated version %q", updated.ExampleVersion)
-	}
-	listed = listedWorkspace(t, listWorkspacesViaDispatch(t, server), workspace.WorkspaceID)
-	if listed.ExampleVersion != "" {
-		t.Fatalf("legacy workspace list after update fabricated version %q", listed.ExampleVersion)
 	}
 }

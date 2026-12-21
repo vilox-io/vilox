@@ -23,7 +23,7 @@ import (
 // download, verify, stage and publish through runtimecontrol.Install — then,
 // and only then, nudge the Engine over the operator socket. The Engine never
 // downloads or replaces its own payload bytes.
-func updateCommand(root, socket string, args []string, managed bool) int {
+func updateCommand(root, socket string, args []string) int {
 	flags := flag.NewFlagSet("update", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	runtimeDir := flags.String("runtime", "", "verified payload directory to publish instead of a feed download")
@@ -53,7 +53,7 @@ func updateCommand(root, socket string, args []string, managed bool) int {
 			return cliErrorExit(readErr)
 		}
 		if readErr == nil && !selfupdate.Newer(release.Version, active.Version) {
-			return reportUpdate(paths, active, managed, true, nil, nil)
+			return reportUpdate(paths, active, true, nil, nil)
 		}
 		staged, stageErr := selfupdate.Stage(budget, release, filepath.Join(paths.Root, "versions"))
 		if stageErr != nil {
@@ -74,7 +74,7 @@ func updateCommand(root, socket string, args []string, managed bool) int {
 	ctx, cancel := context.WithTimeout(operation, 10*time.Second)
 	defer cancel()
 	update, notifyErr := notifyEngine(ctx, root, socket)
-	return reportUpdate(paths, installed, managed, false, update, notifyErr)
+	return reportUpdate(paths, installed, false, update, notifyErr)
 }
 
 func notifyEngine(ctx context.Context, root, socket string) (*contracts.UpdateStatus, error) {
@@ -101,7 +101,7 @@ func notifyEngine(ctx context.Context, root, socket string) (*contracts.UpdateSt
 	return &update, nil
 }
 
-func reportUpdate(paths runtimecontrol.Paths, installed runtimecontrol.Installed, managed, current bool, update *contracts.UpdateStatus, notifyErr error) int {
+func reportUpdate(paths runtimecontrol.Paths, installed runtimecontrol.Installed, current bool, update *contracts.UpdateStatus, notifyErr error) int {
 	active, cli, err := activeCLI(paths, "")
 	if err == nil && active != installed {
 		err = errors.New("UPDATE_SELECTION_CHANGED: another installation changed the active runtime")
@@ -114,9 +114,6 @@ func reportUpdate(paths runtimecontrol.Paths, installed runtimecontrol.Installed
 		"installed": installed,
 		"cli":       cli,
 		"restarted": false,
-	}
-	if !managed {
-		out["cliMigration"] = "This standalone executable stays pinned. Use scripts/install.sh once and point your shell and MCP host at its launcher."
 	}
 	if current {
 		out["current"] = true

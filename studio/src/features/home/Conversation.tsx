@@ -176,18 +176,10 @@ function groundingRegions(value: unknown): GroundingRegion[] {
 }
 
 function observationGrounding(result: Record<string, unknown> | undefined) {
-  let description = textValue(result?.description);
+  const description = textValue(result?.description);
   const grounding = isRecord(result?.grounding) ? result.grounding : undefined;
   let regions = groundingRegions(grounding?.regions);
   if (regions.length === 0) regions = groundingRegions(result?.regions);
-  if (!grounding && regions.length === 0 && description) {
-    const legacy = parseRecord(description);
-    if (legacy && typeof legacy.description === "string"
-      && typeof legacy.evidenceRef === "string" && legacy.evidenceRef.trim()) {
-      description = textValue(legacy.description) ?? description;
-      regions = groundingRegions(legacy.regions);
-    }
-  }
   return { description, regions };
 }
 

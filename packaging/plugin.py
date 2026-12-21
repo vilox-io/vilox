@@ -258,10 +258,8 @@ def trash_replace(path):
     shutil.move(str(path), str(destination))
 
 
-def build(output, sign_identity=None, unsigned=False, runner_profile=None, without_ios_physical=False):
+def build(output, sign_identity=None, unsigned=False, without_ios_physical=False):
     selection = signing_selection(sign_identity, unsigned)
-    if runner_profile:
-        raise SystemExit('The physical executors ship unsigned for local re-signing at preparation; --runner-profile is no longer a build input')
     output = output.resolve()
     if output.exists():
         trash_replace(output)
@@ -735,7 +733,6 @@ def main():
     signing = item.add_mutually_exclusive_group(required=True)
     signing.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
     signing.add_argument('--unsigned', action='store_true', help='explicit unsigned development candidate; cannot replace an existing certificate-backed identity')
-    item.add_argument('--runner-profile', help='rejected legacy build-time signing input; physical executors ship unsigned and are re-signed at device preparation')
     item.add_argument('--without-ios-physical', action='store_true', help='explicitly build without the physical iOS executor; simulators remain supported')
     for name in ['verify', 'install', 'install-cli']:
         item = sub.add_parser(name); item.add_argument('--plugin', type=Path, required=True)
@@ -746,7 +743,7 @@ def main():
     args = parser.parse_args()
     if args.action == 'build':
         build(args.output, args.sign_identity, unsigned=args.unsigned,
-              runner_profile=args.runner_profile, without_ios_physical=args.without_ios_physical)
+              without_ios_physical=args.without_ios_physical)
     elif args.action == 'verify': verify(args.plugin)
     elif args.action == 'install': install(args.plugin, args.destination)
     elif args.action == 'install-cli': install_cli(args.plugin, args.destination)

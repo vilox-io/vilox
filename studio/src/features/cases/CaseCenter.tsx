@@ -273,22 +273,12 @@ function workspaceAppOptions(
       });
     }
   }
-  const configuredTargets = new Set(Object.values(workspaceInfo?.apps ?? {}).map(value => value.trim()));
   for (const row of rows) {
     const ids = rowAppIds(row);
     const catalogAppName = ids.length === 1 ? row.detail.appName?.trim() || "" : "";
     for (const id of ids) {
       if (apps.has(id)) continue;
-      const matchesLegacyDefault = workspaceInfo
-        && !workspaceInfo.appId?.trim()
-        && !(workspaceInfo.applications ?? []).length
-        && configuredTargets.has(id);
-      apps.set(id, {
-        id,
-        name: matchesLegacyDefault
-          ? workspaceInfo.name?.trim() || catalogAppName || id
-          : catalogAppName || id,
-      });
+      apps.set(id, { id, name: catalogAppName || id });
     }
   }
   const items = [...apps.values()].sort((left, right) =>

@@ -437,9 +437,7 @@ vilox engine start
 ```
 
 After a runtime update, prepare each device again before its next run. Restart
-any open MCP process so it loads the new tool catalog. A standalone CLI remains
-pinned even after it selects a runtime, so [migrate once](packaging/upgrade.md#migrate-a-standalone-cli-once)
-and point your shell and MCP host at the launcher. For
+any open MCP process so it loads the new tool catalog. Point your shell and MCP host at the launcher. For
 `ENGINE_HANDSHAKE_FAILED`, [check the CLI and Engine](docs/troubleshooting.md#engine_handshake_failed).
 
 <a id="install-from-source"></a>

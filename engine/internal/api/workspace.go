@@ -222,13 +222,11 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 			if err != nil {
 				return nil, err
 			}
-			if err := validateLabWorkspaceUpdate(x, state.platforms); err != nil {
+			if err := validateLabWorkspaceUpdate(x, state.record.Platforms); err != nil {
 				return nil, err
 			}
-			labEntries = state.platforms
-			if state.recordFound {
-				labVersion = state.record.Version
-			}
+			labEntries = state.record.Platforms
+			labVersion = state.record.Version
 		}
 		if x["name"] != nil {
 			w.Name = str(x, "name")

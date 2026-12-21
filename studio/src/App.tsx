@@ -79,11 +79,7 @@ function WorkspaceMenu({
         items={[
           ...workspaces.map(item => {
             const duplicate = workspaces.some(other => other.workspaceId !== item.workspaceId && other.name === item.name);
-            const legacyExample = Boolean(item.exampleCase) && item.managed !== true;
-            const pathLabel = duplicate ? item.root : item.managed ? "" : lastPathSegment(item.root);
-            const subtitle = legacyExample
-              ? ["旧版示例（非托管）", pathLabel].filter(Boolean).join(" · ")
-              : pathLabel;
+            const subtitle = duplicate ? item.root : item.managed ? "" : lastPathSegment(item.root);
             return {
               label: (
                 <span className="workspace-menu-option">

@@ -582,7 +582,7 @@ func (p *Provider) ImportExecutorSigning(ctx context.Context, device contracts.D
 // sign the HAP. It performs no signing write, so an application import can be
 // validated without substituting the executor HAP for that application.
 func validateSigningMaterialForBundle(ctx context.Context, java, tool string, config providers.HarmonySigningConfig, bundle, udid string) error {
-	profile := config.ResolveProfile(bundle)
+	profile := config.Profile
 	if profile == "" {
 		return errors.New("HARMONY_SIGNING_PROFILE_NOT_CONFIGURED")
 	}
@@ -649,13 +649,13 @@ func (p *Provider) ImportAppSigning(ctx context.Context, device contracts.Device
 // bundle is being signed. The caller resolves the bundle once and every input
 // must carry that same bundle, because a single profile cannot authorize two.
 func (p *Provider) signHAPsWithConfig(ctx context.Context, config providers.HarmonySigningConfig, bundle, udid string, unsigned []string) error {
-	profile := config.ResolveProfile(bundle)
+	profile := config.Profile
 	if profile == "" {
 		// The application under test has no configured profile. This is the
 		// explicit operator-actionable answer: a HarmonyOS debug profile is
 		// per-bundle, so signing this application requires registering its
 		// bundle in AppGallery Connect and configuring the resulting .p7b
-		// through the application signing import or the legacy global document.
+		// through the application signing import or the shared per-bundle profile map.
 		return errors.New("HARMONY_SIGNING_PROFILE_NOT_CONFIGURED")
 	}
 	tool, err := p.hapSignTool()
