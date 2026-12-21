@@ -73,22 +73,46 @@ type ProductEntry struct {
 	Directory bool   `json:"directory"`
 }
 
+// Expand only the leading Xcode path component. The resolved filesystem
+// path is literal and may itself contain double underscores.
+func productPath(path, root, host string) (string, error) {
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	token, suffix, _ := strings.Cut(path, "/")
+	var base string
+	switch token {
+	case "__TESTROOT__":
+		base = root
+	case "__TESTHOST__":
+		base = host
+	}
+	if !filepath.IsAbs(base) || strings.Contains(suffix, "__") {
+		return "", errors.New("IOS_PRODUCT_PATH_UNRESOLVED")
+	}
+	return filepath.Join(base, suffix), nil
+}
+
 func TestProductPlan(descriptor string, document map[string]any) ([]ProductEntry, error) {
 	root := filepath.Dir(descriptor)
 	paths := []string{descriptor}
 	var collect func(map[string]any, string) error
 	collect = func(object map[string]any, host string) error {
 		if v, ok := object["TestHostPath"].(string); ok {
-			host = strings.ReplaceAll(v, "__TESTROOT__", root)
+			var err error
+			host, err = productPath(v, root, "")
+			if err != nil {
+				return err
+			}
 		}
 		for key, value := range object {
 			add := func(path string) error {
 				if strings.HasPrefix(path, "__PLATFORMS__/") {
 					return nil
 				}
-				path = strings.ReplaceAll(strings.ReplaceAll(path, "__TESTROOT__", root), "__TESTHOST__", host)
-				if strings.Contains(path, "__") || !filepath.IsAbs(path) {
-					return errors.New("IOS_PRODUCT_PATH_UNRESOLVED")
+				path, err := productPath(path, root, host)
+				if err != nil {
+					return err
 				}
 				relative, err := filepath.Rel(root, path)
 				if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
