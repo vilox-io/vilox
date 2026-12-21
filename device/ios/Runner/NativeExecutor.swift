@@ -2619,16 +2619,7 @@ extension NativeExecutor {
             return NativeActTargetInfo(bounds: target.bounds.map(Int64.init), matchCount: target.index == nil ? 0 : 1,
                                 nodeRef: target.index.map { reference(frame, $0) }, point: target.point)
         }
-        private func clipped(_ frame: Capture, _ index: Int, requireEnabled: Bool = true, includeKeyboard: Bool = true,
-                             point: [Double]? = nil,
-                             diagnostic: (([Int]) -> Void)? = nil) throws -> [Int] {
-            func subtract(_ region: [Int], cut: [Int]) -> [[Int]] {
-                let overlap = [max(region[0], cut[0]), max(region[1], cut[1]), min(region[2], cut[2]), min(region[3], cut[3])]
-                if overlap[0] >= overlap[2] || overlap[1] >= overlap[3] { return [region] }
-                return [[region[0], region[1], region[2], overlap[1]], [region[0], overlap[3], region[2], region[3]],
-                        [region[0], overlap[1], overlap[0], overlap[3]], [overlap[2], overlap[1], region[2], overlap[3]]]
-                    .filter { $0[0] < $0[2] && $0[1] < $0[3] }
-            }
+        private func nodePath(_ frame: Capture, _ index: Int) throws -> [[String: Any]] {
             let id = frame.nodes[index]["nodeId"] as? String
             var path: [[String: Any]] = []
             func find(_ nodes: [[String: Any]], _ parents: [[String: Any]]) -> Bool {
@@ -2639,7 +2630,22 @@ extension NativeExecutor {
                 }
                 return false
             }
-            guard let size = frame.viewport["physicalSize"] as? [Int], find(frame.tree, []) else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+            guard find(frame.tree, []) else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+            return path
+        }
+
+        private func clipped(_ frame: Capture, _ index: Int, requireEnabled: Bool = true, includeKeyboard: Bool = true,
+                             point: [Double]? = nil, path resolvedPath: [[String: Any]]? = nil,
+                             diagnostic: (([Int]) -> Void)? = nil) throws -> [Int] {
+            func subtract(_ region: [Int], cut: [Int]) -> [[Int]] {
+                let overlap = [max(region[0], cut[0]), max(region[1], cut[1]), min(region[2], cut[2]), min(region[3], cut[3])]
+                if overlap[0] >= overlap[2] || overlap[1] >= overlap[3] { return [region] }
+                return [[region[0], region[1], region[2], overlap[1]], [region[0], overlap[3], region[2], region[3]],
+                        [region[0], overlap[1], overlap[0], overlap[3]], [overlap[2], overlap[1], region[2], overlap[3]]]
+                    .filter { $0[0] < $0[2] && $0[1] < $0[3] }
+            }
+            guard let size = frame.viewport["physicalSize"] as? [Int] else { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
+            let path = try resolvedPath ?? nodePath(frame, index)
             var box = [0, 0, size[0], size[1]]
             for node in path {
                 try check()
@@ -2841,14 +2847,16 @@ extension NativeExecutor {
                 if scrollSurface && frame.keyboardVisible == nil { throw NativeActFailureError.code("TARGET_FACT_UNAVAILABLE") }
                 let point: [Double]?
                 if scrollSurface { point = nil } else { point = try target.inputPoint() }
-                let b = try clipped(frame, target.index!, point: point).map(Double.init), x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2
+                let path = try nodePath(frame, target.index!)
+                let b = try clipped(frame, target.index!, point: point, path: path).map(Double.init)
+                let x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2
                 let left = b[0] + (b[2] - b[0]) / 5, right = b[2] - (b[2] - b[0]) / 5
                 let top = b[1] + (b[3] - b[1]) / 5, bottom = b[3] - (b[3] - b[1]) / 5
                 if direction == "up" || direction == "down" {
                     let down = direction == "down"
                     var start = down ? top : bottom
-                    if scrollSurface {
-                        start = try verticalScrollStart(frame.nodes[target.index!], x: x, start: start,
+                    if scrollSurface, let region = path.last {
+                        start = try verticalScrollStart(region, x: x, start: start,
                                                         low: down ? b[1] : y, high: down ? y : b[3])
                     }
                     params["from"] = [x, start]
