@@ -3,6 +3,7 @@ package agentloop
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -50,6 +51,7 @@ Rules:
 
 const livePrompt = `Explore the target mobile app. Return a single action for the current transport format and end the response immediately.
 On screens with valuesRedacted, editable values are hidden even after successful input. Use public feedback and action history to verify changes. Never request pixels to read these values.
+When visualEvidence is present and the user asks to compare visual states, inspect a screenshot captured after each state's latest successful action before advancing. A tree readback carries structure only. A screenshot captured before the latest action describes an earlier state.
 A feedback entry with code AGENT_MODEL_ACTION_INVALID and stage tool_params means the preceding tool request was rejected before dispatch. Use the current screen when choosing the next action.
 An agent.localInput entry in history represents a local protected input attempt. Its value is omitted and must not be requested or guessed. completedCount counts only status-done inputs for that labeled field in the user's requested order; failed or interrupted entries may have changed the field but do not increment the count. A completed local input confirms only that entry, not form submission or login success. Never repeat an uncertain write. Match each done entry by localInputLabel to one requested input in order. A hidden value is not evidence that the field is empty. Never repeat a completed step. A later requested input for the same field is a separate step.
 A local input with localTextCheck matched means the complete field matched the local operator’s expectation after that step, even if the app ignored an append at a length limit. Do not repeat the action or scroll to read hidden text. Check any requested public feedback separately. Never infer a hidden value from the field length.
@@ -128,6 +130,10 @@ func (s *Service) promptModelInfo(ctx context.Context, workspace string, session
 	return info
 }
 
+type liveVisualEvidence struct {
+	ScreenshotAfterLatestAction bool `json:"screenshotAfterLatestAction"`
+}
+
 func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) string {
 	var result map[string]any
 	if session.Result != nil {
@@ -136,21 +142,24 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 		}
 	}
 	view := struct {
-		Capability string            `json:"capability"`
-		Status     string            `json:"status"`
-		Target     Target            `json:"target"`
-		Step       int               `json:"step"`
-		Budget     int               `json:"stepBudget"`
-		Messages   []Message         `json:"messages"`
-		Calls      []ToolCall        `json:"calls"`
-		Pending    *Approval         `json:"pending,omitempty"`
-		Result     map[string]any    `json:"result,omitempty"`
-		Web        *webScreen        `json:"web,omitempty"`
-		Screen     *modelScreen      `json:"screen,omitempty"`
-		Model      *promptModelInfo  `json:"model,omitempty"`
-		Feedback   map[string]string `json:"feedback,omitempty"`
+		Capability     string              `json:"capability"`
+		Status         string              `json:"status"`
+		Target         Target              `json:"target"`
+		Step           int                 `json:"step"`
+		Budget         int                 `json:"stepBudget"`
+		Messages       []Message           `json:"messages"`
+		Calls          []ToolCall          `json:"calls"`
+		Pending        *Approval           `json:"pending,omitempty"`
+		Result         map[string]any      `json:"result,omitempty"`
+		Web            *webScreen          `json:"web,omitempty"`
+		Screen         *modelScreen        `json:"screen,omitempty"`
+		Model          *promptModelInfo    `json:"model,omitempty"`
+		Feedback       map[string]string   `json:"feedback,omitempty"`
+		VisualEvidence *liveVisualEvidence `json:"visualEvidence,omitempty"`
 	}{Capability: capability, Web: session.Web.modelView(), Screen: session.Screen.modelView(), Status: session.Status, Target: session.Target, Step: session.Step, Budget: session.StepBudget, Messages: trimMessages(session.Messages), Calls: session.promptCalls(), Pending: promptApproval(session.Pending), Result: result, Model: modelInfo}
+	var inputProgress string
 	if session.liveDecision() {
+		view.VisualEvidence = currentTurnVisualEvidence(session.Calls, session.Turn)
 		for index := len(session.Messages) - 1; index >= 0; index-- {
 			message := session.Messages[index]
 			if message.Role == MessageUser || message.Role == MessageTool {
@@ -170,6 +179,9 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 		// each reply to the actions retained in this particular prompt.
 		positions := make(map[string]int)
 		view.Calls = liveHistory(view.Calls, positions)
+		if len(session.LocalInputFields) > 0 {
+			inputProgress = recentLocalInputProgress(session.Calls, session.Turn, view.Calls, positions)
+		}
 		view.Messages = nil
 		after := 0
 		for _, message := range session.Messages {
@@ -205,6 +217,7 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 			header += "Current DOM scope: " + scope + ". Only refs in web.nodes are valid here.\n"
 		}
 		if len(session.LocalInputFields) > 0 {
+			header += inputProgress
 			names := make([]string, 0, len(session.LocalInputFields))
 			for _, name := range session.LocalInputFields {
 				names = append(names, name)
@@ -219,6 +232,71 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 		return roleHeader + "This is a read-only conversation covering applications in the current workspace. Use runId for run details and path for case details. For an action, ask the user which app to target.\nAllowed methods:\n" + methodCatalog(whitelist) + "\nSession:\n" + string(raw)
 	}
 	return roleHeader + "Allowed methods (call them with exactly these params):\n" + methodCatalog(whitelist) + "\nSession:\n" + string(raw)
+}
+
+// Scrolling to the next control doesn't undo an input. Reuse only the
+// public label and count already present in the sanitized decision history.
+func recentLocalInputProgress(calls []ToolCall, turn int, history []ToolCall, positions map[string]int) string {
+	for i := len(calls) - 1; i >= 0; i-- {
+		call := calls[i]
+		if call.Turn != turn || call.Status != "done" {
+			return ""
+		}
+		switch call.Method {
+		case "device.observe":
+			continue
+		case "device.act":
+			if stringValue(decode(call.Params)["action"]) == "scroll" {
+				continue
+			}
+		case "agent.localInput":
+			pos := positions[call.ID]
+			if pos == 0 {
+				return ""
+			}
+			input := decode(history[pos-1].Params)
+			label := stringValue(input["localInputLabel"])
+			count := intParam(input["completedCount"])
+			check := stringValue(input["localTextCheck"])
+			if label == "" || count < 1 || (check != "" && check != "matched") {
+				return ""
+			}
+			return fmt.Sprintf("Local entry %d for %q completed. Only observation or scrolling followed. Continue with the next requested step. Do not request the same entry again or infer submission from input.\n", count, label)
+		}
+		return ""
+	}
+	return ""
+}
+
+func changesDeviceState(method string) bool {
+	return method == "device.act" || method == "agent.localInput" ||
+		method == "app.launch" || method == "app.stop" || isWebInput(method)
+}
+
+func currentTurnVisualEvidence(calls []ToolCall, turn int) *liveVisualEvidence {
+	latestActionSeen := false
+	for index := len(calls) - 1; index >= 0; index-- {
+		call := calls[index]
+		if call.Turn != turn || call.Status != "done" {
+			continue
+		}
+		if changesDeviceState(call.Method) {
+			latestActionSeen = true
+			continue
+		}
+		if call.Method != "device.observe" {
+			continue
+		}
+		readback := decode(call.Result)
+		source := stringValue(readback["source"])
+		if readback["protected"] == true || readback["valuesRedacted"] == true ||
+			readback["stale"] == true || source != "" && source != "live" ||
+			observationScreenshotRef(readback, call.Evidence) == "" {
+			continue
+		}
+		return &liveVisualEvidence{ScreenshotAfterLatestAction: !latestActionSeen}
+	}
+	return nil
 }
 
 // Approval parameters are needed for execution after user consent, but the
@@ -330,7 +408,7 @@ func trimCalls(calls []ToolCall) []ToolCall {
 		start := len(calls) - 20
 		var prefix []ToolCall
 		for _, call := range calls[:start] {
-			if call.Method == "device.act" || call.Method == "agent.localInput" || call.Method == "app.launch" || call.Method == "app.stop" || isWebInput(call.Method) {
+			if changesDeviceState(call.Method) {
 				prefix = append(prefix, ToolCall{ID: call.ID, Method: call.Method, Status: call.Status, Params: call.Params})
 			}
 		}
