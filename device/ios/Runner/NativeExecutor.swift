@@ -231,6 +231,7 @@ final class NativeExecutor {
     private func capture(_ app: String, projection: String, fields: Set<String>? = nil,
                          observationFields: Set<String> = [],
                          readMethod: NativeReadMethod? = nil,
+                         measureInputTransition: Bool = false,
                          bindingPlan: (([[String: Any]], [[String: Any]]) throws -> IndexSet)? = nil,
                          visibilityPlan: (([[String: Any]], [[String: Any]]) throws -> [String: Any])? = nil) throws -> (Capture, Data) {
         try checkReadable()
@@ -324,7 +325,7 @@ final class NativeExecutor {
         let scaleX = Double(width) / logicalWidth
         let scaleY = Double(height) / logicalHeight
         guard abs(scaleX - scaleY) < 0.01 else { throw NativeObservationFailure.geometryInvalid }
-        let pendingInputSurfaceRect = visibilityPlan != nil && foreground
+        let pendingInputSurfaceRect = measureInputTransition && foreground
             ? Self.dockedInputTransitionRect(rawNodes: rawNodes, keyboardVisible: keyboardVisible,
                                              logicalWidth: logicalWidth, logicalHeight: logicalHeight,
                                              scaleY: scaleY, width: width, height: height)
@@ -1635,11 +1636,15 @@ extension NativeExecutor {
             max(first[0], second[0]) < min(first[2], second[2]) &&
                 max(first[1], second[1]) < min(first[3], second[3])
         }
+        private var needsInputTransition: Bool {
+            guard request.action.direction == "up" else { return false }
+            if request.action.kind == "swipe" { return request.action.to == nil }
+            return request.action.kind == "scrollUntil" && request.action.maxSwipes != 0 && scrollInputsCompleted == 0
+        }
         private func upwardInputTransitionRect(_ frame: Capture) -> [Int]? {
             // A focused field can keep an offscreen keyboard indefinitely.
             // After a completed swipe, use the fresh frame's actual occlusion.
-            guard request.action.kind == "scrollUntil", request.action.direction == "up",
-                  request.action.maxSwipes != 0, scrollInputsCompleted == 0 else { return nil }
+            guard needsInputTransition else { return nil }
             return frame.pendingInputSurfaceRect
         }
         private struct Measurement {
@@ -2141,11 +2146,13 @@ extension NativeExecutor {
                 }
                 if request.capture == "afterTreeDiff" {
                     let expensive: Set<String> = requested.contains("clickable") ? ["clickable"] : []
-                    frame = try executor.capture(request.app, projection: "tree", observationFields: expensive).0
+                    frame = try executor.capture(request.app, projection: "tree", observationFields: expensive,
+                                                 measureInputTransition: needsInputTransition).0
                 } else {
                     if request.verify?.kind == "valueEquals" { requested.insert("text") }
                     if request.action.kind == "type" || request.action.kind == "key" && request.target?.selector != nil { requested.insert("focused") }
                     if request.action.kind == "scrollUntil" { requested.formUnion(Self.scrollContentFields) }
+                    if needsInputTransition { requested.insert("focused") }
                     let bindingPlan: (([[String: Any]], [[String: Any]]) throws -> IndexSet)? = { tree, nodes in
                         try self.actionBindingIndices(tree, nodes: nodes)
                     }
@@ -2153,7 +2160,7 @@ extension NativeExecutor {
                         try self.scrollVisibilityPlan(tree, nodes: nodes)
                     } : nil
                     frame = try executor.capture(request.app, projection: "tree", fields: requested,
-                        bindingPlan: bindingPlan, visibilityPlan: visibilityPlan).0
+                        measureInputTransition: needsInputTransition, bindingPlan: bindingPlan, visibilityPlan: visibilityPlan).0
                 }
             }
             catch { try check(); throw error }
