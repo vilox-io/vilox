@@ -2769,6 +2769,40 @@ extension NativeExecutor {
             _ = try executor.selectedPoint(params, frame, requestId: request.actionId,
                     targetGuard: ["kind": "selector", "fields": try fields(selector)])
         }
+        // An inner editor can own a drag even when the outer scroll view is
+        // the selected target. Use the widest gap on the starting half.
+        private func verticalScrollStart(_ region: [String: Any], x: Double, start: Double,
+                                         low: Double, high: Double) throws -> Double {
+            var editors: [(top: Double, bottom: Double)] = []
+            func visit(_ parent: [String: Any]) throws {
+                for node in parent["children"] as? [[String: Any]] ?? [] {
+                    try check()
+                    if node["visible"] as? Bool == true, node["editable"] as? Bool == true,
+                       let rect = node["bounds"] as? [Int], rect.count == 4,
+                       Double(rect[0]) <= x, x < Double(rect[2]),
+                       Double(rect[1]) < high, Double(rect[3]) > low {
+                        editors.append((Double(rect[1]), Double(rect[3])))
+                    }
+                    try visit(node)
+                }
+            }
+            try visit(region)
+            guard editors.contains(where: { $0.top <= start && start < $0.bottom }) else { return start }
+            var cursor = low, widest = 0.0, origin = start
+            func consider(_ limit: Double) {
+                if limit - cursor > widest {
+                    widest = limit - cursor
+                    origin = cursor + widest / 2
+                }
+            }
+            for rect in editors.sorted(by: { $0.top < $1.top }) {
+                consider(rect.top)
+                cursor = max(cursor, rect.bottom)
+            }
+            consider(high)
+            return origin
+        }
+
         private func prepare(_ frame: inout Capture, _ target: inout Target?) throws -> [Step] {
             let previous = beginMeasurement("target_guard")
             defer { endMeasurement(previous) }
@@ -2810,8 +2844,19 @@ extension NativeExecutor {
                 let b = try clipped(frame, target.index!, point: point).map(Double.init), x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2
                 let left = b[0] + (b[2] - b[0]) / 5, right = b[2] - (b[2] - b[0]) / 5
                 let top = b[1] + (b[3] - b[1]) / 5, bottom = b[3] - (b[3] - b[1]) / 5
-                params["from"] = direction == "left" ? [right, y] : direction == "right" ? [left, y] : direction == "down" ? [x, top] : [x, bottom]
-                params["to"] = direction == "left" ? [left, y] : direction == "right" ? [right, y] : direction == "down" ? [x, bottom] : [x, top]
+                if direction == "up" || direction == "down" {
+                    let down = direction == "down"
+                    var start = down ? top : bottom
+                    if scrollSurface {
+                        start = try verticalScrollStart(frame.nodes[target.index!], x: x, start: start,
+                                                        low: down ? b[1] : y, high: down ? y : b[3])
+                    }
+                    params["from"] = [x, start]
+                    params["to"] = [x, down ? bottom : top]
+                } else {
+                    params["from"] = [direction == "left" ? right : left, y]
+                    params["to"] = [direction == "left" ? left : right, y]
+                }
             case "pinch":
                 guard let target else { throw NativeActFailureError.code("TARGET_REQUIRED") }
                 if let index = target.index, try clipped(frame, index) != target.bounds { throw NativeActFailureError.code("TARGET_COVERED") }
