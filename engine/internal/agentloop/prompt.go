@@ -15,7 +15,7 @@ const decisionVerificationRules = `
 Verification rules:
 - Before comparing pixels across states, capture a visual observation of the same region before changing the screen. Keep an independent visual observation for every state that must be verified. Without a pre-change baseline of that region, report the visual comparison as unverified instead of claiming it.
 - If keyboardVisible and coveredByKeyboard are true, reveal the target and check a fresh observation before tapping. Scroll a suitable container. Enter can submit a form: use it only when that submission is authorized and safe. Never guess coordinates or repeat a covered tap.
-- For protected or unknown inputs, match localInputLabel to the requested field. With declared fields, use ask with empty method and params and result {"localInputLabel":"field name"} only when that label is visible. The host selects its current ref. If a field you used earlier scrolled out of view, reverse the scroll in that container before asking for input. An up gesture reveals later content, down reveals earlier content. Use only a fresh visible target. Never bind the request to a different field. Without declared fields, use a ref only if the current screen uniquely identifies the intended field, and put result {"localInputNodeRef":12} with the current nodeRef. Never guess by position. If ambiguous, ask for clarification with empty result. Never send the value or a placeholder.`
+- Request local input with ask, empty method and empty params. Never send a value or placeholder. If a previously visible field scrolled away, reverse the scroll in its parent container, not inside a multiline editor. Up reveals later content, down reveals earlier content. Use only the fresh screen. If ambiguous, ask for clarification with empty result.`
 
 const systemPrompt = `You are Vilox's mobile test and device-operation agent loop.
 You are not a general coding agent. Do not edit user source code and never request a shell.
@@ -77,9 +77,13 @@ const generateCapabilityPrompt = `Current model capability: generate (planning a
 
 const decideCapabilityPrompt = `Current model capability: decide (live device decision). Choose the next live observation or action from the supplied screen or browser state, or finish or ask for user input. Use only methods in the supplied whitelist. Direct device and execution actions are available in this role.`
 
-func capabilityPrompt(capability string) string {
+func capabilityPrompt(capability string, declaredFields bool) string {
 	if capability == model.DecideCapability {
-		return decideCapabilityPrompt + decisionVerificationRules
+		rules := decideCapabilityPrompt + decisionVerificationRules
+		if declaredFields {
+			return rules + ` Use exactly one result key {"localInputLabel":"field name"}. Copy the visible localInputLabel of the requested field. The host selects its current ref.`
+		}
+		return rules + ` Use exactly one result key {"localInputNodeRef":12}. Substitute the current numeric ref of the uniquely identified protected or unknown field. Never guess by position.`
 	}
 	return generateCapabilityPrompt
 }

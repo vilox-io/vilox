@@ -398,7 +398,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	if session.webToolsAllowed() {
 		instructions += "\n" + webToolPrompt
 	}
-	instructions += "\n" + capabilityPrompt(capability)
+	instructions += "\n" + capabilityPrompt(capability, len(session.LocalInputFields) > 0)
 	output, err := respond(s.recordCalls(ctx, &session, session.Step+1, ""), workspace, session.ID, instructions, loopPrompt(session, capability, modelInfo))
 	if ctx.Err() != nil {
 		return Session{}, ctx.Err()
@@ -434,13 +434,13 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	}
 	if err = json.Unmarshal(trimmedOutput, &reply); err != nil {
 		if invalidActionEnvelope(fields) {
-			return s.invalidReply(ctx, session, output, errInvalidModelAction)
+			return s.invalidReply(ctx, session, output, invalidActionStage("action_envelope"))
 		}
 		return s.invalidReply(ctx, session, output, err)
 	}
 	session.Step++
 	if reply.Type != ActionTool && invalidNonToolFields(fields) {
-		return s.invalidReply(ctx, session, output, errInvalidModelAction)
+		return s.invalidReply(ctx, session, output, invalidActionStage("non_tool_fields"))
 	}
 	switch reply.Type {
 	case ActionTool:
@@ -448,32 +448,32 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	case ActionAsk:
 		var result map[string]json.RawMessage
 		if len(reply.Result) > 0 && json.Unmarshal(reply.Result, &result) != nil {
-			return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
+			return s.invalidReply(ctx, session, reply.Result, invalidActionStage("ask_result"))
 		}
 		var data map[string]any
 		rawRef, byRef := result["localInputNodeRef"]
 		rawLabel, byLabel := result["localInputLabel"]
 		if byRef || byLabel {
 			if capability != model.DecideCapability || len(result) != 1 || byLabel != (len(session.LocalInputFields) > 0) {
-				return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
+				return s.invalidReply(ctx, session, reply.Result, invalidActionStage("local_input_binding"))
 			}
 			var ref int
 			if byLabel {
 				var label string
 				if json.Unmarshal(rawLabel, &label) != nil {
-					return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
+					return s.invalidReply(ctx, session, reply.Result, invalidActionStage("local_input_label"))
 				}
 				ref = session.Screen.localInputLabelRef(label)
 			} else {
 				number, valid := contracts.JSONInteger(rawRef)
 				if !valid {
-					return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
+					return s.invalidReply(ctx, session, reply.Result, invalidActionStage("local_input_ref"))
 				}
 				ref = int(number)
 			}
 			data = session.Screen.localInputPendingData(ref)
 			if data == nil {
-				return s.invalidReply(ctx, session, reply.Result, errInvalidModelAction)
+				return s.invalidReply(ctx, session, reply.Result, invalidActionStage("local_input_target"))
 			}
 		}
 		s.appendMessage(&session, MessageAssistant, reply.Text, map[string]any{"reason": reply.Reason})
@@ -519,22 +519,26 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		}
 		return s.waitForScreenChange(ctx, session)
 	default:
-		return s.invalidReply(ctx, session, output, errInvalidModelAction)
+		return s.invalidReply(ctx, session, output, invalidActionStage("action_type"))
 	}
 }
 
-var errInvalidModelAction = errors.New("AGENT_MODEL_ACTION_INVALID")
+// Only fixed stage names may enter telemetry. Never record the model payload.
+type invalidActionStage string
+
+func (invalidActionStage) Error() string { return "AGENT_MODEL_ACTION_INVALID" }
 
 func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte, cause error) (Session, error) {
 	details := map[string]any{"bytes": len(raw)}
+	var stage invalidActionStage
 	var syntax *json.SyntaxError
 	var mismatch *json.UnmarshalTypeError
 	message := "模型返回的参数或结果必须是 JSON 对象。"
 	session.Error = "AGENT_MODEL_RESULT_INVALID"
 	switch {
-	case errors.Is(cause, errInvalidModelAction):
+	case errors.As(cause, &stage):
 		session.Error = "AGENT_MODEL_ACTION_INVALID"
-		details["cause"] = "invalid_action"
+		details["cause"] = string(stage)
 		message = "模型返回的动作类型、工具名或参数结构不符合协议定义。"
 	case errors.As(cause, &syntax):
 		session.Error = "AGENT_MODEL_JSON_INVALID"
@@ -573,7 +577,11 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 	session.Status = StatusWaitingUser
 	session.Pending = &Approval{ID: store.ID("approval"), Kind: "answer", Reason: session.Error, CreatedAt: store.Now()}
 	if len(session.ModelCalls) > 0 {
-		session.ModelCalls[len(session.ModelCalls)-1]["errorCode"] = session.Error
+		call := session.ModelCalls[len(session.ModelCalls)-1]
+		call["errorCode"] = session.Error
+		if stage != "" {
+			call["outputInvalidStage"] = string(stage)
+		}
 	}
 	details["error"] = session.Error
 	s.appendMessage(&session, MessageSystem, message, details)
@@ -649,12 +657,12 @@ func invalidActionEnvelope(fields map[string]json.RawMessage) bool {
 func (s *Service) performTool(ctx context.Context, session Session, capability string, reply Action) (Session, error) {
 	method := reply.Method
 	if _, known := toolWhitelist[method]; !known {
-		return s.invalidReply(ctx, session, []byte(method), errInvalidModelAction)
+		return s.invalidReply(ctx, session, []byte(method), invalidActionStage("tool_method"))
 	}
 	params := map[string]any{}
 	if len(reply.Params) > 0 {
 		if err := json.Unmarshal(reply.Params, &params); err != nil || params == nil {
-			return s.invalidReply(ctx, session, reply.Params, errInvalidModelAction)
+			return s.invalidReply(ctx, session, reply.Params, invalidActionStage("tool_params"))
 		}
 	}
 	if !session.allowedTool(capability, method) {
