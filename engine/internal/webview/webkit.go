@@ -456,11 +456,9 @@ func NewWebKitBrowser(ctx context.Context, app string, dial func(context.Context
 	if err != nil {
 		return nil, err
 	}
-	b := &WebKitBrowser{app: app, dial: dial, verify: verify, wire: wire, pages: map[*webKitPage]struct{}{}}
-	if _, err := b.application(ctx, wire, true); err != nil {
-		return nil, joinCloseError(err, wire.close())
-	}
-	return b, nil
+	// A newly launched app may register after the relay's first inventory.
+	// Keep the subscription alive so Targets sees the registration event.
+	return &WebKitBrowser{app: app, dial: dial, verify: verify, wire: wire, pages: map[*webKitPage]struct{}{}}, nil
 }
 func (b *WebKitBrowser) application(ctx context.Context, wire *inspectorWire, discovery bool) (inspectorApp, error) {
 	pid, err := b.verify(ctx)
@@ -504,7 +502,10 @@ func (b *WebKitBrowser) Targets(ctx context.Context) (Inventory, error) {
 	if closed {
 		return Inventory{}, errors.New("WEBKIT_BROWSER_CLOSED")
 	}
-	app, err := b.application(ctx, b.wire, false)
+	app, err := b.application(ctx, b.wire, true)
+	if errors.Is(err, ErrNoTargets) {
+		return Inventory{Targets: []Target{}, browser: b}, nil
+	}
 	if err != nil {
 		return Inventory{}, err
 	}
