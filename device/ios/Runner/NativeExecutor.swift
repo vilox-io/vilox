@@ -3038,6 +3038,21 @@ extension NativeExecutor {
         // submitted from a single moving observation.
         private func stableCandidate(_ initial: Capture, _ actionTarget: NativeActTarget?) async throws -> (frame: Capture, target: Target?) {
             var frame = initial
+            // A standalone swipe has no target predicate to re-evaluate. While
+            // the focused keyboard is docked just below the screen, the outer
+            // view may still have zero scroll range. Observe the inset change
+            // before admission. A hardware keyboard can keep that frame, so
+            // bound this phase inside the original action deadline.
+            if request.action.kind == "swipe", upwardInputTransitionRect(frame) != nil {
+                let started = DispatchTime.now().uptimeNanoseconds
+                while upwardInputTransitionRect(frame) != nil,
+                      DispatchTime.now().uptimeNanoseconds - started < 2_000_000_000 {
+                    try await awaitStabilityWindow(since: DispatchTime.now().uptimeNanoseconds)
+                    frame = try await admissionSample()
+                }
+                let elapsedMs = (DispatchTime.now().uptimeNanoseconds - started) / 1_000_000
+                NativeExecutor.inputLog.notice("event=scroll_input_transition elapsedMs=\(elapsedMs) keyboardVisible=\(frame.keyboardVisible == true)")
+            }
             var trackingMotion = false
             // A pointer action bound to a real selector can be fired by a UIView
             // animation whose AX frame already reads the endpoint. Other actions
