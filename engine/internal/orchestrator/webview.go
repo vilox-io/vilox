@@ -167,10 +167,33 @@ func (o *Orchestrator) webInputOperation(ctx context.Context, c *cellRun, operat
 			FinishedAt:    store.Now(),
 		}}
 	case "rejected_before_effect":
-		return stepOutcome{Target: target, Err: errors.New("INPUT_REJECTED")}
+		return stepOutcome{Target: target, Err: webRejectionError(receipt.TerminalBasis)}
 	default:
 		return stepOutcome{Target: target, Err: errors.New("WEB_INPUT_OUTCOME_UNKNOWN")}
 	}
+}
+
+// Keep the public code stable. Renderer exceptions can include page data,
+// so only expose the fixed precondition failures from the DOM adapter.
+func webRejectionError(basis string) error {
+	switch basis {
+	case "unsupported web input", "invalid web action", "web context missing", "web context identity differs",
+		"web capture stale or selector changed", "captured DOM element is not actionable",
+		"App owner changed before DOM input", "WebView owner is closing", "frame target covered or outside viewport",
+		"web protocol rejected before send":
+		return fmt.Errorf("INPUT_REJECTED: %s", basis)
+	}
+	if reason, ok := strings.CutPrefix(basis, "DOM precondition rejected: "); ok {
+		switch reason {
+		case "WEBVIEW_DOCUMENT_UNAVAILABLE", "CAPTURE_UNAVAILABLE", "TARGET_CAPTURE_INCOMPLETE",
+			"TARGET_REMOVED", "TARGET_NOT_ENABLED", "TARGET_NOT_RENDERED", "ROOT_OR_TARGET_NOT_VISIBLE",
+			"TARGET_COVERED", "NOT_EDITABLE":
+			return fmt.Errorf("INPUT_REJECTED: %s", reason)
+		}
+	} else if errs.IsCode(basis) {
+		return fmt.Errorf("INPUT_REJECTED: %s", basis)
+	}
+	return errors.New("INPUT_REJECTED")
 }
 
 func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {

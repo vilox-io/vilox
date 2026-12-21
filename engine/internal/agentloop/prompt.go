@@ -180,6 +180,13 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 	// Prompt ordering is semantic, not security; method enforcement is in policy.go.
 	if session.liveDecision() {
 		header := roleHeader + "Allowed methods: " + strings.Join(whitelist, ", ") + ". For type add text and set replace=true to overwrite an existing value, for key add key, for scrolling use a scrollable nodeRef and finger direction (up reveals later content, down reveals earlier content, left or right). Never guess screen coordinates. Never ask for a protected field’s contents and never type a protected or unknown editable node; ask the user to enter it locally. Only an agent.localInput entry with status done means that local input was applied; a failed or interrupted entry may have changed the field. Never repeat an uncertain write.\n"
+		if session.Web != nil {
+			scope := "top document"
+			if path := session.Web.Binding.RootPath; len(path) > 0 {
+				scope = path[len(path)-1].Kind
+			}
+			header += "Current DOM scope: " + scope + ". Only refs in web.nodes are valid here.\n"
+		}
 		if len(session.LocalInputFields) > 0 {
 			names := make([]string, 0, len(session.LocalInputFields))
 			for _, name := range session.LocalInputFields {
