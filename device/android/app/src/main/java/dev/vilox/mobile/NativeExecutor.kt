@@ -44,13 +44,46 @@ internal fun nativeActSupport(sdk: Int): JSONObject = JSONObject()
 
 internal data class ExecuteOutcome(val status: String, val code: String, val partial: Boolean)
 
+private class AppendReadback(
+    val refresh: Boolean,
+    val after: String? = null,
+    val readbackErrorType: String? = null,
+    val atTextLimit: Boolean = false,
+)
+
+private fun readAppendResult(
+    node: AccessibilityNodeInfo,
+    completion: InputCompletion,
+    maxTextLengthBefore: Int,
+    protectedInput: Boolean,
+    baseline: String?,
+): AppendReadback {
+    var refreshed = false
+    return try {
+        refreshed = node.refresh()
+        if (!refreshed) return AppendReadback(false)
+        val after = TextEdit.exposedValue(node.text?.toString(), node.isEditable,
+            AccessibilityNodeInfoCompat.wrap(node).isShowingHintText)
+        // An accepted paste can legitimately leave a full editor unchanged.
+        // Require the same explicit UTF-16 limit on both sides of the paste.
+        val atLimit = completion.status == "completed" && completion.effect == "applied" &&
+            !completion.partial && !protectedInput && !node.isPassword && node.isEditable &&
+            node.isFocused && maxTextLengthBefore > 0 && node.maxTextLength == maxTextLengthBefore &&
+            baseline?.length == maxTextLengthBefore && after == baseline
+        AppendReadback(true, after, atTextLimit = atLimit)
+    } catch (error: Exception) {
+        AppendReadback(refreshed, readbackErrorType = nativeDiagnosticExceptionType(error))
+    }
+}
+
 internal fun executeCompletionOutcome(
     completion: InputCompletion,
     append: Boolean,
     appendAfter: String?,
     appendBaseline: String?,
+    atTextLimit: Boolean = false,
 ): ExecuteOutcome {
-    if (append && completion.status == "completed" && (appendAfter == null || appendAfter == appendBaseline)) {
+    if (append && !atTextLimit && completion.status == "completed" && (appendAfter == null || appendAfter == appendBaseline)) {
         return ExecuteOutcome("failed", "TEXT_MUTATION_UNCONFIRMED", true)
     }
     return ExecuteOutcome(
@@ -268,6 +301,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             var appendNode: AccessibilityNodeInfo? = null
             var appendBaseline: String? = null
             var appendTextLength = 0
+            var appendMaxTextLength = -1
+            var appendProtected = false
             val body: (InputSequence) -> Boolean = when (action.kind) {
                 "tap", "longPress", "doubleTap", "setChecked" -> {
                     val point = requireNotNull(target?.point)
@@ -339,6 +374,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                         appendNode = node
                         appendBaseline = original
                         appendTextLength = action.text!!.length
+                        appendMaxTextLength = node.maxTextLength
+                        appendProtected = protectedInput
                     }
                     val keys = if (action.mode == "keys") android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD)
                         .getEvents(action.text!!.toCharArray()) ?: throw NativeActAbort("TEXT_ACTION_UNSUPPORTED") else null
@@ -490,23 +527,7 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             }
             fun settleAppend(completion: InputCompletion): InputCompletion {
                 if (appendNode == null) return completion
-                var appendAfter: String? = null
-                var appendRefresh = false
-                var appendReadbackError: String? = null
-                val node = appendNode!!
-                appendRefresh = try { node.refresh() } catch (error: Exception) {
-                    appendReadbackError = nativeDiagnosticExceptionType(error)
-                    false
-                }
-                if (appendRefresh) {
-                    appendAfter = try {
-                        TextEdit.exposedValue(node.text?.toString(), node.isEditable,
-                            AccessibilityNodeInfoCompat.wrap(node).isShowingHintText)
-                    } catch (error: Exception) {
-                        appendReadbackError = nativeDiagnosticExceptionType(error)
-                        null
-                    }
-                }
+                val readback = readAppendResult(appendNode!!, completion, appendMaxTextLength, appendProtected, appendBaseline)
                 android.util.Log.i("ViloxTiming", JSONObject()
                     .put("event", "act_text_input")
                     .put("actionId", activeAct?.actionId ?: JSONObject.NULL)
@@ -514,13 +535,14 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                     .put("sequence", activeAct?.sequence ?: JSONObject.NULL)
                     .put("transport", "paste")
                     .put("beforeLength", appendBaseline?.length ?: JSONObject.NULL)
-                    .put("afterLength", appendAfter?.length ?: JSONObject.NULL)
+                    .put("afterLength", readback.after?.length ?: JSONObject.NULL)
                     .put("actionTextLength", appendTextLength)
-                    .put("refresh", appendRefresh)
-                    .put("readbackErrorType", appendReadbackError ?: JSONObject.NULL)
+                    .put("refresh", readback.refresh)
+                    .put("readbackErrorType", readback.readbackErrorType ?: JSONObject.NULL)
+                    .put("atTextLimit", readback.atTextLimit)
                     .toString())
                 val mutationUnconfirmed = completion.status == "completed" &&
-                    (appendAfter == null || appendAfter == appendBaseline)
+                    !readback.atTextLimit && (readback.after == null || readback.after == appendBaseline)
                 return if (mutationUnconfirmed) completion.copy(
                     effect = "unknown",
                     code = "TEXT_MUTATION_UNCONFIRMED",
@@ -842,6 +864,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
         var pointerEvidence: JSONObject? = null
         var appendNode: AccessibilityNodeInfo? = null
         var appendBaseline: String? = null
+        var appendMaxTextLength = -1
+        var appendProtected = false
         try {
             NativePreflight.stage(NativePreflight.Code.GEOMETRY) {
                 capture.validate(command) { session.checkCurrent(admitted) }
@@ -879,6 +903,8 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                     if (!replace && params.getString("text").isNotEmpty()) {
                         appendNode = target
                         appendBaseline = original
+                        appendMaxTextLength = target.maxTextLength
+                        appendProtected = target.isPassword
                     }
                     val execute: (InputSequence) -> Boolean = { sequence ->
                         sequence.verify {
@@ -1006,24 +1032,9 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
             checkFirstContact = operation in setOf("tap", "longPress", "doubleTap"),
             checkLaterContacts = operation != "doubleTap") }
             ?: InputSequence(sink, current, capture::generation).run(body)
-        var appendAfter: String? = null
-        var appendRefresh = false
-        var appendReadbackError: String? = null
+        var readback: AppendReadback? = null
         if (appendNode != null) {
-            val node = appendNode!!
-            appendRefresh = try { node.refresh() } catch (error: Exception) {
-                appendReadbackError = nativeDiagnosticExceptionType(error)
-                false
-            }
-            if (appendRefresh) {
-                appendAfter = try {
-                    TextEdit.exposedValue(node.text?.toString(), node.isEditable,
-                        AccessibilityNodeInfoCompat.wrap(node).isShowingHintText)
-                } catch (error: Exception) {
-                    appendReadbackError = nativeDiagnosticExceptionType(error)
-                    null
-                }
-            }
+            readback = readAppendResult(appendNode!!, completion, appendMaxTextLength, appendProtected, appendBaseline)
             android.util.Log.i("ViloxTiming", JSONObject()
                 .put("event", "act_text_input")
                 .put("requestId", command.getString("requestId"))
@@ -1031,13 +1042,15 @@ internal class NativeExecutor(private val ui: UiAutomation, private val session:
                 .put("sequence", command.getString("sequence"))
                 .put("transport", "paste")
                 .put("beforeLength", appendBaseline?.length ?: JSONObject.NULL)
-                .put("afterLength", appendAfter?.length ?: JSONObject.NULL)
+                .put("afterLength", readback.after?.length ?: JSONObject.NULL)
                 .put("actionTextLength", params.getString("text").length)
-                .put("refresh", appendRefresh)
-                .put("readbackErrorType", appendReadbackError ?: JSONObject.NULL)
+                .put("refresh", readback.refresh)
+                .put("readbackErrorType", readback.readbackErrorType ?: JSONObject.NULL)
+                .put("atTextLimit", readback.atTextLimit)
                 .toString())
         }
-        val outcome = executeCompletionOutcome(completion, appendNode != null, appendAfter, appendBaseline)
+        val outcome = executeCompletionOutcome(completion, appendNode != null, readback?.after, appendBaseline,
+            atTextLimit = readback?.atTextLimit == true)
         return session.finish(admitted, outcome.status, outcome.code, outcome.partial)
     }
 
