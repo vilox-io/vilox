@@ -311,8 +311,8 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 		switch call.Method {
 		case "device.observe", "web.observe":
 			if index > 0 && call.Method == "device.observe" {
-				if layer := replayableWaitLayer(session.Calls[index-1], call); layer != "" {
-					if selector := confirmedTransition(session.Calls, index, byObservation); selector != nil {
+				if layer, selector := replayableWaitLayer(session.Calls, index, byObservation); layer != "" {
+					if selector != nil {
 						appendAction(recording.Step{Operation: "waitVisible", Params: map[string]any{"selector": selector}}, call.ID, call.ID, 0)
 					}
 					appendAction(recording.Step{Operation: "waitHidden", Params: map[string]any{
@@ -589,41 +589,39 @@ func disappearedLayer(before, after ToolCall) string {
 	type observation struct {
 		AppID  string   `json:"appId"`
 		Source string   `json:"source"`
+		Stale  bool     `json:"stale"`
 		Layers []string `json:"visibleLayers"`
 	}
 	var old, next observation
 	if json.Unmarshal(before.Result, &old) != nil || json.Unmarshal(after.Result, &next) != nil ||
-		old.AppID == "" || old.AppID != next.AppID || old.Source != "live" || next.Source != "live" {
+		old.AppID == "" || old.AppID != next.AppID || old.Source != "live" || next.Source != "live" || old.Stale || next.Stale {
 		return ""
 	}
 	return disappearedLayerIDs(old.Layers, next.Layers)
 }
 
-// replayableWaitLayer names the one layer a replay must wait out before the
-// steps that follow this observation. Two evidenced sources qualify. A model
-// wait (waitForChange) accepts the disappeared layer the model itself waited
-// for. A validation discard (beforeInput) is not a model wait and must never
-// be reported as one: the frame instead carries the covering-candidate layer
-// the pre-dispatch check proved over the cancelled input's target, and only
-// when the frame pair evidences exactly that layer as disappeared does the
-// wait the discarded input silently needed become replayable.
-func replayableWaitLayer(before, after ToolCall) string {
+// A model may observe again instead of explicitly waiting. Preserve that
+// transition only when the next tap used this frame and its immediate
+// readback independently confirms the author's expected state.
+func replayableWaitLayer(calls []ToolCall, index int, checks map[string][]draftCheck) (string, map[string]any) {
+	before, after := calls[index-1], calls[index]
 	params := decode(after.Params)
 	layer := disappearedLayer(before, after)
 	if layer == "" {
-		return ""
+		return "", nil
 	}
-	if params["waitForChange"] == true {
-		return layer
+	selector := confirmedTransition(calls, index, checks)
+	if params["beforeInput"] == true {
+		change, _ := params["change"].(map[string]any)
+		if change["reason"] != "overlay_cleared" || change["layer"] != layer {
+			return "", nil
+		}
+	} else if params["waitForChange"] != true {
+		if selector == nil || after.ID == "" || decode(calls[index+1].Params)["observationId"] != after.ID {
+			return "", nil
+		}
 	}
-	if params["beforeInput"] != true {
-		return ""
-	}
-	change, ok := params["change"].(map[string]any)
-	if !ok || stringValue(change["reason"]) != "overlay_cleared" || stringValue(change["layer"]) != layer {
-		return ""
-	}
-	return layer
+	return layer, selector
 }
 
 // disappearedLayerIDs accepts exactly one layer leaving the projection while
