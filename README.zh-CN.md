@@ -4,9 +4,9 @@
 
 # Vilox
 
-**在 Mac 上测试 Android、iOS 和 HarmonyOS 应用。**
+**把一句「帮我测一下」，变成下次发版还能跑的测试。**
 
-在模拟器或真机上运行 TypeScript 用例。在 Studio 点开断言，对照期望值、实际值和同一步的截图与界面树。
+在 Mac 上用自然语言描述目标，让 Vilox 在 Android、iOS 或 HarmonyOS 的模拟器或真机上探索应用。确认预期、审阅生成的 TypeScript 用例，再独立回放。哪一步出了问题，打开 Studio 就能对照那一步的期望值、实际值、截图和界面树。
 
 [English](README.md) · [安装](#安装发布版) · [Lab 示例](#运行-lab-示例) · [首条用例](#使用自己的-app) · [运行证据](#studio-运行结果) · [CI](#ci) · [文档](docs/index.md)
 

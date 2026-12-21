@@ -4,10 +4,13 @@
 
 # Vilox
 
-**Test Android, iOS, and HarmonyOS apps on your Mac.**
+**Turn “can you test this?” into a test you can run again next release.**
 
-Run a TypeScript test on a simulator or phone. In Studio, compare the expected
-and actual values with the screenshot and UI tree from the same step.
+Describe a goal in plain language on your Mac. Let Vilox explore your app
+on an Android, iOS, or HarmonyOS simulator or phone. Confirm what should
+happen, review the generated TypeScript test, then replay it independently.
+When a step fails, Studio shows the expected and actual values alongside
+the screenshot and UI tree from that step.
 
 [简体中文](README.zh-CN.md) · [Install](#install) · [Lab example](#run-the-lab-example) · [Your first test](#use-your-own-app) · [Run evidence](#studio-run-results) · [CI](#ci) · [Guides](docs/index.md)
 
