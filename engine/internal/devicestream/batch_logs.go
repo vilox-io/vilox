@@ -12,7 +12,32 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
+
+const hexUpper = "0123456789ABCDEF"
+
+// Device log archives are served as UTF-8 text. System services can emit raw
+// binary inside a log record, which would make the whole file undecodable.
+// Valid lines pass through without copying; invalid bytes become \xNN so the
+// original byte values stay recoverable.
+func sanitizeLogLine(line []byte) []byte {
+	if utf8.Valid(line) {
+		return line
+	}
+	out := make([]byte, 0, len(line)+16)
+	for len(line) > 0 {
+		r, width := utf8.DecodeRune(line)
+		if r != utf8.RuneError || width != 1 {
+			out = append(out, line[:width]...)
+		} else {
+			b := line[0]
+			out = append(out, '\\', 'x', hexUpper[b>>4], hexUpper[b&0xF])
+		}
+		line = line[width:]
+	}
+	return out
+}
 
 type deviceLogStatus struct {
 	Status string `json:"status"`
@@ -143,7 +168,7 @@ func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform stri
 			}
 		}
 		if file != nil {
-			n, err := file.Write(append(scanner.Bytes(), '\n'))
+			n, err := file.Write(append(sanitizeLogLine(scanner.Bytes()), '\n'))
 			current.written += int64(n)
 			if err != nil {
 				current.reason = "DEVICE_LOG_WRITE_FAILED"

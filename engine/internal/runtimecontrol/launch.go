@@ -219,18 +219,20 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 		}
 	}
 	var prior Instance
+	engineLock, err := l.Paths.Lock(ctx, "engine", true)
+	if err != nil {
+		return status, errors.Join(statusErr, err)
+	}
+	// The record belongs inside the lock wait: a daemon finishing a clean
+	// stop turns closing into stopped exactly while this launcher waits.
 	readErr := l.Paths.Read("instance", &prior)
+	engineLock.Close()
 	if readErr != nil && !os.IsNotExist(readErr) {
 		return Status{}, readErr
 	}
 	if !explicit && readErr == nil && prior.Phase == "stopped" {
 		return Status{Instance: prior}, errors.New("ENGINE_STOPPED")
 	}
-	engineLock, err := l.Paths.Lock(ctx, "engine", true)
-	if err != nil {
-		return Status{Instance: prior}, errors.Join(statusErr, err)
-	}
-	engineLock.Close()
 	if l.Payload != "" {
 		base := filepath.Dir(l.Payload)
 		l.Binary, err = l.Paths.publishPayloadExecutable(ctx, l.Payload)
