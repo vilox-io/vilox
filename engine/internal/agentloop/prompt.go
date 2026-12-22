@@ -178,7 +178,7 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 		// Local entries can happen more than once within a single turn. Link
 		// each reply to the actions retained in this particular prompt.
 		positions := make(map[string]int)
-		view.Calls = liveHistory(view.Calls, positions)
+		view.Calls = liveHistoryFrom(view.Calls, positions, session.Calls)
 		if len(session.LocalInputFields) > 0 {
 			inputProgress = recentLocalInputProgress(session.Calls, session.Turn, view.Calls, positions)
 		}
@@ -218,7 +218,7 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 				scope = path[len(path)-1].Kind
 			}
 			header += "Current DOM scope: " + scope + ". Only refs in web.nodes are valid here.\n"
-			header += "Every web action already includes a readback. Use its visible state directly. Observe again only to change scope or check a specific pending change.\n"
+			header += "Web actions include an automatic readback. Use web.nodes for current state and scoped history for earlier changes. Once the requested effect is visible, proceed to the next goal or finish. Repeat a submission only if the task requires another submission. Observe again only to change scope or check a pending change. Empty web.observe params return to the top document.\n"
 		}
 		if view.Feedback["stage"] == "native_node_ref" {
 			header += "The previous decision lacked a valid numeric nodeRef. Select the ref of the intended control from the current screen or observe if the target is absent. No input was sent.\n"
@@ -437,14 +437,26 @@ func trimMessages(messages []Message) []Message {
 }
 
 func trimCalls(calls []ToolCall) []ToolCall {
+	return trimHistory(calls, false)
+}
+
+func trimHistory(calls []ToolCall, live bool) []ToolCall {
 	// Preserve the action sequence even after many intermediate observations.
 	// Trim only the bulky receipts that precede the most recent 20 calls.
 	if len(calls) > 20 {
 		start := len(calls) - 20
 		var prefix []ToolCall
-		for _, call := range calls[:start] {
+		// Retain a bounded set of early web readbacks. A click's caption
+		// must be resolved against its original frame before trimming.
+		earlyWeb := 0
+		for i, call := range calls[:start] {
 			if changesDeviceState(call.Method) {
 				prefix = append(prefix, ToolCall{ID: call.ID, Method: call.Method, Status: call.Status, Params: call.Params})
+			}
+			if live && call.Method == "web.observe" && call.Status == "done" && earlyWeb < 6 &&
+				(i == 0 || calls[i-1].Method != "web.observe") {
+				prefix = append(prefix, call)
+				earlyWeb++
 			}
 		}
 		calls = append(prefix, calls[start:]...)
@@ -480,9 +492,21 @@ func trimCalls(calls []ToolCall) []ToolCall {
 // Keep the action order and observed changes. Internal timestamps, artifact
 // IDs and full dispatch receipts stay in the session, outside the decision.
 func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
+	return liveHistoryFrom(calls, positions, calls)
+}
+
+func liveHistoryFrom(calls []ToolCall, positions map[string]int, source []ToolCall) []ToolCall {
 	history := make([]ToolCall, 0, len(calls))
 	webObserved := make(map[string][]observedText)
+	for _, call := range source {
+		if call.Method == "web.observe" && call.Status == "done" && call.ID != "" {
+			webObserved[call.ID] = call.Observed
+		}
+	}
+	var previousWebText map[string]string
+	var previousDocument string
 	var previousLayers []string
+	var previousScope string
 	layersKnown := false
 	afterNativeAction := false
 	for _, call := range calls {
@@ -499,15 +523,52 @@ func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
 		case "agent.localInput":
 			entry.Params = call.Params
 		case "web.click", "web.scroll", "web.fill":
-			entry.Params = encode(liveWebInputParams(call.Method, decode(call.Params), webObserved))
+			params := decode(call.Params)
+			input := liveWebInputParams(call.Method, params, webObserved)
+			input["scope"] = webCallScope(params)
+			entry.Params = encode(input)
 		case "web.observe":
-			if call.Status == "done" && call.ID != "" {
-				webObserved[call.ID] = call.Observed
-			}
+			params := decode(call.Params)
 			state := decode(call.Result)
+			if state == nil {
+				state = make(map[string]any)
+			}
 			delete(state, "evidenceId")
+			document := stringValue(state["documentId"])
+			delete(state, "documentId")
+			// Compare only consecutive observations of the very same document
+			// and root path. Equal IDs in separate frames are independent.
+			contextKey := string(encode([]any{document, state["url"], state["fragment"], params["rootPath"]}))
+			if contextKey != previousDocument || call.Status != "done" {
+				previousWebText = nil
+			}
+			previousDocument = contextKey
+			current := make(map[string]string, len(call.Observed))
+			entry.Observed = nil
+			for _, item := range call.Observed {
+				current[item.ID] = item.Text
+				if previousWebText[item.ID] != item.Text {
+					item.Ref = 0
+					entry.Observed = append(entry.Observed, item)
+				}
+			}
+			previousWebText = current
+			if controls, ok := state["controls"].([]any); ok {
+				for _, raw := range controls {
+					if control, ok := raw.(map[string]any); ok {
+						delete(control, "ref")
+					}
+				}
+			}
+			scope := webCallScope(params)
+			state["scope"] = scope
+			if previousScope != "" && previousScope != scope {
+				state["fromScope"] = previousScope
+			}
+			previousScope = scope
 			entry.Result = encode(state)
 		case "device.observe":
+			previousDocument, previousScope = "", ""
 			readback := decode(call.Result)
 			layers, hasLayers := visibleLayerSet(readback["visibleLayers"])
 			params := decode(call.Params)
@@ -670,7 +731,7 @@ func liveDeviceActParams(params map[string]any) map[string]any {
 // Never send the operator's selector, slot, or original node reference.
 func (session Session) promptCalls() []ToolCall {
 	checks := localInputResults(session.Calls)
-	calls := trimCalls(session.Calls)
+	calls := trimHistory(session.Calls, session.liveDecision())
 	completedByField := make(map[string]int)
 	for i := range calls {
 		call := &calls[i]
@@ -806,4 +867,16 @@ func sameStringSet(left, right []string) bool {
 		}
 	}
 	return true
+}
+
+// Never include raw selectors or frame URLs in a history scope label.
+func webCallScope(params map[string]any) string {
+	roots, _ := params["rootPath"].([]any)
+	if len(roots) > 0 {
+		last, _ := roots[len(roots)-1].(map[string]any)
+		if kind := stringValue(last["kind"]); kind == "frame" || kind == "shadow" {
+			return kind
+		}
+	}
+	return "top"
 }

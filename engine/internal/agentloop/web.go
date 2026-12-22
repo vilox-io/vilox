@@ -209,7 +209,8 @@ func (s *Service) webOperation(ctx context.Context, session *Session, method str
 	address, fragment := webAddressView(binding.URL)
 	return map[string]any{
 		"title": frame.Title, "url": address, "fragment": fragment,
-		"nodes": len(frame.Nodes), "truncated": frame.Truncated,
+		"documentId": binding.DocumentID,
+		"nodes":      len(frame.Nodes), "truncated": frame.Truncated,
 		"controls": frame.historyControls(), "evidenceId": capture.EvidenceRef,
 	}, nil
 }
