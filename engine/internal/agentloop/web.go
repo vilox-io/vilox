@@ -65,7 +65,7 @@ func (session Session) webParams(method string, requested map[string]any) (map[s
 	}
 	ref := int(number)
 	node := screen.Nodes[ref-1]
-	if node.Protected {
+	if node.Protected || (method == "web.fill" && (requested["sensitive"] == true || requested["protected"] == true)) {
 		return nil, errors.New("AGENT_PROTECTED_INPUT")
 	}
 	selector, err := screen.selector(ref)
@@ -209,8 +209,8 @@ func (s *Service) webOperation(ctx context.Context, session *Session, method str
 	address, fragment := webAddressView(binding.URL)
 	return map[string]any{
 		"title": frame.Title, "url": address, "fragment": fragment,
-		"documentId": binding.DocumentID,
-		"nodes":      len(frame.Nodes), "truncated": frame.Truncated,
+		"targetId": binding.TargetID,
+		"nodes":    len(frame.Nodes), "truncated": frame.Truncated,
 		"controls": frame.historyControls(), "evidenceId": capture.EvidenceRef,
 	}, nil
 }

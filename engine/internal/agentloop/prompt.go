@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -219,6 +220,12 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 			}
 			header += "Current DOM scope: " + scope + ". Only refs in web.nodes are valid here.\n"
 			header += "Web actions include an automatic readback. Use web.nodes for current state and scoped history for earlier changes. Once the requested effect is visible, proceed to the next goal or finish. Repeat a submission only if the task requires another submission. Observe again only to change scope or check a pending change. Empty web.observe params return to the top document.\n"
+		}
+		if view.Feedback["stage"] == "web_node_ref" {
+			header += "The last Web ref was rejected before dispatch. Earlier successful actions still count. Check the latest result before selecting another control from web.nodes.\n"
+		}
+		if session.Step+1 == session.StepBudget {
+			header += "This is the final decision. Finish with the observed results if the goal is verified. Identify any missing evidence explicitly.\n"
 		}
 		if view.Feedback["stage"] == "native_node_ref" {
 			header += "The previous decision lacked a valid numeric nodeRef. Select the ref of the intended control from the current screen or observe if the target is absent. No input was sent.\n"
@@ -498,15 +505,29 @@ func liveHistory(calls []ToolCall, positions map[string]int) []ToolCall {
 func liveHistoryFrom(calls []ToolCall, positions map[string]int, source []ToolCall) []ToolCall {
 	history := make([]ToolCall, 0, len(calls))
 	webObserved := make(map[string][]observedText)
-	for _, call := range source {
-		if call.Method == "web.observe" && call.Status == "done" && call.ID != "" {
+	// Use the original sequence for comparison, even when the prompt omits
+	// observations between the early readbacks and the recent history.
+	priorWeb := make(map[string]*ToolCall)
+	var previous *ToolCall
+	for i := range source {
+		call := &source[i]
+		switch call.Method {
+		case "app.launch", "device.act", "device.observe":
+			previous = nil
+		case "web.observe":
+			if call.Status != "done" || call.ID == "" {
+				continue
+			}
+			if decode(call.Result)["bound"] == false {
+				previous = nil
+				continue
+			}
 			webObserved[call.ID] = call.Observed
+			priorWeb[call.ID] = previous
+			previous = call
 		}
 	}
-	var previousWebText map[string]string
-	var previousDocument string
 	var previousLayers []string
-	var previousScope string
 	layersKnown := false
 	afterNativeAction := false
 	for _, call := range calls {
@@ -534,25 +555,37 @@ func liveHistoryFrom(calls []ToolCall, positions map[string]int, source []ToolCa
 				state = make(map[string]any)
 			}
 			delete(state, "evidenceId")
-			document := stringValue(state["documentId"])
-			delete(state, "documentId")
-			// Compare only consecutive observations of the very same document
-			// and root path. Equal IDs in separate frames are independent.
-			contextKey := string(encode([]any{document, state["url"], state["fragment"], params["rootPath"]}))
-			if contextKey != previousDocument || call.Status != "done" {
-				previousWebText = nil
-			}
-			previousDocument = contextKey
-			current := make(map[string]string, len(call.Observed))
 			entry.Observed = nil
+			if call.Status != "done" {
+				break
+			}
+			if state["bound"] == false {
+				entry.Result = encode(state)
+				break
+			}
+			scope := webCallScope(params)
+			state["scope"] = scope
+			var previousWebText map[string]string
+			if prior := priorWeb[call.ID]; prior != nil {
+				before := decode(prior.Params)
+				if from := webCallScope(before); from != scope {
+					state["fromScope"] = from
+				}
+				if sameWebView(state, params, decode(prior.Result), before) {
+					previousWebText = make(map[string]string, len(prior.Observed))
+					for _, item := range prior.Observed {
+						previousWebText[item.ID] = item.Text
+					}
+				}
+			}
+			delete(state, "targetId")
+			delete(state, "documentId")
 			for _, item := range call.Observed {
-				current[item.ID] = item.Text
 				if previousWebText[item.ID] != item.Text {
 					item.Ref = 0
 					entry.Observed = append(entry.Observed, item)
 				}
 			}
-			previousWebText = current
 			if controls, ok := state["controls"].([]any); ok {
 				for _, raw := range controls {
 					if control, ok := raw.(map[string]any); ok {
@@ -560,15 +593,8 @@ func liveHistoryFrom(calls []ToolCall, positions map[string]int, source []ToolCa
 					}
 				}
 			}
-			scope := webCallScope(params)
-			state["scope"] = scope
-			if previousScope != "" && previousScope != scope {
-				state["fromScope"] = previousScope
-			}
-			previousScope = scope
 			entry.Result = encode(state)
 		case "device.observe":
-			previousDocument, previousScope = "", ""
 			readback := decode(call.Result)
 			layers, hasLayers := visibleLayerSet(readback["visibleLayers"])
 			params := decode(call.Params)
@@ -867,6 +893,17 @@ func sameStringSet(left, right []string) bool {
 		}
 	}
 	return true
+}
+
+// Compare visible text only. Binding and node references still expire on
+// every read, including rebinds of the same browser target.
+func sameWebView(now, params, prior, before map[string]any) bool {
+	roots, _ := params["rootPath"].([]any)
+	previousRoots, _ := before["rootPath"].([]any)
+	return stringValue(now["targetId"]) == stringValue(prior["targetId"]) &&
+		stringValue(now["url"]) == stringValue(prior["url"]) &&
+		stringValue(now["fragment"]) == stringValue(prior["fragment"]) &&
+		(len(roots) == 0 && len(previousRoots) == 0 || reflect.DeepEqual(roots, previousRoots))
 }
 
 // Never include raw selectors or frame URLs in a history scope label.
