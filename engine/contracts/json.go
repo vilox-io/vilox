@@ -10,6 +10,8 @@ import (
 	"strings"
 )
 
+var ErrJSONTrailingData = errors.New("INVALID_JSON_TRAILING_DATA")
+
 // DecodeJSON retains exact JSON numbers across durable and RPC boundaries.
 // Trailing data is rejected rather than interpreting only a valid prefix.
 func DecodeJSON(data []byte, value any) error {
@@ -19,7 +21,7 @@ func DecodeJSON(data []byte, value any) error {
 		return err
 	}
 	if err := decoder.Decode(new(any)); err != io.EOF {
-		return errors.New("INVALID_JSON_TRAILING_DATA")
+		return ErrJSONTrailingData
 	}
 	return nil
 }

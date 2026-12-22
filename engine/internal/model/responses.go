@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"sort"
 	"strings"
 
@@ -38,6 +39,17 @@ const (
 	outputInvalidInternalEncoding = "internal_encoding"
 )
 
+// Fixed outer_json causes. These come from the decoder error class only and
+// never contain or derive from the model output.
+const (
+	outputInvalidOuterSyntax     = "syntax"
+	outputInvalidOuterIncomplete = "incomplete"
+	outputInvalidOuterTrailing   = "trailing"
+	outputInvalidOuterType       = "type"
+	outputInvalidOuterEmpty      = "empty"
+	outputInvalidOuterUnknown    = "unknown"
+)
+
 // outputInvalidError carries the rejecting stage and dynamic field of
 // decodeActionWire. The error text stays the bare public code, so
 // FailureCode keeps returning MODEL_OUTPUT_INVALID. Expose only known
@@ -45,6 +57,7 @@ const (
 type outputInvalidError struct {
 	stage string
 	field string
+	cause string
 }
 
 func (e *outputInvalidError) Error() string { return errModelOutputInvalid.Error() }
@@ -163,7 +176,7 @@ func dynamicObjectNode(node any) bool {
 func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 	var envelope map[string]any
 	if err := contracts.DecodeJSON(bytes.TrimSpace(output), &envelope); err != nil {
-		return nil, &outputInvalidError{stage: outputInvalidOuterJSON}
+		return nil, &outputInvalidError{stage: outputInvalidOuterJSON, cause: outerJSONCause(err)}
 	}
 	if err := contracts.ValidateJSONSchema(format.wireSchema, envelope); err != nil {
 		return nil, &outputInvalidError{stage: outputInvalidWireSchema}
@@ -176,6 +189,29 @@ func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 		return nil, &outputInvalidError{stage: outputInvalidInternalEncoding}
 	}
 	return native, nil
+}
+
+// outerJSONCause classifies a strict DecodeJSON failure without retaining
+// or exposing any part of the model output.
+func outerJSONCause(err error) string {
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		return outputInvalidOuterSyntax
+	}
+	var mismatch *json.UnmarshalTypeError
+	if errors.As(err, &mismatch) {
+		return outputInvalidOuterType
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return outputInvalidOuterIncomplete
+	}
+	if errors.Is(err, io.EOF) {
+		return outputInvalidOuterEmpty
+	}
+	if errors.Is(err, contracts.ErrJSONTrailingData) {
+		return outputInvalidOuterTrailing
+	}
+	return outputInvalidOuterUnknown
 }
 
 // decodeDynamicFields replaces every top-level dynamic object wire string

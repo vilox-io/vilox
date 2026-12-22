@@ -318,6 +318,9 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 			var invalid *outputInvalidError
 			if errors.As(callErr, &invalid) {
 				record["outputInvalidStage"] = invalid.stage
+				if invalid.cause != "" {
+					record["outputInvalidCause"] = invalid.cause
+				}
 				if field := InvalidActionField(invalid); field != "" {
 					record["outputInvalidField"] = field
 				}
