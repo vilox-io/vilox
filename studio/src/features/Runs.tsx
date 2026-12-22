@@ -1101,10 +1101,12 @@ function SystemAlertEvidence({ workspace, path }: { workspace: string; path: str
 
 function RunReason({
   cell,
+  workspace,
   devices,
   onOpenDevice,
 }: {
   cell: RunCell;
+  workspace: string;
   devices: readonly RunDeviceSnapshot[];
   onOpenDevice?: (deviceId: string) => void;
 }) {
@@ -1112,10 +1114,18 @@ function RunReason({
   if (!reason) return null;
   const code = runErrorCode(reason);
   if (isNotApplicableCell(cell)) {
-    return <p className="s4-detail-reason">当前平台不适用此用例，不计入失败或通过。</p>;
+    return <p className="s4-detail-reason is-muted">当前平台不适用此用例，不计入失败或通过。</p>;
   }
   if (cell.status === "unverified") {
-    return <p className="s4-detail-reason">无法判定：{runReasonLabel(reason)}</p>;
+    if (code === "MODEL_CAPABILITY_NOT_CONFIGURED") {
+      return (
+        <p className="s4-detail-reason is-unverified">
+          运行时未配置视觉模型。{" "}
+          <a href={routeHash("settings", { workspaceId: workspace, settingsTab: "model" })}>配置视觉模型</a>
+        </p>
+      );
+    }
+    return <p className="s4-detail-reason is-unverified">无法判定：{runReasonLabel(reason)}</p>;
   }
   const snapshotDevice = devices.find(device => device.deviceId === cell.deviceId);
   const signing = snapshotDevice?.platform === "harmony" && snapshotDevice.kind === "physical"
@@ -1217,7 +1227,6 @@ function RunDetail({
   const failedStep = cell.status === "unverified"
     ? steps.find(step => step.status === "unverified")
     : steps.find(step => step.index === cell.failedStep);
-  const failedAssertion = failedStep?.assertion;
   const deviceSnapshot = devices.find(device => device.deviceId === cell.deviceId);
   const pluginPlacement = cell.status === "failed" || cell.status === "blocked"
     ? "run.failure"
@@ -1373,7 +1382,7 @@ function RunDetail({
             </label>
           )}
           {cell.evidenceIncomplete && <p className="s4-evidence-gap">本次证据不完整，详见对应步骤。</p>}
-          <RunReason cell={cell} devices={devices} onOpenDevice={onOpenDevice} />
+          <RunReason cell={cell} workspace={workspace} devices={devices} onOpenDevice={onOpenDevice} />
           {cell.status === "failed" && failedStep?.tree && devices.some(d => d.deviceId === cell.deviceId && d.platform === "ios") && (
             <SystemAlertEvidence
               key={failedStep.tree}
@@ -1383,7 +1392,7 @@ function RunDetail({
           )}
           {(cell.status === "failed" || cell.status === "unverified") && (
             <div className="s4-detail-failure-actions">
-              {failedAssertion && <AssertionSummary assertion={failedAssertion} />}
+              {failedStep && <AssertionSummary step={failedStep} />}
               <Button
                 size="sm"
                 variant="secondary"

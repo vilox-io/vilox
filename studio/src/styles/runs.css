@@ -913,6 +913,22 @@
   overflow-wrap: anywhere;
 }
 
+.s4-detail-head .s4-detail-reason.is-unverified{
+  border-inline-start: 3px solid var(--warn);
+  padding-inline-start: var(--s2);
+  color: var(--text);
+}
+
+.s4-detail-head .s4-detail-reason.is-muted{
+  color: var(--text-muted);
+}
+
+.s4-detail-reason a{
+  color: color-mix(in srgb, var(--accent) 66%, var(--text));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .s4-iphone-diagnostic{
   display: grid;
   gap: var(--s1);
@@ -1315,7 +1331,11 @@
   background: var(--surface-2);
 }
 
-.s4-assertion > span{
+.s4-assertion > .ui-badge{
+  justify-self: start;
+}
+
+.s4-assertion > span:not(.ui-badge){
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
   align-items: start;

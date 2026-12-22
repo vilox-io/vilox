@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
 import { localizeDeviceReason } from "../device-state";
-import type { RunAssertion, RunAttachment, RunStep } from "../run-submission";
+import type { RunAttachment, RunStep } from "../run-submission";
 import { assertionFailureLabel, formatDuration, formatSize, runErrorCode } from "../run-submission";
 import { Badge, EmptyState, Skeleton } from "../ui";
 import { readEngineBlob, readEngineText } from "../report-download";
@@ -168,13 +168,22 @@ function assertionValue(value: unknown) {
   return JSON.stringify(value);
 }
 
-export function AssertionSummary({ assertion }: { assertion: RunAssertion }) {
+function ReviewBadge({ step }: { step: RunStep }) {
+  if (!step.review) return <Badge tone="muted">未调用模型</Badge>;
+  if (step.review.failed) return <Badge tone="warn">模型请求失败</Badge>;
+  if (step.status === "unverified") return <Badge tone="warn">模型未能判定</Badge>;
+  return <Badge tone="info">模型判断</Badge>;
+}
+
+export function AssertionSummary({ step }: { step: RunStep }) {
+  const { assertion } = step;
+  if (!assertion) return null;
   return (
     <span className="s4-assertion">
       {assertion.matcher && <span><em>条件</em><code>{assertion.negated ? "不满足 " : ""}{assertion.matcher}</code></span>}
       <span><em>期望</em><code>{assertionValue(assertion.expected)}</code></span>
       <span><em>实际</em><code>{assertionValue(assertion.actual)}</code></span>
-      {assertion.modelJudged && <Badge tone="info">模型判断</Badge>}
+      {assertion.modelJudged && <ReviewBadge step={step} />}
     </span>
   );
 }
@@ -424,7 +433,7 @@ export function RunTrace({
                       {" "}{formatDuration(step.evidenceTiming.durationMs)}
                     </span>
                   )}
-                  {step.assertion && <AssertionSummary assertion={step.assertion} />}
+                  <AssertionSummary step={step} />
                   {attachments && attachments.length > 0 && (
                     <span className="s4-step-attachments">
                       {attachments.map(attachment => (
