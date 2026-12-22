@@ -493,7 +493,9 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	var logs BatchLogSession
 	if o.StartBatchLogs != nil {
 		logs = o.StartBatchLogs(ctx, deviceID)
-		defer logs.Close()
+		defer func() {
+			state.run.MarkDeviceLogFailures(logs.Close())
+		}()
 	}
 	// The batch loop is the cell-dispatch boundary: once the run is cancelled
 	// no further cell may start executing, and every undispatched cell settles

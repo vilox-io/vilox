@@ -206,6 +206,9 @@ function automationMs(step: RunStep) {
   return (step.durationMs ?? 0) - (step.review?.durationMs ?? 0);
 }
 
+const nativePhase = { resolve: "定位", wait: "等待", act: "执行", verify: "验证", capture: "采集" };
+const nativeEffect = { applied: "已产生操作效果", not_applied: "操作未生效", unknown: "操作结果未知" };
+
 function actionLabel(step: RunStep) {
   return step.nativeAction ? step.action + " · " + step.nativeAction : step.action;
 }
@@ -422,6 +425,13 @@ export function RunTrace({
                     <span className="s4-step-evidence">
                       {evidenceSummary(step, evidence)}
                       <code>{evidence}</code>
+                    </span>
+                  )}
+                  {tone === "err" && (step.nativeDiagnostics || step.nativeEffect) && (
+                    <span className="s4-step-review s4-step-transfer" aria-label="设备端诊断">
+                      {step.nativeDiagnostics && <span>{nativePhase[step.nativeDiagnostics.phase]}阶段</span>}
+                      {step.nativeEffect && <span>{nativeEffect[step.nativeEffect]}</span>}
+                      {step.nativeDiagnostics?.exceptionType && <code>{step.nativeDiagnostics.exceptionType}</code>}
                     </span>
                   )}
                   {step.nativeTiming && (selected || step.status === "failed") && (

@@ -176,9 +176,11 @@ type ObservationTransfer struct {
 
 // Step is one line of steps.jsonl.
 type Step struct {
-	NativeTiming   *contracts.NativeActTiming `json:"nativeTiming,omitempty"`
-	Transfers      []ObservationTransfer      `json:"transfers,omitempty"`
-	EvidenceTiming *StepEvidenceTiming        `json:"evidenceTiming,omitempty"`
+	NativeTiming      *contracts.NativeActTiming      `json:"nativeTiming,omitempty"`
+	NativeEffect      string                          `json:"nativeEffect,omitempty"`
+	NativeDiagnostics *contracts.NativeActDiagnostics `json:"nativeDiagnostics,omitempty"`
+	Transfers         []ObservationTransfer           `json:"transfers,omitempty"`
+	EvidenceTiming    *StepEvidenceTiming             `json:"evidenceTiming,omitempty"`
 
 	Review         *Review    `json:"review,omitempty"`
 	Index          int        `json:"index"`
@@ -698,6 +700,24 @@ func (c *Cell) MarkEvidenceIncomplete() {
 	defer c.run.mu.Unlock()
 	c.evidenceIncomplete = true
 	c.run.record.EvidenceIncomplete = true
+}
+
+// The device stream drains after Cell.Finish. Update the exact attempts before
+// the batch releases its slot and Run.Finish writes the final result.
+func (r *Run) MarkDeviceLogFailures(incomplete map[string]bool) {
+	if len(incomplete) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := range r.cells {
+		row := &r.cells[i]
+		dir := AttemptPath(row.CaseID, row.DeviceID, row.Attempt)
+		if incomplete[filepath.Join(r.dir, dir, "device.log")] {
+			row.EvidenceIncomplete = true
+			r.record.EvidenceIncomplete = true
+		}
+	}
 }
 
 // Step appends one line to steps.jsonl. The per-cell mutex keeps this append

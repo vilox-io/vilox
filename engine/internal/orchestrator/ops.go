@@ -835,6 +835,12 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 	if interruption := nativeCompletionInterruption(reply); interruption != "" {
 		status, code = "interrupted", interruption
 	}
+	if reply.Act != nil && status != "completed" {
+		outcome.NativeEffect = reply.Act.Effect
+		if reply.Act.Diagnostics.Phase != "" {
+			outcome.NativeDiagnostics = &reply.Act.Diagnostics
+		}
+	}
 	switch status {
 	case "completed":
 		result["status"] = "succeeded"

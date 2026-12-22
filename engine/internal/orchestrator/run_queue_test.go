@@ -105,7 +105,10 @@ func (l *queueCancelLogs) FinishAttempt(string) error {
 	return nil
 }
 
-func (l *queueCancelLogs) Close() { l.closed = true }
+func (l *queueCancelLogs) Close() map[string]bool {
+	l.closed = true
+	return nil
+}
 
 func queueCancelCellStatus(results []rundir.CellResult, caseID string) string {
 	for _, row := range results {

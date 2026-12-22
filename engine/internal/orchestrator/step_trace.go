@@ -21,18 +21,20 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
-	NativeTiming    *contracts.NativeActTiming
-	WaitForReadIdle bool
-	NativeAction    string
-	Transfers       []rundir.ObservationTransfer
-	Review          *rundir.Review
-	Value           any
-	Assertion       *rundir.Assertion
-	Target          string
-	Err             error
-	Unverified      string
-	Observation     *contracts.Observation
-	RawObservation  *providers.RawObservation
+	NativeTiming      *contracts.NativeActTiming
+	NativeEffect      string
+	NativeDiagnostics *contracts.NativeActDiagnostics
+	WaitForReadIdle   bool
+	NativeAction      string
+	Transfers         []rundir.ObservationTransfer
+	Review            *rundir.Review
+	Value             any
+	Assertion         *rundir.Assertion
+	Target            string
+	Err               error
+	Unverified        string
+	Observation       *contracts.Observation
+	RawObservation    *providers.RawObservation
 	// SkipEvidence records an intentional refusal to archive pixels or a tree.
 	// The omission is policy-required, so it is not reported as an evidence gap.
 	SkipEvidence bool
@@ -90,18 +92,20 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		}
 	}
 	step := rundir.Step{
-		Transfers:      outcome.Transfers,
-		Review:         outcome.Review,
-		Index:          index,
-		Action:         operation,
-		NativeAction:   outcome.NativeAction,
-		NativeTiming:   outcome.NativeTiming,
-		Target:         outcome.Target,
-		StartedAt:      started.UTC().Format(time.RFC3339Nano),
-		Status:         status,
-		Error:          message,
-		Assertion:      outcome.Assertion,
-		AttachmentType: outcome.AttachmentType,
+		Transfers:         outcome.Transfers,
+		Review:            outcome.Review,
+		Index:             index,
+		Action:            operation,
+		NativeAction:      outcome.NativeAction,
+		NativeTiming:      outcome.NativeTiming,
+		NativeEffect:      outcome.NativeEffect,
+		NativeDiagnostics: outcome.NativeDiagnostics,
+		Target:            outcome.Target,
+		StartedAt:         started.UTC().Format(time.RFC3339Nano),
+		Status:            status,
+		Error:             message,
+		Assertion:         outcome.Assertion,
+		AttachmentType:    outcome.AttachmentType,
 	}
 	finished := time.Now()
 	if !outcome.SkipEvidence && status != rundir.StatusCancelled && (status == rundir.StatusFailed || status == rundir.StatusUnverified || outcome.Assertion != nil) {

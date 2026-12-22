@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -329,6 +330,12 @@ func (p *Provider) serveEditorCapture(service *editorCaptureService, r contracts
 		service.lastClearLayout = clearAt
 		p.editorMu.Unlock()
 	}
+	if failure := result.Failure; failure != nil {
+		// The device log may have stopped before this reply reaches the editor.
+		// Only record the bounded stage and outcome, never the request or shell output.
+		slog.WarnContext(ctx, "Harmony editor operation failed", "deviceId", r.DeviceID,
+			"stage", failure.Stage, "settled", result.Settled)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(result)
@@ -419,7 +426,8 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	}
 	job := editorCaptureJob{PreparationID: r.PreparationID, DeviceID: r.DeviceID, Nonce: hex.EncodeToString(nonce)}
 	dir := editorJobsDir(p, r)
-	if os.MkdirAll(dir, 0700) != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		slog.WarnContext(ctx, "create Harmony editor job directory", "error", err)
 		reply.Settled = true
 		stage = "record"
 		return
@@ -427,6 +435,7 @@ func (p *Provider) captureEditorLayout(ctx context.Context, r contracts.Preparat
 	local := filepath.Join(dir, job.Nonce+".json")
 	raw, _ := json.Marshal(job)
 	if err := persistEditorJob(local, raw); err != nil {
+		slog.WarnContext(ctx, "persist Harmony editor job", "error", err)
 		reply.Settled = true
 		stage = "record"
 		return

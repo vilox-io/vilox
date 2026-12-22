@@ -172,6 +172,7 @@ func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform stri
 			current.written += int64(n)
 			if err != nil {
 				current.reason = "DEVICE_LOG_WRITE_FAILED"
+				slog.Warn("write device log", "error", err)
 				closeFile()
 			}
 		}
@@ -215,7 +216,7 @@ func (s *BatchLogSession) FinishAttempt(path string) error {
 	return nil
 }
 
-func (s *BatchLogSession) archive(a *attemptLog) error {
+func (s *BatchLogSession) archive(a *attemptLog) (deviceLogStatus, error) {
 	if a.written > 0 {
 		compactDeviceLog(a.path)
 	}
@@ -238,21 +239,28 @@ func (s *BatchLogSession) archive(a *attemptLog) error {
 	}
 	raw, err := json.Marshal(result)
 	if err != nil {
-		return err
+		return result, err
 	}
-	return os.WriteFile(filepath.Join(filepath.Dir(a.path), "device-log-status.json"), append(raw, '\n'), 0600)
+	return result, os.WriteFile(filepath.Join(filepath.Dir(a.path), "device-log-status.json"), append(raw, '\n'), 0600)
 }
 
-func (s *BatchLogSession) Close() {
+// Close drains late records and returns the log paths whose evidence is incomplete.
+func (s *BatchLogSession) Close() map[string]bool {
 	s.cancel()
 	if s.done != nil {
 		// launchd_sim can retain the pipe writer even after simctl exits.
 		_ = s.stdout.Close()
 		<-s.done
 	}
+	incomplete := make(map[string]bool)
 	for _, a := range s.attempts {
-		if err := s.archive(a); err != nil {
+		status, err := s.archive(a)
+		if err != nil {
 			slog.Warn("archive device log status", "error", err)
 		}
+		if err != nil || status.Status == "failed" {
+			incomplete[a.path] = true
+		}
 	}
+	return incomplete
 }

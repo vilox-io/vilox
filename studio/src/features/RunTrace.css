@@ -9,6 +9,11 @@
   white-space: nowrap;
 }
 
+.s4-step-transfer > code {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .s4-step-transfer > .s4-step-error {
   flex-basis: 100%;
   margin-left: 0;

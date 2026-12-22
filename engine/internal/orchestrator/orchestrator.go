@@ -54,11 +54,11 @@ type Orchestrator struct {
 
 // BatchLogSession is the orchestrator-owned boundary of one device batch log
 // stream. FinishAttempt closes the attribution window. Close drains and
-// archives the batch, including late records for earlier attempts.
+// archives the batch, returning paths for attempts with incomplete logs.
 type BatchLogSession interface {
 	BeginAttempt(path string) error
 	FinishAttempt(path string) error
-	Close()
+	Close() map[string]bool
 }
 
 // SetModel wires the single Engine model gateway after construction. Keeping

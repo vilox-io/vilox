@@ -1022,6 +1022,9 @@ function LogsView({ workspace, runId, cell }: { workspace: string; runId: string
     return <EmptyState title="此格没有采集到设备日志" />;
   }
   return <>
+    {cell.evidenceIncomplete && !recording.status && file.text && (
+      <p className="s4-inline-error" role="alert">缺少采集状态，无法确认以下日志是否完整。</p>
+    )}
     {recording.status === "failed" && <p className="s4-inline-error" role="alert">
       {file.text ? "日志采集中断，以下为已保存的部分" : "设备日志采集失败"}
       {recording.reason && <code> {recording.reason}</code>}
@@ -1381,7 +1384,9 @@ function RunDetail({
               </select>
             </label>
           )}
-          {cell.evidenceIncomplete && <p className="s4-evidence-gap">本次证据不完整，详见对应步骤。</p>}
+          {cell.evidenceIncomplete && (
+            <p className="s4-evidence-gap">本次证据不完整，请查看步骤和设备日志。</p>
+          )}
           <RunReason cell={cell} workspace={workspace} devices={devices} onOpenDevice={onOpenDevice} />
           {cell.status === "failed" && failedStep?.tree && devices.some(d => d.deviceId === cell.deviceId && d.platform === "ios") && (
             <SystemAlertEvidence

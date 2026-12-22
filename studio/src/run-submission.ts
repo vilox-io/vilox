@@ -14,6 +14,7 @@ import type {
   RunDeviceSnapshot,
   NetworkFlowSummary,
   NativeActTiming,
+  NativeActResult,
 } from "./generated/protocol";
 import { deviceName as deviceDisplayName, deviceSummaryLine } from "./device-display";
 
@@ -39,6 +40,8 @@ export interface RunAssertion {
 
 export interface RunStep {
   nativeTiming?: NativeActTiming;
+  nativeDiagnostics?: NativeActResult["diagnostics"];
+  nativeEffect?: NativeActResult["effect"];
   nativeAction?: string;
   finishedAt?: string;
   transfers?: {

@@ -7,6 +7,7 @@ import { ExecutionSession, ExecutionTask } from './ExecutionSession';
 import { LayoutIdentity, LayoutSnapshot, OcclusionAnalysis, OcclusionCapture, analyzeOcclusion, sameLayoutIdentity } from './NativeLayout';
 import { resolveNativeSelector, NativeSelectorUnavailable } from './NativeSelector';
 import { NativeAPIFailure } from './NativeReadError';
+import { EditorLayoutFailure } from './EditorLayout';
 import { LayoutReadPurpose, LayoutBasis } from './UiTestBackend';
 
 export interface ActFrame {
@@ -828,6 +829,17 @@ export class NativeAct {
       if (task.effectUncertain) { result.failure = 'INJECTION_UNCONFIRMED'; }
       else if (this.session.status().state === 'stopping') { result.failure = 'CANCELLED'; }
       else if (task.deadline !== undefined && actNow() >= task.deadline) { result.failure = 'TIMEOUT'; }
+      // A failed action must remain diagnosable even when the device log is truncated.
+      // SDK messages may include the text being entered. Only report known types.
+      let exceptionType: string | undefined;
+      if (error instanceof EditorLayoutFailure) { exceptionType = 'EditorLayoutFailure'; }
+      else if (error instanceof NativeAPIFailure) { exceptionType = 'NativeAPIFailure'; }
+      else if (error instanceof NativeSelectorUnavailable) { exceptionType = 'NativeSelectorUnavailable'; }
+      const scrolling = request.action.kind === 'scrollUntil';
+      result.diagnostics = {
+        phase: stage, failureOrigin: stage === 'act' ? 'input' : 'native_act', exceptionType: exceptionType,
+        scrollInputAttempts: scrolling ? inputsStarted : 0, scrollInputsCompleted: scrolling ? inputsCompleted : 0
+      };
     } finally {
       timing?.stop();
       finishStage(); result.effect = task.effectUncertain ? 'unknown' : task.completedEffects > 0 ? 'applied' : 'not_applied';

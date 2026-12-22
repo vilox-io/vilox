@@ -133,6 +133,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	logPath := filepath.Join(job.Cell.Dir(), "device.log")
 	if job.BatchLogs != nil {
 		if err := job.BatchLogs.BeginAttempt(logPath); err != nil {
+			job.Cell.MarkEvidenceIncomplete()
 			slog.Warn("start run device log attempt", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		}
 	}
@@ -154,6 +155,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		}
 		if job.BatchLogs != nil {
 			if err := job.BatchLogs.FinishAttempt(logPath); err != nil {
+				job.Cell.MarkEvidenceIncomplete()
 				slog.Warn("finish run device log attempt", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 			}
 		}
