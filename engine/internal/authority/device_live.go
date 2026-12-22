@@ -195,6 +195,11 @@ func (a *Authority) LiveDevice(ctx context.Context, id string) (contracts.Device
 		}
 		return device, nil
 	}
+	// A cancelled identity probe can leave a partial inventory. Absence in
+	// that result does not establish that the device disconnected.
+	if err := ctx.Err(); err != nil {
+		return contracts.Device{}, err
+	}
 	return contracts.Device{}, ErrDeviceNotFound
 }
 
