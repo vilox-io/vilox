@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/vilox-io/vilox/engine/contracts"
 )
 
@@ -179,7 +180,11 @@ func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 		return nil, &outputInvalidError{stage: outputInvalidOuterJSON, cause: outerJSONCause(err)}
 	}
 	if err := contracts.ValidateJSONSchema(format.wireSchema, envelope); err != nil {
-		return nil, &outputInvalidError{stage: outputInvalidWireSchema}
+		invalid := &outputInvalidError{stage: outputInvalidWireSchema}
+		if format.name == "vilox_screen_grounding" {
+			invalid.cause = groundingRejection(err)
+		}
+		return nil, invalid
 	}
 	if field, ok := decodeDynamicFields(format.schema, envelope); !ok {
 		return nil, &outputInvalidError{stage: outputInvalidDynamicFieldJSON, field: field}
@@ -189,6 +194,26 @@ func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 		return nil, &outputInvalidError{stage: outputInvalidInternalEncoding}
 	}
 	return native, nil
+}
+
+// Record only the rejected schema keyword. Instance keys, values and the
+// validator's error message can contain text from the user's screen.
+func groundingRejection(err error) string {
+	var failure *jsonschema.ValidationError
+	if !errors.As(err, &failure) {
+		return "schema"
+	}
+	for len(failure.Causes) == 1 {
+		failure = failure.Causes[0]
+	}
+	if len(failure.Causes) > 1 {
+		return "multiple"
+	}
+	switch key := strings.Join(failure.ErrorKind.KeywordPath(), "/"); key {
+	case "required", "additionalProperties", "type", "const", "maxItems", "minItems", "minimum", "maximum":
+		return key
+	}
+	return "schema"
 }
 
 // outerJSONCause classifies a strict DecodeJSON failure without retaining

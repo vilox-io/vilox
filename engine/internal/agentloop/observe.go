@@ -368,7 +368,39 @@ func (s *Service) checkActionScreen(ctx context.Context, session Session, params
 	if change := s.overlayClearedChange(ctx, session, current, params); change != nil {
 		return result, change, nil
 	}
+	if repeatTapFeedbackChanged(session, current, params) {
+		return result, map[string]any{"reason": "tap_feedback_changed", "action": "tap"}, nil
+	}
 	return nil, nil, nil
+}
+
+// A submit button can remain actionable while its result arrives elsewhere
+// on the page. Reuse the pre-dispatch frame to let the model see that result
+// before it repeats the tap. A deliberate repeat on a stable page still runs.
+func repeatTapFeedbackChanged(session Session, current *liveScreen, params map[string]any) bool {
+	n := len(session.Calls)
+	if n < 2 || params["action"] != "tap" || params["source"] == "demonstration" {
+		return false
+	}
+	tap, readback := session.Calls[n-2], session.Calls[n-1]
+	if tap.Method != "device.act" || tap.Outcome != OutcomeApplied || tap.Turn != session.Turn ||
+		readback.Method != "device.observe" || readback.Status != "done" {
+		return false
+	}
+	prior := decode(tap.Params)
+	if prior["action"] != "tap" || params["selector"] == nil || !reflect.DeepEqual(prior["selector"], params["selector"]) {
+		return false
+	}
+	previous := make(map[string]string)
+	for _, item := range session.Screen.observedText() {
+		previous[item.ID] = item.Text
+	}
+	for _, item := range current.observedText() {
+		if item.Text != "" && previous[item.ID] != item.Text {
+			return true
+		}
+	}
+	return false
 }
 
 // projectedLayerIDs is the exact textless-leaf set the recorded observation
@@ -748,6 +780,8 @@ func screenChangedMessage(change map[string]any) string {
 		return fmt.Sprintf("操作目标的 %s 已变化，已取消上一步操作并重新观察。", stringValue(change["fact"]))
 	case "overlay_cleared":
 		return "操作目标上的覆盖层已消失，画面状态与决策时不同，已取消上一步操作并重新观察。"
+	case "tap_feedback_changed":
+		return "上次点击后页面出现了新内容，本次重复点击已取消。请先核对最新结果。"
 	}
 	return "页面已变化，已取消上一步操作并重新观察。"
 }

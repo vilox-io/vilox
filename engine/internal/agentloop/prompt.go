@@ -301,7 +301,7 @@ func recentLocalInputProgress(calls []ToolCall, turn int, history []ToolCall, po
 				return ""
 			}
 			if tapped {
-				return fmt.Sprintf("Local entry %d for %q completed, followed by one tap. Check the outcome before acting again. If feedback is offscreen, scroll to reveal it. A hidden value is not a request to repeat input.\n", count, label)
+				return fmt.Sprintf("Local entry %d for %q completed, followed by one tap. If the outcome is pending, use wait. Scroll to reveal offscreen feedback. Never resubmit unchanged input to check whether the first tap worked.\n", count, label)
 			}
 			return fmt.Sprintf("Local entry %d for %q completed. Only observation or scrolling followed. Continue with the next requested step. Do not request the same entry again or infer submission from input.\n", count, label)
 		}
@@ -508,12 +508,19 @@ func liveHistoryFrom(calls []ToolCall, positions map[string]int, source []ToolCa
 	// Use the original sequence for comparison, even when the prompt omits
 	// observations between the early readbacks and the recent history.
 	priorWeb := make(map[string]*ToolCall)
+	missingAfterTap := make(map[string][]string)
 	var previous *ToolCall
 	for i := range source {
 		call := &source[i]
 		switch call.Method {
-		case "app.launch", "device.act", "device.observe":
+		case "app.launch", "device.act":
 			previous = nil
+		case "device.observe":
+			previous = nil
+			if i >= 2 && source[i-2].Method == "device.observe" && source[i-1].Method == "device.act" &&
+				source[i-1].Outcome == OutcomeApplied && stringValue(decode(source[i-1].Params)["action"]) == "tap" {
+				missingAfterTap[call.ID] = missingObservedText(source[i-2].Observed, call.Observed)
+			}
 		case "web.observe":
 			if call.Status != "done" || call.ID == "" {
 				continue
@@ -603,6 +610,9 @@ func liveHistoryFrom(calls []ToolCall, positions map[string]int, source []ToolCa
 				stringValue(params["visualQuestion"]) != ""
 			screenshotCaptured := observationScreenshotRef(readback, call.Evidence) != ""
 			summary := map[string]any{}
+			if missing := missingAfterTap[call.ID]; len(missing) > 0 {
+				summary["noLongerObserved"] = missing
+			}
 			if hasLayers {
 				summary["visibleLayers"] = readback["visibleLayers"]
 			}
@@ -893,6 +903,25 @@ func sameStringSet(left, right []string) bool {
 		}
 	}
 	return true
+}
+
+// A tap can clear a validation message before its final result arrives.
+// Missing from this projection does not prove removal from the UI.
+func missingObservedText(before, after []observedText) []string {
+	if len(after) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(after))
+	for _, item := range after {
+		seen[item.ID] = true
+	}
+	var missing []string
+	for _, item := range before {
+		if !seen[item.ID] && item.Text != "" && !item.Editable {
+			missing = append(missing, item.ID)
+		}
+	}
+	return missing
 }
 
 // Compare visible text only. Binding and node references still expire on
