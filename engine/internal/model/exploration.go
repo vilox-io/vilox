@@ -108,7 +108,8 @@ func (g *Gateway) DescribeScreenGrounding(ctx context.Context, workspace, owner,
 	)
 	schema := screenGroundingSchema(evidenceID)
 	format := responseFormat{kind: "json_schema", name: "vilox_screen_grounding", schema: schema, wireSchema: schema, strict: true}
-	raw, err := g.call(ctx, workspace, owner, config, format, system, question, []string{base64.StdEncoding.EncodeToString(data)}, []string{evidenceID})
+	encoded := base64.StdEncoding.EncodeToString(groundingImage(data))
+	raw, err := g.call(ctx, workspace, owner, config, format, system, question, []string{encoded}, []string{evidenceID})
 	if err != nil {
 		return ScreenGrounding{}, err
 	}

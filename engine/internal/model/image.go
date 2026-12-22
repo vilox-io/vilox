@@ -2,7 +2,6 @@ package model
 
 import (
 	"bytes"
-	"encoding/base64"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -10,41 +9,27 @@ import (
 	"math"
 )
 
-// modelImageMaxEdge caps the longest side of an image sent to a provider.
-// Full-size device screenshots carry detail no provider consumes at native
-// resolution while their multi-megabyte payloads dominate the round trip.
+// Grounding uses normalized coordinates and benefits from smaller requests.
 const modelImageMaxEdge = 1280
 
 // modelImageJPEGQuality trades a small amount of sharpness for an order of
 // magnitude smaller payloads than the PNG screenshots devices produce.
 const modelImageJPEGQuality = 85
 
-// normalizeModelImage decodes the base64 screenshot, shrinks it to the edge
-// cap and re-encodes it as JPEG. The original payload is kept when decoding
-// fails, when the re-encoded image is empty, or when it is not smaller than
-// the original bytes; the wire contract only ever carries the smaller of the
-// two representations. Resizing is safe for every consumer: screen grounding
-// boxes are normalized coordinates from 0 to 1000 relative to the full image
-// and visual review compares whole-frame content, so neither depends on the
-// original pixel dimensions.
-func normalizeModelImage(encoded string) string {
-	decoded, err := base64.StdEncoding.DecodeString(encoded)
+func groundingImage(data []byte) []byte {
+	source, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return encoded
-	}
-	source, _, err := image.Decode(bytes.NewReader(decoded))
-	if err != nil {
-		return encoded
+		return data
 	}
 	scaled := scaleModelImage(source, modelImageMaxEdge)
 	var buffer bytes.Buffer
 	if err := jpeg.Encode(&buffer, scaled, &jpeg.Options{Quality: modelImageJPEGQuality}); err != nil {
-		return encoded
+		return data
 	}
-	if buffer.Len() == 0 || buffer.Len() >= len(decoded) {
-		return encoded
+	if buffer.Len() == 0 || buffer.Len() >= len(data) {
+		return data
 	}
-	return base64.StdEncoding.EncodeToString(buffer.Bytes())
+	return buffer.Bytes()
 }
 
 // scaleModelImage downsamples with bilinear interpolation. The module tree
