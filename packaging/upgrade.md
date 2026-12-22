@@ -246,6 +246,10 @@ python3 packaging/acceptance.py collect --runtime "$VILOX_RUNTIME" --lab "$LAB_R
   --scope simulators-v0.4.0 > "$STAGE/lab-cases.json"
 ```
 
+For the 0.4.1 simulator preflight, collect with `--scope simulators-v0.4.1`
+and save the inventory and summary separately. The promotion command rejects
+this preflight summary. Collect without a scope for the full six-device run.
+
 The audit and summary commands are unchanged. The scope recorded in the
 inventory flows into the summary, and the promotion-time `check` re-validates it
 against the verified candidate version, so a run must cover exactly the scoped

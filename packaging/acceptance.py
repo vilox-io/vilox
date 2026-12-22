@@ -28,10 +28,11 @@ AUDIT_THRESHOLDS = {"attemptMs": 30000, "automationActionMs": 5000}
 # for exactly one candidate version. The default (no scope) remains the strict
 # six-device matrix: one simulator and one physical device per platform.
 ACCEPTANCE_SCOPES = {
-    "simulators-v0.4.0": {
-        "version": "0.4.0",
+    f"simulators-v{version}": {
+        "version": version,
         "roles": {"android/simulator", "ios/simulator", "harmony/simulator"},
-    },
+    }
+    for version in ("0.4.0", "0.4.1")
 }
 
 
@@ -625,6 +626,8 @@ def main():
         if not os.environ.get("VILOX_ACCEPTANCE"):
             parser.error("Supply the device acceptance summary for this candidate")
         receipt = json.loads(os.environ["VILOX_ACCEPTANCE"])
+        if receipt.get("scope") == "simulators-v0.4.1":
+            raise SystemExit("The v0.4.1 simulator summary is for preflight only. Supply the full Lab run for promotion.")
     else:
         suite = json.loads(args.suite.read_text())
         cases = suite["cases"]
