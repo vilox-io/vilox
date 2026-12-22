@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/internal/evidence"
@@ -101,7 +102,7 @@ func (g *Gateway) DescribeScreenGrounding(ctx context.Context, workspace, owner,
 			"Return only one JSON object. Use this shape, replacing the description with your observation and copying evidenceRef exactly: "+
 			`{"description":"visible text","evidenceRef":%q,"regions":[]}. `+
 			"Use a single nonempty string for description. "+
-			"regions is always present; use an empty array when nothing localizes, include only visible regions you can localize, at most %d. "+
+			"For questions about appearance or text, describe the visible facts and use regions: [] unless locations are requested. Only include a region with a nonempty label and a measurable rectangle of positive width and height, at most %d. "+
 			`Each region has exactly two fields, for example {"label":"button","box":[120,240,380,310]}. Use measured values, not the example. `+
 			"Box coordinates are numbers from 0 to 1000 relative to the full image, with (0,0) top-left and (1000,1000) bottom-right; "+
 			"x1 must be less than x2 and y1 less than y2. Do not output Markdown, extra fields, or coordinates you cannot support.",
@@ -109,20 +110,20 @@ func (g *Gateway) DescribeScreenGrounding(ctx context.Context, workspace, owner,
 	)
 	schema := screenGroundingSchema(evidenceID)
 	format := responseFormat{kind: "json_schema", name: "vilox_screen_grounding", schema: schema, wireSchema: schema, strict: true}
-	encoded := base64.StdEncoding.EncodeToString(groundingImage(data))
-	raw, err := g.call(ctx, workspace, owner, config, format, system, question, []string{encoded}, []string{evidenceID})
-	if err != nil {
-		return ScreenGrounding{}, err
-	}
-	sanitized, err := evidence.SanitizeModelPayload("backend_response", raw)
-	if err != nil {
-		return ScreenGrounding{}, errors.New("MODEL_SCREEN_DESCRIPTION_INVALID")
-	}
 	var answer ScreenGrounding
-	if decodeStrictScreenGrounding(sanitized, &answer) != nil {
-		return ScreenGrounding{}, errors.New("MODEL_SCREEN_DESCRIPTION_INVALID")
+	format.decode = func(raw []byte) error {
+		sanitized, err := evidence.SanitizeModelPayload("backend_response", raw)
+		if err != nil {
+			return groundingError{cause: "decoding"}
+		}
+		if decodeStrictScreenGrounding(sanitized, &answer) != nil {
+			return groundingError{cause: "decoding"}
+		}
+		return validateScreenGrounding(&answer, evidenceID)
 	}
-	if err := validateScreenGrounding(&answer, evidenceID); err != nil {
+	encoded := base64.StdEncoding.EncodeToString(groundingImage(data))
+	_, err = g.call(ctx, workspace, owner, config, format, system, question, []string{encoded}, []string{evidenceID})
+	if err != nil {
 		return ScreenGrounding{}, err
 	}
 	return answer, nil
@@ -154,21 +155,35 @@ func ParseScreenGrounding(raw, evidenceID string) (ScreenGrounding, error) {
 	return answer, nil
 }
 
+// groundingError carries a fixed rejection category and, for region-scoped
+// failures, the offending region index. Neither value derives from the
+// model's output text, so the call record can locate the violation without
+// retaining any raw output.
+type groundingError struct {
+	cause    string
+	location string
+}
+
+func (groundingError) Error() string { return "MODEL_SCREEN_DESCRIPTION_INVALID" }
+
 func validateScreenGrounding(answer *ScreenGrounding, evidenceID string) error {
 	answer.Description = strings.TrimSpace(answer.Description)
 	if answer.Description == "" {
-		return errors.New("MODEL_SCREEN_DESCRIPTION_INVALID")
+		return groundingError{cause: "empty_description", location: "description"}
 	}
 	if answer.EvidenceRef == "" || answer.EvidenceRef != evidenceID {
 		return errors.New("MODEL_EVIDENCE_REF_OUT_OF_SCOPE")
 	}
 	if len(answer.Regions) > MaxScreenGroundingRegions {
-		return errors.New("MODEL_SCREEN_DESCRIPTION_INVALID")
+		return groundingError{cause: "too_many_regions", location: "regions"}
 	}
 	for index := range answer.Regions {
 		answer.Regions[index].Label = strings.TrimSpace(answer.Regions[index].Label)
-		if answer.Regions[index].Label == "" || !validScreenGroundingBox(answer.Regions[index].Box) {
-			return errors.New("MODEL_SCREEN_DESCRIPTION_INVALID")
+		if answer.Regions[index].Label == "" {
+			return groundingError{cause: "empty_label", location: "regions[" + strconv.Itoa(index) + "].label"}
+		}
+		if !validScreenGroundingBox(answer.Regions[index].Box) {
+			return groundingError{cause: "invalid_box", location: "regions[" + strconv.Itoa(index) + "].box"}
 		}
 	}
 	return nil

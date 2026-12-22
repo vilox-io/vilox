@@ -255,8 +255,15 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 				closed, _ := json.Marshal(completed)
 				header += "All local entries completed for this turn: " + string(closed) + ". Do not request these fields again. Submission and the resulting state must still be verified separately.\n"
 			}
-			encoded, _ := json.Marshal(names)
-			header += "Available local input labels on this screen: " + string(encoded) + ". Reveal an offscreen field only if it still needs input.\n"
+			if view.Feedback["stage"] == "local_input_target" {
+				header += "The requested field could not be uniquely bound. No input was sent. Use only the current list below, never a field from history.\n"
+			}
+			if len(names) > 0 {
+				encoded, _ := json.Marshal(names)
+				header += "Available local input labels on this screen: " + string(encoded) + ". Copy only an exact label from this list. If the next required field is available, request it before scrolling away.\n"
+			} else if len(completed) < len(session.LocalInputFields) {
+				header += "No local input is available on this screen. Do not request local input. Reveal the required field in its parent form. Use the last known position and current visible controls to choose a direction. Avoid alternating between the same views.\n"
+			}
 		}
 		if visual := view.VisualEvidence; visual != nil && !visual.ScreenshotAfterLatestAction {
 			header += "The last screenshot predates the latest action. If this state needs visual verification, use device.observe with visualQuestion now, before another change or done. If the screen is protected or the check is unavailable, report the gap.\n"

@@ -315,6 +315,14 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 			if errors.As(callErr, &rejection) {
 				record["httpStatus"] = rejection.Status
 			}
+			var grounding groundingError
+			if errors.As(callErr, &grounding) {
+				record["outputInvalidStage"] = "screen_grounding"
+				record["outputInvalidCause"] = grounding.cause
+				if grounding.location != "" {
+					record["outputInvalidLocation"] = grounding.location
+				}
+			}
 			var invalid *outputInvalidError
 			if errors.As(callErr, &invalid) {
 				record["outputInvalidStage"] = invalid.stage
@@ -455,7 +463,13 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 		}
 		text = string(decoded)
 	}
-	return []byte(text), nil
+	out = []byte(text)
+	if format.decode != nil {
+		if err := format.decode(out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 type tokenUsage struct {

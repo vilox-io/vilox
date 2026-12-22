@@ -23,6 +23,11 @@ type responseFormat struct {
 	// serialized-object wire encoding. Other strict structured outputs never
 	// speak the Action encoding contract.
 	actionEncoding bool
+	// decode, when set, fully validates the output inside the round trip,
+	// before the defer writes usage and verdict into model.call and the call
+	// recorder. A rejection therefore carries its fixed classification into
+	// the same call record, and no unvalidated bytes leave the gateway.
+	decode func([]byte) error
 }
 
 var jsonObjectResponseFormat = responseFormat{kind: "json_object"}
