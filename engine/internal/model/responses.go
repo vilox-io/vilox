@@ -40,9 +40,8 @@ const (
 
 // outputInvalidError carries the rejecting stage and dynamic field of
 // decodeActionWire. The error text stays the bare public code, so
-// FailureCode keeps returning MODEL_OUTPUT_INVALID; only the call recorder
-// reads the structured classification, and it admits the field name only
-// when it is one of the static schema fields params or result.
+// FailureCode keeps returning MODEL_OUTPUT_INVALID. Expose only known
+// field names to the call recorder and the session.
 type outputInvalidError struct {
 	stage string
 	field string
@@ -50,6 +49,16 @@ type outputInvalidError struct {
 
 func (e *outputInvalidError) Error() string { return errModelOutputInvalid.Error() }
 func (e *outputInvalidError) Unwrap() error { return errModelOutputInvalid }
+
+// InvalidActionField reports a rejected structured field without disclosing
+// the model's output, which may contain user input.
+func InvalidActionField(err error) string {
+	var invalid *outputInvalidError
+	if errors.As(err, &invalid) && (invalid.field == "params" || invalid.field == "result") {
+		return invalid.field
+	}
+	return ""
+}
 
 // strictDynamicObjectHint is the wire prompt for fields that are dynamic
 // objects in the internal Action contract. OpenAI Responses strict mode
@@ -68,7 +77,7 @@ func (e *outputInvalidError) Unwrap() error { return errModelOutputInvalid }
 const actionEncodingInstruction = `
 For this protocol, params and result are strings that each carry one serialized JSON object, never objects themselves. Escape inner quotes and use the string "{}" for an unused object. Complete example of the required output shape:
 {"type":"tool","method":"device.act","params":"{\"action\":\"tap\",\"nodeRef\":3}","text":"short public note","result":"{}","reason":""}
-When a terminal action such as done is available, it uses the same encoding: params and result remain serialized JSON object strings.`
+For done, put the explanation in text and keep result to the requested facts. Use short keys and simple values. The serialized result must decode to one object, for example "{\"count\":2,\"visible\":true}". Put lists inside a named field. Never emit an empty string, array or prose as the entire result. Use "{}" for params.`
 
 const actionNativeEncodingInstruction = `
 For this protocol, params and result are JSON objects, never strings. Use {} for an unused object. Complete example of the required output shape:

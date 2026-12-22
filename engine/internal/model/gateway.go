@@ -318,11 +318,8 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 			var invalid *outputInvalidError
 			if errors.As(callErr, &invalid) {
 				record["outputInvalidStage"] = invalid.stage
-				// Field names are safe only when they are the two static
-				// Action schema fields. Anything else could be model
-				// content and never enters the record.
-				if invalid.field == "params" || invalid.field == "result" {
-					record["outputInvalidField"] = invalid.field
+				if field := InvalidActionField(invalid); field != "" {
+					record["outputInvalidField"] = field
 				}
 			}
 		}

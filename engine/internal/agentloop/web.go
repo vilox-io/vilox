@@ -37,8 +37,6 @@ func (session Session) webToolsAllowed() bool {
 	return session.Web != nil || session.WebBoundarySeen || session.Screen.hasWebBoundary()
 }
 
-var errWebNodeNotObserved = errors.New("AGENT_NODE_NOT_OBSERVED")
-
 func (session Session) webParams(method string, requested map[string]any) (map[string]any, error) {
 	if session.Target.DeviceID == "" || stringValue(session.Target.App) == "" {
 		return nil, errors.New("AGENT_LIVE_TARGET_REQUIRED")
@@ -63,7 +61,7 @@ func (session Session) webParams(method string, requested map[string]any) (map[s
 	}
 	number, ok := contracts.JSONInteger(requested[key])
 	if !ok || number < 1 || number > int64(len(screen.Nodes)) {
-		return nil, errWebNodeNotObserved
+		return nil, errNodeNotObserved
 	}
 	ref := int(number)
 	node := screen.Nodes[ref-1]

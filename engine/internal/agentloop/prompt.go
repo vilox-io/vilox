@@ -170,7 +170,7 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 				continue
 			}
 			switch stage {
-			case "tool_params", "web_node_ref", "local_input_target", "local_input_complete", "non_tool_fields":
+			case "tool_params", "web_node_ref", "native_node_ref", "local_input_target", "local_input_complete", "non_tool_fields":
 				view.Feedback = map[string]string{"code": "AGENT_MODEL_ACTION_INVALID", "stage": stage}
 			}
 			break
@@ -215,6 +215,10 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 				scope = path[len(path)-1].Kind
 			}
 			header += "Current DOM scope: " + scope + ". Only refs in web.nodes are valid here.\n"
+			header += "Every web action already includes a readback. Use its visible state directly. Observe again only to change scope or check a specific pending change.\n"
+		}
+		if view.Feedback["stage"] == "native_node_ref" {
+			header += "The previous decision lacked a valid numeric nodeRef. Select the ref of the intended control from the current screen or observe if the target is absent. No input was sent.\n"
 		}
 		if len(session.LocalInputFields) > 0 {
 			header += inputProgress

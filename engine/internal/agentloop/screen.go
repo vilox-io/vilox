@@ -10,6 +10,8 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 )
 
+var errNodeNotObserved = errors.New("AGENT_NODE_NOT_OBSERVED")
+
 // References only address the latest live frame. The durable selector uses
 // semantic properties and the closest named ancestor, never a list index.
 type screenNode struct {
@@ -764,7 +766,7 @@ func (session Session) resolveAction(params map[string]any) error {
 	case "tap", "type", "longPress", "scroll":
 		ref, ok := params["nodeRef"].(float64)
 		if !ok || ref != float64(int(ref)) || ref < 1 || ref > float64(len(screen.Nodes)) {
-			return errors.New("AGENT_NODE_NOT_OBSERVED")
+			return errNodeNotObserved
 		}
 		node := screen.Nodes[int(ref)-1]
 		if (action == "tap" || action == "longPress") && node.CoveredByKeyboard {

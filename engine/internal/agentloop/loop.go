@@ -413,6 +413,11 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		return s.step(ctx, workspace, id)
 	}
 	if err != nil {
+		if model.InvalidActionField(err) != "" {
+			// The provider returned an invalid decision before dispatch.
+			// Keep the session and observations available for manual continuation.
+			return s.invalidReply(ctx, session, nil, err)
+		}
 		session.Status = StatusFailed
 		session.Error = model.FailureCode(err)
 		s.appendMessage(&session, MessageSystem, "模型调用失败。", map[string]any{"error": session.Error})
@@ -536,9 +541,14 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 	var stage invalidActionStage
 	var syntax *json.SyntaxError
 	var mismatch *json.UnmarshalTypeError
+	field := model.InvalidActionField(cause)
 	message := "模型返回的参数或结果必须是 JSON 对象。"
 	session.Error = "AGENT_MODEL_RESULT_INVALID"
 	switch {
+	case field != "":
+		session.Error = model.FailureCode(cause)
+		details = map[string]any{"field": field}
+		message = "模型返回的 " + field + " 字段无法解析为 JSON 对象。已保留之前的操作记录，可补充指令继续。"
 	case errors.As(cause, &stage):
 		session.Error = "AGENT_MODEL_ACTION_INVALID"
 		details["cause"] = string(stage)
@@ -720,7 +730,7 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 		if err != nil {
 			// An invalid DOM ref was rejected before dispatch. The model can
 			// inspect the current scope again without repeating an input.
-			if session.Web != nil && session.liveDecision() && errors.Is(err, errWebNodeNotObserved) {
+			if session.Web != nil && session.liveDecision() && errors.Is(err, errNodeNotObserved) {
 				return s.rejectDecisionParams(ctx, session, reply.Params, invalidActionStage("web_node_ref"))
 			}
 			session.Status = StatusWaitingUser
@@ -789,6 +799,11 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 	}
 	if method == "device.act" {
 		if err := session.resolveAction(params); err != nil {
+			// The decision lacks a valid reference in the supplied frame.
+			// No device call was made. Keep the decision error and its step cost.
+			if session.liveDecision() && errors.Is(err, errNodeNotObserved) {
+				return s.rejectDecisionParams(ctx, session, reply.Params, invalidActionStage("native_node_ref"))
+			}
 			if recoverableActionSelectionError(err) {
 				return s.rejectActionAndObserve(ctx, session, method, params, err)
 			}
