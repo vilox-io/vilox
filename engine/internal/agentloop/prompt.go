@@ -227,6 +227,9 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 		if session.Step+1 == session.StepBudget {
 			header += "This is the final decision. Finish with the observed results if the goal is verified. Identify any missing evidence explicitly.\n"
 		}
+		if prior := decidingObservation(session); prior != nil && decode(prior.Result)["waitOutcome"] == "unchanged" {
+			header += "The wait ended without a visible change. This does not verify the requested outcome. Check for offscreen feedback or report what is missing. Do not repeat a submission.\n"
+		}
 		if view.Feedback["stage"] == "native_node_ref" {
 			header += "The previous decision lacked a valid numeric nodeRef. Select the ref of the intended control from the current screen or observe if the target is absent. No input was sent.\n"
 		}
@@ -610,6 +613,9 @@ func liveHistoryFrom(calls []ToolCall, positions map[string]int, source []ToolCa
 				stringValue(params["visualQuestion"]) != ""
 			screenshotCaptured := observationScreenshotRef(readback, call.Evidence) != ""
 			summary := map[string]any{}
+			if readback["waitOutcome"] == "unchanged" {
+				summary["waitOutcome"] = "unchanged"
+			}
 			if missing := missingAfterTap[call.ID]; len(missing) > 0 {
 				summary["noLongerObserved"] = missing
 			}
@@ -634,7 +640,7 @@ func liveHistoryFrom(calls []ToolCall, positions map[string]int, source []ToolCa
 				entry.Params = encode(out)
 			}
 			layersChanged := hasLayers && layersKnown && !sameStringSet(layers, previousLayers)
-			keep := actionReadback || screenshotCaptured || discarded || description != "" || len(grounding) > 0 ||
+			keep := actionReadback || readback["waitOutcome"] != nil || screenshotCaptured || discarded || description != "" || len(grounding) > 0 ||
 				len(call.Observed) > 0 || layersChanged || call.Status == "failed" || (hasLayers && !layersKnown)
 			if hasLayers {
 				previousLayers, layersKnown = layers, true

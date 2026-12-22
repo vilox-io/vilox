@@ -203,6 +203,7 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 	if method == "device.observe" {
 		targetApp = stringValue(session.Target.App)
 	}
+	parent := ctx
 	if wait || afterAction || launchedApp != "" || targetApp != "" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
@@ -215,18 +216,27 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 	lastApp := ""
 	lastSystemForeground := false
 	var lastFrame map[string]any
-	terminal := func() error {
-		return s.foregroundFailure(ctx, session.WorkspaceID, lastApp, lastSystemForeground, lastFrame)
+	terminal := func(err error) (any, error) {
+		if ctx.Err() != context.DeadlineExceeded || parent.Err() != nil {
+			return nil, err
+		}
+		if appMismatch {
+			return nil, s.foregroundFailure(ctx, session.WorkspaceID, lastApp, lastSystemForeground, lastFrame)
+		}
+		// An agent wait asks for a change, not an assertion. Keep the last
+		// complete observation and report that no change was observed.
+		if wait && lastFrame != nil && errors.Is(err, context.DeadlineExceeded) {
+			lastFrame["waitOutcome"] = "unchanged"
+			return lastFrame, nil
+		}
+		return nil, err
 	}
 	for {
 		result, err := s.Call(ctx, session.WorkspaceID, method, params)
 		if err != nil {
 			// A read that the budget interrupts mid-flight carries no new
 			// frame, so the verdict still belongs to the last evaluated one.
-			if appMismatch && ctx.Err() == context.DeadlineExceeded {
-				return nil, terminal()
-			}
-			return nil, err
+			return terminal(err)
 		}
 		value, err := jsonValue(result)
 		if err != nil || method != "device.observe" {
@@ -274,6 +284,7 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 			if next == nil || next.AppID != session.Screen.AppID || !sameObservedScreen(next, session.Screen) {
 				return value, nil
 			}
+			lastFrame = view
 		case afterAction:
 			current := compactScreen(ToolCall{}, view)
 			if !conflictingLabels(current) || transition != nil && reflect.DeepEqual(current.Nodes, transition.Nodes) {
@@ -285,10 +296,7 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 		}
 		select {
 		case <-ctx.Done():
-			if appMismatch && ctx.Err() == context.DeadlineExceeded {
-				return nil, terminal()
-			}
-			return nil, ctx.Err()
+			return terminal(ctx.Err())
 		case <-time.After(150 * time.Millisecond):
 		}
 	}

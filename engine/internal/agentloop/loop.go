@@ -937,7 +937,7 @@ func (s *Service) rejectActionAndObserve(ctx context.Context, session Session, m
 	call := ToolCall{
 		Turn: session.Turn, ID: store.ID("call"), Method: method,
 		Params: encode(sanitizeResult(rejectedActionTarget(params))),
-		Status: "failed", Error: actionErr.Error(), StartedAt: now, EndedAt: now,
+		Status: "failed", Outcome: OutcomeRejectedBeforeEffect, Error: actionErr.Error(), StartedAt: now, EndedAt: now,
 	}
 	session.Calls = append(session.Calls, call)
 	s.appendMessage(&session, MessageTool, fmt.Sprintf("调用 `%s`。", method), map[string]any{"toolCallId": call.ID, "method": method})
@@ -957,7 +957,14 @@ func (s *Service) rejectActionAndObserve(ctx context.Context, session Session, m
 	if err := s.put(ctx, &session, "agent.tool.failed", map[string]any{"toolCallId": call.ID, "method": method, "error": call.Error}); err != nil {
 		return session, err
 	}
-	return s.executeTool(ctx, session, "device.observe", map[string]any{"deviceId": deviceID, "tree": true})
+	readback := map[string]any{"deviceId": deviceID, "tree": true}
+	// A replacement observation owns the next action's refs. If the rejected
+	// decision used a visual frame, bind fresh pixels to those new refs too.
+	if prior := decidingObservation(session); prior != nil && !session.Screen.Protected &&
+		!session.Screen.ValuesRedacted && observationScreenshotRef(decode(prior.Result), prior.Evidence) != "" {
+		readback["pixels"] = true
+	}
+	return s.executeTool(ctx, session, "device.observe", readback)
 }
 
 func rejectedActionTarget(params map[string]any) map[string]any {
