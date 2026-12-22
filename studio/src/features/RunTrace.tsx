@@ -21,30 +21,31 @@ export function useEngineFile(
   kind: "blob" | "text",
   blobType = "",
 ) {
-  const [state, setState] = useState<FileState>({ url: "", text: "", loading: false, error: "" });
+  const key = JSON.stringify([workspace, path, kind, blobType]);
+  const [state, setState] = useState<(FileState & { key: string }) | null>(null);
   useEffect(() => {
+    setState(null);
     if (!workspace || !path) {
-      setState({ url: "", text: "", loading: false, error: "" });
       return;
     }
     let active = true;
     let objectUrl = "";
-    setState({ url: "", text: "", loading: true, error: "" });
     void (async () => {
       try {
         if (kind === "blob") {
           const blob = await readEngineBlob(workspace, path);
           if (!active) return;
           objectUrl = URL.createObjectURL(blobType ? blob.slice(0, blob.size, blobType) : blob);
-          setState({ url: objectUrl, text: "", loading: false, error: "" });
+          setState({ key, url: objectUrl, text: "", loading: false, error: "" });
         } else {
           const text = await readEngineText(workspace, path);
           if (!active) return;
-          setState({ url: "", text, loading: false, error: "" });
+          setState({ key, url: "", text, loading: false, error: "" });
         }
       } catch (reason) {
         if (!active) return;
         setState({
+          key,
           url: "",
           text: "",
           loading: false,
@@ -56,8 +57,9 @@ export function useEngineFile(
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [workspace, path, kind, blobType]);
-  return state;
+  }, [workspace, path, kind, blobType, key]);
+  // A different step can render before the previous effect is cleaned up.
+  return state?.key === key ? state : { url: "", text: "", loading: Boolean(workspace && path), error: "" };
 }
 
 function TransferSummary({ transfers }: { transfers: NonNullable<RunStep["transfers"]> }) {
