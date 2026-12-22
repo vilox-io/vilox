@@ -149,13 +149,10 @@ func (a *Authority) prepareDeviceLocked(ctx context.Context, id string, preparat
 	return prepared, nil
 }
 
-// InstallDeviceCA serializes the emulator's adb root with preparation and runs.
+// InstallDeviceCA owns the device for the entire platform-specific install.
 // Restarting adbd severs the instrumentation's UiAutomation Binder even when
 // the app process still answers hello. Publish a fresh session only on success.
 func (a *Authority) InstallDeviceCA(ctx context.Context, device contracts.Device, install func(context.Context, *contracts.Device) (map[string]any, error)) (map[string]any, error) {
-	if device.Platform != "android" || device.Kind != "simulator" {
-		return install(ctx, &device)
-	}
 	lock := a.PrepareLock(device.DeviceID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -164,6 +161,9 @@ func (a *Authority) InstallDeviceCA(ctx context.Context, device contracts.Device
 		return nil, err
 	}
 	defer release()
+	if device.Platform != "android" || device.Kind != "simulator" {
+		return install(ctx, &device)
+	}
 	latest, err := a.LiveDevice(ctx, device.DeviceID)
 	if err != nil {
 		return nil, err

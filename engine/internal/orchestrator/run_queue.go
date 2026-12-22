@@ -334,24 +334,8 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		o.failBatchBlocked(ctx, batch, blockedReason(err, "RUN_PHASE_MOVE_FAILED"))
 		return
 	}
-	// A run never asks the user about preparation: the executor is installed
-	// once per device by the operator on the devices page, and a batch whose
-	// device carries no live session fails at this boundary instead.
-	// Preparation failure is terminal for every cell of this batch on this
-	// device; it is never retried inside the same run because all of this
-	// run's cells for one device share this single batch.
-	// Concurrent runs of the same device serialize here: the second one sees
-	// the prepared session the first one established instead of preparing
-	// again or failing on a transient DEVICE_BUSY.
-	prepareStarted := time.Now()
-	prepErr := o.ensureRunDevicePrepared(ctx, deviceID)
-	state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(prepareStarted).Milliseconds())
-	if prepErr != nil {
-		code := blockedReason(prepErr, "DEVICE_PREPARE_FAILED")
-		slog.Error("batch device prepare failed", "deviceId", deviceID, "code", code, "error", prepErr)
-		o.failBatchBlocked(ctx, batch, code)
-		return
-	}
+	// Claim the device before probing its executor. A prepare from another
+	// Engine can replace the session, including its control transport.
 	release, err := o.acquireQueuedDevice(ctx, deviceID, batch[0].state.run.ID())
 	if err != nil {
 		for _, item := range batch {
@@ -365,6 +349,15 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	}
 	o.Authority.DescribeDeviceRun(deviceID, batch[0].state.run.ID(), "", "")
 	defer release()
+	prepareStarted := time.Now()
+	prepErr := o.ensureRunDevicePrepared(ctx, deviceID)
+	state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(prepareStarted).Milliseconds())
+	if prepErr != nil {
+		code := blockedReason(prepErr, "DEVICE_PREPARE_FAILED")
+		slog.Error("batch device prepare failed", "deviceId", deviceID, "code", code, "error", prepErr)
+		o.failBatchBlocked(ctx, batch, code)
+		return
+	}
 	var capture *batchCapture
 	// Capture owns device proxy state, so it must close while the batch still
 	// owns the device lease. Registering this defer after defer release() makes
@@ -397,17 +390,6 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			}
 		}
 	}()
-	if batch[0].provider.Platform() == "android" {
-		probeStarted := time.Now()
-		probeErr := o.probeAndroidRunDevice(ctx, batch[0].provider, deviceID)
-		state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(probeStarted).Milliseconds())
-		if probeErr != nil {
-			code := blockedReason(probeErr, "DEVICE_PREPARE_FAILED")
-			slog.Error("batch android control probe failed", "deviceId", deviceID, "code", code, "error", probeErr)
-			o.failBatchBlocked(ctx, batch, code)
-			return
-		}
-	}
 	capture = newBatchCapture(o, deviceID, state.workspace, state.run.ID())
 	for _, item := range batch {
 		item.ensureCapture = capture.ensure
@@ -628,7 +610,7 @@ func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID str
 		return errors.New("DEVICE_NOT_PREPARED: prepare this device on the devices page first")
 	}
 	provider := o.Providers[live.Platform]
-	if live.Platform == "ios" {
+	if live.Platform == "ios" || live.Platform == "android" {
 		platform, ok := provider.(interface {
 			ProbeControl(context.Context, contracts.Device) error
 		})
@@ -654,30 +636,6 @@ func (o *Orchestrator) ensureRunDevicePrepared(ctx context.Context, deviceID str
 		return o.runProbeResult(live, platform.ProbeControl(ctx, live))
 	}
 	return nil
-}
-
-// probeAndroidRunDevice qualifies the Android SDK channel only after the run
-// owns the Execute lease. verifySDK consumes the runner's single native UI
-// slot, so probing before the lease can race a Studio observation read and
-// condemn an otherwise healthy batch.
-func (o *Orchestrator) probeAndroidRunDevice(ctx context.Context, provider providers.Provider, deviceID string) error {
-	platform, ok := provider.(interface {
-		ProbeControl(context.Context, contracts.Device) error
-	})
-	if !ok {
-		return errors.New("DEVICE_CONTROL_PROBE_UNAVAILABLE")
-	}
-	live, err := o.Authority.LiveDevice(ctx, deviceID)
-	if err != nil {
-		return err
-	}
-	if live.SessionID == "" {
-		return errors.New("DEVICE_NOT_PREPARED: prepare this device on the devices page first")
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	probeErr := platform.ProbeControl(probeCtx, live)
-	cancel()
-	return o.runProbeResult(live, probeErr)
 }
 
 func (o *Orchestrator) runProbeResult(live contracts.Device, probeErr error) error {
