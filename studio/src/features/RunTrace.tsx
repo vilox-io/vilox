@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX } from "lucide-react";
+import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX, FileText, Image as ImageIcon } from "lucide-react";
 import { localizeDeviceReason } from "../device-state";
 import type { RunAttachment, RunStep } from "../run-submission";
 import { assertionFailureLabel, formatDuration, formatSize, runErrorCode } from "../run-submission";
@@ -169,24 +169,36 @@ function assertionValue(value: unknown) {
 }
 
 function ReviewBadge({ step }: { step: RunStep }) {
-  if (!step.review) return <Badge tone="muted">未调用模型</Badge>;
+  if (!step.review) {
+    if (step.status === "skipped") return <Badge tone="muted">模型审查已跳过</Badge>;
+    return <Badge tone="muted">未调用模型</Badge>;
+  }
   if (step.review.failed) return <Badge tone="warn">模型请求失败</Badge>;
   if (step.status === "unverified") return <Badge tone="warn">模型未能判定</Badge>;
+  if (step.status === "failed") return <Badge tone="err">模型判定不符</Badge>;
+  if (step.status === "passed") return <Badge tone="info">模型判定通过</Badge>;
   return <Badge tone="info">模型判断</Badge>;
 }
 
-export function AssertionSummary({ step }: { step: RunStep }) {
+function AssertionSummary({ step }: { step: RunStep }) {
   const { assertion } = step;
   if (!assertion) return null;
   return (
     <span className="s4-assertion">
       {assertion.matcher && <span><em>条件</em><code>{assertion.negated ? "不满足 " : ""}{assertion.matcher}</code></span>}
-      <span><em>期望</em><code>{assertionValue(assertion.expected)}</code></span>
+      <span><em>预期</em><code>{assertionValue(assertion.expected)}</code></span>
       <span><em>实际</em><code>{assertionValue(assertion.actual)}</code></span>
-      {assertion.modelJudged && <ReviewBadge step={step} />}
+      {assertion.modelJudged && (
+        <span className="s4-assertion-model">
+          <ReviewBadge step={step} />
+          {step.error?.trim() && <code>{step.error.trim()}</code>}
+        </span>
+      )}
     </span>
   );
 }
+
+type RunEvidenceKind = "screenshot" | "tree";
 
 function automationMs(step: RunStep) {
   return (step.durationMs ?? 0) - (step.review?.durationMs ?? 0);
@@ -241,6 +253,7 @@ export function RunTrace({
   onSelect,
   attachmentsByStep,
   laterOutcome,
+  onOpenEvidence,
 }: {
   steps: RunStep[];
   loading: boolean;
@@ -250,6 +263,7 @@ export function RunTrace({
   onSelect: (index: number) => void;
   attachmentsByStep?: Map<number, RunAttachment[]>;
   laterOutcome?: "same-cell-passed" | "same-cell-failed" | "same-cell-unverified";
+  onOpenEvidence?: (step: RunStep, kind: RunEvidenceKind) => void;
 }) {
   const list = useRef<HTMLOListElement>(null);
   if (loading && !steps.length) {
@@ -360,6 +374,7 @@ export function RunTrace({
           const rawError = step.error?.trim() ?? "";
           const failureLabel = tone === "err" ? assertionFailureLabel(rawError) : undefined;
           const attachments = attachmentsByStep?.get(step.index);
+          const modelJudged = Boolean(step.assertion?.modelJudged);
           return (
             <li key={stepKey(step)}>
               <button
@@ -387,7 +402,7 @@ export function RunTrace({
                   )}
                   {step.status === "cancelled" ? (
                     <span className="s4-step-review">运行已取消</span>
-                  ) : tone === "unverified" ? (
+                  ) : tone === "unverified" && !modelJudged ? (
                     <span className="s4-step-unverified">
                       无法判定 · <code>{rawError || step.status}</code>
                     </span>
@@ -395,7 +410,7 @@ export function RunTrace({
                     <span className={`s4-step-${tone}`}>
                       {tone === "expected" ? "预期拒绝" : "返回错误"} · <code>{rawError || step.status}</code>
                     </span>
-                  ) : (tone === "err" || rawError) && (
+                  ) : !modelJudged && (tone === "err" || rawError) && (
                     <span className="s4-step-error">
                       {tone === "err" && <strong>{failureLabel ?? "意外失败"}{rawError && " · "}</strong>}
                       {rawError && <code>{rawError}</code>}
@@ -420,7 +435,7 @@ export function RunTrace({
                   ) : null}
                   {step.review && (
                     <span className="s4-step-review">
-                      AI 等待 {formatDuration(step.review.durationMs)}{step.review.failed ? " · 请求失败" : ""}
+                      AI 等待 {formatDuration(step.review.durationMs)}
                       {step.review.httpStatus && `（HTTP ${step.review.httpStatus}）`}
                       {" · "}本地处理 {formatDuration((step.durationMs ?? 0) - step.review.durationMs - (step.evidenceTiming?.durationMs ?? 0))}
                     </span>
@@ -444,6 +459,20 @@ export function RunTrace({
                 </span>
                 <span className="s4-step-time">{formatDuration(step.durationMs)}</span>
               </button>
+              {onOpenEvidence && (step.screenshot || step.tree) && (
+                <span className="s4-step-evidence-links">
+                  {step.screenshot && (
+                    <button type="button" aria-label={`查看截图 · 步骤 ${step.index}`} onClick={() => onOpenEvidence(step, "screenshot")}>
+                      <ImageIcon size={13} />查看截图
+                    </button>
+                  )}
+                  {step.tree && (
+                    <button type="button" aria-label={`查看界面树 · 步骤 ${step.index}`} onClick={() => onOpenEvidence(step, "tree")}>
+                      <FileText size={13} />查看界面树
+                    </button>
+                  )}
+                </span>
+              )}
               {related && (
                 <button type="button" className="s4-step-link" onClick={() => jump(related.index)}>
                   {tone === "expected" ? <ArrowDown size={13} /> : <ArrowUp size={13} />}

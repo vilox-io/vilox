@@ -58,6 +58,52 @@
   color: var(--warn);
 }
 
+.s4-assertion {
+  width: 100%;
+  max-width: 100%;
+}
+
+.s4-assertion > span.s4-assertion-model {
+  display: flex;
+  flex-wrap: wrap;
+  grid-template-columns: none;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+}
+
+.s4-assertion > span.s4-assertion-model code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.s4-step-evidence-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+  margin: 0 var(--s4) var(--s2) calc(var(--s4) + 18px + var(--s2));
+}
+
+.s4-step-evidence-links button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--control-height-sm);
+  padding: 2px var(--s2);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.s4-step-evidence-links button:hover {
+  background: var(--surface-hover);
+}
+
 .s4-trace .s4-step-error code {
   display: block;
   margin-top: 1px;

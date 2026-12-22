@@ -80,7 +80,7 @@ import {
 } from "../ui";
 import { LiveRun, RunStats, RunStatusBadge, countCells } from "./LiveRun";
 import { DeviceMatrixHeadCell, DeviceTimingDrawer } from "./RunDeviceStats";
-import { AssertionSummary, RunTrace, useEngineFile } from "./RunTrace";
+import { RunTrace, useEngineFile } from "./RunTrace";
 import { CodeView } from "./cases/CodeView";
 import { RunBindingsDrawer } from "./cases/RunBindingsDrawer";
 import { RunAttachments } from "./RunAttachments";
@@ -1392,7 +1392,6 @@ function RunDetail({
           )}
           {(cell.status === "failed" || cell.status === "unverified") && (
             <div className="s4-detail-failure-actions">
-              {failedStep && <AssertionSummary step={failedStep} />}
               <Button
                 size="sm"
                 variant="secondary"
@@ -1457,6 +1456,10 @@ function RunDetail({
                 selectedIndex={selectedStepIndex}
                 onSelect={setSelectedStepIndex}
                 attachmentsByStep={attachmentsByStep}
+                onOpenEvidence={(step, kind) => {
+                  setSelectedStepIndex(step.index);
+                  setTab(kind);
+                }}
               />
             )
           )}
