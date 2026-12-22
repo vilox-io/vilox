@@ -761,6 +761,8 @@ func (session Session) resolveAction(params map[string]any) error {
 		return errors.New("AGENT_TARGET_TEXT_NOT_APPLICABLE")
 	}
 	switch action {
+	case "key", "back", "home":
+		return nil
 	case "swipe":
 		return errors.New("AGENT_SCROLL_CONTAINER_REQUIRED")
 	case "tap", "type", "longPress", "scroll":
@@ -791,6 +793,8 @@ func (session Session) resolveAction(params map[string]any) error {
 		params["selector"] = target
 		delete(params, "x")
 		delete(params, "y")
+	default:
+		return invalidActionStage("native_action")
 	}
 	return nil
 }

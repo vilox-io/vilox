@@ -802,6 +802,10 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 	}
 	if method == "device.act" {
 		if err := session.resolveAction(params); err != nil {
+			var invalid invalidActionStage
+			if errors.As(err, &invalid) {
+				return s.rejectDecisionParams(ctx, session, reply.Params, invalid)
+			}
 			// The decision lacks a valid reference in the supplied frame.
 			// No device call was made. Keep the decision error and its step cost.
 			if session.liveDecision() && errors.Is(err, errNodeNotObserved) {

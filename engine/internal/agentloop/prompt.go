@@ -67,7 +67,7 @@ Choose one:
 - tool device.act, key: action key, key Enter (only for an authorized keyboard action)
 - tool device.observe: params may be omitted. Supported keys are deviceId (string), tree (boolean) and visualQuestion (non-blank string)
 - tool device.observe visual request: set params directly to {"visualQuestion":"a specific question about pixels"}. Omit visualQuestion for a tree-only read
-- wait: the visible blocking condition
+- wait: set type to "wait", method to the empty string and params to an empty object. Put the visible blocking condition in text. Never send wait to device.act.
 - ask: what the user needs to clarify
 - fail: why the task cannot continue
 - done: answer with observed facts and any unverified details
@@ -170,7 +170,7 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 				continue
 			}
 			switch stage {
-			case "tool_params", "web_node_ref", "native_node_ref", "already_launched", "local_input_target", "local_input_complete", "non_tool_fields":
+			case "tool_params", "web_node_ref", "native_node_ref", "native_action", "already_launched", "local_input_target", "local_input_complete", "non_tool_fields":
 				view.Feedback = map[string]string{"code": "AGENT_MODEL_ACTION_INVALID", "stage": stage}
 			}
 			break
@@ -222,6 +222,9 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 		}
 		if view.Feedback["stage"] == "native_node_ref" {
 			header += "The previous decision lacked a valid numeric nodeRef. Select the ref of the intended control from the current screen or observe if the target is absent. No input was sent.\n"
+		}
+		if view.Feedback["stage"] == "native_action" {
+			header += "No input was sent. device.act accepts tap, longPress, type, scroll, key, back or home. Waiting for a change is a top-level wait decision.\n"
 		}
 		if len(session.LocalInputFields) > 0 {
 			header += inputProgress
