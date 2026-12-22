@@ -60,7 +60,7 @@ On follow-up messages, data.afterCallCount gives the number of calls already mad
 When the user specifies an order, match the completed actions to that sequence before each decision. Work on the first unfinished step, even if a later target is already visible. Navigate or scroll to the required scope first. If an irreversible order violation already occurred, report it and stop.
 The action carries six fields: type, method, params, text, result and reason. type selects the action kind. method names one tool from the allowed list. params carries that tool's logical parameters. text is a short user-facing note. result carries structured facts. reason explains what input is required or what blocks progress. A tool action needs a non-empty method. wait, ask, fail and done use empty method and empty params.
 Choose one:
-- tool app.launch: no logical parameters
+- tool app.launch: only for initial startup when listed as available, no logical parameters
 - tool device.act, tap: action tap, nodeRef 12, targetText the exact visible caption
 - tool device.act, scroll: action scroll, nodeRef 4, direction up
 - tool device.act, type: action type, nodeRef 7, text ab, repeatCount 100, replace true
@@ -170,7 +170,7 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 				continue
 			}
 			switch stage {
-			case "tool_params", "web_node_ref", "native_node_ref", "local_input_target", "local_input_complete", "non_tool_fields":
+			case "tool_params", "web_node_ref", "native_node_ref", "already_launched", "local_input_target", "local_input_complete", "non_tool_fields":
 				view.Feedback = map[string]string{"code": "AGENT_MODEL_ACTION_INVALID", "stage": stage}
 			}
 			break
@@ -209,6 +209,9 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 	// Prompt ordering is semantic, not security; method enforcement is in policy.go.
 	if session.liveDecision() {
 		header := roleHeader + "Allowed methods: " + strings.Join(whitelist, ", ") + ". For type add text and set replace=true to overwrite an existing value, for key add key, for scrolling use a scrollable nodeRef and finger direction (up reveals later content, down reveals earlier content, left or right). Never guess screen coordinates. Never ask for a protected field’s contents and never type a protected or unknown editable node; ask the user to enter it locally. Only an agent.localInput entry with status done means that local input was applied; a failed or interrupted entry may have changed the field. Never repeat an uncertain write.\n"
+		if session.targetAlreadyLaunched() {
+			header += "The target app is already running in the foreground. Continue from the current screen without relaunching or stopping it.\n"
+		}
 		if session.Web != nil {
 			scope := "top document"
 			if path := session.Web.Binding.RootPath; len(path) > 0 {

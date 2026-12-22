@@ -124,6 +124,24 @@ func (s Session) modelCapability() string {
 	return model.GenerateCapability
 }
 
+// A live exploration owns its initial launch. Once the target is in the
+// foreground, a second launch can discard the state the draft must replay.
+func (s Session) targetAlreadyLaunched() bool {
+	if !s.LiveOnly || s.Screen == nil || s.Screen.AppID == "" || s.Screen.AppID != s.Target.App {
+		return false
+	}
+	for i := len(s.Calls) - 1; i >= 0; i-- {
+		call := s.Calls[i]
+		if call.Turn != s.Turn || call.Status != "done" {
+			continue
+		}
+		if call.Method == "app.stop" || call.Method == "app.launch" {
+			return call.Method == "app.launch"
+		}
+	}
+	return false
+}
+
 // allowedTool is the single capability-aware allowlist used by both prompts
 // and tool dispatch. Unknown capabilities fail closed.
 func (s Session) allowedTool(capability, method string) bool {
@@ -152,7 +170,9 @@ func (s Session) allowedTool(capability, method string) bool {
 			return false
 		}
 		switch method {
-		case "device.observe", "device.act", "app.launch", "app.stop", "web.observe", "web.click", "web.fill", "web.scroll":
+		case "app.launch":
+			return !s.targetAlreadyLaunched()
+		case "device.observe", "device.act", "app.stop", "web.observe", "web.click", "web.fill", "web.scroll":
 			return true
 		}
 		return false

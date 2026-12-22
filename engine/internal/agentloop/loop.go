@@ -716,6 +716,9 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 		}
 	}
 	if !session.allowedTool(capability, method) {
+		if method == "app.launch" && session.targetAlreadyLaunched() {
+			return s.rejectDecisionParams(ctx, session, reply.Params, invalidActionStage("already_launched"))
+		}
 		return s.rejectTool(ctx, session, capability, method)
 	}
 	if method == "app.launch" && SensitiveLaunchParams(params) {
