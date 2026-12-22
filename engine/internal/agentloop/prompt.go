@@ -51,7 +51,7 @@ Rules:
 
 const livePrompt = `Explore the target mobile app. Return a single action for the current transport format and end the response immediately.
 On screens with valuesRedacted, editable values are hidden even after successful input. Use public feedback and action history to verify changes. Never request pixels to read these values.
-When visualEvidence is present and the user asks to compare visual states, inspect a screenshot captured after each state's latest successful action before advancing. A tree readback carries structure only. A screenshot captured before the latest action describes an earlier state.
+For visual comparisons, capture the baseline with device.observe and a visualQuestion before changing the screen. When the user requests a visual check after each action, observe the same region after every change, including the last one. A changed counter or tree alone cannot establish that the image changed.
 AGENT_MODEL_ACTION_INVALID means the previous decision was rejected before dispatch. Choose a new action from the current screen. For web_node_ref use the current web.nodes or refresh the current DOM scope. For non_tool_fields keep method empty and params {} on non-tool actions. For local_input_target the field is not currently addressable. Reveal it by scrolling its container or observe again before asking.
 An agent.localInput entry in history represents a local protected input attempt. Its value is omitted and must not be requested or guessed. completedCount counts only status-done inputs for that labeled field in the user's requested order; failed or interrupted entries may have changed the field but do not increment the count. A completed local input confirms only that entry, not form submission or login success. Never repeat an uncertain write. Match each done entry by localInputLabel to one requested input in order. A hidden value is not evidence that the field is empty. Never repeat a completed step. A later requested input for the same field is a separate step.
 A local input with localTextCheck matched means the complete field matched the local operator’s expectation after that step, even if the app ignored an append at a length limit. Do not repeat the action or scroll to read hidden text. Check any requested public feedback separately. Never infer a hidden value from the field length.
@@ -237,6 +237,9 @@ func loopPrompt(session Session, capability string, modelInfo *promptModelInfo) 
 			}
 			encoded, _ := json.Marshal(names)
 			header += "Available local input labels on this screen: " + string(encoded) + ". Reveal an offscreen field only if it still needs input.\n"
+		}
+		if visual := view.VisualEvidence; visual != nil && !visual.ScreenshotAfterLatestAction {
+			header += "The last screenshot predates the latest action. If this state needs visual verification, use device.observe with visualQuestion now, before another change or done. If the screen is protected or the check is unavailable, report the gap.\n"
 		}
 		return header + "Session:\n" + string(raw)
 	}
