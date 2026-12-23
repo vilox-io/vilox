@@ -103,8 +103,9 @@ For done, put the explanation in text and keep result to the requested facts. Us
 
 const liveActionEncodingInstruction = `
 Always include all six fields. Write params as a JSON object. Use {} for no arguments. The host supplies the device, app and observation IDs.
-Write result as a string containing one serialized JSON object. Escape its inner quotes. Use "{}" when unused.
-{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":3},"text":"","result":"{}","reason":""}`
+A tool action has result as the JSON object {}. Never put a string, facts or nested JSON in a tool result.
+For wait, ask, fail and done, write result as a string containing one serialized JSON object. Escape its inner quotes. Use "{}" when there are no facts.
+{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":3},"text":"","result":{},"reason":""}`
 
 const actionNativeEncodingInstruction = `
 Always include params and result. For this protocol, both are JSON objects, never strings. Use {} for an unused object. Complete example of the required output shape:

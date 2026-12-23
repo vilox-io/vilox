@@ -77,7 +77,19 @@ func liveActionEnvelope(s Session) map[string]any {
 	sort.Strings(methods)
 	required := []string{"type", "method", "params", "text", "result", "reason"}
 	text := map[string]any{"type": "string"}
-	result := map[string]any{"type": "object", "additionalProperties": true}
+	// A live tool action does not carry facts. A closed empty object stays a
+	// native object on the strict wire. An open object would be rewritten to
+	// a JSON string and force the model to escape that string inside the
+	// action envelope.
+	unusedResult := map[string]any{
+		"type":                 "object",
+		"properties":           map[string]any{},
+		"required":             []string{},
+		"additionalProperties": false,
+	}
+	// Terminal actions still return open facts. Ask binds local input, and
+	// done cites observed evidence. Those stay dynamic objects.
+	openResult := map[string]any{"type": "object", "additionalProperties": true}
 	reason := map[string]any{"type": "string"}
 	blank := ""
 	tool := map[string]any{
@@ -87,7 +99,7 @@ func liveActionEnvelope(s Session) map[string]any {
 			"method": map[string]any{"type": "string", "enum": methods},
 			"params": liveActionParams(s.webToolsAllowed()),
 			"text":   text,
-			"result": result,
+			"result": unusedResult,
 			"reason": reason,
 		},
 		"required":             required,
@@ -100,7 +112,7 @@ func liveActionEnvelope(s Session) map[string]any {
 			"method": map[string]any{"type": "string", "enum": []string{blank}},
 			"params": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 			"text":   text,
-			"result": result,
+			"result": openResult,
 			"reason": reason,
 		},
 		"required":             required,

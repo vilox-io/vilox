@@ -767,8 +767,8 @@ func TestProbeOpenAIResponsesDecideActionEnvelopeOutcomes(t *testing.T) {
 			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
 		},
 		{
-			name: "params as native object rejected", content: probeTestDecideNative,
-			wantStatus: probeUnverified, wantCode: "MODEL_OUTPUT_INVALID",
+			name: "params as native object accepted", content: probeTestDecideNative,
+			wantStatus: probeVerified,
 		},
 		{
 			name: "params string not valid JSON rejected", content: `{"type":"tool","method":"device.act","params":"{not json","text":"Selected.","result":"{}","reason":""}`,

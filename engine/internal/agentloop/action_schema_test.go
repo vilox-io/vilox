@@ -207,3 +207,26 @@ func TestLiveActionSchemaRejectsEmptyToolMethod(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveToolResultIsClosedEmptyObject(t *testing.T) {
+	schema := (Session{LiveOnly: true}).actionSchema()
+	branches, _ := schema["anyOf"].([]any)
+	if len(branches) != 2 {
+		t.Fatalf("branches = %d, want tool and terminal", len(branches))
+	}
+	toolResult := branches[0].(map[string]any)["properties"].(map[string]any)["result"].(map[string]any)
+	if toolResult["additionalProperties"] != false || len(toolResult["properties"].(map[string]any)) != 0 {
+		t.Fatalf("tool result = %#v, want a closed empty object", toolResult)
+	}
+	terminalResult := branches[1].(map[string]any)["properties"].(map[string]any)["result"].(map[string]any)
+	if terminalResult["additionalProperties"] != true {
+		t.Fatalf("terminal result = %#v, want an open object", terminalResult)
+	}
+	var extra any
+	if err := json.Unmarshal([]byte(`{"type":"tool","method":"device.observe","params":{},"text":"","result":{"count":1},"reason":""}`), &extra); err != nil {
+		t.Fatal(err)
+	}
+	if err := contracts.ValidateJSONSchema(schema, extra); err == nil {
+		t.Fatal("tool result facts were accepted")
+	}
+}

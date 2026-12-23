@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -480,5 +481,55 @@ func TestDecodeActionWireAcceptsNativeResultObject(t *testing.T) {
 	}
 	if _, err := decodeActionWire([]byte(`{"type":"tool","params":{},"result":["nope"]}`), format); err == nil {
 		t.Fatal("result array was accepted")
+	}
+}
+
+func TestLiveToolResultObjectNeedsNoString(t *testing.T) {
+	schema := map[string]any{
+		"anyOf": []any{
+			map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"type":   map[string]any{"type": "string", "const": "tool"},
+					"method": map[string]any{"type": "string", "enum": []string{"device.act"}},
+					"params": map[string]any{"anyOf": []any{map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}}},
+					"text":   map[string]any{"type": "string"},
+					"result": map[string]any{"type": "object", "properties": map[string]any{}, "required": []string{}, "additionalProperties": false},
+					"reason": map[string]any{"type": "string"},
+				},
+				"required":             []string{"type", "method", "params", "text", "result", "reason"},
+				"additionalProperties": false,
+			},
+		},
+	}
+	format := actionResponseFormat(schema)
+	wireBranches := format.wireSchema["anyOf"].([]any)
+	wireResult := wireBranches[0].(map[string]any)["properties"].(map[string]any)["result"].(map[string]any)
+	if wireResult["type"] != "object" {
+		t.Fatalf("tool result wire = %#v, want a native object", wireResult)
+	}
+	native, err := decodeActionWire([]byte(`{"type":"tool","method":"device.act","params":{},"text":"","result":{},"reason":""}`), format)
+	if err != nil {
+		t.Fatalf("empty tool result: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(native, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := decoded["result"].(map[string]any); !ok {
+		t.Fatalf("result = %#v, want object", decoded["result"])
+	}
+	if _, err := decodeActionWire([]byte(`{"type":"tool","method":"device.act","params":{},"text":"","result":"{}","reason":""}`), format); err == nil {
+		t.Fatal("stringified tool result was accepted")
+	} else if !RejectedAction(err) || InvalidActionField(err) != "" {
+		t.Fatalf("stringified result error = %v", err)
+	}
+	if _, err := decodeActionWire([]byte(`{"type":"tool","result":}`), format); err == nil {
+		t.Fatal("broken outer JSON was accepted")
+	} else {
+		var invalid *outputInvalidError
+		if !errors.As(err, &invalid) || invalid.stage != outputInvalidOuterJSON || invalid.cause != outputInvalidOuterSyntax {
+			t.Fatalf("syntax error = %#v", err)
+		}
 	}
 }
