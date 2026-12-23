@@ -222,7 +222,7 @@
     ]
   },
   "harmony": {
-    "sourceHash": "69ad8b2594c8f8418dde4b456813dba0239e5be5db213b1e1973a7d1b66544ed",
+    "sourceHash": "aaa34c674666e344e964204731e75b33b2c7343e2f11e43d801a5e754f55c18e",
     "files": [
       {
         "path": "device/harmony/AppScope/app.json5",
@@ -286,7 +286,7 @@
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeAct.ets",
-        "sha256": "7e2ccf0c72a1df8aa4ab5b861a64eaf0842bcdd64485b369174adb942a6543a2"
+        "sha256": "35a73c09d7905ed7c72f4d4513bfcd80fc9e4118ac0fa1a0e4f04c4df4ee26e3"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/NativeExecutor.ets",
@@ -327,6 +327,10 @@
       {
         "path": "device/harmony/entry/src/main/ets/native/SchemaValidator.ets",
         "sha256": "5a84f56073df516ce145edf12b8de78f645f5fc5aba484330e0bc50a16239ffc"
+      },
+      {
+        "path": "device/harmony/entry/src/main/ets/native/ScrollGesture.ets",
+        "sha256": "af31f996eafc34fc59be768b225f6c2c9df3421d211673786d67b2dc99b509fd"
       },
       {
         "path": "device/harmony/entry/src/main/ets/native/UiTestBackend.ets",
