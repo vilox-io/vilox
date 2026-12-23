@@ -142,6 +142,26 @@ func strictActionWireSchema(schema map[string]any) map[string]any {
 	if schema == nil {
 		return nil
 	}
+	if branches, ok := schema["anyOf"].([]any); ok {
+		rewritten := make([]any, 0, len(branches))
+		for _, branch := range branches {
+			object, ok := branch.(map[string]any)
+			if !ok {
+				rewritten = append(rewritten, branch)
+				continue
+			}
+			rewritten = append(rewritten, strictActionWireSchema(object))
+		}
+		wire := make(map[string]any, len(schema))
+		for key, value := range schema {
+			if key == "anyOf" {
+				continue
+			}
+			wire[key] = value
+		}
+		wire["anyOf"] = rewritten
+		return wire
+	}
 	wire := make(map[string]any, len(schema)+2)
 	for key, value := range schema {
 		wire[key] = value
@@ -264,6 +284,18 @@ func outerJSONCause(err error) string {
 // envelope shape, so failures here mean the string content is not one
 // serialized object.
 func decodeDynamicFields(schema map[string]any, envelope map[string]any) (string, bool) {
+	if branches, ok := schema["anyOf"].([]any); ok {
+		for _, branch := range branches {
+			object, ok := branch.(map[string]any)
+			if !ok {
+				continue
+			}
+			if field, ok := decodeDynamicFields(object, envelope); !ok {
+				return field, false
+			}
+		}
+		return "", true
+	}
 	properties, _ := schema["properties"].(map[string]any)
 	for name, property := range properties {
 		if !dynamicObjectNode(property) {
@@ -271,6 +303,9 @@ func decodeDynamicFields(schema map[string]any, envelope map[string]any) (string
 		}
 		raw, present := envelope[name]
 		if !present {
+			continue
+		}
+		if _, already := raw.(map[string]any); already {
 			continue
 		}
 		text, ok := raw.(string)
@@ -306,9 +341,7 @@ func (format responseFormat) openAIResponses() map[string]any {
 // It shares the caller's session and transport with the other protocols.
 func openAIResponsesBody(model, system, prompt string, images []string, format responseFormat) map[string]any {
 	if format.kind == "json_schema" && format.actionEncoding {
-		properties, _ := format.wireSchema["properties"].(map[string]any)
-		params, _ := properties["params"].(map[string]any)
-		if params["anyOf"] != nil {
+		if liveActionWire(format.wireSchema) {
 			system += liveActionEncodingInstruction
 		} else {
 			system += actionEncodingInstruction
@@ -330,6 +363,22 @@ func openAIResponsesBody(model, system, prompt string, images []string, format r
 		"tool_choice": "none",
 		"text":        map[string]any{"format": format.openAIResponses()},
 	}
+}
+
+func liveActionWire(schema map[string]any) bool {
+	properties, _ := schema["properties"].(map[string]any)
+	params, _ := properties["params"].(map[string]any)
+	if params["anyOf"] != nil {
+		return true
+	}
+	branches, _ := schema["anyOf"].([]any)
+	for _, branch := range branches {
+		object, ok := branch.(map[string]any)
+		if ok && liveActionWire(object) {
+			return true
+		}
+	}
+	return false
 }
 
 func openAIResponsesTokenUsage(raw json.RawMessage) tokenUsage {

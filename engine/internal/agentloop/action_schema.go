@@ -59,9 +59,54 @@ func actionEnvelope(live *Session) map[string]any {
 // device, app and observation identities. Plugin and planning arguments stay open.
 func (s Session) actionSchema() map[string]any {
 	if s.LiveOnly {
-		return actionEnvelope(&s)
+		return liveActionEnvelope(s)
 	}
 	return ActionSchema()
+}
+
+// A tool action and a terminal action cannot share one method enum. Strict
+// mode would otherwise accept type=tool with an empty method, and the engine
+// would reject it only after the provider had already spent the decision.
+func liveActionEnvelope(s Session) map[string]any {
+	methods := make([]string, 0)
+	for method := range toolWhitelist {
+		if s.allowedTool(model.DecideCapability, method) {
+			methods = append(methods, method)
+		}
+	}
+	sort.Strings(methods)
+	required := []string{"type", "method", "params", "text", "result", "reason"}
+	text := map[string]any{"type": "string"}
+	result := map[string]any{"type": "object", "additionalProperties": true}
+	reason := map[string]any{"type": "string"}
+	blank := ""
+	tool := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type":   map[string]any{"type": "string", "const": ActionTool},
+			"method": map[string]any{"type": "string", "enum": methods},
+			"params": liveActionParams(s.webToolsAllowed()),
+			"text":   text,
+			"result": result,
+			"reason": reason,
+		},
+		"required":             required,
+		"additionalProperties": false,
+	}
+	terminal := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type":   map[string]any{"type": "string", "enum": []string{ActionAsk, ActionDone, ActionFail, ActionWait}},
+			"method": map[string]any{"type": "string", "enum": []string{blank}},
+			"params": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+			"text":   text,
+			"result": result,
+			"reason": reason,
+		},
+		"required":             required,
+		"additionalProperties": false,
+	}
+	return map[string]any{"anyOf": []any{tool, terminal}}
 }
 
 // Each branch is closed and requires all of its keys. Separate shapes keep

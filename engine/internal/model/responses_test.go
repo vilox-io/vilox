@@ -411,3 +411,41 @@ func TestOpenAIResponseText(t *testing.T) {
 		})
 	}
 }
+
+func TestStrictWireRewritesBranchedResult(t *testing.T) {
+	schema := map[string]any{
+		"anyOf": []any{
+			map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"type":   map[string]any{"type": "string", "const": "tool"},
+					"params": map[string]any{"anyOf": []any{map[string]any{"type": "object", "additionalProperties": false}}},
+					"result": map[string]any{"type": "object", "additionalProperties": true},
+				},
+				"required":             []string{"type", "params", "result"},
+				"additionalProperties": false,
+			},
+		},
+	}
+	wire := strictActionWireSchema(schema)
+	branches := wire["anyOf"].([]any)
+	properties := branches[0].(map[string]any)["properties"].(map[string]any)
+	result := properties["result"].(map[string]any)
+	if result["type"] != "string" {
+		t.Fatalf("branched result = %#v, want string on the wire", result)
+	}
+	if properties["params"].(map[string]any)["anyOf"] == nil {
+		t.Fatalf("branched params lost anyOf: %#v", properties["params"])
+	}
+	format := actionResponseFormat(schema)
+	if !liveActionWire(format.wireSchema) {
+		t.Fatal("branched params anyOf was not recognized as live wire")
+	}
+	envelope := map[string]any{"type": "tool", "params": map[string]any{}, "result": "{}"}
+	if field, ok := decodeDynamicFields(schema, envelope); !ok || field != "" {
+		t.Fatalf("decode branched result field=%s ok=%v", field, ok)
+	}
+	if _, ok := envelope["result"].(map[string]any); !ok {
+		t.Fatalf("decoded result = %#v, want object", envelope["result"])
+	}
+}

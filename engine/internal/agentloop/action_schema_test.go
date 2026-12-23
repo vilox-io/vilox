@@ -174,3 +174,36 @@ func TestActionSchemaRejectsMalformedEnvelopes(t *testing.T) {
 		})
 	}
 }
+
+func TestLiveActionSchemaRejectsEmptyToolMethod(t *testing.T) {
+	schema := (Session{LiveOnly: true}).actionSchema()
+	if _, ok := schema["anyOf"].([]any); !ok {
+		t.Fatalf("live schema = %#v, want anyOf branches", schema["anyOf"])
+	}
+	accept := []string{
+		`{"type":"tool","method":"device.observe","params":{},"text":"","result":{},"reason":""}`,
+		`{"type":"done","method":"","params":{},"text":"finished","result":{},"reason":""}`,
+	}
+	reject := []string{
+		`{"type":"tool","method":"","params":{},"text":"","result":{},"reason":""}`,
+		`{"type":"done","method":"device.observe","params":{},"text":"finished","result":{},"reason":""}`,
+	}
+	for _, raw := range accept {
+		var value any
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			t.Fatal(err)
+		}
+		if err := contracts.ValidateJSONSchema(schema, value); err != nil {
+			t.Errorf("live action rejected: %v\n%s", err, raw)
+		}
+	}
+	for _, raw := range reject {
+		var value any
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			t.Fatal(err)
+		}
+		if err := contracts.ValidateJSONSchema(schema, value); err == nil {
+			t.Errorf("live action accepted: %s", raw)
+		}
+	}
+}
