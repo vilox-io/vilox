@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
+	schemaKind "github.com/santhosh-tekuri/jsonschema/v6/kind"
 	"github.com/vilox-io/vilox/engine/contracts"
 )
 
@@ -66,10 +67,25 @@ type outputInvalidError struct {
 	cause  string
 	bytes  int
 	offset int64
+	// properties lists schema-declared property names involved in the
+	// rejection (missing, unexpected or mistyped), never their values.
+	properties []string
 }
 
 func (e *outputInvalidError) Error() string { return errModelOutputInvalid.Error() }
 func (e *outputInvalidError) Unwrap() error { return errModelOutputInvalid }
+
+// RejectedActionProperties reports which schema-declared properties caused a
+// wire rejection. The names come from the schema's own vocabulary and the
+// validator's structure, never from the model output, so the agent loop may
+// feed them back as repair feedback without leaking user screen content.
+func RejectedActionProperties(err error) []string {
+	var invalid *outputInvalidError
+	if errors.As(err, &invalid) {
+		return invalid.properties
+	}
+	return nil
+}
 
 // RejectedAction reports a decision rejected before dispatch. It excludes
 // provider errors and internal encoding errors, which require separate handling.
@@ -244,6 +260,7 @@ func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 	if validation := validateActionWireSchema(format, envelope); validation != nil {
 		invalid := &outputInvalidError{stage: outputInvalidWireSchema}
 		invalid.cause = schemaRejectionCause(validation)
+		invalid.properties = schemaRejectionProperties(validation)
 		return nil, invalid
 	}
 	if field, ok := decodeDynamicFields(format.schema, envelope); !ok {
@@ -275,6 +292,56 @@ func schemaRejectionCause(err error) string {
 		return key
 	}
 	return "schema"
+}
+
+// schemaRejectionProperties reports the schema-declared properties involved
+// in a wire rejection. Property names come from the schema vocabulary itself;
+// the validator's instance values are never consulted, so nothing about the
+// user's screen or the model's output can leak through this channel.
+func schemaRejectionProperties(err error) []string {
+	var failure *jsonschema.ValidationError
+	if !errors.As(err, &failure) {
+		return nil
+	}
+	allowed := map[string]bool{
+		"type": true, "method": true, "params": true,
+		"text": true, "result": true, "reason": true,
+	}
+	involved := map[string]bool{}
+	var walk func(node *jsonschema.ValidationError)
+	walk = func(node *jsonschema.ValidationError) {
+		switch kind := node.ErrorKind.(type) {
+		case *schemaKind.Required:
+			for _, name := range kind.Missing {
+				if allowed[name] {
+					involved["missing:"+name] = true
+				}
+			}
+		case *schemaKind.AdditionalProperties:
+			for _, name := range kind.Properties {
+				if allowed[name] {
+					involved["unexpected:"+name] = true
+				}
+			}
+		case *schemaKind.Type:
+			if len(node.InstanceLocation) == 1 && allowed[node.InstanceLocation[0]] {
+				involved["mistyped:"+node.InstanceLocation[0]] = true
+			}
+		}
+		for _, cause := range node.Causes {
+			walk(cause)
+		}
+	}
+	walk(failure)
+	if len(involved) == 0 {
+		return nil
+	}
+	properties := make([]string, 0, len(involved))
+	for name := range involved {
+		properties = append(properties, name)
+	}
+	sort.Strings(properties)
+	return properties
 }
 
 // outerJSONCause classifies a strict DecodeJSON failure without retaining

@@ -420,7 +420,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 			// re-ask restates the encoding contract; a second consecutive
 			// rejection parks the session for manual continuation.
 			if live && consecutiveOutputInvalid(session.ModelCalls) == 1 {
-				return s.repairDecisionWire(ctx, session)
+				return s.repairDecisionWire(ctx, session, err)
 			}
 			return s.invalidReply(ctx, session, nil, err)
 		}
@@ -632,11 +632,16 @@ func consecutiveOutputInvalid(calls []map[string]any) int {
 // wire-encoding rejection. The feedback restates the format contract without
 // echoing any rejected output, mirroring how rejectDecisionParams feeds a
 // semantic rejection back into the loop instead of parking the session.
-func (s *Service) repairDecisionWire(ctx context.Context, session Session) (Session, error) {
+func (s *Service) repairDecisionWire(ctx context.Context, session Session, cause error) (Session, error) {
 	details := map[string]any{"error": "MODEL_OUTPUT_INVALID", "cause": "wire_format"}
+	message := "上一步输出不符合规定的传输格式，未执行。必须完整包含全部规定字段，params 与 result 严格遵守协议规定的编码。"
+	if properties := model.RejectedActionProperties(cause); len(properties) > 0 {
+		details["properties"] = properties
+		message += "问题字段：" + strings.Join(properties, "、") + "。"
+	}
 	session.Status = StatusPlanning
 	session.Pending = nil
-	s.appendMessage(&session, MessageSystem, "上一步输出不符合规定的传输格式，未执行。必须完整包含全部规定字段，params 与 result 严格遵守协议规定的编码。", details)
+	s.appendMessage(&session, MessageSystem, message, details)
 	if err := s.put(ctx, &session, "agent.session.message", details); err != nil {
 		return session, err
 	}

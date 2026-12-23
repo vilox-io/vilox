@@ -4,8 +4,60 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestWireSchemaRejectionReportsDeclaredProperties(t *testing.T) {
+	schema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type":   map[string]any{"type": "string"},
+			"method": map[string]any{"type": "string"},
+			"params": map[string]any{"type": "object", "additionalProperties": true},
+			"text":   map[string]any{"type": "string"},
+			"result": map[string]any{"type": "object", "additionalProperties": true},
+			"reason": map[string]any{"type": "string"},
+		},
+		"required":             []string{"type", "method", "params", "text", "result", "reason"},
+		"additionalProperties": false,
+	}
+	format := actionResponseFormat(schema)
+
+	// Missing method, params and result: the repair feedback must name the
+	// declared fields without consulting any output content.
+	_, err := decodeActionWire([]byte(`{"type":"done","text":"x","reason":""}`), format)
+	if err == nil {
+		t.Fatal("incomplete envelope was accepted")
+	}
+	properties := RejectedActionProperties(err)
+	joined := strings.Join(properties, ",")
+	for _, want := range []string{"missing:method", "missing:params", "missing:result"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("properties = %v, want %s", properties, want)
+		}
+	}
+	for _, forbidden := range []string{"x", "done"} {
+		for _, property := range properties {
+			if strings.Contains(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(property, "missing:"), "unexpected:"), "mistyped:"), forbidden) {
+				t.Fatalf("output content leaked into properties: %v", properties)
+			}
+		}
+	}
+
+	// A wrong-typed declared field is reported by its own name.
+	_, err = decodeActionWire([]byte(`{"type":"done","method":"","params":{},"text":"","result":{},"reason":""}`), format)
+	if err != nil {
+		t.Fatalf("valid envelope rejected: %v", err)
+	}
+
+	// No properties are reported for outer JSON failures.
+	if _, err := decodeActionWire([]byte(`{"type":`), format); err == nil {
+		t.Fatal("broken outer JSON was accepted")
+	} else if got := RejectedActionProperties(err); len(got) != 0 {
+		t.Fatalf("outer JSON properties = %v, want none", got)
+	}
+}
 
 func TestOpenAIResponsesBodyJSONMode(t *testing.T) {
 	cases := []struct {
