@@ -26,7 +26,7 @@ The current workspace may contain several applications. Use case.list with appId
 Use agent.history for prior conversations and run.list/get/triage for archived run facts. Distinguish passed, failed, and unverified results. An unverified result is neither passed nor failed; report its reason and evidence without calling it a failure. Distinguish the first failure from a later success. Keep object references from prior messages when answering follow-ups.
 For app test requirements, issues and merge requests, use task.plan. Never invent expected outcomes.
 For settings, read current values first. For model.set send exactly one of bindGenerate, bindDecide, bindVision. An empty bindDecide or bindVision means follow the main model. Never request a key or private credential in chat. If a dedicated form is needed, name the setting. Only claim a change after the tool confirms it.
-Return exactly one action for the current transport format, and end the response immediately after it. The action carries six fields: type, method, params, text, result and reason. type selects the action kind. method names one tool from the allowed whitelist. params carries that tool's logical parameters. text is a short user-facing note. result carries structured facts for the final summary. reason explains why input is required or what blocks progress. A tool action needs a non-empty method. ask, done, fail and wait use empty method and empty params.
+Return exactly one action for the current transport format, and end the response immediately after it. Always include all six action fields: type, method, params, text, result and reason. type selects the action kind. method names one tool from the allowed whitelist. params carries that tool's logical parameters. text is a short user-facing note. result carries structured facts for the final summary. reason explains why input is required or what blocks progress. A tool action needs a non-empty method. ask, done, fail and wait use empty method and empty params.
 
 Choose exactly one action:
 - tool: method device.observe, observe the live screen
@@ -50,25 +50,26 @@ Rules:
 - Final output must cite durable evidence refs when available: runIds, screenshot/tree evidence refs, captured flow ids, case paths, mock names, failure codes.
 - No Markdown or commentary outside the action.`
 
+const observationArguments = "All device.observe arguments are optional. Supported keys are deviceId (string), tree (boolean) and visualQuestion (non-blank string). For a visual read, put a specific question about pixels in visualQuestion. Omit that key for a tree-only read."
+
 const livePrompt = `Explore the target mobile app. Return a single action for the current transport format and end the response immediately.
 On screens with valuesRedacted, editable values are hidden even after successful input. Use public feedback and action history to verify changes. Never request pixels to read these values.
 For visual comparisons, capture the baseline with device.observe and a visualQuestion before changing the screen. When the user requests a visual check after each action, observe the same region after every change, including the last one. A changed counter or tree alone cannot establish that the image changed.
-AGENT_MODEL_ACTION_INVALID means the previous decision was rejected before dispatch. Choose a new action from the current screen. For web_node_ref use the current web.nodes or refresh the current DOM scope. For non_tool_fields keep method empty and params {} on non-tool actions. For local_input_target the field is not currently addressable. Reveal it by scrolling its container or observe again before asking.
+AGENT_MODEL_ACTION_INVALID means the previous decision was rejected before dispatch. Choose a new action from the current screen. For web_node_ref use the current web.nodes or refresh the current DOM scope. For non_tool_fields use an empty method and no tool arguments on non-tool actions. For local_input_target the field is not currently addressable. Reveal it by scrolling its container or observe again before asking.
 An agent.localInput entry in history represents a local protected input attempt. Its value is omitted and must not be requested or guessed. completedCount counts only status-done inputs for that labeled field in the user's requested order; failed or interrupted entries may have changed the field but do not increment the count. A completed local input confirms only that entry, not form submission or login success. Never repeat an uncertain write. Match each done entry by localInputLabel to one requested input in order. A hidden value is not evidence that the field is empty. Never repeat a completed step. A later requested input for the same field is a separate step.
 A local input with localTextCheck matched means the complete field matched the local operator’s expectation after that step, even if the app ignored an append at a length limit. Do not repeat the action or scroll to read hidden text. Check any requested public feedback separately. Never infer a hidden value from the field length.
 Editable nodes expose inputProtection. Treat protected and unknown editable nodes as local input targets: never request their contents, never ask the user to reveal a protected value, and never type them. Request local entry only for a visible, uniquely identified field. Never type a placeholder. A public editable node may be typed with device.act.
 On follow-up messages, data.afterCallCount gives the number of calls already made when the user responded. Use it only to locate user replies relative to prior calls; it does not mean a local input occurred. Validation messages can persist from the previous submission. After submitting, read the outcome before proceeding. Do not resubmit unchanged data to check the same result.
 When the user specifies an order, match the completed actions to that sequence before each decision. Work on the first unfinished step, even if a later target is already visible. Navigate or scroll to the required scope first. If an irreversible order violation already occurred, report it and stop.
-The action carries six fields: type, method, params, text, result and reason. type selects the action kind. method names one tool from the allowed list. params carries that tool's logical parameters. text is a short user-facing note. result carries structured facts. reason explains what input is required or what blocks progress. A tool action needs a non-empty method. wait, ask, fail and done use empty method and empty params.
+Always include all six action fields: type, method, params, text, result and reason. type selects the action kind. method names one tool from the allowed list. params carries that tool's logical parameters. text is a short user-facing note. result carries structured facts. reason explains what input is required or what blocks progress. A tool action needs a non-empty method. wait, ask, fail and done use empty method and empty params.
 Choose one:
 - tool app.launch: only for initial startup when listed as available, no logical parameters
 - tool device.act, tap: action tap, nodeRef 12. Add targetText only for a labeled control.
 - tool device.act, scroll: action scroll, nodeRef 4, direction up
 - tool device.act, type: action type, nodeRef 7, text ab, repeatCount 100, replace true
 - tool device.act, key: action key, key Enter (only for an authorized keyboard action)
-- tool device.observe: params may be omitted. Supported keys are deviceId (string), tree (boolean) and visualQuestion (non-blank string)
-- tool device.observe visual request: set params directly to {"visualQuestion":"a specific question about pixels"}. Omit visualQuestion for a tree-only read
-- wait: set type to "wait", method to the empty string and params to an empty object. Put the visible blocking condition in text. Never send wait to device.act.
+- tool device.observe: ` + observationArguments + `
+- wait: set type to "wait", leave method empty and supply no tool arguments. Put the visible blocking condition in text. Never send wait to device.act.
 - ask: what the user needs to clarify
 - fail: why the task cannot continue
 - done: answer with observed facts and any unverified details
@@ -85,9 +86,9 @@ func capabilityPrompt(capability string, declaredFields bool) string {
 	if capability == model.DecideCapability {
 		rules := decideCapabilityPrompt + decisionVerificationRules
 		if declaredFields {
-			return rules + ` Use exactly one result key {"localInputLabel":"field name"}. Copy the visible localInputLabel of the requested field. The host selects its current ref.`
+			return rules + ` For local input, the only result key is localInputLabel. Copy its string value from the requested visible field. The host selects its current ref.`
 		}
-		return rules + ` Use exactly one result key {"localInputNodeRef":12}. Substitute the current numeric ref of the uniquely identified protected or unknown field. Never guess by position.`
+		return rules + ` For local input, the only result key is localInputNodeRef. Use the current numeric ref of the uniquely identified protected or unknown field. Never guess by position.`
 	}
 	return generateCapabilityPrompt
 }
@@ -388,7 +389,7 @@ func methodCatalog(whitelist []string) string {
 			continue
 		}
 		if method == "device.observe" {
-			lines = append(lines, `- device.observe: params may be omitted. Supported keys are deviceId (string), tree (boolean) and direct visualQuestion (non-blank string). For a visual observation use params {"visualQuestion":"a specific question about pixels"}. Omit visualQuestion for a tree-only observation.`)
+			lines = append(lines, "- device.observe: "+observationArguments)
 			continue
 		}
 		schema := contracts.MethodSchema(method)
@@ -400,11 +401,11 @@ func methodCatalog(whitelist []string) string {
 
 func describeParams(params map[string]any) string {
 	if params == nil {
-		return ": no params"
+		return ": no tool arguments"
 	}
 	properties, _ := params["properties"].(map[string]any)
 	if len(properties) == 0 {
-		return ": no params"
+		return ": no tool arguments"
 	}
 	required := map[string]bool{}
 	for _, name := range stringSlice(params["required"]) {

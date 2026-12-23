@@ -94,16 +94,16 @@ func InvalidActionField(err error) string {
 // only tool actions, and examples use generic content so no probe answer or
 // task data becomes part of the contract.
 const actionEncodingInstruction = `
-For this protocol, params and result are strings that each carry one serialized JSON object, never objects themselves. Escape inner quotes and use the string "{}" for an unused object. Complete example of the required output shape:
+Always include params and result. For this protocol, each is a string containing one serialized JSON object. Escape inner quotes and use the string "{}" for an unused object. Complete example of the required output shape:
 {"type":"tool","method":"device.act","params":"{\"action\":\"tap\",\"nodeRef\":3}","text":"short public note","result":"{}","reason":""}
 For done, put the explanation in text and keep result to the requested facts. Use short keys and simple values. The serialized result must decode to one object, for example "{\"count\":2,\"visible\":true}". Put lists inside a named field. Never emit an empty string, array or prose as the entire result. Use "{}" for params.`
 
 const actionNativeEncodingInstruction = `
-For this protocol, params and result are JSON objects, never strings. Use {} for an unused object. Complete example of the required output shape:
+Always include params and result. For this protocol, both are JSON objects, never strings. Use {} for an unused object. Complete example of the required output shape:
 {"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":3},"text":"short public note","result":{},"reason":""}
 When a terminal action such as done is available, it uses the same encoding: params and result remain plain JSON objects.`
 
-const strictDynamicObjectHint = "Dynamic object encoded as one JSON object in a string. Emit the serialized object here, for example {\"key\":\"value\"}, or {} when unused."
+const strictDynamicObjectHint = `JSON object serialized once as a string. Example field value: "{\"key\":\"value\"}". Use "{}" when unused.`
 
 // nativeEncodingSuffix is the protocol-specific encoding contract the model
 // must receive for an action request on a protocol whose wire keeps native
