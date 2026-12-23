@@ -219,11 +219,13 @@ func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 		return nil, invalid
 	}
 	if err := contracts.ValidateJSONSchema(format.wireSchema, envelope); err != nil {
-		invalid := &outputInvalidError{stage: outputInvalidWireSchema}
-		if format.name == "vilox_screen_grounding" {
-			invalid.cause = groundingRejection(err)
+		if !encodeNativeDynamicObjects(format.schema, envelope) || contracts.ValidateJSONSchema(format.wireSchema, envelope) != nil {
+			invalid := &outputInvalidError{stage: outputInvalidWireSchema}
+			if format.name == "vilox_screen_grounding" {
+				invalid.cause = groundingRejection(err)
+			}
+			return nil, invalid
 		}
-		return nil, invalid
 	}
 	if field, ok := decodeDynamicFields(format.schema, envelope); !ok {
 		return nil, &outputInvalidError{stage: outputInvalidDynamicFieldJSON, field: field}
@@ -276,6 +278,42 @@ func outerJSONCause(err error) string {
 		return outputInvalidOuterTrailing
 	}
 	return outputInvalidOuterUnknown
+}
+
+// encodeNativeDynamicObjects turns an already-decoded dynamic object into the
+// strict wire string. The provider schema cannot carry an open object, but the
+// internal contract is that object. A native object is the same value the
+// string form decodes back to. Other types stay untouched so a bad string,
+// array or syntax error still fails closed.
+func encodeNativeDynamicObjects(schema map[string]any, envelope map[string]any) bool {
+	if branches, ok := schema["anyOf"].([]any); ok {
+		changed := false
+		for _, branch := range branches {
+			object, ok := branch.(map[string]any)
+			if ok && encodeNativeDynamicObjects(object, envelope) {
+				changed = true
+			}
+		}
+		return changed
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	changed := false
+	for name, property := range properties {
+		if !dynamicObjectNode(property) {
+			continue
+		}
+		object, ok := envelope[name].(map[string]any)
+		if !ok {
+			continue
+		}
+		encoded, err := json.Marshal(object)
+		if err != nil {
+			continue
+		}
+		envelope[name] = string(encoded)
+		changed = true
+	}
+	return changed
 }
 
 // decodeDynamicFields replaces every top-level dynamic object wire string

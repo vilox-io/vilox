@@ -449,3 +449,36 @@ func TestStrictWireRewritesBranchedResult(t *testing.T) {
 		t.Fatalf("decoded result = %#v, want object", envelope["result"])
 	}
 }
+
+func TestDecodeActionWireAcceptsNativeResultObject(t *testing.T) {
+	schema := map[string]any{
+		"anyOf": []any{
+			map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"type":   map[string]any{"type": "string", "const": "tool"},
+					"params": map[string]any{"anyOf": []any{map[string]any{"type": "object", "additionalProperties": false}}},
+					"result": map[string]any{"type": "object", "additionalProperties": true},
+				},
+				"required":             []string{"type", "params", "result"},
+				"additionalProperties": false,
+			},
+		},
+	}
+	format := actionResponseFormat(schema)
+	native, err := decodeActionWire([]byte(`{"type":"tool","params":{},"result":{"count":2}}`), format)
+	if err != nil {
+		t.Fatalf("native result object: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(native, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	result, _ := decoded["result"].(map[string]any)
+	if result["count"] != float64(2) {
+		t.Fatalf("result = %#v", decoded["result"])
+	}
+	if _, err := decodeActionWire([]byte(`{"type":"tool","params":{},"result":["nope"]}`), format); err == nil {
+		t.Fatal("result array was accepted")
+	}
+}
