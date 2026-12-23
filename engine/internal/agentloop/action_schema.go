@@ -77,19 +77,30 @@ func liveActionEnvelope(s Session) map[string]any {
 	sort.Strings(methods)
 	required := []string{"type", "method", "params", "text", "result", "reason"}
 	text := map[string]any{"type": "string"}
-	// A live tool action does not carry facts. A closed empty object stays a
-	// native object on the strict wire. An open object would be rewritten to
-	// a JSON string and force the model to escape that string inside the
-	// action envelope.
+	// Live actions never carry an open object. Strict mode would otherwise
+	// rewrite it to a JSON string, and the model then breaks the envelope
+	// while escaping that string. Facts for a finished task belong in text.
 	unusedResult := map[string]any{
 		"type":                 "object",
 		"properties":           map[string]any{},
 		"required":             []string{},
 		"additionalProperties": false,
 	}
-	// Terminal actions still return open facts. Ask binds local input, and
-	// done cites observed evidence. Those stay dynamic objects.
-	openResult := map[string]any{"type": "object", "additionalProperties": true}
+	askResult := map[string]any{"anyOf": []any{
+		unusedResult,
+		map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"localInputNodeRef": map[string]any{"type": "integer"}},
+			"required":             []string{"localInputNodeRef"},
+			"additionalProperties": false,
+		},
+		map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"localInputLabel": map[string]any{"type": "string"}},
+			"required":             []string{"localInputLabel"},
+			"additionalProperties": false,
+		},
+	}}
 	reason := map[string]any{"type": "string"}
 	blank := ""
 	tool := map[string]any{
@@ -105,20 +116,33 @@ func liveActionEnvelope(s Session) map[string]any {
 		"required":             required,
 		"additionalProperties": false,
 	}
-	terminal := map[string]any{
+	ask := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"type":   map[string]any{"type": "string", "enum": []string{ActionAsk, ActionDone, ActionFail, ActionWait}},
+			"type":   map[string]any{"type": "string", "const": ActionAsk},
 			"method": map[string]any{"type": "string", "enum": []string{blank}},
-			"params": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
+			"params": unusedResult,
 			"text":   text,
-			"result": openResult,
+			"result": askResult,
 			"reason": reason,
 		},
 		"required":             required,
 		"additionalProperties": false,
 	}
-	return map[string]any{"anyOf": []any{tool, terminal}}
+	terminal := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type":   map[string]any{"type": "string", "enum": []string{ActionDone, ActionFail, ActionWait}},
+			"method": map[string]any{"type": "string", "enum": []string{blank}},
+			"params": unusedResult,
+			"text":   text,
+			"result": unusedResult,
+			"reason": reason,
+		},
+		"required":             required,
+		"additionalProperties": false,
+	}
+	return map[string]any{"anyOf": []any{tool, ask, terminal}}
 }
 
 // Each branch is closed and requires all of its keys. Separate shapes keep

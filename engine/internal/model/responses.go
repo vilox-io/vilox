@@ -102,9 +102,9 @@ Always include params and result. For this protocol, each is a string containing
 For done, put the explanation in text and keep result to the requested facts. Use short keys and simple values. The serialized result must decode to one object, for example "{\"count\":2,\"visible\":true}". Put lists inside a named field. Never emit an empty string, array or prose as the entire result. Use "{}" for params.`
 
 const liveActionEncodingInstruction = `
-Always include all six fields. Write params as a JSON object. Use {} for no arguments. The host supplies the device, app and observation IDs.
-A tool action has result as the JSON object {}. Never put a string, facts or nested JSON in a tool result.
-For wait, ask, fail and done, write result as a string containing one serialized JSON object. Escape its inner quotes. Use "{}" when there are no facts.
+Always include all six fields. Write params and result as JSON objects, never strings. The host supplies the device, app and observation IDs.
+A tool action uses result {}. Put the answer in text. wait, fail and done use an empty method, empty params and result {}.
+ask uses an empty method and empty params. Its result is {} unless it requests local input, then exactly {"localInputNodeRef":7} or {"localInputLabel":"Username"}.
 {"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":3},"text":"","result":{},"reason":""}`
 
 const actionNativeEncodingInstruction = `
