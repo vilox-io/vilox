@@ -283,6 +283,14 @@ func WithCallRecorder(ctx context.Context, record func(map[string]any)) context.
 	return context.WithValue(ctx, callRecorderKey{}, record)
 }
 
+// CallRecorder returns the recorder installed by WithCallRecorder. Engine
+// tests use it to mirror the gateway's error capture when the decide call is
+// stubbed rather than round-tripped through a real provider.
+func CallRecorder(ctx context.Context) (func(map[string]any), bool) {
+	capture, ok := ctx.Value(callRecorderKey{}).(func(map[string]any))
+	return capture, ok
+}
+
 func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, format responseFormat, system, prompt string, images, evidenceRefs []string) (out []byte, callErr error) {
 	capability := capabilityFromContext(ctx)
 	budget := decideCallTimeout
@@ -340,7 +348,7 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 				}
 			}
 		}
-		if capture, ok := ctx.Value(callRecorderKey{}).(func(map[string]any)); ok {
+		if capture, ok := CallRecorder(ctx); ok {
 			capture(record)
 		}
 		if appendErr := g.Store.Append(context.WithoutCancel(ctx), workspace, "model.call", owner, record); callErr == nil && appendErr != nil {

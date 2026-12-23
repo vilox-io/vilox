@@ -414,8 +414,14 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	}
 	if err != nil {
 		if model.RejectedAction(err) {
-			// The provider returned an invalid decision before dispatch.
-			// Keep the session and observations available for manual continuation.
+			// The provider returned output that failed the strict wire decode
+			// before dispatch. The decision was never executed, so this is a
+			// transport-format failure, not a test result. One bounded repair
+			// re-ask restates the encoding contract; a second consecutive
+			// rejection parks the session for manual continuation.
+			if live && consecutiveOutputInvalid(session.ModelCalls) == 1 {
+				return s.repairDecisionWire(ctx, session)
+			}
 			return s.invalidReply(ctx, session, nil, err)
 		}
 		session.Status = StatusFailed
@@ -606,6 +612,35 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 		return session, err
 	}
 	return session, nil
+}
+
+// consecutiveOutputInvalid counts the trailing run of model calls rejected
+// by the strict wire decode. A successful decision resets the run because
+// its record carries no error code.
+func consecutiveOutputInvalid(calls []map[string]any) int {
+	count := 0
+	for index := len(calls) - 1; index >= 0; index-- {
+		if calls[index]["errorCode"] != "MODEL_OUTPUT_INVALID" {
+			break
+		}
+		count++
+	}
+	return count
+}
+
+// repairDecisionWire gives the model exactly one bounded chance to correct a
+// wire-encoding rejection. The feedback restates the format contract without
+// echoing any rejected output, mirroring how rejectDecisionParams feeds a
+// semantic rejection back into the loop instead of parking the session.
+func (s *Service) repairDecisionWire(ctx context.Context, session Session) (Session, error) {
+	details := map[string]any{"error": "MODEL_OUTPUT_INVALID", "cause": "wire_format"}
+	session.Status = StatusPlanning
+	session.Pending = nil
+	s.appendMessage(&session, MessageSystem, "上一步输出不符合规定的传输格式，未执行。必须完整包含全部规定字段，params 与 result 严格遵守协议规定的编码。", details)
+	if err := s.put(ctx, &session, "agent.session.message", details); err != nil {
+		return session, err
+	}
+	return s.step(ctx, session.WorkspaceID, session.ID)
 }
 
 func (s *Service) rejectDecisionParams(ctx context.Context, session Session, raw []byte, cause invalidActionStage) (Session, error) {

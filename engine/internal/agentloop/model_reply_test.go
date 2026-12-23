@@ -6,7 +6,17 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/vilox-io/vilox/engine/internal/model"
 )
+
+// recordWireRejection mirrors the gateway's capture of a strict-decode
+// rejection into the session's call history before the error surfaces.
+func recordWireRejection(ctx context.Context) {
+	if capture, ok := model.CallRecorder(ctx); ok {
+		capture(map[string]any{"errorCode": "MODEL_OUTPUT_INVALID", "outputInvalidStage": "wire_schema"})
+	}
+}
 
 func TestInvalidModelReplyStaysWaitingWithoutAutomaticRetry(t *testing.T) {
 	cases := []struct {
@@ -90,6 +100,104 @@ func TestInvalidModelReplyStaysWaitingWithoutAutomaticRetry(t *testing.T) {
 				t.Fatalf("Step retried model or dispatched tools: %d model, %d tools", modelCalls, toolCalls)
 			}
 		})
+	}
+}
+
+func TestWireRejectedDecisionReasksOnceThenParks(t *testing.T) {
+	service := openLiveDecisionService(t)
+	modelCalls := 0
+	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
+		modelCalls++
+		if modelCalls <= 2 {
+			recordWireRejection(ctx)
+			return nil, model.NewOutputInvalidError("wire_schema")
+		}
+		return []byte(`{"type":"done","method":"","params":{},"text":"finished","result":{},"reason":""}`), nil
+	}
+	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
+		t.Fatal("generate called for live-only wire rejection")
+		return nil, nil
+	}
+
+	session, err := service.Create(context.Background(), "ws-wire-repair", map[string]any{
+		"text":     "do the task",
+		"target":   map[string]any{"deviceId": "dev-1", "app": "dev.vilox.fixture"},
+		"liveOnly": true,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if session.Status != StatusWaitingUser || session.Error != "MODEL_OUTPUT_INVALID" {
+		t.Fatalf("session = %s/%s, want waiting_user/MODEL_OUTPUT_INVALID", session.Status, session.Error)
+	}
+	if modelCalls != 2 {
+		t.Fatalf("model calls = %d, want 2: one rejection, one bounded repair re-ask", modelCalls)
+	}
+	if session.Step != 0 {
+		t.Fatalf("session step = %d, want 0: no rejected decision may count as executed", session.Step)
+	}
+	repairMessages := 0
+	for _, message := range session.Messages {
+		if message.Role == MessageSystem && strings.Contains(message.Text, "传输格式") {
+			repairMessages++
+		}
+		if strings.Contains(message.Text, "wire_schema") || strings.Contains(message.Text, "params") && message.Role == MessageSystem && message.Data == nil {
+			t.Fatalf("repair feedback leaks wire internals: %+v", message)
+		}
+	}
+	if repairMessages != 1 {
+		t.Fatalf("repair feedback messages = %d, want exactly 1", repairMessages)
+	}
+	for _, message := range session.Messages {
+		if strings.Contains(message.Text, "wire_schema") {
+			t.Fatalf("user-facing message leaks wire internals: %+v", message)
+		}
+	}
+	if len(session.ModelCalls) != 2 {
+		t.Fatalf("model call records = %d, want 2", len(session.ModelCalls))
+	}
+	for _, call := range session.ModelCalls {
+		if call["errorCode"] != "MODEL_OUTPUT_INVALID" || call["outputInvalidStage"] != "wire_schema" {
+			t.Fatalf("safe rejection metadata missing from call record: %+v", call)
+		}
+	}
+
+	stepped, err := service.Step(context.Background(), "ws-wire-repair", map[string]any{"sessionId": session.ID})
+	if err != nil {
+		t.Fatalf("Step: %v", err)
+	}
+	if stepped.Status != StatusWaitingUser || stepped.Error != "MODEL_OUTPUT_INVALID" {
+		t.Fatalf("Step session = %s/%s, want waiting_user/MODEL_OUTPUT_INVALID", stepped.Status, stepped.Error)
+	}
+	if modelCalls != 2 {
+		t.Fatalf("Step re-asked the model beyond the repair budget: %d calls", modelCalls)
+	}
+}
+
+func TestWireRepairSucceedsOnReask(t *testing.T) {
+	service := openLiveDecisionService(t)
+	modelCalls := 0
+	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
+		modelCalls++
+		if modelCalls == 1 {
+			recordWireRejection(ctx)
+			return nil, model.NewOutputInvalidError("wire_schema")
+		}
+		return []byte(`{"type":"done","method":"","params":{},"text":"finished","result":{},"reason":""}`), nil
+	}
+	session, err := service.Create(context.Background(), "ws-wire-repair-ok", map[string]any{
+		"text":     "do the task",
+		"target":   map[string]any{"deviceId": "dev-1", "app": "dev.vilox.fixture"},
+		"liveOnly": true,
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if session.Status != StatusDone {
+		t.Fatalf("session = %s/%s, want done after a successful repair re-ask", session.Status, session.Error)
+	}
+	if modelCalls != 2 {
+		t.Fatalf("model calls = %d, want 2: rejection then successful repair", modelCalls)
 	}
 }
 

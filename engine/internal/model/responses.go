@@ -85,6 +85,13 @@ func RejectedAction(err error) bool {
 	return false
 }
 
+// NewOutputInvalidError builds a wire-level rejection as the strict decode
+// would produce it. The engine's internal packages use it to exercise the
+// agent loop's repair path in tests, where no real provider output exists.
+func NewOutputInvalidError(stage string) error {
+	return &outputInvalidError{stage: stage}
+}
+
 // InvalidActionField reports a rejected structured field without disclosing
 // the model's output, which may contain user input.
 func InvalidActionField(err error) string {
@@ -210,6 +217,19 @@ func dynamicObjectNode(node any) bool {
 // contract. The provider output must satisfy the wire schema exactly; dynamic
 // object strings are then parsed back into objects, so a wire encoding error
 // never reaches the agent loop as a native-object contract violation.
+func validateActionWireSchema(format responseFormat, envelope map[string]any) error {
+	validation := contracts.ValidateJSONSchema(format.wireSchema, envelope)
+	if validation == nil {
+		return nil
+	}
+	// A native object in a dynamic field is the same value its string form
+	// decodes back to, so it is repaired before the rejection is final.
+	if !encodeNativeDynamicObjects(format.schema, envelope) {
+		return validation
+	}
+	return contracts.ValidateJSONSchema(format.wireSchema, envelope)
+}
+
 func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 	var envelope map[string]any
 	output = bytes.TrimSpace(output)
@@ -221,14 +241,10 @@ func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 		}
 		return nil, invalid
 	}
-	if err := contracts.ValidateJSONSchema(format.wireSchema, envelope); err != nil {
-		if !encodeNativeDynamicObjects(format.schema, envelope) || contracts.ValidateJSONSchema(format.wireSchema, envelope) != nil {
-			invalid := &outputInvalidError{stage: outputInvalidWireSchema}
-			if format.name == "vilox_screen_grounding" {
-				invalid.cause = groundingRejection(err)
-			}
-			return nil, invalid
-		}
+	if validation := validateActionWireSchema(format, envelope); validation != nil {
+		invalid := &outputInvalidError{stage: outputInvalidWireSchema}
+		invalid.cause = schemaRejectionCause(validation)
+		return nil, invalid
 	}
 	if field, ok := decodeDynamicFields(format.schema, envelope); !ok {
 		return nil, &outputInvalidError{stage: outputInvalidDynamicFieldJSON, field: field}
@@ -240,9 +256,10 @@ func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 	return native, nil
 }
 
-// Record only the rejected schema keyword. Instance keys, values and the
-// validator's error message can contain text from the user's screen.
-func groundingRejection(err error) string {
+// schemaRejectionCause records only the rejected schema keyword. Instance keys,
+// values and the validator's error message can contain text from the user's
+// screen.
+func schemaRejectionCause(err error) string {
 	var failure *jsonschema.ValidationError
 	if !errors.As(err, &failure) {
 		return "schema"
