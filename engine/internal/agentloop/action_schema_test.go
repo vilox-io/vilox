@@ -211,18 +211,16 @@ func TestLiveActionSchemaRejectsEmptyToolMethod(t *testing.T) {
 func TestLiveToolResultIsClosedEmptyObject(t *testing.T) {
 	schema := (Session{LiveOnly: true}).actionSchema()
 	branches, _ := schema["anyOf"].([]any)
-	if len(branches) != 3 {
-		t.Fatalf("branches = %d, want tool, ask and terminal", len(branches))
+	if len(branches) != 4 {
+		t.Fatalf("branches = %d, want tool, ask, done and idle", len(branches))
 	}
-	for _, branch := range branches[:1] {
-		result := branch.(map[string]any)["properties"].(map[string]any)["result"].(map[string]any)
-		if result["additionalProperties"] != false || len(result["properties"].(map[string]any)) != 0 {
-			t.Fatalf("tool result = %#v, want a closed empty object", result)
-		}
+	toolResult := branches[0].(map[string]any)["properties"].(map[string]any)["result"].(map[string]any)
+	if toolResult["additionalProperties"] != false || len(toolResult["properties"].(map[string]any)) != 0 {
+		t.Fatalf("tool result = %#v, want a closed empty object", toolResult)
 	}
 	doneResult := branches[2].(map[string]any)["properties"].(map[string]any)["result"].(map[string]any)
-	if doneResult["additionalProperties"] != false {
-		t.Fatalf("done result = %#v, want a closed empty object", doneResult)
+	if doneResult["additionalProperties"] != true {
+		t.Fatalf("done result = %#v, want an open object", doneResult)
 	}
 	var extra any
 	if err := json.Unmarshal([]byte(`{"type":"tool","method":"device.observe","params":{},"text":"","result":{"count":1},"reason":""}`), &extra); err != nil {
@@ -232,11 +230,11 @@ func TestLiveToolResultIsClosedEmptyObject(t *testing.T) {
 		t.Fatal("tool result facts were accepted")
 	}
 	var done any
-	if err := json.Unmarshal([]byte(`{"type":"done","method":"","params":{},"text":"finished","result":{"summary":"observed"},"reason":""}`), &done); err != nil {
+	if err := json.Unmarshal([]byte(`{"type":"done","method":"","params":{},"text":"finished","result":{"phase":"ready","targetHits":1},"reason":""}`), &done); err != nil {
 		t.Fatal(err)
 	}
-	if err := contracts.ValidateJSONSchema(schema, done); err == nil {
-		t.Fatal("done result facts were accepted")
+	if err := contracts.ValidateJSONSchema(schema, done); err != nil {
+		t.Fatalf("done facts rejected: %v", err)
 	}
 	var ask any
 	if err := json.Unmarshal([]byte(`{"type":"ask","method":"","params":{},"text":"need the field","result":{"localInputNodeRef":7},"reason":""}`), &ask); err != nil {

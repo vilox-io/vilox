@@ -103,9 +103,11 @@ For done, put the explanation in text and keep result to the requested facts. Us
 
 const liveActionEncodingInstruction = `
 Always include all six fields. Write params and result as JSON objects, never strings. The host supplies the device, app and observation IDs.
-A tool action uses result {}. Put the answer in text. wait, fail and done use an empty method, empty params and result {}.
+A tool, wait or fail action uses result {}.
+done uses an empty method and empty params. Its result is a JSON object of the requested facts, or {} when the task asks for none. Example: {"phase":"ready","targetHits":1}.
 ask uses an empty method and empty params. Its result is {} unless it requests local input, then exactly {"localInputNodeRef":7} or {"localInputLabel":"Username"}.
-{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":3},"text":"","result":{},"reason":""}`
+{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":3},"text":"","result":{},"reason":""}
+{"type":"done","method":"","params":{},"text":"ready","result":{"phase":"ready"},"reason":""}`
 
 const actionNativeEncodingInstruction = `
 Always include params and result. For this protocol, both are JSON objects, never strings. Use {} for an unused object. Complete example of the required output shape:

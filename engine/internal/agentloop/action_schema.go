@@ -77,15 +77,17 @@ func liveActionEnvelope(s Session) map[string]any {
 	sort.Strings(methods)
 	required := []string{"type", "method", "params", "text", "result", "reason"}
 	text := map[string]any{"type": "string"}
-	// Live actions never carry an open object. Strict mode would otherwise
-	// rewrite it to a JSON string, and the model then breaks the envelope
-	// while escaping that string. Facts for a finished task belong in text.
 	unusedResult := map[string]any{
 		"type":                 "object",
 		"properties":           map[string]any{},
 		"required":             []string{},
 		"additionalProperties": false,
 	}
+	// Done facts stay an object in the product contract. Tool actions do not
+	// carry them. The model is told to emit the object directly. The decoder
+	// accepts that native object when a strict provider rewrites this open
+	// field to text.
+	doneResult := map[string]any{"type": "object", "additionalProperties": true}
 	askResult := map[string]any{"anyOf": []any{
 		unusedResult,
 		map[string]any{
@@ -129,10 +131,23 @@ func liveActionEnvelope(s Session) map[string]any {
 		"required":             required,
 		"additionalProperties": false,
 	}
-	terminal := map[string]any{
+	done := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"type":   map[string]any{"type": "string", "enum": []string{ActionDone, ActionFail, ActionWait}},
+			"type":   map[string]any{"type": "string", "const": ActionDone},
+			"method": map[string]any{"type": "string", "enum": []string{blank}},
+			"params": unusedResult,
+			"text":   text,
+			"result": doneResult,
+			"reason": reason,
+		},
+		"required":             required,
+		"additionalProperties": false,
+	}
+	idle := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type":   map[string]any{"type": "string", "enum": []string{ActionFail, ActionWait}},
 			"method": map[string]any{"type": "string", "enum": []string{blank}},
 			"params": unusedResult,
 			"text":   text,
@@ -142,7 +157,7 @@ func liveActionEnvelope(s Session) map[string]any {
 		"required":             required,
 		"additionalProperties": false,
 	}
-	return map[string]any{"anyOf": []any{tool, ask, terminal}}
+	return map[string]any{"anyOf": []any{tool, ask, done, idle}}
 }
 
 // Each branch is closed and requires all of its keys. Separate shapes keep
