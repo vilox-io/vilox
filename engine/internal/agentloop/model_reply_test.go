@@ -103,12 +103,12 @@ func TestInvalidModelReplyStaysWaitingWithoutAutomaticRetry(t *testing.T) {
 	}
 }
 
-func TestWireRejectedDecisionReasksOnceThenParks(t *testing.T) {
+func TestWireRejectedDecisionReasksTwiceThenParks(t *testing.T) {
 	service := openLiveDecisionService(t)
 	modelCalls := 0
 	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		modelCalls++
-		if modelCalls <= 2 {
+		if modelCalls <= 3 {
 			recordWireRejection(ctx)
 			return nil, model.NewOutputInvalidError("wire_schema")
 		}
@@ -130,8 +130,8 @@ func TestWireRejectedDecisionReasksOnceThenParks(t *testing.T) {
 	if session.Status != StatusWaitingUser || session.Error != "MODEL_OUTPUT_INVALID" {
 		t.Fatalf("session = %s/%s, want waiting_user/MODEL_OUTPUT_INVALID", session.Status, session.Error)
 	}
-	if modelCalls != 2 {
-		t.Fatalf("model calls = %d, want 2: one rejection, one bounded repair re-ask", modelCalls)
+	if modelCalls != 3 {
+		t.Fatalf("model calls = %d, want 3: one rejection and two bounded repair re-asks", modelCalls)
 	}
 	if session.Step != 0 {
 		t.Fatalf("session step = %d, want 0: no rejected decision may count as executed", session.Step)
@@ -145,16 +145,16 @@ func TestWireRejectedDecisionReasksOnceThenParks(t *testing.T) {
 			t.Fatalf("repair feedback leaks wire internals: %+v", message)
 		}
 	}
-	if repairMessages != 1 {
-		t.Fatalf("repair feedback messages = %d, want exactly 1", repairMessages)
+	if repairMessages != 2 {
+		t.Fatalf("repair feedback messages = %d, want exactly 2 for the two bounded repairs", repairMessages)
 	}
 	for _, message := range session.Messages {
 		if strings.Contains(message.Text, "wire_schema") {
 			t.Fatalf("user-facing message leaks wire internals: %+v", message)
 		}
 	}
-	if len(session.ModelCalls) != 2 {
-		t.Fatalf("model call records = %d, want 2", len(session.ModelCalls))
+	if len(session.ModelCalls) != 3 {
+		t.Fatalf("model call records = %d, want 3", len(session.ModelCalls))
 	}
 	for _, call := range session.ModelCalls {
 		if call["errorCode"] != "MODEL_OUTPUT_INVALID" || call["outputInvalidStage"] != "wire_schema" {
@@ -169,7 +169,7 @@ func TestWireRejectedDecisionReasksOnceThenParks(t *testing.T) {
 	if stepped.Status != StatusWaitingUser || stepped.Error != "MODEL_OUTPUT_INVALID" {
 		t.Fatalf("Step session = %s/%s, want waiting_user/MODEL_OUTPUT_INVALID", stepped.Status, stepped.Error)
 	}
-	if modelCalls != 2 {
+	if modelCalls != 3 {
 		t.Fatalf("Step re-asked the model beyond the repair budget: %d calls", modelCalls)
 	}
 }

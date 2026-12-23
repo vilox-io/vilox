@@ -416,10 +416,13 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		if model.RejectedAction(err) {
 			// The provider returned output that failed the strict wire decode
 			// before dispatch. The decision was never executed, so this is a
-			// transport-format failure, not a test result. One bounded repair
-			// re-ask restates the encoding contract; a second consecutive
-			// rejection parks the session for manual continuation.
-			if live && consecutiveOutputInvalid(session.ModelCalls) == 1 {
+			// transport-format failure, not a test result. Bounded repair
+			// re-asks restate the encoding contract and name the rejected
+			// schema properties; a third consecutive rejection parks the
+			// session for manual continuation. Repair attempts cost a few
+			// seconds and no device actions, while losing the cell costs the
+			// entire exploration, so two repairs precede the park.
+			if live && consecutiveOutputInvalid(session.ModelCalls) <= 2 {
 				return s.repairDecisionWire(ctx, session, err)
 			}
 			return s.invalidReply(ctx, session, nil, err)
