@@ -54,7 +54,7 @@ type probeSample struct {
 	role       string
 	capability string
 	prompt     string
-	images     []string
+	image      func() (string, error)
 	format     responseFormat
 	validate   func([]byte) string
 	mismatch   string
@@ -128,18 +128,6 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 	result.Protocol = connection.Protocol
 	result.Model = connection.Model
 
-	colorImage, err := probeImage(320, 240, paintProbeColor)
-	if err != nil {
-		return result, errors.New("MODEL_PROBE_SAMPLE_FAILED")
-	}
-	textImage, err := probeImage(560, 200, paintProbeText)
-	if err != nil {
-		return result, errors.New("MODEL_PROBE_SAMPLE_FAILED")
-	}
-	regionImage, err := probeImage(640, 480, paintProbeRegion)
-	if err != nil {
-		return result, errors.New("MODEL_PROBE_SAMPLE_FAILED")
-	}
 	decideSchema := probeDecideActionSchema()
 	samples := []probeSample{
 		{
@@ -164,7 +152,7 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 			role:       VisionCapability,
 			capability: probeImageInput,
 			prompt:     `Inspect only the supplied synthetic image. It contains two colored rectangles, one on the left and one on the right. Return only {"left":"<red|green|blue>","right":"<red|green|blue>"} with the matching lowercase English color names in left-to-right order.`,
-			images:     []string{colorImage},
+			image:      func() (string, error) { return probeImage(320, 240, paintProbeColor) },
 			format:     jsonObjectResponseFormat,
 			validate:   classifyProbeImageInput,
 			mismatch:   "The response did not identify both synthetic rectangle colors in left-to-right order.",
@@ -173,7 +161,7 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 			role:       VisionCapability,
 			capability: probeImageText,
 			prompt:     `Inspect only the supplied synthetic image. Read the four digits printed from left to right. Return only {"text":"<four digits>"} with the digits as a string.`,
-			images:     []string{textImage},
+			image:      func() (string, error) { return probeImage(560, 200, paintProbeText) },
 			format:     jsonObjectResponseFormat,
 			validate:   classifyProbeImageText,
 			mismatch:   "The response did not read the synthetic image digits correctly.",
@@ -182,7 +170,7 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 			role:       VisionCapability,
 			capability: probeRegionGround,
 			prompt:     `Inspect only the supplied synthetic image. Locate the only green rectangle. Return only {"box":[x1,y1,x2,y2]} with normalized coordinates from 0 to 1000 relative to the full image: (0,0) is the top-left corner and (1000,1000) is the bottom-right corner.`,
-			images:     []string{regionImage},
+			image:      func() (string, error) { return probeImage(640, 480, paintProbeRegion) },
 			format:     jsonObjectResponseFormat,
 			validate:   classifyProbeRegion,
 			mismatch:   "The response did not localize the synthetic green rectangle within the required overlap tolerance.",
@@ -214,10 +202,20 @@ func (g *Gateway) Probe(ctx context.Context, workspace, connectionID string) (co
 			continue
 		}
 
+		// Generate pixels only when this sample is about to run. Preparing
+		// all three PNGs can exhaust the deadline before the first text call.
+		var images []string
+		if sample.image != nil {
+			imageData, err := sample.image()
+			if err != nil {
+				return result, errors.New("MODEL_PROBE_SAMPLE_FAILED")
+			}
+			images = []string{imageData}
+		}
 		recorded = recorded[:0]
 		sampleCtx, cancelSample := context.WithTimeout(captureCtx, probeSampleTimeout)
 		callCtx := context.WithValue(sampleCtx, capabilityKey{}, sample.role)
-		raw, callErr := g.call(callCtx, workspace, owner, connection, sample.format, probeSystemPrompt, sample.prompt, sample.images, nil)
+		raw, callErr := g.call(callCtx, workspace, owner, connection, sample.format, probeSystemPrompt, sample.prompt, images, nil)
 		cancelSample()
 		var observation probeCallObservation
 		if len(recorded) != 0 {

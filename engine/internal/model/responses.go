@@ -61,13 +61,29 @@ const (
 // FailureCode keeps returning MODEL_OUTPUT_INVALID. Expose only known
 // field names to the call recorder and the session.
 type outputInvalidError struct {
-	stage string
-	field string
-	cause string
+	stage  string
+	field  string
+	cause  string
+	bytes  int
+	offset int64
 }
 
 func (e *outputInvalidError) Error() string { return errModelOutputInvalid.Error() }
 func (e *outputInvalidError) Unwrap() error { return errModelOutputInvalid }
+
+// RejectedAction reports a decision rejected before dispatch. It excludes
+// provider errors and internal encoding errors, which require separate handling.
+func RejectedAction(err error) bool {
+	var invalid *outputInvalidError
+	if !errors.As(err, &invalid) {
+		return false
+	}
+	switch invalid.stage {
+	case outputInvalidOuterJSON, outputInvalidWireSchema, outputInvalidDynamicFieldJSON:
+		return true
+	}
+	return false
+}
 
 // InvalidActionField reports a rejected structured field without disclosing
 // the model's output, which may contain user input.
@@ -79,24 +95,16 @@ func InvalidActionField(err error) string {
 	return ""
 }
 
-// strictDynamicObjectHint is the wire prompt for fields that are dynamic
-// objects in the internal Action contract. OpenAI Responses strict mode
-// forbids additionalProperties:true, so these fields cross the wire as JSON
-// object text and are decoded back into objects before the bytes leave the
-// gateway; callers and protocols other than openai-responses keep native
-// objects.
-//
-// The agentloop prompts describe the internal Action shape, where params and
-// result are objects. What the model must emit differs by protocol, which
-// neither the loop nor the probe can know: the boundary appends the exact
-// serialization rule and one complete six-field tool example. The done
-// terminal state is left as a logical rule because a probe schema admits
-// only tool actions, and examples use generic content so no probe answer or
-// task data becomes part of the contract.
+// Responses requires closed objects. Only open-ended fields need JSON text.
 const actionEncodingInstruction = `
 Always include params and result. For this protocol, each is a string containing one serialized JSON object. Escape inner quotes and use the string "{}" for an unused object. Complete example of the required output shape:
 {"type":"tool","method":"device.act","params":"{\"action\":\"tap\",\"nodeRef\":3}","text":"short public note","result":"{}","reason":""}
 For done, put the explanation in text and keep result to the requested facts. Use short keys and simple values. The serialized result must decode to one object, for example "{\"count\":2,\"visible\":true}". Put lists inside a named field. Never emit an empty string, array or prose as the entire result. Use "{}" for params.`
+
+const liveActionEncodingInstruction = `
+Always include all six fields. Write params as a JSON object. Use {} for no arguments. The host supplies the device, app and observation IDs.
+Write result as a string containing one serialized JSON object. Escape its inner quotes. Use "{}" when unused.
+{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":3},"text":"","result":"{}","reason":""}`
 
 const actionNativeEncodingInstruction = `
 Always include params and result. For this protocol, both are JSON objects, never strings. Use {} for an unused object. Complete example of the required output shape:
@@ -181,8 +189,14 @@ func dynamicObjectNode(node any) bool {
 // never reaches the agent loop as a native-object contract violation.
 func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
 	var envelope map[string]any
-	if err := contracts.DecodeJSON(bytes.TrimSpace(output), &envelope); err != nil {
-		return nil, &outputInvalidError{stage: outputInvalidOuterJSON, cause: outerJSONCause(err)}
+	output = bytes.TrimSpace(output)
+	if err := contracts.DecodeJSON(output, &envelope); err != nil {
+		invalid := &outputInvalidError{stage: outputInvalidOuterJSON, cause: outerJSONCause(err), bytes: len(output)}
+		var syntax *json.SyntaxError
+		if errors.As(err, &syntax) {
+			invalid.offset = syntax.Offset
+		}
+		return nil, invalid
 	}
 	if err := contracts.ValidateJSONSchema(format.wireSchema, envelope); err != nil {
 		invalid := &outputInvalidError{stage: outputInvalidWireSchema}
@@ -292,7 +306,13 @@ func (format responseFormat) openAIResponses() map[string]any {
 // It shares the caller's session and transport with the other protocols.
 func openAIResponsesBody(model, system, prompt string, images []string, format responseFormat) map[string]any {
 	if format.kind == "json_schema" && format.actionEncoding {
-		system += actionEncodingInstruction
+		properties, _ := format.wireSchema["properties"].(map[string]any)
+		params, _ := properties["params"].(map[string]any)
+		if params["anyOf"] != nil {
+			system += liveActionEncodingInstruction
+		} else {
+			system += actionEncodingInstruction
+		}
 	}
 	parts := []any{map[string]any{"type": "input_text", "text": prompt}}
 	for _, image := range images {

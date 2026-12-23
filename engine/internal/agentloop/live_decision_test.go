@@ -98,7 +98,7 @@ func TestLiveOnlyCreateRunsAppLaunchOnFirstStep(t *testing.T) {
 	var turns []recordedModelTurn
 	var dispatched []recordedToolDispatch
 
-	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		turns = append(turns, recordedModelTurn{
 			kind: model.DecideCapability, workspace: workspace, owner: owner, system: system, prompt: prompt,
 		})
@@ -123,7 +123,7 @@ func TestLiveOnlyCreateRunsAppLaunchOnFirstStep(t *testing.T) {
 			return nil, nil
 		}
 	}
-	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		t.Fatal("generate called for liveOnly cold start")
 		return nil, nil
 	}
@@ -177,7 +177,7 @@ func TestObserveHandsOffToUnifiedLiveDecision(t *testing.T) {
 	var turns []recordedModelTurn
 	var dispatched []recordedToolDispatch
 
-	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		turns = append(turns, recordedModelTurn{
 			kind: model.GenerateCapability, workspace: workspace, owner: owner, system: system, prompt: prompt,
 		})
@@ -192,7 +192,7 @@ func TestObserveHandsOffToUnifiedLiveDecision(t *testing.T) {
 			"params": map[string]any{"deviceId": "dev-1", "tree": true},
 		}), nil
 	}
-	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		turns = append(turns, recordedModelTurn{
 			kind: model.DecideCapability, workspace: workspace, owner: owner, system: system, prompt: prompt,
 		})
@@ -324,14 +324,14 @@ func TestLiveDecisionRejectsStaleAndNonLiveObservations(t *testing.T) {
 			service := openLiveDecisionService(t)
 			var turns []recordedModelTurn
 			observeCalls := 0
-			service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+			service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 				turns = append(turns, recordedModelTurn{kind: model.GenerateCapability, system: system, prompt: prompt})
 				return encodeAction(t, map[string]any{
 					"type": "tool", "method": "device.observe",
 					"params": map[string]any{"deviceId": "dev-1"},
 				}), nil
 			}
-			service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+			service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 				turns = append(turns, recordedModelTurn{kind: model.DecideCapability, system: system, prompt: prompt})
 				if !strings.Contains(system, livePrompt) {
 					t.Fatalf("decide did not use live prompt:\n%s", system)
@@ -377,7 +377,7 @@ func TestLiveDecisionRejectsStaleReadbackAfterAction(t *testing.T) {
 	observeCalls := 0
 	actionCalls := 0
 
-	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		turns = append(turns, recordedModelTurn{kind: model.GenerateCapability, system: system, prompt: prompt})
 		if len(turns) > 1 {
 			t.Fatalf("session fell back to generate after entering decide: %#v", turns)
@@ -387,7 +387,7 @@ func TestLiveDecisionRejectsStaleReadbackAfterAction(t *testing.T) {
 			"params": map[string]any{"deviceId": "dev-1"},
 		}), nil
 	}
-	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		turns = append(turns, recordedModelTurn{kind: model.DecideCapability, system: system, prompt: prompt})
 		if !strings.Contains(system, livePrompt) {
 			t.Fatalf("decide did not use live prompt:\n%s", system)
@@ -437,7 +437,7 @@ func TestObserveIntoDecideBindsObservedScreenWithoutTarget(t *testing.T) {
 	var turns []recordedModelTurn
 	var dispatched []recordedToolDispatch
 
-	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		turns = append(turns, recordedModelTurn{kind: model.GenerateCapability, system: system, prompt: prompt})
 		if len(turns) != 1 {
 			t.Fatalf("Generate called again after entering decide: %#v", turns)
@@ -447,7 +447,7 @@ func TestObserveIntoDecideBindsObservedScreenWithoutTarget(t *testing.T) {
 			"params": map[string]any{"deviceId": "dev-observed", "tree": true},
 		}), nil
 	}
-	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		turns = append(turns, recordedModelTurn{kind: model.DecideCapability, system: system, prompt: prompt})
 		if !strings.Contains(system, livePrompt) {
 			t.Fatalf("decide after targetless observe did not use live prompt:\n%s", system)
@@ -509,11 +509,11 @@ func TestLibrarySessionsRemainReadOnly(t *testing.T) {
 		dispatched++
 		return nil, errors.New("SHOULD_NOT_DISPATCH")
 	}
-	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		t.Fatal("library session entered decide")
 		return nil, nil
 	}
-	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		turns = append(turns, recordedModelTurn{kind: model.GenerateCapability, system: system, prompt: prompt})
 		return encodeAction(t, map[string]any{
 			"type": "tool", "method": "device.observe",
@@ -557,12 +557,12 @@ func TestGenerateStageCannotDispatchDeviceWritesBeforeObservation(t *testing.T) 
 		dispatched++
 		return nil, errors.New("SHOULD_NOT_DISPATCH")
 	}
-	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		return encodeAction(t, map[string]any{
 			"type": "tool", "method": "app.launch", "params": map[string]any{},
 		}), nil
 	}
-	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		t.Fatal("generate write rejection entered decide")
 		return nil, nil
 	}

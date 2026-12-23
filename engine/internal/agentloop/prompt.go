@@ -50,7 +50,7 @@ Rules:
 - Final output must cite durable evidence refs when available: runIds, screenshot/tree evidence refs, captured flow ids, case paths, mock names, failure codes.
 - No Markdown or commentary outside the action.`
 
-const observationArguments = "All device.observe arguments are optional. Supported keys are deviceId (string), tree (boolean) and visualQuestion (non-blank string). For a visual read, put a specific question about pixels in visualQuestion. Omit that key for a tree-only read."
+const observationArguments = "The host binds device.observe to the session device. Optional arguments are tree (boolean) and visualQuestion (non-blank string). For a visual read, put a specific question about pixels in visualQuestion. Omit that key for a tree-only read."
 
 const livePrompt = `Explore the target mobile app. Return a single action for the current transport format and end the response immediately.
 On screens with valuesRedacted, editable values are hidden even after successful input. Use public feedback and action history to verify changes. Never request pixels to read these values.

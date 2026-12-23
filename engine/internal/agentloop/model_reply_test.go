@@ -41,11 +41,11 @@ func TestInvalidModelReplyStaysWaitingWithoutAutomaticRetry(t *testing.T) {
 			service := openLiveDecisionService(t)
 			modelCalls := 0
 			toolCalls := 0
-			service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+			service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 				modelCalls++
 				return []byte(tc.raw), nil
 			}
-			service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+			service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 				t.Fatal("generate called for live-only invalid reply")
 				return nil, nil
 			}
@@ -129,11 +129,11 @@ func TestLegalNonToolReplyAllowsEmptyToolFields(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			service := openLiveDecisionService(t)
 			modelCalls, toolCalls := 0, 0
-			service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+			service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 				modelCalls++
 				return []byte(tc.raw), nil
 			}
-			service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+			service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 				t.Fatal("generate called for live-only non-tool reply")
 				return nil, nil
 			}
@@ -177,14 +177,14 @@ func TestLegalToolReplyDispatchesWithFullAndOmittedParams(t *testing.T) {
 			service := openLiveDecisionService(t)
 			decisions := 0
 			var dispatched []recordedToolDispatch
-			service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+			service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 				decisions++
 				if decisions == 1 {
 					return []byte(tc.raw), nil
 				}
 				return []byte(`{"type":"done","method":"","params":{},"text":"observed","result":{"summary":"observed"},"reason":""}`), nil
 			}
-			service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+			service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 				t.Fatal("generate called for live-only tool reply")
 				return nil, nil
 			}
@@ -220,11 +220,11 @@ func TestLegalToolReplyDispatchesWithFullAndOmittedParams(t *testing.T) {
 func TestLegalDisallowedToolStillFailsPolicy(t *testing.T) {
 	service := openLiveDecisionService(t)
 	modelCalls, toolCalls := 0, 0
-	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		modelCalls++
 		return []byte(`{"type":"tool","method":"case.list","params":{},"text":"","result":{},"reason":""}`), nil
 	}
-	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	service.Generate = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		t.Fatal("generate called for live-only tool reply")
 		return nil, nil
 	}

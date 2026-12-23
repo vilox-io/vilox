@@ -34,7 +34,6 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 	if r.Method == "agent.evidence" {
 		return s.agentEvidence(ctx, r)
 	}
-	actionSchema := agentloop.ActionSchema()
 	service := &agentloop.Service{
 		ReviewPlugin: s.reviewPluginAction,
 		WebCall:      s.agentWeb,
@@ -143,12 +142,8 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 			// bound workspace is a managed Lab.
 			return s.dispatch(callCtx, p, contracts.APIRequest{Method: method, WorkspaceID: ws, RequestID: r.RequestID, Params: params})
 		},
-		Generate: func(callCtx context.Context, ws, owner, system, prompt string) ([]byte, error) {
-			return s.Model.GenerateActionJSON(callCtx, ws, owner, system, prompt, actionSchema)
-		},
-		Decide: func(callCtx context.Context, ws, owner, system, prompt string) ([]byte, error) {
-			return s.Model.DecideActionJSON(callCtx, ws, owner, system, prompt, actionSchema)
-		},
+		Generate: s.Model.GenerateActionJSON,
+		Decide:   s.Model.DecideActionJSON,
 	}
 	if boolean(r.Params, "background") && blocksHandover(r.Method) {
 		return s.startAgentTurn(ctx, service, r)

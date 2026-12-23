@@ -399,7 +399,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		instructions += "\n" + webToolPrompt
 	}
 	instructions += "\n" + capabilityPrompt(capability, len(session.LocalInputFields) > 0)
-	output, err := respond(s.recordCalls(ctx, &session, session.Step+1, ""), workspace, session.ID, instructions, loopPrompt(session, capability, modelInfo))
+	output, err := respond(s.recordCalls(ctx, &session, session.Step+1, ""), workspace, session.ID, instructions, loopPrompt(session, capability, modelInfo), session.actionSchema())
 	if ctx.Err() != nil {
 		return Session{}, ctx.Err()
 	}
@@ -413,7 +413,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		return s.step(ctx, workspace, id)
 	}
 	if err != nil {
-		if model.InvalidActionField(err) != "" {
+		if model.RejectedAction(err) {
 			// The provider returned an invalid decision before dispatch.
 			// Keep the session and observations available for manual continuation.
 			return s.invalidReply(ctx, session, nil, err)
@@ -549,6 +549,10 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 		session.Error = model.FailureCode(cause)
 		details = map[string]any{"field": field}
 		message = "模型返回的 " + field + " 字段无法解析为 JSON 对象。已保留之前的操作记录，可补充指令继续。"
+	case model.RejectedAction(cause):
+		session.Error = model.FailureCode(cause)
+		details = map[string]any{}
+		message = "模型返回的动作格式无效，这一步尚未执行。之前的操作记录已保留，可补充指令继续。"
 	case errors.As(cause, &stage):
 		session.Error = "AGENT_MODEL_ACTION_INVALID"
 		details["cause"] = string(stage)

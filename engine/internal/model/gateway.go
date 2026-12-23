@@ -326,6 +326,12 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 			var invalid *outputInvalidError
 			if errors.As(callErr, &invalid) {
 				record["outputInvalidStage"] = invalid.stage
+				if invalid.stage == outputInvalidOuterJSON {
+					record["outputBytes"] = invalid.bytes
+					if invalid.offset > 0 {
+						record["outputInvalidOffset"] = invalid.offset
+					}
+				}
 				if invalid.cause != "" {
 					record["outputInvalidCause"] = invalid.cause
 				}

@@ -22,7 +22,7 @@ func scopeTestService(t *testing.T, resolver DataScopeResolver) *Service {
 		_ = db.Close()
 	})
 	service := &Service{Store: db, Activities: &Activities{}, ResolveDataScope: resolver}
-	finish := func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error) {
+	finish := func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		return encodeAction(t, map[string]any{
 			"type": "done", "text": "finished",
 			"result": map[string]any{"summary": "done"},

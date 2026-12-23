@@ -97,7 +97,7 @@ func newLocalApprovalService(t *testing.T) *agentloop.Service {
 
 func createPendingCaseSave(t *testing.T, service *agentloop.Service, workspace string) agentloop.Session {
 	t.Helper()
-	service.Generate = func(context.Context, string, string, string, string) ([]byte, error) {
+	service.Generate = func(context.Context, string, string, string, string, map[string]any) ([]byte, error) {
 		return []byte(`{"type":"tool","method":"case.save","params":{"path":"cases/demo.vilox.ts","source":"export default {}\n"}}`), nil
 	}
 	session, err := service.Create(context.Background(), workspace, map[string]any{"text": "save demo case"})
@@ -123,7 +123,7 @@ func TestLocalOperatorApprovalConsumesCurrentPendingOnce(t *testing.T) {
 		calledMethod = method
 		return map[string]any{"ok": true}, nil
 	}
-	service.Generate = func(context.Context, string, string, string, string) ([]byte, error) {
+	service.Generate = func(context.Context, string, string, string, string, map[string]any) ([]byte, error) {
 		return []byte(`{"type":"done","text":"saved","result":{"summary":"saved"}}`), nil
 	}
 

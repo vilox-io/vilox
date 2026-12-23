@@ -1,6 +1,10 @@
 package agentloop
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/vilox-io/vilox/engine/internal/model"
+)
 
 // ActionSchema describes the complete JSON envelope accepted by
 // agentloop.Action. Every field is required so strict structured output does
@@ -12,11 +16,21 @@ import "sort"
 // text on the wire only and decodes them back before returning. Keep this
 // envelope flat: dynamic objects nested deeper would not be decoded.
 func ActionSchema() map[string]any {
+	return actionEnvelope(nil)
+}
+
+func actionEnvelope(live *Session) map[string]any {
 	methods := []string{""}
 	for method := range toolWhitelist {
-		methods = append(methods, method)
+		if live == nil || live.allowedTool(model.DecideCapability, method) {
+			methods = append(methods, method)
+		}
 	}
 	sort.Strings(methods)
+	params := map[string]any{"type": "object", "additionalProperties": true}
+	if live != nil {
+		params = liveActionParams(live.webToolsAllowed())
+	}
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
@@ -28,11 +42,8 @@ func ActionSchema() map[string]any {
 				"type": "string",
 				"enum": methods,
 			},
-			"params": map[string]any{
-				"type":                 "object",
-				"additionalProperties": true,
-			},
-			"text": map[string]any{"type": "string"},
+			"params": params,
+			"text":   map[string]any{"type": "string"},
 			"result": map[string]any{
 				"type":                 "object",
 				"additionalProperties": true,
@@ -42,4 +53,67 @@ func ActionSchema() map[string]any {
 		"required":             []string{"type", "method", "params", "text", "result", "reason"},
 		"additionalProperties": false,
 	}
+}
+
+// Live exploration only selects actions on a bound target. The host supplies
+// device, app and observation identities. Plugin and planning arguments stay open.
+func (s Session) actionSchema() map[string]any {
+	if s.LiveOnly {
+		return actionEnvelope(&s)
+	}
+	return ActionSchema()
+}
+
+// Each branch is closed and requires all of its keys. Separate shapes keep
+// omitted options distinct from false, zero and empty input.
+func liveActionParams(web bool) map[string]any {
+	fields := map[string]string{
+		"nodeRef": "integer", "targetText": "string", "durationMs": "integer",
+		"direction": "string", "key": "string", "text": "string", "replace": "boolean",
+		"repeatCount": "integer", "visualQuestion": "string", "tree": "boolean",
+		"rootRef": "integer", "title": "string", "readback": "string",
+	}
+	var choices []map[string]any
+	add := func(actions []string, keys ...string) {
+		properties := map[string]any{}
+		required := make([]string, 0, len(keys)+1)
+		if len(actions) > 0 {
+			properties["action"] = map[string]any{"type": "string", "enum": actions}
+			required = append(required, "action")
+		}
+		for _, key := range keys {
+			field := map[string]any{"type": fields[key]}
+			switch key {
+			case "direction":
+				field["enum"] = []string{"up", "down", "left", "right"}
+			case "readback":
+				field["enum"] = []string{"native"}
+			}
+			properties[key] = field
+			required = append(required, key)
+		}
+		choices = append(choices, map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false})
+	}
+	add(nil)
+	add(nil, "tree")
+	add(nil, "visualQuestion")
+	add(nil, "tree", "visualQuestion")
+	add([]string{"back", "home"})
+	add([]string{"key"}, "key")
+	add([]string{"scroll"}, "nodeRef", "direction")
+	add([]string{"tap", "longPress"}, "nodeRef")
+	add([]string{"tap", "longPress"}, "nodeRef", "targetText")
+	add([]string{"longPress"}, "nodeRef", "durationMs")
+	add([]string{"longPress"}, "nodeRef", "durationMs", "targetText")
+	for _, options := range [][]string{nil, {"replace"}, {"repeatCount"}, {"replace", "repeatCount"}} {
+		add([]string{"type"}, append([]string{"nodeRef", "text"}, options...)...)
+	}
+	if web {
+		add(nil, "title")
+		add(nil, "rootRef")
+		add(nil, "nodeRef")
+		add(nil, "nodeRef", "readback")
+		add(nil, "nodeRef", "text")
+	}
+	return map[string]any{"anyOf": choices}
 }

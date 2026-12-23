@@ -13,7 +13,7 @@ import (
 const sessionKind = "agent_session"
 
 type Caller func(ctx context.Context, workspace, method string, params map[string]any) (any, error)
-type Model func(ctx context.Context, workspace, owner, system, prompt string) ([]byte, error)
+type Model func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error)
 
 type toolSessionKey struct{}
 
