@@ -1,8 +1,8 @@
 Vilox
 Copyright (c) 2026 aeatho (aeatho@gmail.com)
 
-Vilox source is licensed under the MIT License, except where a file or
-third-party component supplies its own applicable license.
+Vilox source is licensed under the MIT Non-Commercial License, except
+where a file or third-party component supplies its own applicable license.
 
 The Android preview uses scrcpy-server 5.0.1, built from the pinned upstream
 source. Neither the upstream source archive nor the built server binary is

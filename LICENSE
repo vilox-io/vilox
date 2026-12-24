@@ -1,16 +1,40 @@
-MIT License
+MIT Non-Commercial License
 
 Copyright (c) 2026 aeatho (aeatho@gmail.com)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+of this software and associated documentation files (the "Software"), to use,
+copy, modify, merge, publish, and distribute copies of the Software for
+non-commercial purposes only, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Non-commercial use only. The Software, in whole or in part, whether in
+   source or binary form, whether original or modified, may not be used for
+   any commercial purpose. A commercial purpose includes, without limitation:
+
+   (a) selling, licensing, sublicensing, renting, or leasing the Software or
+       any derivative work for a fee or other commercial advantage;
+   (b) using the Software, in whole or in part, inside or in support of any
+       product, service, or internal business process that is offered,
+       operated, or used for a fee, revenue, or other commercial advantage,
+       including use within a company to build, test, or operate its
+       commercial products or services;
+   (c) incorporating the Software, in whole or in part, into another work
+       that is licensed, sold, or distributed for a fee or other commercial
+       advantage;
+   (d) providing the Software, in whole or in part, as input to train,
+       fine-tune, evaluate, or operate any machine learning model or hosted
+       AI service that is offered or operated commercially, or distributing
+       outputs of such a system that reproduce substantial portions of the
+       Software.
+
+   Using the Software for personal projects, academic research, education,
+   or contributing back to this project is not a commercial purpose.
+   Any use outside these permissions requires a separate written commercial
+   license from the copyright holder.
+
+2. The above copyright notice and this permission notice, including the
+   non-commercial restriction, shall be included in all copies or substantial
+   portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

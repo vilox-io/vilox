@@ -492,5 +492,8 @@ include the Vilox version, device platform, and steps to reproduce it. See the
 
 ## License
 
-Vilox is licensed under the [MIT License](LICENSE). See [NOTICE](NOTICE) for
-third-party components and additional license information.
+Vilox is licensed under the [MIT Non-Commercial License](LICENSE):
+free for personal, academic, educational, and community use; commercial use
+of any kind requires a separate written license from the copyright holder.
+See [NOTICE](NOTICE) for third-party components and their own license
+information.
