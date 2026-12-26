@@ -44,6 +44,7 @@ def download(source, work):
                         base + name, '-o', target], check=True)
         return target
     sums = fetch('SHA256SUMS').read_bytes()
+    release.require_openssl3()
     release.verify_signature(version, sums, fetch('SHA256SUMS.sig'))
     expected = [line.split()[0] for line in sums.decode('ascii').splitlines()
                 if line.endswith('  ' + archive)]

@@ -58,7 +58,11 @@ jobs:
             exit 1
           fi
           test "$(uname -m)" = arm64
-          openssl pkeyutl -help 2>&1 | grep -- '-rawin'
+          if ! openssl pkeyutl -help 2>&1 | grep -- '-rawin'; then
+            openssl_bin="$(brew --prefix openssl@3)/bin"
+            "$openssl_bin/openssl" pkeyutl -help 2>&1 | grep -- '-rawin'
+            echo "$openssl_bin" >> "$GITHUB_PATH"
+          fi
           xcodebuild -version
           java -version
           gh --version
