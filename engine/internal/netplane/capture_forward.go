@@ -296,16 +296,30 @@ func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, sch
 			w.Header().Add(name, value)
 		}
 	}
-	for name := range response.Trailer {
-		w.Header().Add("Trailer", name)
-	}
+	announceTrailers(w, response.Trailer)
 	w.WriteHeader(response.StatusCode)
 	writer := io.Writer(w)
 	if flusher, ok := w.(http.Flusher); ok && (response.ContentLength < 0 || grpcMediaType(response.Header.Get("Content-Type")) || strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream")) {
 		writer = flushWriter{writer: w, flusher: flusher}
 	}
 	_, _ = io.Copy(writer, response.Body)
-	for name, values := range response.Trailer {
+	forwardTrailers(w, response.Trailer)
+}
+
+func announceTrailers(w http.ResponseWriter, trailers http.Header) {
+	if len(trailers) == 0 {
+		return
+	}
+	// An HTTP/1.1 client needs chunked framing to receive trailing fields.
+	w.Header().Del("Content-Length")
+	for name := range trailers {
+		w.Header().Add("Trailer", name)
+	}
+}
+
+// HTTP/2 can supply previously undeclared trailers only after body EOF.
+func forwardTrailers(w http.ResponseWriter, trailers http.Header) {
+	for name, values := range trailers {
 		w.Header()[http.TrailerPrefix+name] = append([]string{}, values...)
 	}
 }
@@ -824,12 +838,10 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			w.Header().Add(name, value)
 		}
 	}
-	for name := range response.Trailer {
-		w.Header().Add("Trailer", name)
-	}
 	responsePatch := rule != nil && (len(rule.JsonPatches) > 0 || rule.Action == "patch") && rule.Direction != "request"
 	if responsePatch {
 		raw, readErr := io.ReadAll(io.LimitReader(response.Body, captureBodyLimit+1))
+		announceTrailers(w, response.Trailer)
 		if readErr != nil {
 			flow.Incomplete = true
 			flow.Error = "response_incomplete"
@@ -839,6 +851,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			w.WriteHeader(response.StatusCode)
 			_, _ = w.Write(raw)
 			_, _ = io.Copy(w, response.Body)
+			forwardTrailers(w, response.Trailer)
 			captureResponseBody(flow, raw[:captureBodyLimit], response.Header.Get("Content-Encoding"))
 			flow.ResponseTrailers = headerMap(response.Trailer)
 			n.finishFlow(ep, flow, started, "")
@@ -857,7 +870,9 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(patched)
 			flow.Patched = true
 			w.Header().Del("Content-Encoding")
-			w.Header().Set("Content-Length", strconv.Itoa(len(patched)))
+			if len(response.Trailer) == 0 {
+				w.Header().Set("Content-Length", strconv.Itoa(len(patched)))
+			}
 			w.WriteHeader(response.StatusCode)
 			_, _ = w.Write(patched)
 		} else {
@@ -871,10 +886,12 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			w.WriteHeader(response.StatusCode)
 			_, _ = w.Write(raw)
 		}
+		forwardTrailers(w, response.Trailer)
 		flow.ResponseTrailers = headerMap(response.Trailer)
 		n.finishFlow(ep, flow, started, "")
 		return
 	}
+	announceTrailers(w, response.Trailer)
 	w.WriteHeader(response.StatusCode)
 	writer := io.Writer(w)
 	if flusher, ok := w.(http.Flusher); ok && (response.ContentLength < 0 || grpcMediaType(response.Header.Get("Content-Type")) || strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream")) {
@@ -889,9 +906,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		flow.Truncated = true
 	}
 	captureResponseBody(flow, raw, response.Header.Get("Content-Encoding"))
-	for name, values := range response.Trailer {
-		w.Header()[http.TrailerPrefix+name] = append([]string{}, values...)
-	}
+	forwardTrailers(w, response.Trailer)
 	flow.ResponseTrailers = headerMap(response.Trailer)
 	n.finishFlow(ep, flow, started, "")
 }
