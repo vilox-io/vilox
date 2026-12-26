@@ -307,7 +307,7 @@ async function startRun(
 
 export async function preflightRun(
   workspace: string,
-  params: { cases: string[]; deviceIds: string[]; appId?: string; repeat?: number; project?: string },
+  params: { cases: string[]; deviceIds: string[]; appId?: string; repeat?: number; project?: string; scene?: string },
 ) {
   const value = await rpc<RunPreflight>("run.preflight", workspace, params);
   if (!value || !Array.isArray(value.checks)) throw new Error("预检查返回格式无效");

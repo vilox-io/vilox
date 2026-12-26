@@ -226,6 +226,11 @@ func diffSteps(candidate *rundir.Run, row rundir.CellResult, steps, previous []r
 			out.Field, out.Before, out.After = "nativeAction", then.NativeAction, now.NativeAction
 		case now.Status != then.Status:
 			out.Field, out.Before, out.After = "status", then.Status, now.Status
+		case now.Network != nil && then.Network != nil && now.Network.Complete && then.Network.Complete && now.Network.Matched != then.Network.Matched:
+			out.Field = "network.matched"
+			out.Before, out.After = fmt.Sprint(then.Network.Matched), fmt.Sprint(now.Network.Matched)
+			out.Reason = fmt.Sprintf("第 %d 步匹配请求数由 %d 变为 %d", out.Step, then.Network.Matched, now.Network.Matched)
+			return out
 		default:
 			if field, different := assertionField(now.Assertion, then.Assertion); different {
 				out.Field = field

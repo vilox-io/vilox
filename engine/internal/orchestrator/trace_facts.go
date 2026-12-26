@@ -217,9 +217,12 @@ func failureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 	case step.Assertion != nil:
 		f.Category = "assertion"
 		f.NextCheck = "核对断言的预期、实际值及其计算过程"
-	case strings.HasPrefix(step.Action, "native.") || strings.HasPrefix(f.Code, "DEVICE_"):
+	case strings.HasPrefix(step.Action, "native.") || strings.HasPrefix(f.Code, "DEVICE_") || strings.HasPrefix(f.Code, "NATIVE_"):
 		f.Category = "device"
 		f.NextCheck = "核对执行器返回的操作效果与相邻界面快照"
+		if strings.HasPrefix(f.Code, "NATIVE_OBSERVATION_") {
+			f.NextCheck = "从设备日志核对界面读取时的执行器状态"
+		}
 	}
 	if step.Network != nil && contracts.Validate("NetworkTrace", step.Network) == nil {
 		f.Network = *step.Network

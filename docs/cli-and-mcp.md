@@ -89,7 +89,7 @@ vilox run get --run-id RUN_ID
 vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]'
 ```
 
-返回 `cells`（格数）和 `checks[]`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自格数相同的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。
+返回 `cells`（格数）和 `checks[]`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自格数相同的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会枚举可归档的基线文件，动态依赖与实际设备的渲染配置仍需在运行时核实。
 
 `run triage` 解释运行中的一格，不调用模型、不改变结论。`cellId` 由完整 `caseId`（含 `#testId`）与 `deviceId` 用 `/` 拼接，`attempt` 从 1 起计数，默认读矩阵选中的代表记录。
 

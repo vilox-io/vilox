@@ -1198,6 +1198,19 @@ func runCaseSelector(item rundir.Case) string {
 	return item.Path
 }
 
+func collectRunInputs(root string, entries []string, definition workersup.Definition) (casepkg.Collection, error) {
+	return casepkg.Collect(casepkg.CollectRequest{
+		Root:      root,
+		Entries:   entries,
+		InputRefs: definition.InputRefs,
+		ID:        "run-inputs",
+		App: casepkg.App{
+			ID:        "run-inputs",
+			Platforms: []string{"android", "ios", "harmony"},
+		},
+	})
+}
+
 // archiveRunInputs freezes the execution input of one run into its inputs/
 // subtree: the collected worker snapshot (the exact bundled bytecode being
 // executed) plus one original copy of every file casepkg resolves for the
@@ -1211,16 +1224,7 @@ func archiveRunInputs(ctx context.Context, root string, run *rundir.Run, entries
 	if err := rundir.WriteInputsSnapshot(run.Dir(), definition.SnapshotPath); err != nil {
 		return err
 	}
-	collection, err := casepkg.Collect(casepkg.CollectRequest{
-		Root:      root,
-		Entries:   entries,
-		InputRefs: definition.InputRefs,
-		ID:        "run-inputs",
-		App: casepkg.App{
-			ID:        "run-inputs",
-			Platforms: []string{"android", "ios", "harmony"},
-		},
-	})
+	collection, err := collectRunInputs(root, entries, definition)
 	if err != nil {
 		return err
 	}

@@ -295,7 +295,7 @@ function NetworkTraceSummary({ trace, onFlow }: { trace: NetworkTrace; onFlow?: 
         <div className="s4-nettrace-candidates">
           {candidates.map(candidate => {
             const dimension = candidate.dimension ? networkDimensionLabels[candidate.dimension] ?? candidate.dimension : "";
-            const label = `${candidate.flowId} · ${networkOutcomeLabels[candidate.outcome]}${dimension ? ` · 排除于${dimension}` : ""}`;
+            const label = `${candidate.flowId} · ${networkOutcomeLabels[candidate.outcome]}${dimension ? ` · ${candidate.outcome === "uncertain" ? "待核实" : "排除于"}${dimension}` : ""}`;
             return onFlow ? (
               <button
                 key={candidate.flowId}

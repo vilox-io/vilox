@@ -18255,6 +18255,10 @@
      "project": {
       "type": "string",
       "description": "Project selection declared by the case, used to resolve the target app."
+     },
+     "scene": {
+      "type": "string",
+      "description": "Mock scene activated for the run."
      }
     },
     "required": [
