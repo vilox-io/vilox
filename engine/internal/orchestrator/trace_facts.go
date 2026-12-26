@@ -240,7 +240,10 @@ func failureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 			f.NextCheck = "从设备日志核对界面读取时的执行器状态"
 		}
 	}
-	if f.Code == "TARGET_COVERED" {
+	if f.Code == "WORKER_TIMED_OUT" {
+		f.Category = "execution"
+		f.NextCheck = "核对用例总时限、操作等待和各步骤取证耗时"
+	} else if f.Code == "TARGET_COVERED" {
 		f.NextCheck = "检查目标上方的遮挡层和执行器诊断"
 	} else if f.PrecedingInput != nil && (step.Action == "check.ui" || step.Action == "wait") {
 		f.NextCheck = "对照前一步输入与当前界面，核实目标是否收到事件及是否存在遮挡"
