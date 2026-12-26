@@ -17188,6 +17188,14 @@
         },
         "snapshot": {
           "$ref": "#/$defs/RunSnapshot"
+        },
+        "archiveError": {
+          "type": "string",
+          "enum": [
+            "RUN_DISK_FULL",
+            "RUN_DISK_QUOTA_EXCEEDED"
+          ],
+          "description": "Host storage failure that stopped dispatch. Existing verdicts are retained."
         }
       },
       "required": [
@@ -17740,6 +17748,70 @@
       "additionalProperties": false,
       "description": "The immutable plan part of run.json, as written by engine/internal/rundir."
     },
+    "RunPreflight": {
+      "type": "object",
+      "properties": {
+        "cells": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunPreflightCheck"
+          }
+        }
+      },
+      "required": [
+        "cells",
+        "checks"
+      ],
+      "additionalProperties": false
+    },
+    "RunPreflightCheck": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "warning",
+            "blocked",
+            "unknown"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "caseId": {
+          "type": "string"
+        },
+        "availableBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "x-preserve-presence": true
+        },
+        "referenceBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "referenceRunId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "level",
+        "message"
+      ],
+      "additionalProperties": false
+    },
     "RunRerunResolution": {
       "type": "object",
       "properties": {
@@ -18035,6 +18107,14 @@
         "evidenceIncomplete": {
           "type": "boolean",
           "description": "At least one assertion or failed step lacks required evidence."
+        },
+        "archiveError": {
+          "type": "string",
+          "enum": [
+            "RUN_DISK_FULL",
+            "RUN_DISK_QUOTA_EXCEEDED"
+          ],
+          "description": "Host storage failure that stopped dispatch. Existing verdicts are retained."
         }
       },
       "required": [
@@ -21512,6 +21592,57 @@
           "skipped"
         ],
         "additionalProperties": false
+      }
+    },
+    "run.preflight": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Logical application for unbound tests. Explicit case application declarations must match."
+          },
+          "cases": {
+            "type": "array",
+            "description": "Workspace-relative case file paths. Append #testName (or the collected testId) to run a single test from that file.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "deviceIds": {
+            "type": "array",
+            "description": "Device IDs; each case runs once per device.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "repeat": {
+            "type": "integer",
+            "description": "Repetitions per applicable test and device.",
+            "minimum": 1
+          },
+          "project": {
+            "type": "string",
+            "description": "Project selection declared by the case, used to resolve the target app."
+          }
+        },
+        "required": [
+          "cases",
+          "deviceIds"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "run preflight",
+      "mcp": "vilox_run",
+      "description": "Check the selected tests, live devices, dependencies and host disk space without preparing devices or starting a run. Checks reflect the current state and do not reserve devices.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/RunPreflight"
       }
     },
     "run.start": {

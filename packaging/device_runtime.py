@@ -14,7 +14,9 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT / 'packaging'))
 from device_source import device_root
+import release as vilox_release
 
 
 def load(source, name):
@@ -49,8 +51,17 @@ def download(source, work):
                         base + name, '-o', target], check=True)
         return target
     sums = fetch('SHA256SUMS').read_bytes()
-    release.require_openssl3()
-    release.verify_signature(version, sums, fetch('SHA256SUMS.sig'))
+    # The macOS system openssl is LibreSSL and cannot verify the signed
+    # checksums. Missing OpenSSL 3 stops here with install guidance. Prepend
+    # its directory to PATH only for the two device release calls below.
+    openssl_dir = str(Path(vilox_release.openssl3()).parent)
+    original_path = os.environ['PATH']
+    os.environ['PATH'] = openssl_dir + os.pathsep + original_path
+    try:
+        release.require_openssl3()
+        release.verify_signature(version, sums, fetch('SHA256SUMS.sig'))
+    finally:
+        os.environ['PATH'] = original_path
     expected = [line.split()[0] for line in sums.decode('ascii').splitlines()
                 if line.endswith('  ' + archive)]
     path = fetch(archive)

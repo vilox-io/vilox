@@ -151,13 +151,16 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		c.traceMu.Lock()
 		c.traceClosed = true
 		c.traceMu.Unlock()
-		if status == rundir.StatusBlocked && ctx.Err() != nil {
-			status, reason = rundir.StatusCancelled, "CANCELLED"
-		}
 		if job.BatchLogs != nil {
 			if err := job.BatchLogs.FinishAttempt(logPath); err != nil {
 				job.Cell.MarkEvidenceIncomplete()
 				slog.Warn("finish run device log attempt", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
+			}
+		}
+		if ctx.Err() != nil && (status == rundir.StatusBlocked || status == rundir.StatusCancelled) {
+			status, reason = stoppedCell(ctx)
+			if status == rundir.StatusBlocked {
+				job.Cell.MarkEvidenceIncomplete()
 			}
 		}
 		finalStatus, finalReason, failedStep := c.stepVerdict(status, reason)
@@ -168,6 +171,9 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		}
 	}()
 
+	if ctx.Err() != nil {
+		return nil
+	}
 	if c.appID == "" {
 		reason = "WORKSPACE_APP_NOT_DECLARED"
 		if c.appErr != nil {
@@ -225,6 +231,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	if len(failures) > 0 {
 		if raw, err := json.MarshalIndent(failures, "", "  "); err == nil {
 			if _, writeErr := job.Cell.File("failures.json", raw); writeErr != nil {
+				job.Cell.MarkEvidenceIncomplete()
 				slog.Warn("write attempt failures", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", writeErr)
 			}
 		}
@@ -312,6 +319,7 @@ func (c *cellRun) archiveFlow(flow netplane.Flow) {
 		slog.Error("encode run flow detail", "runId", c.runID, "flowId", flow.FlowID, "error", detailErr)
 	}
 	err = c.cell.WriteFlow(flow.FlowID, summary, detail)
+	c.cell.Run().ReportWriteError(err)
 	c.flowMu.Unlock()
 	if err != nil {
 		c.cell.MarkEvidenceIncomplete()

@@ -17,6 +17,21 @@ die() { printf '%s\n' "vilox: $*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"; }
 fetch() { curl -fsSL --proto '=https' --proto-redir '=https' "$@"; }
 
+# Ed25519 verification needs OpenSSL 3: the system openssl on macOS is
+# LibreSSL, whose pkeyutl has no -rawin. Prefer OpenSSL on PATH, then the
+# Homebrew openssl@3 installation that brew intentionally keeps off PATH.
+select_openssl() {
+  on_path="$(command -v openssl 2>/dev/null || true)"
+  for candidate in "$on_path" /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
+    [ -n "$candidate" ] && [ -x "$candidate" ] || continue
+    if "$candidate" pkeyutl -help 2>&1 | grep -q -- '-rawin'; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
 os="$(uname -s)"
 arch="$(uname -m)"
 case "$os/$arch" in
@@ -27,10 +42,9 @@ esac
 need curl
 need tar
 need shasum
-need openssl
 need /usr/bin/plutil
-openssl pkeyutl -help 2>&1 | grep -q -- '-rawin' ||
-  die "Ed25519 verification requires OpenSSL 3 or newer on PATH. See https://github.com/$REPO/blob/main/packaging/upgrade.md"
+OPENSSL="$(select_openssl)" ||
+  die "Ed25519 verification requires OpenSSL 3: install it with 'brew install openssl@3' or put OpenSSL 3 on PATH. See https://github.com/$REPO/blob/main/packaging/upgrade.md"
 
 case "$BIN_DIR" in /*) ;; *) BIN_DIR="$PWD/$BIN_DIR" ;; esac
 case "$runtime_root" in /*) ;; *) runtime_root="$PWD/$runtime_root" ;; esac
@@ -128,7 +142,7 @@ fetch "$base/SHA256SUMS.sig" -o "$stage/SHA256SUMS.sig"
 printf '%s\n' '-----BEGIN PUBLIC KEY-----' \
   "MCowBQYDK2VwAyEA$RELEASE_PUBLIC_KEY" '-----END PUBLIC KEY-----' > "$stage/release.pem"
 { printf 'vilox release %s\n' "$version"; cat "$stage/SHA256SUMS"; } > "$stage/message"
-openssl pkeyutl -verify -pubin -inkey "$stage/release.pem" -rawin -in "$stage/message" \
+"$OPENSSL" pkeyutl -verify -pubin -inkey "$stage/release.pem" -rawin -in "$stage/message" \
   -sigfile "$stage/SHA256SUMS.sig" >/dev/null ||
   die "Release signature verification failed"
 

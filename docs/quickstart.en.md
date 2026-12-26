@@ -13,8 +13,9 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide covers Vilox 0.4.0. Check your installed version with `vilox version`
-and use the matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
+This guide covers Vilox 0.4.3, which is not yet released. Check your installed
+version with `vilox version` and use the matching tag on
+[GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
 Studio installs the first-run Lab example from official
@@ -35,9 +36,11 @@ For the Lab example, prepare the tools and start one simulator for each platform
 | iOS | Xcode → Open Developer Tool → Simulator | Xcode `simctl` and an installed iOS simulator runtime. |
 | HarmonyOS | DevEco Studio → Device Manager | `hdc` from the HarmonyOS SDK. Set `OHOS_BASE_SDK_HOME` for a custom SDK location. |
 
-On first use of a HarmonyOS simulator, wait for the system to finish booting, open the input method from any text field, and complete keyboard setup as you prefer. For Celia Keyboard, choose **Cancel** → **Use Basic mode**, select a keyboard layout and appearance, then tap **Done**. If the keyboard covers the input field and declares it occluded, the example can time out while entering the nickname. Check the screenshot from the failed step to confirm.
+On first use of a HarmonyOS simulator, wait for the system to finish booting and connect it to a WLAN, then open the input method from any text field and complete keyboard setup as you prefer. For Celia Keyboard, choose **Cancel** → **Use Basic mode**, select a keyboard layout and appearance, then tap **Done**. If the keyboard covers the input field and declares it occluded, the example can time out while entering the nickname. Check the screenshot from the failed step to confirm.
 
 After starting a simulator, run `vilox device list` and verify that its `kind` is `simulator`. If the list is empty, inspect `failures` in the output and see the [device guide](devices.md).
+
+For iOS Simulator capture, Vilox temporarily switches the Mac system proxy and forwards other traffic to the previous proxy. For HTTPS decryption, run `vilox capture ca --device-id DEVICE_ID` once for each device and confirm trust. HarmonyOS has no read-only trust query, so `ca.status` may be `unknown`. See [Capture and Mock](capture-and-mock.md).
 
 ## Run the example
 
@@ -136,8 +139,11 @@ vilox case check --path cases/example.vilox.ts
 When it returns `"ok": true`, run the case. `--wait` waits for the run to finish.
 
 ```sh
+vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]'
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
 ```
+
+Studio also offers this check in the run launcher. The disk reference measures a previous archive with the same number of cells. Screenshots, logs and captured requests change actual usage. If the host runs out of space or quota, the Engine stops dispatching work for this run and retains completed verdicts.
 
 A file can register multiple `test()` blocks. Passing the file path runs every
 registered test. To select one, list the collected tests and combine their

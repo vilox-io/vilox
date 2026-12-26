@@ -4,11 +4,14 @@ The CLI, MCP server, and browser UI share the runtime registry for the current O
 
 ## Install from GitHub Releases
 
-The release installer targets Apple silicon Macs and requires OpenSSL 3 or newer on `PATH`.
+The release installer targets Apple silicon Macs and requires OpenSSL 3 or newer.
+Ed25519 verification fails under the macOS system LibreSSL. The installer uses
+OpenSSL on `PATH` first and otherwise probes the Homebrew `openssl@3`
+installation, so installing Homebrew's `openssl@3` is enough even though brew
+does not link it onto `PATH`.
 
 ```sh
 brew install openssl@3
-export PATH="$(brew --prefix openssl@3)/bin:$PATH"
 curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
 ```
 

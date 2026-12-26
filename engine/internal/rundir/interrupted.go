@@ -78,3 +78,29 @@ func interruptRun(root, id string) error {
 	}
 	return run.Finish(StatusInterrupted)
 }
+
+// OpenObserved distinguishes a live external writer from an incomplete
+// archive. A full volume can prevent both terminal files from being published.
+// Hold the same directory lock as Finish while reading the terminal snapshot.
+func OpenObserved(root, id string) (*Run, error) {
+	run, err := Open(root, id)
+	if err != nil || Terminal(run.record.Status) {
+		return run, err
+	}
+	lock, err := lockRunDir(run.Dir())
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return run, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Close()
+	run, err = Open(root, id)
+	if err != nil {
+		return nil, err
+	}
+	if !Terminal(run.record.Status) {
+		return nil, errors.New("RUN_ARCHIVE_INCOMPLETE: writer exited before finalizing the run; check host disk space and Engine logs")
+	}
+	return run, nil
+}

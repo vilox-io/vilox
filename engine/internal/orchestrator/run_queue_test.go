@@ -192,7 +192,7 @@ func TestExecuteDeviceBatchCancelsUndispatchedCells(t *testing.T) {
 	// The first cell completes its attempt; its end-of-attempt log callback is
 	// the deterministic boundary where the run cancel request lands.
 	logs.onFinishOnce = func() { state.cancel(context.Canceled) }
-	o.StartBatchLogs = func(context.Context, string) BatchLogSession { return logs }
+	o.StartBatchLogs = func(context.Context, string, func(error)) BatchLogSession { return logs }
 
 	batch := make([]*queuedCell, 0, len(cases))
 	for _, item := range cases {

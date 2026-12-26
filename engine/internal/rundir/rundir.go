@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/hoststorage"
 )
 
 const (
@@ -86,6 +87,7 @@ type Commit struct {
 
 // Record is the on-disk run.json.
 type Record struct {
+	ArchiveError string `json:"archiveError,omitempty"`
 	Plan
 	SourceRunID        string                      `json:"sourceRunId,omitempty"`
 	RunID              string                      `json:"runId"`
@@ -139,6 +141,7 @@ type CellResult struct {
 
 // Summary is returned by List.
 type Summary struct {
+	ArchiveError       string                      `json:"archiveError,omitempty"`
 	AppName            string                      `json:"appName,omitempty"`
 	AppIDs             []string                    `json:"appIds,omitempty"`
 	RunID              string                      `json:"runId"`
@@ -215,13 +218,14 @@ type Assertion struct {
 }
 
 type Run struct {
-	lock   *os.File
-	mu     sync.Mutex
-	root   string
-	id     string
-	dir    string
-	record Record
-	cells  []CellResult
+	cancelOnStorageFailure func(error)
+	lock                   *os.File
+	mu                     sync.Mutex
+	root                   string
+	id                     string
+	dir                    string
+	record                 Record
+	cells                  []CellResult
 	// Only readers of a shared directory use the writer's active attempts.
 	observedRunning []CellResult
 	timings         []timingFileRow
@@ -424,7 +428,7 @@ func List(workspaceRoot string) ([]Summary, error) {
 			RunID: record.RunID, Kind: record.Kind, Status: record.Status, Phase: record.Phase,
 			RerunOf: record.RerunOf, CreatedAt: record.CreatedAt,
 			StartedAt: record.StartedAt, FinishedAt: record.FinishedAt,
-			CleanupErrors: record.CleanupErrors, EvidenceIncomplete: record.EvidenceIncomplete,
+			CleanupErrors: record.CleanupErrors, EvidenceIncomplete: record.EvidenceIncomplete, ArchiveError: record.ArchiveError,
 			Devices: append([]string{}, record.Devices...), Cases: cases, CaseTitles: titles,
 		})
 	}
@@ -436,6 +440,25 @@ func List(workspaceRoot string) ([]Summary, error) {
 		return left > right
 	})
 	return out, nil
+}
+
+// OnStorageFailure is set before the run is published to the device queues.
+// It can be called under the run lock; the callback must only signal cancellation.
+func (r *Run) OnStorageFailure(cancel func(error)) { r.cancelOnStorageFailure = cancel }
+
+func (r *Run) ReportWriteError(err error) {
+	if err != nil && r.cancelOnStorageFailure != nil {
+		if cause := hoststorage.Failure(err); cause != nil {
+			r.cancelOnStorageFailure(cause)
+		}
+	}
+}
+
+func (r *Run) MarkArchiveFailure(code string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.record.ArchiveError = code
+	r.record.EvidenceIncomplete = true
 }
 
 func (r *Run) ID() string   { return r.id }
@@ -599,6 +622,9 @@ func (r *Run) Finish(status string) error {
 	defer r.mu.Unlock()
 	if status == "" {
 		status = deriveStatus(r.cells)
+		if r.record.ArchiveError != "" && (status == StatusPassed || status == StatusSkipped) {
+			status = StatusBlocked
+		}
 	}
 	if !Terminal(status) {
 		return errors.New("RUN_STATUS_INVALID")
@@ -619,7 +645,8 @@ func (r *Run) Finish(status string) error {
 	return r.writeRecord()
 }
 
-func (r *Run) writeRecord() error {
+func (r *Run) writeRecord() (err error) {
+	defer func() { r.ReportWriteError(err) }()
 	raw, err := json.MarshalIndent(r.record, "", "  ")
 	if err != nil {
 		return err
@@ -629,12 +656,14 @@ func (r *Run) writeRecord() error {
 
 func (r *Run) writeResult() error {
 	if err := r.writeTimingsLocked(); err != nil {
+		r.ReportWriteError(err)
 		return err
 	}
 	return r.writeAttemptsLocked()
 }
 
-func (r *Run) writeAttemptsLocked() error {
+func (r *Run) writeAttemptsLocked() (err error) {
+	defer func() { r.ReportWriteError(err) }()
 	result := Result{
 		RunID: r.id, Status: r.record.Status, Phase: r.record.Phase, StartedAt: r.record.StartedAt, FinishedAt: r.record.FinishedAt,
 		CleanupErrors: r.record.CleanupErrors, EvidenceIncomplete: r.record.EvidenceIncomplete,
@@ -687,6 +716,7 @@ func (c *Cell) BeginExecution() error {
 	}
 	dir := filepath.Join(c.run.dir, AttemptPath(c.caseID, c.deviceID, c.attempt+1))
 	if err := os.MkdirAll(dir, 0700); err != nil {
+		c.run.ReportWriteError(err)
 		return fmt.Errorf("RUN_TRACE_CREATE_FAILED: %w", err)
 	}
 	c.dir = dir
@@ -727,7 +757,8 @@ func (r *Run) MarkDeviceLogFailures(incomplete map[string]bool) {
 // ahead of Finish. The run lock only guards the attempt boundary; encoding
 // and the append run outside it so that a step on one device never waits
 // behind another device's log write.
-func (c *Cell) Step(step Step) error {
+func (c *Cell) Step(step Step) (err error) {
+	defer func() { c.run.ReportWriteError(err) }()
 	if step.EvidenceError != "" {
 		c.MarkEvidenceIncomplete()
 	}
@@ -754,7 +785,8 @@ func (c *Cell) Step(step Step) error {
 
 // File writes a screenshot, tree or log for this cell and returns a path
 // relative to the run directory.
-func (c *Cell) File(name string, data []byte) (string, error) {
+func (c *Cell) File(name string, data []byte) (path string, err error) {
+	defer func() { c.run.ReportWriteError(err) }()
 	if !c.executing {
 		return "", errors.New("RUN_ATTEMPT_NOT_RUNNING")
 	}

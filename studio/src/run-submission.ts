@@ -6,6 +6,7 @@ import type {
   RunCell as GeneratedRunCell,
   RunCommit as GeneratedRunCommit,
   RunDetails as GeneratedRunDetails,
+  RunPreflight,
   ReproExportResult,
   ReproImportResult,
   RunResult as GeneratedRunResult,
@@ -218,7 +219,8 @@ export function formatSize(bytes?: number) {
   if (bytes === undefined) return "";
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
 export function formatDuration(ms?: number) {
@@ -297,6 +299,15 @@ async function startRun(
 ) {
   const value = await rpc<{ runId: string }>("run.start", workspace, params);
   if (!value?.runId) throw new Error("运行未返回 runId");
+  return value;
+}
+
+export async function preflightRun(
+  workspace: string,
+  params: { cases: string[]; deviceIds: string[]; appId?: string; repeat?: number; project?: string },
+) {
+  const value = await rpc<RunPreflight>("run.preflight", workspace, params);
+  if (!value || !Array.isArray(value.checks)) throw new Error("预检查返回格式无效");
   return value;
 }
 

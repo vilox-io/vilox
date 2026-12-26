@@ -18,6 +18,7 @@ import (
 	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/hoststorage"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 	"github.com/vilox-io/vilox/engine/internal/toolchain"
@@ -180,7 +181,34 @@ func doctorChecks(ctx context.Context, root, socket string) []doctorCheck {
 		}
 	}
 	checks = append(checks, doctorMacProxyCheck(ctx, engineRunning))
+	checks = append(checks, doctorStateDiskCheck(root))
 	return checks
+}
+
+func doctorStateDiskCheck(root string) doctorCheck {
+	available, err := hoststorage.Available(root)
+	if err != nil {
+		return doctorCheck{"state.disk", "unavailable", "无法读取 state 盘可用空间：" + err.Error(), "检查 state 目录所在磁盘的挂载与权限"}
+	}
+	if available <= 0 {
+		return doctorCheck{"state.disk", "unavailable", "state 盘空间已用尽", "释放磁盘空间后再运行"}
+	}
+	return doctorCheck{"state.disk", "ok", fmt.Sprintf("state 盘可用 %d 字节（%s）", available, doctorByteSize(available)), ""}
+}
+
+func doctorByteSize(bytes int64) string {
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	value := float64(bytes)
+	for _, suffix := range []string{"KiB", "MiB", "GiB", "TiB"} {
+		value /= unit
+		if value < unit {
+			return fmt.Sprintf("%.1f %s", value, suffix)
+		}
+	}
+	return fmt.Sprintf("%.1f PiB", value)
 }
 
 func doctorToolCheck(ctx context.Context, name string) doctorCheck {
