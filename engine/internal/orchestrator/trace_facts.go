@@ -133,6 +133,16 @@ func triageAttempt(run *rundir.Run, cell rundir.CellResult, compareRunID string)
 		break
 	}
 	facts := failureFacts(run.Record(), cell, steps, at, evidence)
+	if at < 0 && cell.Status == rundir.StatusFailed {
+		author, err := readTraceAuthor(root, facts.Code)
+		if err != nil {
+			facts.Gaps = append(facts.Gaps, "AUTHOR_FAILURE_UNREADABLE")
+		} else if author != nil {
+			evidence.AuthorFailures = relative("failures.json")
+			facts.AuthorFailure = author
+			facts.NextCheck = "请对照运行时源码检查该阶段抛出异常的条件"
+		}
+	}
 	if fs.ValidPath(cell.CasePath) {
 		path := filepath.Join(rundir.InputsDir, "files", cell.CasePath)
 		if dir, err := os.OpenRoot(run.Dir()); err == nil {
@@ -192,6 +202,12 @@ func failureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 	if step.NativeEffect == "applied" || step.NativeEffect == "not_applied" || step.NativeEffect == "unknown" {
 		f.NativeEffect = step.NativeEffect
 	}
+	if at > 0 {
+		f.PrecedingInput = precedingInput(steps[at-1], step)
+		if f.PrecedingInput != nil && f.PrecedingInput.Effect == "" {
+			f.Gaps = append(f.Gaps, "INPUT_EFFECT_UNAVAILABLE")
+		}
+	}
 	if evidence.Screenshot == "" {
 		f.Gaps = append(f.Gaps, "SCREENSHOT_UNAVAILABLE")
 	}
@@ -224,6 +240,11 @@ func failureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 			f.NextCheck = "从设备日志核对界面读取时的执行器状态"
 		}
 	}
+	if f.Code == "TARGET_COVERED" {
+		f.NextCheck = "检查目标上方的遮挡层和执行器诊断"
+	} else if f.PrecedingInput != nil && (step.Action == "check.ui" || step.Action == "wait") {
+		f.NextCheck = "对照前一步输入与当前界面，核实目标是否收到事件及是否存在遮挡"
+	}
 	if step.Network != nil && contracts.Validate("NetworkTrace", step.Network) == nil {
 		f.Network = *step.Network
 		if !f.Network.Complete {
@@ -240,12 +261,49 @@ func failureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 		if f.Observations.Count > 0 {
 			f.Gaps = append(f.Gaps, "AUTHOR_FILTER_UNKNOWN")
 			f.NextCheck = "核对用例的筛选逻辑与观察步骤中的候选请求"
-			if f.Observations.Network.Candidates == nil {
+			if f.Observations.AggregationGap == "missing" || f.Observations.AggregationGap == "invalid" {
 				f.Gaps = append(f.Gaps, "NETWORK_DECISIONS_UNAVAILABLE")
 			}
 		}
 	}
 	return f
+}
+
+// Step indices describe start order. A concurrent operation may have
+// finished after the assertion started and cannot be cited as prior input.
+func precedingInput(prev, failed rundir.Step) *contracts.TraceInput {
+	if prev.Status != rundir.StatusPassed || prev.Index < 1 || prev.Index+1 != failed.Index || prev.Attempt != failed.Attempt {
+		return nil
+	}
+	action := prev.Action
+	switch prev.Action {
+	case "native.action":
+		if !traceToken.MatchString(prev.NativeAction) {
+			return nil
+		}
+		action = prev.NativeAction
+	case "native.scroll", "tap", "swipe", "key", "type", "longPress", "doubleTap":
+	default:
+		return nil
+	}
+	end, err := time.Parse(time.RFC3339Nano, prev.FinishedAt)
+	start, startErr := time.Parse(time.RFC3339Nano, failed.StartedAt)
+	if err != nil || startErr != nil || end.After(start) {
+		return nil
+	}
+	input := &contracts.TraceInput{Step: int64(prev.Index), Action: action}
+	switch prev.NativeEffect {
+	case "applied", "not_applied", "unknown":
+		input.Effect = prev.NativeEffect
+	}
+	if t := prev.NativeTarget; t != nil && len(t.Bounds) == 4 && t.MatchCount > 0 {
+		input.Bounds = t.Bounds
+		input.MatchCount = t.MatchCount
+		if len(t.Point) == 2 {
+			input.Point = t.Point
+		}
+	}
+	return input
 }
 
 func observationWindow(steps []rundir.Step, at int) contracts.ObservationWindow {
@@ -285,17 +343,40 @@ func observationWindow(steps []rundir.Step, at int) contracts.ObservationWindow 
 	if e1 == nil && e2 == nil && !end.Before(start) {
 		window.DurationMs = end.Sub(start).Milliseconds()
 	}
-	// Aggregate only contiguous cursor ranges with the same declared
-	// dimensions. Otherwise retain the step references without adding counts.
-	if first.Network == nil {
-		return window
-	}
-	merged := contracts.NetworkTrace{AfterSeq: first.Network.AfterSeq, ThroughSeq: first.Network.AfterSeq, Conditions: first.Network.Conditions, Complete: true, Candidates: []contracts.NetworkTraceCandidate{}}
+	// A repeated cursor can expose the same flow more than once. Preserve
+	// a cited sample when a total would conflate overlapping observations.
+	var merged contracts.NetworkTrace
 	var samples networkTracer
-	for _, s := range group {
+	for i, s := range group {
 		n := s.Network
-		if n == nil || n.AfterSeq != merged.ThroughSeq || !slices.Equal(n.Conditions, merged.Conditions) || n.ThroughSeq < n.AfterSeq || contracts.Validate("NetworkTrace", n) != nil {
-			return window
+		if n == nil {
+			window.AggregationGap = "missing"
+			continue
+		}
+		if n.ThroughSeq < n.AfterSeq || contracts.Validate("NetworkTrace", n) != nil {
+			window.AggregationGap = "invalid"
+			continue
+		}
+		if len(n.Candidates) > 0 || window.DetailNetwork == nil || len(window.DetailNetwork.Candidates) == 0 {
+			window.DetailStep = int64(s.Index)
+			window.DetailNetwork = n
+		}
+		if window.AggregationGap != "" {
+			continue
+		}
+		if i == 0 {
+			merged = contracts.NetworkTrace{AfterSeq: n.AfterSeq, ThroughSeq: n.AfterSeq, Conditions: n.Conditions, Complete: true, Candidates: []contracts.NetworkTraceCandidate{}}
+		}
+		switch {
+		case n.AfterSeq < merged.ThroughSeq:
+			window.AggregationGap = "overlap"
+			continue
+		case n.AfterSeq != merged.ThroughSeq:
+			window.AggregationGap = "nonContiguous"
+			continue
+		case !slices.Equal(n.Conditions, merged.Conditions):
+			window.AggregationGap = "differentConditions"
+			continue
 		}
 		merged.Examined += n.Examined
 		merged.Matched += n.Matched
@@ -306,6 +387,10 @@ func observationWindow(steps []rundir.Step, at int) contracts.ObservationWindow 
 			samples.retain(candidate)
 		}
 	}
+	if window.AggregationGap != "" {
+		return window
+	}
+	window.DetailStep, window.DetailNetwork = 0, nil
 	merged.Candidates = append(merged.Candidates, samples.candidates...)
 	window.Network = merged
 	return window

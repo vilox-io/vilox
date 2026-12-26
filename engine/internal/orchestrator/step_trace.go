@@ -22,6 +22,7 @@ import (
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
 	Network           *contracts.NetworkTrace
+	NativeTarget      *contracts.NativeActTargetInfo
 	NativeTiming      *contracts.NativeActTiming
 	NativeEffect      string
 	NativeDiagnostics *contracts.NativeActDiagnostics
@@ -99,6 +100,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		Action:            operation,
 		NativeAction:      outcome.NativeAction,
 		Network:           outcome.Network,
+		NativeTarget:      outcome.NativeTarget,
 		NativeTiming:      outcome.NativeTiming,
 		NativeEffect:      outcome.NativeEffect,
 		NativeDiagnostics: outcome.NativeDiagnostics,
