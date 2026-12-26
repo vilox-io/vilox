@@ -217,7 +217,7 @@ func resolveExplicitSelection(ctx context.Context, c *client.Client, workspace, 
 }
 
 func applyApplicationParam(method string, params map[string]any, selected *applicationChoice) (map[string]any, error) {
-	if selected == nil || selected.AppID == "" || (method != "case.list" && method != "catalog.list" && method != "agent.create" && method != "run.start") {
+	if selected == nil || selected.AppID == "" || (method != "case.list" && method != "catalog.list" && method != "agent.create" && method != "run.start" && method != "run.preflight") {
 		return params, nil
 	}
 	if params == nil {
@@ -349,7 +349,7 @@ func methodRequiresWorkspace(method string) bool {
 
 func methodUsesCasePaths(method string) bool {
 	switch method {
-	case "run.start", "case.read", "case.history", "case.save", "case.delete", "case.check", "case.qualify", "case.baseline", "case.record.start":
+	case "run.start", "run.preflight", "case.read", "case.history", "case.save", "case.delete", "case.check", "case.qualify", "case.baseline", "case.record.start":
 		return true
 	}
 	return false

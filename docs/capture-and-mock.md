@@ -50,7 +50,7 @@ Android 写入后还会从设备侧探测 capture 的 CA 端点。设备无法�
 一张 Vilox CA 在所有设备间共用。跑用例时 Engine 只检测不自动安装，`device list` 的 `ca` 字段给出状态：`ready` 已信任、`needs_setup` 缺失、`unknown` 该平台无特权路径读不到。Android 模拟器和 iOS 模拟器可以读出 `ready`/`needs_setup`；iOS 真机、HarmonyOS、未 root 的 Android 真机读不到信任库，`unknown` 是正常状态。只有 `needs_setup` 会阻止声明了网络行为的用例；`unknown` 不会替代用户确认，但不会直接拒绝运行。安装是显式操作：
 
 ```sh
-vilox capture ca --device DEVICE_ID
+vilox capture ca --device-id DEVICE_ID
 ```
 
 各端的实际行为（`engine/internal/netplane/ca.go`）：

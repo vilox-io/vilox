@@ -29,6 +29,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/hoststorage"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
 	"github.com/vilox-io/vilox/engine/internal/resources"
@@ -228,50 +229,90 @@ func (o *Orchestrator) SetProviders(values []providers.Provider) {
 	}
 }
 
-// StartFiles creates runs/<runId>/run.json and starts one queue per device.
-func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request RunRequest) (string, error) {
+func (request *RunRequest) normalize() error {
 	if len(request.Cases) == 0 || len(request.Devices) == 0 {
-		return "", errors.New("RUN_CASES_AND_DEVICES_REQUIRED")
+		return errors.New("RUN_CASES_AND_DEVICES_REQUIRED")
 	}
-	kind := request.Kind
-	if kind == "" {
-		kind = "run"
+	if request.Kind == "" {
+		request.Kind = "run"
 	}
-	if kind != "run" && kind != "qualify" {
-		return "", errors.New("RUN_KIND_INVALID")
+	if request.Kind != "run" && request.Kind != "qualify" {
+		return errors.New("RUN_KIND_INVALID")
 	}
-	repeat := request.Repeat
-	if repeat == 0 {
-		repeat = 1
-		if kind == "qualify" {
-			repeat = 2
+	if request.Repeat == 0 {
+		request.Repeat = 1
+		if request.Kind == "qualify" {
+			request.Repeat = 2
 		}
 	}
-	if repeat < 1 || (kind == "qualify" && repeat != 2) {
-		return "", errors.New("RUN_REPEAT_INVALID")
+	if request.Repeat < 1 || (request.Kind == "qualify" && request.Repeat != 2) {
+		return errors.New("RUN_REPEAT_INVALID")
 	}
-	order := request.Order
-	if order == "" {
-		order = "sequential"
+	if request.Order == "" {
+		request.Order = "sequential"
 	}
-	if order != "sequential" && order != "random" {
-		return "", errors.New("RUN_ORDER_INVALID")
+	if request.Order != "sequential" && request.Order != "random" {
+		return errors.New("RUN_ORDER_INVALID")
 	}
-	if order != "random" && request.Seed != nil {
-		return "", errors.New("RUN_SEED_REQUIRES_RANDOM_ORDER")
+	if request.Order != "random" && request.Seed != nil {
+		return errors.New("RUN_SEED_REQUIRES_RANDOM_ORDER")
 	}
 	seenDevices := map[string]bool{}
 	for _, id := range request.Devices {
 		if seenDevices[id] {
-			return "", errors.New("RUN_DEVICE_DUPLICATE")
+			return errors.New("RUN_DEVICE_DUPLICATE")
 		}
 		seenDevices[id] = true
 	}
+	return nil
+}
+
+func (request RunRequest) selectedCases(collectRoot, workspaceName string, definition workersup.Definition, selections []runCaseSelection, archivedApps map[string]string) ([]rundir.Case, error) {
+	cases, err := runCasesForManifest(collectRoot, definition.Manifest, selections)
+	if err != nil {
+		return nil, err
+	}
+	frozen := definitionWorkspaceSnapshot(definition)
+	for index := range cases {
+		item := &cases[index]
+		if item.AppID == "" {
+			item.AppID = archivedApps[item.CaseID]
+		}
+		if request.AppID != "" {
+			if item.AppID != "" && item.AppID != request.AppID {
+				return nil, errors.New("CASE_APPLICATION_CONFLICT")
+			}
+			item.AppID = request.AppID
+		}
+		if item.AppID == "" {
+			item.AppID = frozen.AppID
+		}
+		if item.AppName == "" {
+			item.AppName = applicationName(frozen.Applications, item.AppID, workspaceName)
+		}
+	}
+	return cases, nil
+}
+
+// StartFiles creates runs/<runId>/run.json and starts one queue per device.
+func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request RunRequest) (id string, err error) {
+	defer func() {
+		if cause := hoststorage.Failure(err); cause != nil {
+			err = cause
+		}
+	}()
+	if err := request.normalize(); err != nil {
+		return "", err
+	}
+	kind, repeat, order := request.Kind, request.Repeat, request.Order
 	admission, w, err := o.beginWorkspaceAdmission(ctx, workspace)
 	if err != nil {
 		return "", err
 	}
 	defer admission.release()
+	if err := o.checkRunSpace(w.Root); err != nil {
+		return "", err
+	}
 	mode := request.Mode
 	if mode == "" {
 		mode = "reproduce"
@@ -341,28 +382,9 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			o.Workers.ReleaseDefinition(definition)
 		}
 	}()
-	cases, err := runCasesForManifest(collectRoot, definition.Manifest, selections)
+	cases, err := request.selectedCases(collectRoot, w.Name, definition, selections, archivedApps)
 	if err != nil {
 		return "", err
-	}
-	frozen := definitionWorkspaceSnapshot(definition)
-	for index := range cases {
-		item := &cases[index]
-		if item.AppID == "" {
-			item.AppID = archivedApps[item.CaseID]
-		}
-		if request.AppID != "" {
-			if item.AppID != "" && item.AppID != request.AppID {
-				return "", errors.New("CASE_APPLICATION_CONFLICT")
-			}
-			item.AppID = request.AppID
-		}
-		if item.AppID == "" {
-			item.AppID = frozen.AppID
-		}
-		if item.AppName == "" {
-			item.AppName = applicationName(frozen.Applications, item.AppID, w.Name)
-		}
 	}
 	devices := []contracts.Device{}
 	app := rundir.App{
@@ -835,7 +857,7 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	}
 	fromDisk := run == nil
 	if fromDisk {
-		run, err = rundir.Open(w.Root, runID)
+		run, err = rundir.OpenObserved(w.Root, runID)
 		if err != nil {
 			return nil, err
 		}
@@ -1176,6 +1198,19 @@ func runCaseSelector(item rundir.Case) string {
 	return item.Path
 }
 
+func collectRunInputs(root string, entries []string, definition workersup.Definition) (casepkg.Collection, error) {
+	return casepkg.Collect(casepkg.CollectRequest{
+		Root:      root,
+		Entries:   entries,
+		InputRefs: definition.InputRefs,
+		ID:        "run-inputs",
+		App: casepkg.App{
+			ID:        "run-inputs",
+			Platforms: []string{"android", "ios", "harmony"},
+		},
+	})
+}
+
 // archiveRunInputs freezes the execution input of one run into its inputs/
 // subtree: the collected worker snapshot (the exact bundled bytecode being
 // executed) plus one original copy of every file casepkg resolves for the
@@ -1189,16 +1224,7 @@ func archiveRunInputs(ctx context.Context, root string, run *rundir.Run, entries
 	if err := rundir.WriteInputsSnapshot(run.Dir(), definition.SnapshotPath); err != nil {
 		return err
 	}
-	collection, err := casepkg.Collect(casepkg.CollectRequest{
-		Root:      root,
-		Entries:   entries,
-		InputRefs: definition.InputRefs,
-		ID:        "run-inputs",
-		App: casepkg.App{
-			ID:        "run-inputs",
-			Platforms: []string{"android", "ios", "harmony"},
-		},
-	})
+	collection, err := collectRunInputs(root, entries, definition)
 	if err != nil {
 		return err
 	}
@@ -1269,7 +1295,7 @@ func selectAttempt(run *rundir.Run, cellID string, attempt int) (rundir.CellResu
 	return rundir.CellResult{}, errors.New("RUN_ATTEMPT_NOT_FOUND")
 }
 
-func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cellID string, attempt int) (map[string]any, error) {
+func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cellID string, attempt int, compareRunID string) (map[string]any, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -1282,99 +1308,8 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 	if err != nil {
 		return nil, err
 	}
-	cellDir := filepath.Join(run.Dir(), rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt))
-	steps, err := readSteps(filepath.Join(cellDir, "steps.jsonl"))
-	if err != nil {
-		return nil, err
-	}
-	failedStep := -1
-	summary := cell.Reason
-	if cell.Status == rundir.StatusUnverified {
-		failedStep = 0
-		if summary == "" {
-			summary = "ASSERTION_UNVERIFIED"
-		}
-	}
-	if summary == "" {
-		summary = "no failed step"
-	}
-	screenshot, tree := "", ""
-	for _, step := range steps {
-		if step.Attempt != cell.Attempt {
-			continue
-		}
-		if cell.FailedStep > 0 {
-			if step.Index != cell.FailedStep {
-				continue
-			}
-			failedStep = step.Index
-		} else if cell.Status == rundir.StatusUnverified {
-			if step.Status != rundir.StatusUnverified {
-				continue
-			}
-			failedStep = 0
-		} else {
-			break
-		}
-		detail := strings.TrimSpace(step.Action + " " + step.Target)
-		if step.Error != "" {
-			if detail != "" {
-				detail += ": "
-			}
-			detail += step.Error
-		}
-		if detail != "" {
-			summary = detail
-		}
-		screenshot, tree = step.Screenshot, step.Tree
-		break
-	}
-	relative := func(name string) string {
-		file := filepath.Join(cellDir, name)
-		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return ""
-		}
-		value, _ := filepath.Rel(run.Dir(), file)
-		return filepath.ToSlash(value)
-	}
-	runFile := func(name string) string {
-		clean := filepath.Clean(filepath.FromSlash(name))
-		if clean == "." || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			return ""
-		}
-		file := filepath.Join(run.Dir(), clean)
-		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return ""
-		}
-		value, err := filepath.Rel(run.Dir(), file)
-		if err != nil {
-			return ""
-		}
-		return filepath.ToSlash(value)
-	}
-	screenshot, tree = runFile(screenshot), runFile(tree)
-	if failedStep > 0 {
-		if screenshot == "" {
-			screenshot = relative(fmt.Sprintf("step-%03d.jpg", failedStep))
-		}
-		if tree == "" {
-			tree = relative(fmt.Sprintf("tree-%03d.json", failedStep))
-		}
-	}
-	deviceLog := relative("device.log")
-	if deviceLog == "" {
-		deviceLog = relative("device.log.gz")
-	}
-	return map[string]any{
-		"summary": summary, "failedStep": failedStep, "attempt": cell.Attempt,
-		"evidence": map[string]any{
-			"cell": cellID, "screenshot": screenshot,
-			"tree":      tree,
-			"deviceLog": deviceLog, "deviceLogStatus": relative("device-log-status.json"), "flows": relative("flows.jsonl"),
-		},
-	}, nil
+	return triageAttempt(run, cell, compareRunID)
 }
-
 func splitCellID(cellID string) (string, string) {
 	cellID = strings.TrimSuffix(filepath.ToSlash(cellID), "/")
 	index := strings.LastIndex(cellID, "/")
@@ -1392,6 +1327,10 @@ func readSteps(file string) ([]rundir.Step, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeSteps(raw)
+}
+
+func decodeSteps(raw []byte) ([]rundir.Step, error) {
 	steps := []rundir.Step{}
 	for _, line := range bytes.Split(raw, []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {

@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX, FileText, Image as ImageIcon } from "lucide-react";
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX, FileText, Image as ImageIcon } from "lucide-react";
 import { localizeDeviceReason } from "../device-state";
 import type { RunAttachment, RunStep } from "../run-submission";
 import { assertionFailureLabel, formatDuration, formatSize, runErrorCode } from "../run-submission";
+import type { NetworkTrace, NetworkTraceCandidate } from "../generated/protocol";
 import { Badge, EmptyState, Skeleton } from "../ui";
 import { readEngineBlob, readEngineText } from "../report-download";
 import "./run-evidence.css";
@@ -154,6 +155,76 @@ function evidenceSummary(step: RunStep, error: string) {
   return reason && reason !== code ? `${label} · ${reason}` : label;
 }
 
+// Runs of net.observe steps that all succeeded cleanly collapse into one row
+// once there are at least this many in a row.
+const OBSERVE_GROUP_MIN = 3;
+
+function isQuietObserveStep(step: RunStep, related?: RunStep) {
+  return (
+    step.action === "net.observe" &&
+    stepTone(step.status) === "ok" &&
+    !step.error?.trim() &&
+    !step.evidenceError?.trim() &&
+    !step.assertion &&
+    !related &&
+    // An incomplete scan or uncertain candidates are signal worth seeing —
+    // keep those steps visible instead of folding them into a group.
+    (!step.network || (step.network.complete && step.network.uncertain === 0))
+  );
+}
+
+interface ObserveGroup {
+  key: string;
+  start: number;
+  end: number;
+  spanMs?: number;
+}
+
+// Engine timestamps are UTC RFC3339Nano; keep full millisecond precision so
+// short observe runs don't collapse to a 0 ms span.
+function stepInstantMs(value?: string) {
+  const match = value?.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/);
+  if (!match) return undefined;
+  const milliseconds = Date.parse(match[1] + match[3]);
+  if (!Number.isFinite(milliseconds)) return undefined;
+  return milliseconds + Number((match[2] ?? "").slice(0, 9).padEnd(9, "0")) / 1_000_000;
+}
+
+// Wall-clock span of the group, from the first step's start to the last step's
+// finish — the real elapsed time, not the sum of durations.
+function observeGroupSpan(steps: RunStep[]): number | undefined {
+  const first = steps[0];
+  const last = steps[steps.length - 1];
+  const start = stepInstantMs(first?.startedAt);
+  const end = stepInstantMs(last?.finishedAt);
+  if (start === undefined || end === undefined || end < start) return undefined;
+  return end - start;
+}
+
+const networkConditionLabels: Record<NetworkTrace["conditions"][number], string> = {
+  host: "域名",
+  hosts: "域名列表",
+  method: "方法",
+  path: "路径",
+  pathRegex: "路径正则",
+  query: "查询参数",
+  headers: "请求头",
+  body: "请求体",
+};
+
+const networkDimensionLabels: Record<NonNullable<NetworkTraceCandidate["dimension"]>, string> = {
+  ...networkConditionLabels,
+  detail: "详情",
+  capture: "抓包",
+  url: "URL",
+};
+
+const networkOutcomeLabels: Record<NetworkTraceCandidate["outcome"], string> = {
+  matched: "匹配",
+  uncertain: "不确定",
+  rejected: "已排除",
+};
+
 function StepIcon({ tone }: { tone: StepDisplayTone }) {
   if (tone === "ok" || tone === "expected") return <CircleCheck size={16} strokeWidth={1.75} />;
   if (tone === "err") return <CircleX size={16} strokeWidth={1.75} />;
@@ -185,11 +256,15 @@ function ReviewBadge({ step }: { step: RunStep }) {
 function AssertionSummary({ step }: { step: RunStep }) {
   const { assertion } = step;
   if (!assertion) return null;
+  const observations = assertion.observationSteps ?? [];
   return (
     <span className="s4-assertion">
       {assertion.matcher && <span><em>条件</em><code>{assertion.negated ? "不满足 " : ""}{assertion.matcher}</code></span>}
       <span><em>预期</em><code>{assertionValue(assertion.expected)}</code></span>
       <span><em>实际</em><code>{assertionValue(assertion.actual)}</code></span>
+      {observations.length > 0 && (
+        <span><em>观察</em><code>步骤 {observations[0]}{observations.length > 1 ? `–${observations[observations.length - 1]} · 共 ${observations.length} 次` : ""}</code></span>
+      )}
       {assertion.modelJudged && (
         <span className="s4-assertion-model">
           <ReviewBadge step={step} />
@@ -197,6 +272,47 @@ function AssertionSummary({ step }: { step: RunStep }) {
         </span>
       )}
     </span>
+  );
+}
+
+function NetworkTraceSummary({ trace, onFlow }: { trace: NetworkTrace; onFlow?: (flowId: string) => void }) {
+  const candidates = trace.candidates ?? [];
+  return (
+    <div className="s4-nettrace">
+      <div className="s4-nettrace-line">
+        <em>条件</em>
+        <code>{trace.conditions.length ? trace.conditions.map(c => networkConditionLabels[c] ?? c).join(" · ") : "全部流量"}</code>
+        <em>序列</em>
+        <code>{trace.afterSeq}–{trace.throughSeq}</code>
+      </div>
+      <div className="s4-nettrace-line">
+        <em>检查</em><code>{trace.examined}</code>
+        <em>匹配</em><code>{trace.matched}</code>
+        <em>不确定</em><code>{trace.uncertain}</code>
+        <em>完整性</em><code className={trace.complete ? "" : "s4-nettrace-warn"}>{trace.complete ? "完整" : "不完整"}</code>
+      </div>
+      {candidates.length > 0 && (
+        <div className="s4-nettrace-candidates">
+          {candidates.map(candidate => {
+            const dimension = candidate.dimension ? networkDimensionLabels[candidate.dimension] ?? candidate.dimension : "";
+            const label = `${candidate.flowId} · ${networkOutcomeLabels[candidate.outcome]}${dimension ? ` · ${candidate.outcome === "uncertain" ? "待核实" : "排除于"}${dimension}` : ""}`;
+            return onFlow ? (
+              <button
+                key={candidate.flowId}
+                type="button"
+                className={`s4-flow is-${candidate.outcome}`}
+                title={`打开流量 ${candidate.flowId}`}
+                onClick={() => onFlow(candidate.flowId)}
+              >
+                {label}
+              </button>
+            ) : (
+              <code key={candidate.flowId} className={`s4-flow is-${candidate.outcome}`}>{label}</code>
+            );
+          })}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -259,6 +375,7 @@ export function RunTrace({
   attachmentsByStep,
   laterOutcome,
   onOpenEvidence,
+  onFlow,
 }: {
   steps: RunStep[];
   loading: boolean;
@@ -269,8 +386,12 @@ export function RunTrace({
   attachmentsByStep?: Map<number, RunAttachment[]>;
   laterOutcome?: "same-cell-passed" | "same-cell-failed" | "same-cell-unverified";
   onOpenEvidence?: (step: RunStep, kind: RunEvidenceKind) => void;
+  onFlow?: (flowId: string) => void;
 }) {
   const list = useRef<HTMLOListElement>(null);
+  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(new Set());
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
+  const [selectionSeen, setSelectionSeen] = useState(selectedIndex);
   if (loading && !steps.length) {
     return <div className="s4-step-skeleton"><Skeleton lines={6} /></div>;
   }
@@ -304,13 +425,121 @@ export function RunTrace({
 
   slow.sort((a, b) => automationMs(b) - automationMs(a));
 
+  // Collapse runs of >= OBSERVE_GROUP_MIN consecutive clean net.observe steps:
+  // same attempt AND contiguous step indices. Each group records its span of
+  // positions in stepRows.
+  const observeGroups: ObserveGroup[] = [];
+  const groupByStart = new Map<number, ObserveGroup>();
+  const groupedPositions = new Set<number>();
+  {
+    let runStart = -1;
+    const flush = (runEnd: number) => {
+      if (runStart >= 0 && runEnd - runStart + 1 >= OBSERVE_GROUP_MIN) {
+        const group: ObserveGroup = {
+          key: `${steps[runStart].attempt ?? "legacy"}:${steps[runStart].index}-${steps[runEnd].index}`,
+          start: runStart,
+          end: runEnd,
+          spanMs: observeGroupSpan(steps.slice(runStart, runEnd + 1)),
+        };
+        observeGroups.push(group);
+        groupByStart.set(runStart, group);
+        for (let p = runStart; p <= runEnd; p++) groupedPositions.add(p);
+      }
+      runStart = -1;
+    };
+    for (let position = 0; position < stepRows.length; position++) {
+      const { step, related } = stepRows[position];
+      // A quiet observe step always starts or extends a run; when attempt or
+      // index continuity breaks, the open run closes first so this step opens
+      // a fresh run instead of being swallowed by the boundary.
+      const contiguous =
+        runStart >= 0 &&
+        step.attempt === steps[runStart].attempt &&
+        step.index === steps[position - 1].index + 1;
+      const quiet = isQuietObserveStep(step, related);
+      if (!quiet || !contiguous) flush(position - 1);
+      if (quiet && runStart < 0) runStart = position;
+    }
+    flush(stepRows.length - 1);
+  }
+
+  const groupContainingSelected = observeGroups.find(group =>
+    steps.slice(group.start, group.end + 1).some(step => step.index === selectedIndex));
+
+  // Selection changed: drop the manual collapse of whichever group holds the
+  // newly selected step, so jumping or selecting into a group always reveals
+  // it — while collapsing with a member still selected stays collapsed.
+  if (selectionSeen !== selectedIndex) {
+    setSelectionSeen(selectedIndex);
+    if (groupContainingSelected && collapsedGroups.has(groupContainingSelected.key)) {
+      const key = groupContainingSelected.key;
+      setCollapsedGroups(current => {
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+    }
+  }
+
+  function toggleGroup(group: ObserveGroup) {
+    const open = groupIsOpen(group);
+    const key = group.key;
+    setExpandedGroups(current => {
+      const next = new Set(current);
+      if (open) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+    setCollapsedGroups(current => {
+      const next = new Set(current);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }
+
+  function groupIsOpen(group: ObserveGroup) {
+    if (collapsedGroups.has(group.key)) return false;
+    return group === groupContainingSelected || expandedGroups.has(group.key);
+  }
+
+  // Archived screenshot/tree neighbours of the selected step, for prev/next navigation.
+  const selectedStep = steps.find(step => step.index === selectedIndex);
+  const hasEvidence = (step: RunStep, kind: RunEvidenceKind) =>
+    kind === "screenshot" ? Boolean(step.screenshot) : Boolean(step.tree);
+  const evidenceAround = (kind: RunEvidenceKind) => {
+    if (!selectedStep) return {};
+    const sameAttempt = steps.filter(step => step.attempt === selectedStep.attempt);
+    return {
+      prev: sameAttempt.filter(step => step.index < selectedStep.index && hasEvidence(step, kind)).pop(),
+      next: sameAttempt.find(step => step.index > selectedStep.index && hasEvidence(step, kind)),
+    };
+  };
+  const screenshotAround = evidenceAround("screenshot");
+  const treeAround = evidenceAround("tree");
+
   function jump(index: number) {
-    const button = list.current?.querySelector<HTMLButtonElement>(`[data-step="${index}"]`);
-    if (!button) return;
+    // Expand the collapsed observe group first so the target row exists in the DOM.
+    const position = steps.findIndex(step => step.index === index);
+    const group = position >= 0
+      ? observeGroups.find(item => position >= item.start && position <= item.end)
+      : undefined;
+    if (group) {
+      const key = group.key;
+      setExpandedGroups(current => new Set(current).add(key));
+      setCollapsedGroups(current => {
+        if (!current.has(key)) return current;
+        const next = new Set(current);
+        next.delete(key);
+        return next;
+      });
+    }
     onSelect(index);
-    button.focus({ preventScroll: true });
     requestAnimationFrame(() => {
-      if (button === document.activeElement) button.scrollIntoView({ block: "nearest" });
+      const button = list.current?.querySelector<HTMLButtonElement>(`[data-step="${index}"]`);
+      if (!button) return;
+      button.focus({ preventScroll: true });
+      button.scrollIntoView({ block: "nearest" });
     });
   }
 
@@ -320,6 +549,23 @@ export function RunTrace({
     switch (event.key) {
       case "ArrowUp": next = position - 1; break;
       case "ArrowDown": next = position + 1; break;
+      case "Home": next = 0; break;
+      case "End": next = steps.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    if (steps[next]) jump(steps[next].index);
+  }
+
+  // A collapsed group counts as one row: arrows skip past it, Enter/Space
+  // expand it via the native button click.
+  function navigateGroup(event: KeyboardEvent<HTMLButtonElement>, group: ObserveGroup) {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const open = groupIsOpen(group);
+    let next: number;
+    switch (event.key) {
+      case "ArrowUp": next = group.start - 1; break;
+      case "ArrowDown": next = open ? group.start : group.end + 1; break;
       case "Home": next = 0; break;
       case "End": next = steps.length - 1; break;
       default: return;
@@ -375,126 +621,201 @@ export function RunTrace({
       )}
       <ol className="s4-steps" ref={list} aria-label="执行步骤">
         {stepRows.map(({ step, tone, related, evidence }, position) => {
-          const selected = step.index === selectedIndex;
-          const rawError = step.error?.trim() ?? "";
-          const failureLabel = tone === "err" ? assertionFailureLabel(rawError) : undefined;
-          const attachments = attachmentsByStep?.get(step.index);
-          const modelJudged = Boolean(step.assertion?.modelJudged);
-          return (
-            <li key={stepKey(step)}>
-              <button
-                type="button"
-                className={"s4-step" + (selected ? " is-selected" : "")}
-                data-step={step.index}
-                aria-current={selected ? "step" : undefined}
-                tabIndex={selected || (selectedIndex < 0 && position === 0) ? 0 : -1}
-                onKeyDown={event => navigate(event, position)}
-                onClick={() => onSelect(step.index)}
-              >
-                <span className={"s4-step-icon is-" + tone} aria-hidden="true">
-                  <StepIcon tone={tone} />
-                </span>
-                <span className="s4-step-copy">
-                  <span className="s4-step-title">
-                    <span className="s4-step-index">{step.index}</span>
-                    <strong>{actionLabel(step)}</strong>
-                    {step.target && !attachments?.some(item => item.name === step.target) && (
-                      <span className="s4-step-target">{step.target}</span>
-                    )}
-                  </span>
-                  {selected && parallel.length > 0 && (
-                    <span className="s4-step-review">与步骤 {parallel.map(item => item.index).join("、")} 并发，重叠时间只计一次</span>
-                  )}
-                  {step.status === "cancelled" ? (
-                    <span className="s4-step-review">运行已取消</span>
-                  ) : tone === "unverified" && !modelJudged ? (
-                    <span className="s4-step-unverified">
-                      无法判定 · <code>{rawError || step.status}</code>
+          const group = groupByStart.get(position);
+          if (group) {
+            const open = groupIsOpen(group);
+            const members = stepRows.slice(group.start, group.end + 1);
+            const first = members[0].step;
+            const last = members[members.length - 1].step;
+            return (
+              <Fragment key={group.key}>
+                <li>
+                  <button
+                    type="button"
+                    className="s4-step s4-observe-group"
+                    tabIndex={open ? -1 : 0}
+                    onKeyDown={event => navigateGroup(event, group)}
+                    onClick={() => toggleGroup(group)}
+                    aria-expanded={open}
+                  >
+                    <span className="s4-step-icon is-ok" aria-hidden="true">
+                      <CircleCheck size={16} strokeWidth={1.75} />
                     </span>
-                  ) : tone === "notice" || tone === "expected" ? (
-                    <span className={`s4-step-${tone}`}>
-                      {tone === "expected" ? "预期拒绝" : "返回错误"} · <code>{rawError || step.status}</code>
+                    <span className="s4-step-copy">
+                      <span className="s4-step-title">
+                        <span className="s4-step-index">{first.index}–{last.index}</span>
+                        <strong>{members.length} 次连续网络观察</strong>
+                        <span className="s4-step-target">net.observe · 全部成功</span>
+                      </span>
+                      <span className="s4-step-review">
+                        {open ? "点击收起" : "点击展开查看全部步骤"}
+                        {group.spanMs !== undefined && ` · 实际跨度 ${formatDuration(group.spanMs)}`}
+                      </span>
                     </span>
-                  ) : !modelJudged && (tone === "err" || rawError) && (
-                    <span className="s4-step-error">
-                      {tone === "err" && <strong>{failureLabel ?? "意外失败"}{rawError && " · "}</strong>}
-                      {rawError && <code>{rawError}</code>}
+                    <span className="s4-step-time">
+                      {open ? <ChevronDown size={14} strokeWidth={1.75} /> : <ChevronRight size={14} strokeWidth={1.75} />}
                     </span>
-                  )}
-                  {evidence && (
-                    <span className="s4-step-evidence">
-                      {evidenceSummary(step, evidence)}
-                      <code>{evidence}</code>
-                    </span>
-                  )}
-                  {tone === "err" && (step.nativeDiagnostics || step.nativeEffect) && (
-                    <span className="s4-step-review s4-step-transfer" aria-label="设备端诊断">
-                      {step.nativeDiagnostics && <span>{nativePhase[step.nativeDiagnostics.phase]}阶段</span>}
-                      {step.nativeEffect && <span>{nativeEffect[step.nativeEffect]}</span>}
-                      {step.nativeDiagnostics?.exceptionType && <code>{step.nativeDiagnostics.exceptionType}</code>}
-                    </span>
-                  )}
-                  {step.nativeTiming && (selected || step.status === "failed") && (
-                    <span className="s4-step-review s4-step-transfer" aria-label="设备端耗时">
-                      <span>定位 {formatDuration(step.nativeTiming.resolve)}</span>
-                      <span>等待 {formatDuration(step.nativeTiming.wait)}</span>
-                      <span>执行 {formatDuration(step.nativeTiming.act)}</span>
-                      <span>验证 {formatDuration(step.nativeTiming.verify)}</span>
-                    </span>
-                  )}
-                  {step.transfers?.length && (selected || step.status === "failed") ? (
-                    <TransferSummary transfers={step.transfers} />
-                  ) : null}
-                  {step.review && (
-                    <span className="s4-step-review">
-                      AI 等待 {formatDuration(step.review.durationMs)}
-                      {step.review.httpStatus && `（HTTP ${step.review.httpStatus}）`}
-                      {" · "}本地处理 {formatDuration((step.durationMs ?? 0) - step.review.durationMs - (step.evidenceTiming?.durationMs ?? 0))}
-                    </span>
-                  )}
-                  {step.evidenceTiming && (selected || step.status === "failed") && (
-                    <span className="s4-step-review">
-                      操作 {formatDuration((step.durationMs ?? 0) - step.evidenceTiming.durationMs)}
-                      {" · "}{step.evidenceTiming.source === "operation" ? "原始证据归档"
-                        : step.evidenceTiming.source === "checkedTree" ? "补采失败，保留断言树" : "操作后采集与归档"}
-                      {" "}{formatDuration(step.evidenceTiming.durationMs)}
-                    </span>
-                  )}
-                  <AssertionSummary step={step} />
-                  {attachments && attachments.length > 0 && (
-                    <span className="s4-step-attachments">
-                      {attachments.map(attachment => (
-                        <span key={attachment.name} className="s4-step-attachment">{attachment.name}</span>
-                      ))}
-                    </span>
-                  )}
-                </span>
-                <span className="s4-step-time">{formatDuration(step.durationMs)}</span>
-              </button>
-              {onOpenEvidence && (step.screenshot || step.tree) && (
-                <span className="s4-step-evidence-links">
-                  {step.screenshot && (
-                    <button type="button" aria-label={`查看截图 · 步骤 ${step.index}`} onClick={() => onOpenEvidence(step, "screenshot")}>
-                      <ImageIcon size={13} />查看截图
-                    </button>
-                  )}
-                  {step.tree && (
-                    <button type="button" aria-label={`查看界面树 · 步骤 ${step.index}`} onClick={() => onOpenEvidence(step, "tree")}>
-                      <FileText size={13} />查看界面树
-                    </button>
-                  )}
-                </span>
-              )}
-              {related && (
-                <button type="button" className="s4-step-link" onClick={() => jump(related.index)}>
-                  {tone === "expected" ? <ArrowDown size={13} /> : <ArrowUp size={13} />}
-                  {tone === "expected" ? `由步骤 ${related.index} 确认` : `确认步骤 ${related.index} 的预期拒绝`}
-                </button>
-              )}
-            </li>
-          );
+                  </button>
+                </li>
+                {open && members.map((member, offset) => renderStepRow(member, group.start + offset))}
+              </Fragment>
+            );
+          }
+          if (groupedPositions.has(position)) return null;
+          return renderStepRow({ step, tone, related, evidence }, position);
         })}
       </ol>
     </div>
   );
+
+  function renderStepRow(
+    { step, tone, related, evidence }: { step: RunStep; tone: StepDisplayTone; related?: RunStep; evidence?: string },
+    position: number,
+  ) {
+    const selected = step.index === selectedIndex;
+    const rawError = step.error?.trim() ?? "";
+    const failureLabel = tone === "err" ? assertionFailureLabel(rawError) : undefined;
+    const attachments = attachmentsByStep?.get(step.index);
+    const modelJudged = Boolean(step.assertion?.modelJudged);
+    const network = step.network;
+    const showNetwork = network && (step.action === "net.request" || step.action === "net.observe") && (selected || step.status === "failed");
+    return (
+      <li key={stepKey(step)}>
+        <button
+          type="button"
+          className={"s4-step" + (selected ? " is-selected" : "")}
+          data-step={step.index}
+          aria-current={selected ? "step" : undefined}
+          tabIndex={selected || (selectedIndex < 0 && position === 0) ? 0 : -1}
+          onKeyDown={event => navigate(event, position)}
+          onClick={() => onSelect(step.index)}
+        >
+          <span className={"s4-step-icon is-" + tone} aria-hidden="true">
+            <StepIcon tone={tone} />
+          </span>
+          <span className="s4-step-copy">
+            <span className="s4-step-title">
+              <span className="s4-step-index">{step.index}</span>
+              <strong>{actionLabel(step)}</strong>
+              {step.target && !attachments?.some(item => item.name === step.target) && (
+                <span className="s4-step-target">{step.target}</span>
+              )}
+            </span>
+            {selected && parallel.length > 0 && (
+              <span className="s4-step-review">与步骤 {parallel.map(item => item.index).join("、")} 并发，重叠时间只计一次</span>
+            )}
+            {step.status === "cancelled" ? (
+              <span className="s4-step-review">运行已取消</span>
+            ) : tone === "unverified" && !modelJudged ? (
+              <span className="s4-step-unverified">
+                无法判定 · <code>{rawError || step.status}</code>
+              </span>
+            ) : tone === "notice" || tone === "expected" ? (
+              <span className={`s4-step-${tone}`}>
+                {tone === "expected" ? "预期拒绝" : "返回错误"} · <code>{rawError || step.status}</code>
+              </span>
+            ) : !modelJudged && (tone === "err" || rawError) && (
+              <span className="s4-step-error">
+                {tone === "err" && <strong>{failureLabel ?? "意外失败"}{rawError && " · "}</strong>}
+                {rawError && <code>{rawError}</code>}
+              </span>
+            )}
+            {evidence && (
+              <span className="s4-step-evidence">
+                {evidenceSummary(step, evidence)}
+                <code>{evidence}</code>
+              </span>
+            )}
+            {tone === "err" && (step.nativeDiagnostics || step.nativeEffect) && (
+              <span className="s4-step-review s4-step-transfer" aria-label="设备端诊断">
+                {step.nativeDiagnostics && <span>{nativePhase[step.nativeDiagnostics.phase]}阶段</span>}
+                {step.nativeEffect && <span>{nativeEffect[step.nativeEffect]}</span>}
+                {step.nativeDiagnostics?.exceptionType && <code>{step.nativeDiagnostics.exceptionType}</code>}
+              </span>
+            )}
+            {step.nativeTiming && (selected || step.status === "failed") && (
+              <span className="s4-step-review s4-step-transfer" aria-label="设备端耗时">
+                <span>定位 {formatDuration(step.nativeTiming.resolve)}</span>
+                <span>等待 {formatDuration(step.nativeTiming.wait)}</span>
+                <span>执行 {formatDuration(step.nativeTiming.act)}</span>
+                <span>验证 {formatDuration(step.nativeTiming.verify)}</span>
+              </span>
+            )}
+            {step.transfers?.length && (selected || step.status === "failed") ? (
+              <TransferSummary transfers={step.transfers} />
+            ) : null}
+            {step.review && (
+              <span className="s4-step-review">
+                AI 等待 {formatDuration(step.review.durationMs)}
+                {step.review.httpStatus && `（HTTP ${step.review.httpStatus}）`}
+                {" · "}本地处理 {formatDuration((step.durationMs ?? 0) - step.review.durationMs - (step.evidenceTiming?.durationMs ?? 0))}
+              </span>
+            )}
+            {step.evidenceTiming && (selected || step.status === "failed") && (
+              <span className="s4-step-review">
+                操作 {formatDuration((step.durationMs ?? 0) - step.evidenceTiming.durationMs)}
+                {" · "}{step.evidenceTiming.source === "operation" ? "原始证据归档"
+                  : step.evidenceTiming.source === "checkedTree" ? "补采失败，保留断言树" : "操作后采集与归档"}
+                {" "}{formatDuration(step.evidenceTiming.durationMs)}
+              </span>
+            )}
+            <AssertionSummary step={step} />
+            {attachments && attachments.length > 0 && (
+              <span className="s4-step-attachments">
+                {attachments.map(attachment => (
+                  <span key={attachment.name} className="s4-step-attachment">{attachment.name}</span>
+                ))}
+              </span>
+            )}
+          </span>
+          <span className="s4-step-time">{formatDuration(step.durationMs)}</span>
+        </button>
+        {onOpenEvidence && (step.screenshot || step.tree) && (
+          <span className="s4-step-evidence-links">
+            {step.screenshot && (
+              <button type="button" aria-label={`查看截图 · 步骤 ${step.index}`} onClick={() => onOpenEvidence(step, "screenshot")}>
+                <ImageIcon size={13} />查看截图
+              </button>
+            )}
+            {step.tree && (
+              <button type="button" aria-label={`查看界面树 · 步骤 ${step.index}`} onClick={() => onOpenEvidence(step, "tree")}>
+                <FileText size={13} />查看界面树
+              </button>
+            )}
+          </span>
+        )}
+        {related && (
+          <button type="button" className="s4-step-link" onClick={() => jump(related.index)}>
+            {tone === "expected" ? <ArrowDown size={13} /> : <ArrowUp size={13} />}
+            {tone === "expected" ? `由步骤 ${related.index} 确认` : `确认步骤 ${related.index} 的预期拒绝`}
+          </button>
+        )}
+        {showNetwork && <NetworkTraceSummary trace={network} onFlow={onFlow} />}
+        {selected && onOpenEvidence && (screenshotAround.prev || screenshotAround.next || treeAround.prev || treeAround.next) && (
+          <span className="s4-step-evidence-links s4-step-evidence-nav">
+            {screenshotAround.prev && (
+              <button type="button" onClick={() => onOpenEvidence(screenshotAround.prev!, "screenshot")}>
+                <ImageIcon size={13} />上一张截图 · 步骤 {screenshotAround.prev.index}
+              </button>
+            )}
+            {screenshotAround.next && (
+              <button type="button" onClick={() => onOpenEvidence(screenshotAround.next!, "screenshot")}>
+                <ImageIcon size={13} />下一张截图 · 步骤 {screenshotAround.next.index}
+              </button>
+            )}
+            {treeAround.prev && (
+              <button type="button" onClick={() => onOpenEvidence(treeAround.prev!, "tree")}>
+                <FileText size={13} />上一棵界面树 · 步骤 {treeAround.prev.index}
+              </button>
+            )}
+            {treeAround.next && (
+              <button type="button" onClick={() => onOpenEvidence(treeAround.next!, "tree")}>
+                <FileText size={13} />下一棵界面树 · 步骤 {treeAround.next.index}
+              </button>
+            )}
+          </span>
+        )}
+      </li>
+    );
+  }
 }
