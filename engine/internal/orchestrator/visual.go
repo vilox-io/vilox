@@ -122,20 +122,10 @@ func getVisualOptions(params map[string]any) (visualOptions, error) {
 		defaultRatio := 0.02
 		out.MaxDiffRatio = &defaultRatio
 	}
-	if len(parsed.CropMargins) != 0 {
-		if len(parsed.CropMargins) != 4 {
-			return out, errors.New("VISUAL_CROP_MARGINS_INVALID")
-		}
-		for _, margin := range parsed.CropMargins {
-			if margin < 0 || margin >= 1 {
-				return out, errors.New("VISUAL_CROP_MARGINS_INVALID")
-			}
-		}
-		if parsed.CropMargins[0]+parsed.CropMargins[1] >= 1 || parsed.CropMargins[2]+parsed.CropMargins[3] >= 1 {
-			return out, errors.New("VISUAL_CROP_MARGINS_INVALID")
-		}
-		out.CropMargins = parsed.CropMargins
+	if !validCropMargins(parsed.CropMargins) {
+		return out, errors.New("VISUAL_CROP_MARGINS_INVALID")
 	}
+	out.CropMargins = parsed.CropMargins
 	for _, region := range parsed.IgnoreRegions {
 		values := []float64{region.X1, region.Y1, region.X2, region.Y2}
 		for _, value := range values {
@@ -202,6 +192,21 @@ func canonicalProfileSkip(options visualOptions, profile renderProfile) (map[str
 	}
 	mergeProfileFacts(facts, profile)
 	return facts, true
+}
+
+func validCropMargins(margins []float64) bool {
+	if len(margins) == 0 {
+		return true
+	}
+	if len(margins) != 4 {
+		return false
+	}
+	for _, margin := range margins {
+		if margin < 0 || margin >= 1 {
+			return false
+		}
+	}
+	return margins[0]+margins[1] < 1 && margins[2]+margins[3] < 1
 }
 
 func visualComponentBaseline(baseline string) bool {
@@ -763,6 +768,9 @@ func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[s
 	mergeProfileFacts(facts, profile)
 	if options.Target != nil {
 		facts["visualTarget"] = options.Target
+	}
+	if len(options.CropMargins) != 0 {
+		facts["cropMargins"] = options.CropMargins
 	}
 	updateFacts := func() {
 		encoded, _ := json.Marshal(facts)
