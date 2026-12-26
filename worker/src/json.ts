@@ -50,6 +50,24 @@ export function parseLosslessJSON(text: string): LosslessJSONValue {
   }) as LosslessJSONValue;
 }
 
+/** Serialize a JSON document with exact numeric tokens. Ordinary stringify
+ * remains strict so wrappers cannot be accidentally coerced elsewhere. */
+export function stringifyLosslessJSON(value: unknown): string {
+  const json = JSON as JSON & {rawJSON(source: string): unknown};
+  function encode(item: unknown): unknown {
+    if (item instanceof JSONNumber) return json.rawJSON(item.source);
+    if (Array.isArray(item)) return item.map(encode);
+    if (item && typeof item === "object") {
+      const prototype = Object.getPrototypeOf(item);
+      if (prototype === Object.prototype || prototype === null) {
+        return Object.fromEntries(Object.entries(item).map(([key, child]) => [key, encode(child)]));
+      }
+    }
+    return item;
+  }
+  return JSON.stringify(encode(value));
+}
+
 /** Engine operation results cross a JSON transport that never rounds a
  * number: Go encodes json.Number from its exact source literal. Decode them
  * with the same losslessness here instead of rejecting values JS cannot

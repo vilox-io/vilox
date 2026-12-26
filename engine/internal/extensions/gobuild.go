@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/mod/modfile"
+
 	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/localipc"
 	"github.com/vilox-io/vilox/engine/internal/toolchain"
@@ -34,11 +36,24 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 	}
 
 	vendorModules := filepath.Join(sourceSnapshot, "vendor", "modules.txt")
-	info, err := os.Stat(vendorModules)
-	if errors.Is(err, os.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
-		return "", errors.New("PLUGIN_VENDOR_MISSING")
+	moduleData, moduleErr := os.ReadFile(filepath.Join(sourceSnapshot, "go.mod"))
+	if moduleErr != nil {
+		return "", errors.New("PLUGIN_GO_MOD_MISSING")
 	}
+	module, err := modfile.Parse("go.mod", moduleData, nil)
 	if err != nil {
+		return "", fmt.Errorf("PLUGIN_GO_MOD_INVALID: %w", err)
+	}
+	requiresExternal := len(module.Require) > 0
+	info, err := os.Stat(vendorModules)
+	if err == nil && !info.Mode().IsRegular() {
+		err = os.ErrNotExist
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if requiresExternal {
+			return "", errors.New("PLUGIN_VENDOR_MISSING")
+		}
+	} else if err != nil {
 		return "", err
 	}
 

@@ -2,10 +2,10 @@ package runtimecontrol
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/internal/errs"
-	"github.com/vilox-io/vilox/engine/internal/payload"
 	"encoding/json"
 	"errors"
+	"github.com/vilox-io/vilox-device/errs"
+	"github.com/vilox-io/vilox/engine/internal/payload"
 	"io"
 	"os"
 	"os/exec"

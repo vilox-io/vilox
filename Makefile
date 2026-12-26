@@ -1,7 +1,6 @@
 .PHONY: generate check engine worker studio verify clean
 generate:
 	python3 scripts/sync-branding.py
-	python3 device/ios/generate-project.py
 	python3 contracts/generate.py
 check:
 	python3 scripts/sync-branding.py --check

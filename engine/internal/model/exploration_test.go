@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vilox-io/vilox-device/errs"
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/errs"
 )
 
 func encodeJSONString(t *testing.T, value any) string {

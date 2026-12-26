@@ -1,0 +1,26 @@
+# Device integration
+
+Engine imports github.com/vilox-io/vilox-device from engine/go.mod. The Engine owns workspace and task admission, reporting and the operator-facing CLI and MCP. Device owns native schema generation, platform drivers, execution sessions and installation of locally signed executors.
+
+## Work across both repositories
+
+With adjacent checkouts, create a local workspace in their parent. Use a workspace outside both source trees.
+
+```sh
+go work init ./vilox/engine ./vilox-device
+go work edit -replace=github.com/vilox-io/vilox-device@v0.1.1=./vilox-device
+cd vilox
+python3 contracts/generate.py --check
+go -C engine build ./...
+```
+
+Use the version pinned in engine/go.mod in the workspace replacement. Run the Device build from its checkout following its README. Set `VILOX_DEVICE_RUNTIME` to the absolute path of the resulting runtime directory when invoking `packaging/plugin.py build`. The packager checks the runtime version, generated schema and each executor source identity. Local builds without this environment variable use the Device build script with the local Gradle and scrcpy inputs.
+
+## Upgrade a release
+
+1. Build and verify one Device release. Publish its matching Go tag and both signed archives from the same source. Keep previous signed releases available for pinned builds.
+2. In engine/, use `GOWORK=off go get github.com/vilox-io/vilox-device@vX.Y.Z` and `GOWORK=off go mod tidy`. Check the resolved version and commit go.mod and go.sum.
+3. From the Vilox root regenerate contracts, review API differences, and run `python3 contracts/generate.py --check`. Check the Engine, Worker and Studio builds and the affected integration suites in CI.
+4. Build the release with GOWORK=off. The packager downloads the exact signed Runtime from that tag. To use a previously downloaded release, set `VILOX_DEVICE_ASSETS` to its assets directory. Both paths check the release signature, archive digest and source identities. Run `GOWORK=off python3 packaging/device_runtime.py --verify-release` to check the selected artifact separately. Check the resulting plugin, then install and prepare the devices on the acceptance host. Record Android, iOS and HarmonyOS Lab runs and the affected plugin cases.
+
+Installing a newer standalone MCP moves its executable link. Vilox adopts the tested module and artifacts on its own release schedule. Both use a common device lock and the same user signing identities. An older host may require an upgrade if a newer executor is already installed. Finish the active session and release it before switching hosts.

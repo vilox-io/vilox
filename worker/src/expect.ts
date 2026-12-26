@@ -1,4 +1,4 @@
-import type { AttemptCheckBackendParams, CheckResult } from "./generated/protocol.js";
+import type { AttemptCheckBackendParams, CheckResult, LayoutRule as GeneratedLayoutRule, LayoutSnapshotNode as GeneratedLayoutSnapshotNode } from "./generated/protocol.js";
 import {op,OpError,rejectedStepIndex} from "./operation.js";
 import {runtime} from "./runtime.js";
 import {Locator} from "./locator.js";
@@ -70,9 +70,76 @@ expect.uiState = (id: string, query: UiStateQuery): UiStateAssertion => ({
   toEqual: (expected: boolean, options: UiStateAssertionOptions = {}) =>
     op<CheckResult>("check.ui", { obligationId: id, ...options, matcher: query.property, expected, timeoutMs: assertionTimeout(options) }),
 });
-expect.visual = (id: string, baseline: string) => ({
-  toMatch: () => op<CheckResult>("check.visual", { obligationId: id, baseline }),
+export interface VisualAssertionOptions {
+  comparator?: "pixel" | "exact" | "perceptual";
+  threshold?: number;
+  antialiasing?: boolean;
+  maxDiffRatio?: number;
+  cropMargins?: [number, number, number, number];
+  ignoreRegions?: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+  target?: VisualTarget;
+  canonicalProfiles?: string[];
+  allowProfileSkip?: boolean;
+}
+export interface VisualTarget {
+  selector: Selector;
+  expand?: [number, number, number, number];
+}
+export interface VisualComponentOptions extends Omit<VisualAssertionOptions, "target"> {
+  component: string;
+  state: string;
+  target: VisualTarget;
+}
+export interface VisualHealthOptions {
+  target?: VisualTarget;
+  minStdDev?: number;
+  maxDominantRatio?: number;
+  minUniqueColors?: number;
+  minContrast?: number;
+  ignoreRegions?: Array<{ x1: number; y1: number; x2: number; y2: number }>;
+}
+export interface VisualHealthAssertion {
+  toBeNonBlank: () => Promise<CheckResult>;
+  toMatch: () => Promise<CheckResult>;
+}
+export type LayoutSelector = Selector;
+export type LayoutPadding = NonNullable<GeneratedLayoutRule["padding"]>;
+export type LayoutRule = GeneratedLayoutRule;
+export type LayoutSnapshotNode = GeneratedLayoutSnapshotNode;
+export interface LayoutCheckSpec {
+  root?: LayoutSelector;
+  rules?: LayoutRule[];
+  snapshot?: LayoutSnapshotNode;
+  expectedSnapshotPath?: string;
+  ignoreSelectors?: LayoutSelector[];
+  ignoreTextSelectors?: LayoutSelector[];
+  coordinateSpace?: "logical" | "physical" | "ratio";
+  tolerance?: number;
+  compareText?: boolean;
+  order?: { strictOrder?: boolean; siblingOrder?: boolean };
+  maxExtraNodes?: number;
+  maxMissingNodes?: number;
+}
+expect.layout = (id: string, spec: LayoutCheckSpec) => ({
+  toMatch: () => op<CheckResult>("check.layout", { obligationId: id, ...spec }),
 });
+expect.visual = (id: string, baseline: string, options?: VisualAssertionOptions) => ({
+  toMatch: () => op<CheckResult>("check.visual", { obligationId: id, baseline, ...(options ? { options } : {}) }),
+});
+expect.visualHealth = (id: string, options?: VisualHealthOptions): VisualHealthAssertion => {
+  const run = () => op<CheckResult>("check.visualHealth", { obligationId: id, ...(options ? { options } : {}) });
+  return { toBeNonBlank: run, toMatch: run };
+};
+expect.visualComponent = (id: string, options: VisualComponentOptions) => {
+  const { component, state, target, ...compare } = options;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(component) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(state)) {
+    throw new Error("VISUAL_COMPONENT_KEY_INVALID");
+  }
+  return expect.visual(id, `components/${component}/${state}`, {
+    ...compare,
+    target,
+  });
+};
 expect.backend = (id: string, path: string, options: Pick<AttemptCheckBackendParams, "origin"> = {}) => ({
   toEqual: (expected: unknown) =>
     op<CheckResult>("check.backend", { obligationId: id, path, expected, ...options }),

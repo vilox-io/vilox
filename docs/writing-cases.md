@@ -164,6 +164,10 @@ await expect.rejection(caught, 'missing-banner-timeout').toHaveCode('TIMEOUT');
 
 ## 网络：`ctx.net`
 
+`ctx.net.mock(rules)` 追加本次尝试的临时规则。需要在首次加载后切换响应时，使用 `await ctx.net.mock(nextRules, { replace: true })`。Engine 先验证新规则，成功后一次切换临时规则表。校验失败时原规则仍生效。用 `await ctx.net.mock([], { replace: true })` 清空临时规则，保留用例预先声明的规则和场景。切换前已经匹配的请求继续使用原响应。
+
+若目标 HTTPS 主机仅在第二阶段改写，首次访问前先声明该主机和路径的 `pass` 规则，让连接从开始就进入抓包范围。
+
 ```ts
 // 声明本格 Mock，格结束自动撤销
 const handle = await ctx.net.mock('规则名', '响应名');     // 引用工作区已有规则

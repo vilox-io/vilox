@@ -7,7 +7,7 @@ import re
 
 ROOT = Path(__file__).resolve().parent.parent
 obsolete = (
-    'vilox-next', 'src', 'packages', 'electron', 'web', 'network', 'vendor',
+    'vilox-next', 'src', 'packages', 'electron', 'web', 'network', 'vendor', 'device',
     'android-helper', 'android-demo', 'ios-demo', 'harmony-demo', 'harmony-runner',
     'host', 'host-ocr', 'agents', 'conformance', 'benchmarks', 'examples',
     'package.json', 'package-lock.json', 'electron-builder.yml', 'studio/src-tauri/Cargo.toml',
@@ -60,8 +60,7 @@ if (ROOT / 'engine/cmd/viloxd').exists():
 required = ('contracts/schema.json', 'go.mod', 'go.sum', 'engine/go.mod', 'engine/go.sum',
             'engine/cmd/vilox/main.go',
             'engine/cmd/vilox-engine/main.go', 'worker/package-lock.json',
-            'studio/package-lock.json', 'studio/index.html', 'packaging/plugin.py',
-            'device/ios/Vilox.xcodeproj/project.pbxproj')
+            'studio/package-lock.json', 'studio/index.html', 'packaging/plugin.py')
 errors += [f'missing build source: {name}' for name in required if not (ROOT / name).is_file()]
 sdk = ROOT / 'sdk'
 if not sdk.is_dir() or not any(sdk.rglob('*.go')):
@@ -73,6 +72,8 @@ if (ROOT / 'go.mod').is_file():
         errors.append('root go.mod module must be github.com/vilox-io/vilox')
 if (ROOT / 'engine/go.mod').is_file():
     engine_module, engine_requires, engine_replaces = parse_go_mod(ROOT / 'engine/go.mod')
+    if not any(name == 'github.com/vilox-io/vilox-device' for name, _ in engine_requires):
+        errors.append('engine/go.mod must pin the Device module')
     if engine_module != 'github.com/vilox-io/vilox/engine':
         errors.append('engine/go.mod module must be github.com/vilox-io/vilox/engine')
     if ('github.com/vilox-io/vilox', 'v0.0.0') not in engine_requires:
@@ -89,20 +90,11 @@ if load('worker/package.json')['name'] != '@vilox/test' or load('worker/package.
     errors.append('author package identity differs')
 if load('studio/package.json')['name'] != 'vilox-studio' or load('studio/package.json').get('private') is not True:
     errors.append('web studio package identity differs')
-harmony_manifest = 'device/harmony/AppScope/app.json5'
-harmony_app = load(harmony_manifest)['app']
-if harmony_app['bundleName'] != 'dev.vilox.mobile':
-    errors.append(f'Harmony identity differs: {harmony_manifest}')
-android_build_file = 'device/android/app/build.gradle.kts'
-android_build = (ROOT / android_build_file).read_text()
-if not re.search(r'applicationId\s*=\s*"dev\.vilox\.mobile"', android_build):
-    errors.append(f'Android identity differs: {android_build_file}')
 
 # Product release identity is separate from the execution protocol. Compare
 # source metadata and lockfiles so CLI/native builds cannot silently lag the web runtime.
 release = load('.codex-plugin/plugin.json')['version']
-for name in ['worker/package.json', 'studio/package.json',
-             'device/harmony/oh-package.json5', 'device/harmony/entry/oh-package.json5']:
+for name in ['worker/package.json', 'studio/package.json']:
     if load(name)['version'] != release:
         errors.append(f'product version differs: {name}')
 for name in ['worker/package-lock.json', 'studio/package-lock.json']:
@@ -114,14 +106,6 @@ for name, expression in [('worker/src/index.ts', r'export const VERSION = "([^"]
     match = re.search(expression, (ROOT / name).read_text())
     if match is None or match[1] != release:
         errors.append(f'compiled product version differs: {name}')
-version = re.search(r'versionName\s*=\s*"([^"]+)"', android_build)
-if version is None or version[1] != release:
-    errors.append(f'Android release metadata differs: {android_build_file}')
-if harmony_app['versionName'] != release:
-    errors.append(f'Harmony product version differs: {harmony_manifest}')
-project = (ROOT / 'device/ios/Vilox.xcodeproj/project.pbxproj').read_text()
-if set(re.findall(r'"MARKETING_VERSION" = "([^"]+)"', project)) != {release}:
-    errors.append('generated iOS target versions differ')
 
 # These are responsibility boundaries, not a second Go package resolver. The
 # compiler still checks imports/cycles; this check prevents valid imports from
@@ -157,7 +141,7 @@ sources = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sources)
 for path in sources.sources():
     relative = path.relative_to(ROOT)
-    if relative.parts[0] not in {'contracts', 'studio', 'device', 'engine', 'packaging', 'worker'}:
+    if relative.parts[0] not in {'contracts', 'studio', 'engine', 'packaging', 'worker'}:
         continue
     if path.suffix in {'.png', '.ico', '.icns'} or path.name.endswith('.lock'):
         continue
@@ -177,7 +161,7 @@ for path in sources.sources():
 lab_reference = re.compile(r'(?<![\w.-])lab/(?:app|tests|server|spec)|ViloxLab|lab-server|dev\.vilox\.lab')
 for path in sources.sources():
     relative = path.relative_to(ROOT)
-    if relative.parts[0] not in {'contracts', 'studio', 'device', 'engine', 'extensions', 'worker'}:
+    if relative.parts[0] not in {'contracts', 'studio', 'engine', 'extensions', 'worker'}:
         continue
     if path.suffix in {'.png', '.ico', '.icns', '.jpg'} or path.name.endswith('.lock'):
         continue

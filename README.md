@@ -444,21 +444,13 @@ any open MCP process so it loads the new tool catalog. Point your shell and MCP 
 
 ## Build from source
 
-Building the full runtime on Apple silicon requires all three platform
-toolchains. Install Go 1.26+, Python 3.12+, JDK 17, Xcode with the iOS and
-iOS Simulator SDKs, Android SDK Platform 36, Build Tools 36.0.0, Platform
-Tools, and DevEco Studio with an OpenHarmony SDK. For a custom SDK location,
-set `OHOS_BASE_SDK_HOME` to the SDK root or its API version directory.
-
-From the repository root, adjust `ANDROID_HOME` for your installation.
+Build on Apple silicon with Go 1.26+, Python 3.12+, OpenSSL 3 and Xcode.
+The packager uses the signed Device Runtime selected by `engine/go.mod`.
+For unpublished changes or a local executor build, follow [Device integration](docs/device-integration.md).
 
 ```sh
-export ANDROID_HOME="$HOME/Library/Android/sdk"
+go -C engine mod download github.com/vilox-io/vilox-device
 python3 scripts/prepare-node.py
-python3 scripts/prepare-gradle.py
-python3 third_party/scrcpy/build.py \
-  --gradle third_party/scrcpy/source/gradlew \
-  --android-sdk "$ANDROID_HOME"
 ```
 
 Build the development runtime. The build replaces its `--output` directory.

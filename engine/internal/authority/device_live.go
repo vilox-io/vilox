@@ -5,14 +5,11 @@ import (
 	"errors"
 	"sort"
 	"strconv"
-	"strings"
-	"sync"
-	"time"
 
+	"github.com/vilox-io/vilox-device"
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 var ErrDeviceNotFound = errors.New("DEVICE_NOT_FOUND")
@@ -44,13 +41,7 @@ type DeviceSummary struct {
 
 // DiscoveryFailureSummary is one live inventory or endpoint failure. It never
 // suppresses the devices verified beside it.
-type DiscoveryFailureSummary struct {
-	Platform    string `json:"platform"`
-	DebugTarget string `json:"debugTarget,omitempty"`
-	Source      string `json:"source"`
-	Code        string `json:"code"`
-	Message     string `json:"message"`
-}
+type DiscoveryFailureSummary = device.DiscoveryFailureSummary
 
 // DeviceList is the device.list result. Devices and failures are both read in
 // the same live discovery pass.
@@ -294,117 +285,15 @@ func (a *Authority) NextNativeSequence(deviceID string) (string, error) {
 }
 
 func (a *Authority) discoverLive(ctx context.Context, onlyPlatform string) ([]contracts.Device, []DiscoveryFailureSummary, error) {
-	platforms := make([]string, 0, len(a.providers))
-	for platform := range a.providers {
-		if onlyPlatform == "" || platform == onlyPlatform {
-			platforms = append(platforms, platform)
-		}
-	}
-	sort.Strings(platforms)
-	type discoveryResult struct {
-		report providers.Discovery
-		err    error
-	}
-	results := make([]discoveryResult, len(platforms))
-	var group sync.WaitGroup
-	for i, platform := range platforms {
-		group.Go(func() {
-			results[i].report, results[i].err = a.providers[platform].Discover(ctx)
-		})
-	}
-	group.Wait()
-
-	var result []contracts.Device
-	var failures []DiscoveryFailureSummary
-	var resultErr error
-	physical := make(map[string]int)
-	for i, platform := range platforms {
-		report, err := results[i].report, results[i].err
-		if err != nil {
-			if len(report.Failures) == 0 {
-				failures = append(failures, discoveryErrorFailure(platform, err))
-			}
-			resultErr = errors.Join(resultErr, err)
-		}
-		for _, failure := range report.Failures {
-			failures = append(failures, discoveryFailureSummary(platform, failure))
-		}
-		for _, device := range report.Devices {
-			if device.PlatformIdentityRef == "" {
-				continue
-			}
-			if device.DeviceID == "" {
-				device.DeviceID = stableDeviceID(device.Platform, device.PlatformIdentityRef)
-			}
-			device.Presence.Status = "present"
-			device.Presence.CheckedAt = time.Now().UTC().Format(time.RFC3339Nano)
-			if device.Kind == "physical" {
-				if index, found := physical[device.DeviceID]; found {
-					a.mu.Lock()
-					pinned := a.prepared[device.DeviceID].DebugTarget
-					a.mu.Unlock()
-					result[index] = mergePhysicalCarriers(result[index], device, pinned)
-					continue
-				}
-				physical[device.DeviceID] = len(result)
-			}
-			result = append(result, device)
-		}
-	}
-	if len(result) == 0 {
-		return nil, failures, resultErr
-	}
-	return result, failures, nil
+	// The merge reads the prepared debug target so a physical device's active
+	// carrier stays first; the prepared map never leaves this process.
+	return device.Discover(ctx, a.providers, onlyPlatform, a.pinnedDebugTarget)
 }
 
-// Put the active carrier first for both the device list and run snapshots.
-// Keep a live preparation on its target. For a new session prefer the
-// connected wireless target so plugging in a charging cable is harmless.
-func mergePhysicalCarriers(current, other contracts.Device, pinned string) contracts.Device {
-	if other.DebugTarget == pinned || (current.DebugTarget != pinned && deviceConnection(other) == "network" && deviceConnection(current) != "network") {
-		current, other = other, current
-	}
-	current.Presence.Carriers = append(current.Presence.Carriers, other.Presence.Carriers...)
-	return current
-}
-
-func discoveryFailureSummary(platform string, failure providers.DiscoveryFailure) DiscoveryFailureSummary {
-	message := failure.Message
-	if message == "" {
-		message = failure.Code
-	}
-	return DiscoveryFailureSummary{Platform: platform, DebugTarget: failure.DebugTarget, Source: failure.Source, Code: failure.Code, Message: message}
-}
-
-func discoveryErrorFailure(platform string, err error) DiscoveryFailureSummary {
-	code := errs.CodeOf(err)
-	if code == "" {
-		code = "PLATFORM_DISCOVERY_UNAVAILABLE"
-	}
-	source := map[string]string{"android": "adb", "harmony": "hdc", "ios": "coredevice"}[platform]
-	return DiscoveryFailureSummary{Platform: platform, Source: source, Code: code, Message: discoveryErrorMessage(err)}
-}
-
-// discoveryErrorMessage keeps the platform tool's own diagnostic for an
-// inventory-wide failure, where no provider DiscoveryFailure exists. The
-// code alone cannot distinguish a missing daemon from a refused connection.
-func discoveryErrorMessage(err error) string {
-	var failure *providers.CommandError
-	if !errors.As(err, &failure) {
-		return err.Error()
-	}
-	detail := strings.TrimSpace(string(failure.Stderr))
-	if detail == "" {
-		detail = strings.TrimSpace(string(failure.Stdout))
-	}
-	if detail == "" {
-		return err.Error()
-	}
-	detail = strings.Join(strings.Fields(detail), " ")
-	if runes := []rune(detail); len(runes) > 512 {
-		detail = string(runes[:512]) + "…"
-	}
-	return detail
+func (a *Authority) pinnedDebugTarget(deviceID string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.prepared[deviceID].DebugTarget
 }
 
 func (a *Authority) deviceName(device contracts.Device) string {
@@ -423,27 +312,8 @@ func (a *Authority) deviceName(device contracts.Device) string {
 	return device.DebugTarget
 }
 
-func deviceConnection(device contracts.Device) string {
-	for _, carrier := range device.Presence.Carriers {
-		if carrier.State != "available" {
-			continue
-		}
-		switch carrier.Kind {
-		case "usb":
-			return "usb"
-		case "network", "wifi":
-			return "network"
-		case "local":
-			return "local"
-		}
-	}
-	if strings.Contains(device.DebugTarget, ":") {
-		return "network"
-	}
-	if device.Kind == "simulator" {
-		return "local"
-	}
-	return "usb"
+func deviceConnection(d contracts.Device) string {
+	return device.Connection(d)
 }
 
 func deviceState(device contracts.Device, owner string, needsPrepare bool) string {

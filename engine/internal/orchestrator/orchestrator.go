@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/deviceendpoint"
@@ -12,7 +13,6 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/protocolsource"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/store"
 	"github.com/vilox-io/vilox/engine/internal/webview"
 	"github.com/vilox-io/vilox/engine/internal/workersup"

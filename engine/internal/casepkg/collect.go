@@ -1,6 +1,7 @@
 package casepkg
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,15 +15,17 @@ import (
 )
 
 var (
-	importPattern        = regexp.MustCompile(`(?:from\s+|import\s*)["']([^"']+)["']`)
-	requirePattern       = regexp.MustCompile(`require\s*\(\s*["']([^"']+)["']\s*\)`)
-	dynamicImportPattern = regexp.MustCompile(`\bimport\s*\(\s*`)
-	dynamicMockPattern   = regexp.MustCompile(`(?:context\.net\.)?mock\s*\(\s*`)
-	mockPattern          = regexp.MustCompile(`(?:context\.net\.)?mock\s*\(\s*["']([^"']+)["']`)
-	assetPattern         = regexp.MustCompile(`(?:data\.(?:json|csv)|asset|context\.net\.replay)\s*\(\s*["']([^"']+)["']`)
-	dynamicAssetPattern  = regexp.MustCompile(`(?:\basset|data\.(?:json|csv)|context\.net\.replay)\s*\(\s*`)
-	visualPattern        = regexp.MustCompile(`expect\.visual\s*\(\s*([^\n;]+)`)
-	quotedPattern        = regexp.MustCompile(`"([^"]*)"|'([^']*)'`)
+	importPattern           = regexp.MustCompile(`(?:from\s+|import\s*)["']([^"']+)["']`)
+	requirePattern          = regexp.MustCompile(`require\s*\(\s*["']([^"']+)["']\s*\)`)
+	dynamicImportPattern    = regexp.MustCompile(`\bimport\s*\(\s*`)
+	dynamicMockPattern      = regexp.MustCompile(`(?:context\.net\.)?mock\s*\(\s*`)
+	mockPattern             = regexp.MustCompile(`(?:context\.net\.)?mock\s*\(\s*["']([^"']+)["']`)
+	assetPattern            = regexp.MustCompile(`(?:data\.(?:json|csv)|asset|context\.net\.replay)\s*\(\s*["']([^"']+)["']`)
+	dynamicAssetPattern     = regexp.MustCompile(`(?:\basset|data\.(?:json|csv)|context\.net\.replay)\s*\(\s*`)
+	visualPattern           = regexp.MustCompile(`expect\.visual(?:Component)?\s*\(\s*([^;]+?)\)\s*(?:\.\s*toMatch\s*\(|;|$)`)
+	componentKeyPattern     = regexp.MustCompile(`(?:^|[,{])\s*["']?(component|state)["']?\s*:\s*["']([A-Za-z0-9][A-Za-z0-9._-]*)["']`)
+	quotedPattern           = regexp.MustCompile(`"([^"]*)"|'([^']*)'`)
+	expectedSnapshotPattern = regexp.MustCompile(`expectedSnapshotPath\s*:\s*["']([^"']+)["']`)
 )
 
 func Collect(request CollectRequest) (Collection, error) {
@@ -139,6 +142,14 @@ func Collect(request CollectRequest) (Collection, error) {
 		for _, match := range visualPattern.FindAllSubmatchIndex(raw, -1) {
 			args := string(raw[match[2]:match[3]])
 			baseline, dynamic := visualBaseline(args)
+			if strings.HasPrefix(string(raw[match[0]:match[1]]), "expect.visualComponent") {
+				keys := map[string]string{}
+				for _, field := range componentKeyPattern.FindAllStringSubmatch(args, -1) {
+					keys[field[1]] = field[2]
+				}
+				dynamic = keys["component"] == "" || keys["state"] == ""
+				baseline = path.Join("components", keys["component"], keys["state"])
+			}
 			if dynamic {
 				confirmations = append(confirmations, AuthorConfirmation{
 					File: relative, Line: lineAt(raw, match[0]),
@@ -149,7 +160,7 @@ func Collect(request CollectRequest) (Collection, error) {
 			if baseline == "" {
 				continue
 			}
-			resolved, err := resolveBaseline(realRoot, baseline)
+			resolved, err := resolveBaseline(realRoot, ComponentBaselineInput(realRoot, relative, baseline))
 			if err != nil {
 				confirmations = append(confirmations, AuthorConfirmation{
 					File: relative, Line: lineAt(raw, match[0]), Reason: err.Error(),
@@ -157,8 +168,19 @@ func Collect(request CollectRequest) (Collection, error) {
 				continue
 			}
 			queue = append(queue, resolved)
+			if strings.HasSuffix(resolved, "/baseline.json") {
+				addBaselineVariants(realRoot, resolved, sources)
+			}
 		}
 
+		for _, match := range expectedSnapshotPattern.FindAllSubmatch(raw, -1) {
+			snapName := string(match[1])
+			resolved, ok := resolveLayoutSnapshotLiteral(realRoot, relative, snapName)
+			if ok {
+				queue = append(queue, resolved)
+				sources[resolved] = true
+			}
+		}
 		for _, candidate := range pathCandidates(raw) {
 			resolved, err := resolvePathLiteral(realRoot, relative, candidate)
 			if err == nil {
@@ -173,6 +195,9 @@ func Collect(request CollectRequest) (Collection, error) {
 		relative, err := cleanRelativePath(name)
 		if err != nil {
 			return Collection{}, err
+		}
+		if hasPathSegment(relative, "__baseline-candidates__") {
+			continue
 		}
 		if sources[relative] {
 			continue
@@ -206,6 +231,9 @@ func Collect(request CollectRequest) (Collection, error) {
 	external := []CollectedFile{}
 	sourcePaths := make([]string, 0, len(sources))
 	for source := range sources {
+		if hasPathSegment(source, "__baseline-candidates__") {
+			continue
+		}
 		sourcePaths = append(sourcePaths, source)
 	}
 	slices.Sort(sourcePaths)
@@ -387,10 +415,32 @@ func visualBaseline(args string) (string, bool) {
 	return "", true
 }
 
+// ComponentBaselineDir keeps the image and its manifest under the case
+// package so approval, catalog installation and snapshotting share one path.
+func ComponentBaselineDir(casePath, reference string) string {
+	return path.Join(path.Dir(filepath.ToSlash(casePath)), "__baselines__", reference)
+}
+
+// ComponentBaselineInput prefers a component owned by the running case.
+// A workspace component can still be explicitly shared across packages.
+func ComponentBaselineInput(root, casePath, reference string) string {
+	if !strings.HasPrefix(reference, "components/") || path.Clean(reference) != reference {
+		return reference
+	}
+	local := ComponentBaselineDir(casePath, reference)
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(local))); !errors.Is(err, fs.ErrNotExist) {
+		return local
+	}
+	return reference
+}
+
 func resolveBaseline(root, baseline string) (string, error) {
 	clean, err := cleanWorkspaceTarget(baseline)
 	if err != nil {
 		return "", errors.New("baseline path is invalid")
+	}
+	if hasPathSegment(clean, "__baseline-candidates__") {
+		return "", errors.New("baseline path refers to an unpublished candidate")
 	}
 	candidates := []string{
 		clean,
@@ -401,13 +451,40 @@ func resolveBaseline(root, baseline string) (string, error) {
 	}
 	for _, candidate := range candidates {
 		absolute := filepath.Join(root, filepath.FromSlash(candidate))
-		if info, err := os.Stat(absolute); err == nil && !info.IsDir() {
-			return candidate, nil
+		if info, err := os.Stat(absolute); err == nil {
+			if !info.IsDir() {
+				return candidate, nil
+			}
+			manifestRel := path.Join(candidate, "baseline.json")
+			if mInfo, mErr := os.Stat(filepath.Join(root, filepath.FromSlash(manifestRel))); mErr == nil && !mInfo.IsDir() {
+				return manifestRel, nil
+			}
 		}
+	}
+	if strings.HasPrefix(clean, "components/") || strings.Contains(clean, "/__baselines__/components/") {
+		return "", errors.New("baseline " + baseline + " was not found")
 	}
 	matches := []string{}
 	_ = filepath.WalkDir(filepath.Join(root, "cases"), func(file string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil || entry.IsDir() {
+		if walkErr != nil {
+			return nil
+		}
+		if entry.IsDir() {
+			if entry.Name() == "__baseline-candidates__" {
+				return filepath.SkipDir
+			}
+			if hasPathSegment(file, "__baselines__") && strings.HasSuffix(filepath.ToSlash(file), "/"+clean) {
+				manifest := filepath.Join(file, "baseline.json")
+				if info, err := os.Stat(manifest); err == nil && info.Mode().IsRegular() {
+					if rel, err := filepath.Rel(root, manifest); err == nil {
+						matches = append(matches, filepath.ToSlash(rel))
+					}
+				}
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if hasPathSegment(filepath.ToSlash(file), "__baseline-candidates__") {
 			return nil
 		}
 		if entry.Name() != path.Base(clean) || !strings.Contains(filepath.ToSlash(file), "__baselines__/") {
@@ -428,12 +505,67 @@ func resolveBaseline(root, baseline string) (string, error) {
 	return "", errors.New("baseline " + baseline + " was not found")
 }
 
+func addBaselineVariants(realRoot, manifestPath string, sources map[string]bool) {
+	manifestDir := path.Dir(manifestPath)
+	body, err := readWithinRoot(realRoot, manifestPath)
+	if err != nil {
+		return
+	}
+	var bm struct {
+		Variants map[string]string `json:"variants"`
+	}
+	if json.Unmarshal(body, &bm) != nil {
+		return
+	}
+	for _, variantFile := range bm.Variants {
+		cleanVariant := path.Clean(path.Join(manifestDir, filepath.ToSlash(variantFile)))
+		if cleanVariant == "." || strings.HasPrefix(cleanVariant, "..") || strings.HasPrefix(cleanVariant, "/") || hasPathSegment(cleanVariant, "__baseline-candidates__") {
+			continue
+		}
+		if b, readErr := readWithinRoot(realRoot, cleanVariant); readErr == nil && len(b) > 0 {
+			sources[cleanVariant] = true
+		}
+	}
+}
+
+func hasPathSegment(value, segment string) bool {
+	clean := "/" + strings.Trim(filepath.ToSlash(filepath.Clean(filepath.FromSlash(value))), "/") + "/"
+	return strings.Contains(clean, "/"+segment+"/")
+}
+
+func resolveLayoutSnapshotLiteral(root, source, name string) (string, bool) {
+	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(name)))
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") || !strings.HasSuffix(clean, ".json") || hasPathSegment(clean, "__baseline-candidates__") {
+		return "", false
+	}
+	candidates := []string{}
+	if strings.HasPrefix(clean, ".") || strings.Contains(clean, "__layouts__/") {
+		candidates = append(candidates, filepath.Join(filepath.FromSlash(filepath.Dir(source)), filepath.FromSlash(clean)))
+	}
+	candidates = append(candidates, clean, filepath.Join("cases", clean))
+	seen := map[string]bool{}
+	for _, cand := range candidates {
+		candClean := filepath.ToSlash(filepath.Clean(cand))
+		if seen[candClean] || strings.HasPrefix(candClean, "..") {
+			continue
+		}
+		seen[candClean] = true
+		if info, err := os.Stat(filepath.Join(root, filepath.FromSlash(candClean))); err == nil && !info.IsDir() {
+			return candClean, true
+		}
+	}
+	return "", false
+}
+
 func pathCandidates(raw []byte) []string {
 	values := []string{}
 	for _, match := range quotedPattern.FindAllSubmatch(raw, -1) {
 		value := string(match[1])
 		if value == "" {
 			value = string(match[2])
+		}
+		if hasPathSegment(value, "__baseline-candidates__") {
+			continue
 		}
 		if strings.HasPrefix(value, ".") || strings.Contains(value, "__baselines__/") || conventionalAssetPath(value) {
 			values = append(values, value)
@@ -448,7 +580,7 @@ func conventionalAssetPath(value string) bool {
 	}
 	parts := strings.Split(value, "/")
 	for _, part := range parts[:len(parts)-1] {
-		if part == "data" || part == "fixtures" || part == "inputs" || part == "assets" || strings.HasSuffix(part, "-assets") {
+		if part == "data" || part == "fixtures" || part == "inputs" || part == "assets" || part == "__layouts__" || strings.HasSuffix(part, "-assets") {
 			return true
 		}
 	}
@@ -511,6 +643,8 @@ func fileKind(source string) string {
 	switch {
 	case strings.HasSuffix(source, ".vilox.ts"):
 		return KindCase
+	case hasPathSegment(source, "__baseline-candidates__"):
+		return KindData
 	case strings.Contains(source, "__baselines__/"):
 		return KindBaseline
 	case strings.HasSuffix(source, ".ts"), strings.HasSuffix(source, ".tsx"),

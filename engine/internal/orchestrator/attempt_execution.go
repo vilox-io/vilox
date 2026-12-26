@@ -11,10 +11,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/vilox-io/vilox-device/errs"
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
@@ -68,6 +68,7 @@ type cellRun struct {
 	traceClosed    bool
 	observations   map[string]contracts.Observation
 	rules          []netplane.Rule
+	mockMu         sync.Mutex
 	mocks          []mockRegistration
 	recordings     map[string]*networkRecordingState
 	evidence       []string

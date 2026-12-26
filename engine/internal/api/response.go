@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/vilox-io/vilox/engine/internal/errs"
+	"github.com/vilox-io/vilox-device/errs"
 	"net/http"
 
 	"github.com/vilox-io/vilox/engine/contracts"

@@ -6,9 +6,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 const endpointCleanupTimeout = 15 * time.Second

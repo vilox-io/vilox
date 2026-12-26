@@ -29,10 +29,7 @@ concurrency:
 jobs:
   build:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.candidate_run_id == ''
-    # The hosted CI job can run the source checks. The complete payload also
-    # needs DevEco's bundled native compilers and Hvigor plus OpenHarmony SDK
-    # 26. Physical device executors ship unsigned. Device preparation uses
-    # signing material on the operator's machine.
+    # Combine the signed Device Runtime with the pinned Engine module.
     runs-on: [self-hosted, macOS, ARM64, vilox-release]
     defaults:
       run:
@@ -61,24 +58,11 @@ jobs:
             exit 1
           fi
           test "$(uname -m)" = arm64
-          test -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools"
-          test -x "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw"
-          python3 - <<'PY'
-          import os, sys
-          from pathlib import Path
-          sys.path.insert(0, str(Path('packaging').resolve()))
-          import plugin
-          try:
-              sdk_root, api_dir, source = plugin.resolve_harmony_sdk()
-          except SystemExit as error:
-              print(error, file=sys.stderr)
-              raise SystemExit(1)
-          print('HarmonyOS SDK source:', source)
-          print('HarmonyOS SDK root:', sdk_root)
-          print('HarmonyOS SDK api:', api_dir)
-          with open(os.environ['GITHUB_ENV'], 'a') as env:
-              print(f'OHOS_BASE_SDK_HOME={sdk_root}', file=env)
-          PY
+          if ! openssl pkeyutl -help 2>&1 | grep -- '-rawin'; then
+            openssl_bin="$(brew --prefix openssl@3)/bin"
+            "$openssl_bin/openssl" pkeyutl -help 2>&1 | grep -- '-rawin'
+            echo "$openssl_bin" >> "$GITHUB_PATH"
+          fi
           xcodebuild -version
           java -version
           gh --version
@@ -88,6 +72,9 @@ jobs:
       # so untracked directories such as lab/ stay untouched.
       - name: Restore tracked build leftovers
         run: git restore --source=HEAD --staged --worktree -- .
+      - name: Resolve pinned device module
+        working-directory: engine
+        run: go mod download github.com/vilox-io/vilox-device
       - name: Gate
         run: |
           python3 scripts/check-layout.py
@@ -117,13 +104,6 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           python3 scripts/prepare-node.py
           python3 scripts/prepare-gradle.py
-          python3 third_party/scrcpy/build.py \
-            --gradle third_party/scrcpy/source/gradlew \
-            --android-sdk "$ANDROID_HOME"
-      # build.py rewrites the tracked provenance receipt. Restore the pinned
-      # committed copy before recording the manifest and packaging it.
-      - name: Restore pinned third-party provenance
-        run: git restore --source=HEAD --staged --worktree -- third_party/scrcpy/artifact.json
       - name: Record candidate source
         run: |
           mkdir -p dist

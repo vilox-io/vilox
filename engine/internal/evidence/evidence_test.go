@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/vilox-io/vilox/engine/internal/errs"
+	"github.com/vilox-io/vilox-device/errs"
 	statestore "github.com/vilox-io/vilox/engine/internal/store"
 )
 

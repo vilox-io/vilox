@@ -4,6 +4,7 @@ import {runtime,type Registration} from "./runtime.js";
 import {op,opInput,opWithSignal,ownOperation,OpError} from "./operation.js";
 import {Locator,screenshotEvidence,type TextLocatorOptions,type RoleLocatorOptions} from "./locator.js";
 import {textMatch,SelectorError,type Selector} from "./selector.js";
+import {buildLayoutSnapshot,type LayoutSnapshotDocument,type LayoutSnapshotOptions} from "./layout-snapshot.js";
 import {createWebViews,type WebViews} from "./webview.js";
 import {Agent} from "./agent.js";
 import {duration} from "./duration.js";
@@ -13,6 +14,7 @@ import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operatio
 import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeInput,NativeReadRequest,NativeReadResult,Observation,NetworkRequestMatch,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams} from "./generated/protocol.js";
 import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation} from "./network.js";
 import {createResourceData,type ResourceData} from "./resource.js";
+import {matchTemplate,type TemplateMatchOptions,type TemplateMatchResult} from "./template.js";
 export interface Fixture<T> {
   name: string;
   setup: (
@@ -28,6 +30,32 @@ export function fixture<T>(
   return { name, setup };
 }
 export type BackendOptions = Pick<AttemptBackendParams, "origin">;
+export interface ImageLocateOptions extends Omit<TemplateMatchOptions, "region"> {
+  screenshot?: Uint8Array;
+  region?: { x: number; y: number; width: number; height: number };
+}
+export interface ImageLocateResult extends TemplateMatchResult {
+  evidenceId?: string;
+  screenshotSize: { width: number; height: number };
+}
+export interface GroundingBox { x1: number; y1: number; x2: number; y2: number }
+export interface GroundingRequest {
+  query: string;
+  region?: GroundingBox;
+  maxResults?: number;
+  signal?: AbortSignal;
+}
+export interface GroundingMatch {
+  label: string;
+  normalized: GroundingBox;
+  pixels: GroundingBox;
+  point: { x: number; y: number };
+}
+export interface GroundingResult {
+  evidenceRef: string;
+  image: { width: number; height: number };
+  matches: GroundingMatch[];
+}
 export interface TestContext {
   readonly deviceId: string;
   readonly timeouts: Readonly<{ assertionMs: number; remainingMs: () => number }>;
@@ -51,6 +79,13 @@ export interface TestContext {
     pinch: (p: NativeInputParams<"pinch">) => Promise<unknown>;
     key: (key: NativeInputParams<"key">["key"]) => Promise<unknown>;
     observe: (options?: { projection?: Observation["projection"]; signal?: AbortSignal }) => Promise<Observation>;
+    layoutSnapshot: (options?: LayoutSnapshotOptions) => Promise<LayoutSnapshotDocument>;
+    screenshot: () => Promise<Buffer>;
+    locateImage: (
+      template: Uint8Array,
+      options?: ImageLocateOptions,
+    ) => Promise<ImageLocateResult>;
+    ground: (screenshot: Buffer, request: GroundingRequest) => Promise<GroundingResult>;
     read: (request: NativeReadRequest, options?: { signal?: AbortSignal }) => Promise<NativeReadResult>;
     keyboardVisible: () => Promise<boolean>;
     wait: (s: Selector, timeoutMs?: number) => Promise<unknown>;
@@ -177,6 +212,54 @@ export async function makeContext(
       }),
       key: (key) => input("key", { key }),
       observe: (options = {}) => opWithSignal("observe", { projection: options.projection ?? "combined" }, options.signal),
+      layoutSnapshot: async (options?: LayoutSnapshotOptions) => {
+        const observation = await opWithSignal<Observation>("observe", { projection: "tree" });
+        return buildLayoutSnapshot(observation, options);
+      },
+      screenshot: async () => {
+        const result = await op<{ base64: string; evidenceId: string; bounds: number[] }>("artifact.screenshot", {});
+        if (typeof result.base64 !== "string" || !result.evidenceId || !Array.isArray(result.bounds)) throw new SelectorError("SCREENSHOT_EVIDENCE_REQUIRED");
+        const bytes = Buffer.from(result.base64, "base64");
+        screenshotEvidence.set(bytes, { evidenceId: result.evidenceId, bounds: result.bounds });
+        return bytes;
+      },
+      locateImage: async (template, options = {}) => {
+        const source = options.screenshot ?? await context.ui.screenshot();
+        const screenshot = Buffer.isBuffer(source) ? source : Buffer.from(source);
+        const matchOptions: TemplateMatchOptions = {
+          ...(options.threshold === undefined ? {} : { threshold: options.threshold }),
+          ...(options.region === undefined ? {} : { region: options.region }),
+          ...(options.scale === undefined ? {} : { scale: options.scale }),
+          ...(options.scales === undefined ? {} : { scales: options.scales }),
+          ...(options.nmsThreshold === undefined ? {} : { nmsThreshold: options.nmsThreshold }),
+          ...(options.maxMatches === undefined ? {} : { maxMatches: options.maxMatches }),
+        };
+        const matched = matchTemplate(screenshot, Buffer.from(template), matchOptions);
+        const evidenceId = screenshotEvidence.get(source)?.evidenceId;
+        const size = readPngSize(screenshot);
+        return { ...matched, ...(evidenceId === undefined ? {} : { evidenceId }), screenshotSize: size };
+      },
+      ground: async (screenshot, request) => {
+        const evidence = screenshotEvidence.get(screenshot);
+        if (!evidence) throw new SelectorError("GROUNDING_SCREENSHOT_REQUIRED");
+        const query = request.query.trim();
+        if (!query || query.length > 2000) throw new SelectorError("GROUNDING_PARAMETERS_INVALID");
+        if (request.maxResults !== undefined
+          && (!Number.isSafeInteger(request.maxResults) || request.maxResults < 1 || request.maxResults > 8)) {
+          throw new SelectorError("GROUNDING_PARAMETERS_INVALID");
+        }
+        const result = await opWithSignal<GroundingResult>("vision.ground", {
+          evidenceId: evidence.evidenceId,
+          query,
+          ...(request.region === undefined ? {} : { region: request.region }),
+          ...(request.maxResults === undefined ? {} : { maxResults: request.maxResults }),
+        }, request.signal);
+        if (!result || result.evidenceRef !== evidence.evidenceId || !Array.isArray(result.matches)
+          || !result.image || !Number.isFinite(result.image.width) || !Number.isFinite(result.image.height)) {
+          throw new SelectorError("GROUNDING_RESULT_INVALID");
+        }
+        return result;
+      },
       read: (request, options = {}) => ownOperation(async () => {
         const result = await opWithSignal<NativeReadResult>("native.read", request, options.signal ?? r.signal);
         if (typeof result.readId !== "string" || !result.readId || result.property !== request.property || typeof result.available !== "boolean")
@@ -328,4 +411,9 @@ export async function makeContext(
         throw new OpError("FIXTURE_CLEANUP_UNRESOLVED",{});
     },
   };
+}
+
+function readPngSize(bytes: Buffer): { width: number; height: number } {
+  if (bytes.length < 24) throw new Error("PNG_SIGNATURE_INVALID");
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }

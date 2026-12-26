@@ -198,6 +198,9 @@ type Step struct {
 	EvidenceError  string     `json:"evidenceError,omitempty"`
 	AttachmentType string     `json:"attachmentType,omitempty"`
 	Assertion      *Assertion `json:"assertion,omitempty"`
+	// Facts records executor-derived render profile facts for steps carrying
+	// visual evidence, so captures and diagnostics never re-guess the device.
+	Facts map[string]any `json:"facts,omitempty"`
 }
 
 type Assertion struct {

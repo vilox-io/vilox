@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -557,8 +558,14 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 		}
 		rules = append(rules, named...)
 	}
+	replace, _ := params["replace"].(bool)
 	if len(rules) == 0 {
-		return stepOutcome{Err: errors.New("MOCK_RULES_REQUIRED")}
+		if !replace || params["rules"] == nil || params["selections"] != nil {
+			return stepOutcome{Err: errors.New("MOCK_RULES_REQUIRED")}
+		}
+		c.mocks = nil
+		c.applyMocks()
+		return stepOutcome{Value: map[string]any{"version": "1"}}
 	}
 	if err := netplane.ValidateRules(ctx, rules); err != nil {
 		return stepOutcome{Err: err}
@@ -567,6 +574,11 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 		return stepOutcome{Err: err}
 	}
 	registration := mockRegistration{id: store.ID("mock"), rules: rules}
+	// Publish exactly once. A validation or capture error leaves the current
+	// registration set and the device's active rule table intact.
+	if replace {
+		c.mocks = nil
+	}
 	c.mocks = append(c.mocks, registration)
 	total := c.applyMocks()
 	return stepOutcome{Value: map[string]any{
@@ -597,7 +609,7 @@ func (o *Orchestrator) networkUnmock(ctx context.Context, c *cellRun, params map
 	}
 	c.mocks = remaining
 	c.applyMocks()
-	return stepOutcome{Value: map[string]any{"mockId": id}}
+	return stepOutcome{Value: map[string]any{"mockId": id, "version": "1"}}
 }
 
 // applyMocks makes the case's declared rules plus every live registration the
@@ -767,6 +779,34 @@ func (o *Orchestrator) networkProxy(ctx context.Context, c *cellRun) stepOutcome
 	}}
 }
 
+// pluginVersionCompatible accepts either the exact bound version or a semver
+// range constraint (as declared in case.json dependencies) that the bound
+// version satisfies. Case code should be able to carry the declared range
+// instead of a hardcoded exact version so plugin upgrades do not break cases.
+func pluginVersionCompatible(bound, requested string) error {
+	if bound == requested {
+		return nil
+	}
+	mismatch := fmt.Errorf("PLUGIN_BINDING_VERSION_MISMATCH: %s bound, requested %s", bound, requested)
+	if !strings.ContainsAny(requested, "<>=!^~") {
+		return mismatch
+	}
+	if !(casepkg.Dependency{Version: requested}).Accepts(bound) {
+		return mismatch
+	}
+	return nil
+}
+
+// decodePluginVersion returns the installed binding version after the requested
+// exact version or semver range is accepted. The extensions manager matches an
+// exact registry version, so a compatible range must not be forwarded.
+func decodePluginVersion(bound, requested string) (string, error) {
+	if err := pluginVersionCompatible(bound, requested); err != nil {
+		return "", err
+	}
+	return bound, nil
+}
+
 func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
@@ -785,8 +825,9 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 		return stepOutcome{Err: errors.New("PLUGIN_NOT_BOUND")}
 	}
 	manager.ExpectedPackageDigest = bound.PackageDigest
-	if bound.Version != query.PluginVersion {
-		return stepOutcome{Err: fmt.Errorf("PLUGIN_BINDING_VERSION_MISMATCH: %s requires %s, requested %s", query.PluginID, bound.Version, query.PluginVersion)}
+	pluginVersion, err := decodePluginVersion(bound.Version, query.PluginVersion)
+	if err != nil {
+		return stepOutcome{Err: err}
 	}
 	flow, err := o.Net.AttemptFlow(c.workspaceID, c.device.DeviceID, c.attemptID, query.FlowID)
 	if err != nil {
@@ -816,7 +857,7 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 		}
 		chunks := decoderChunks(flow.FlowID, request, response)
 		complete := metadata.Lifecycle == "closed" && !flow.Truncated && flow.Error == ""
-		_, output, err = manager.DecodeStream(ctx, query.PluginID, query.PluginVersion, query.DecoderID, header, chunks, complete, nil)
+		_, output, err = manager.DecodeStream(ctx, query.PluginID, pluginVersion, query.DecoderID, header, chunks, complete, nil)
 		if err != nil {
 			return stepOutcome{Err: err}
 		}
@@ -825,7 +866,7 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 		if err != nil {
 			return stepOutcome{Err: err}
 		}
-		_, output, err = manager.Decode(ctx, query.PluginID, query.PluginVersion, query.DecoderID, input, nil)
+		_, output, err = manager.Decode(ctx, query.PluginID, pluginVersion, query.DecoderID, input, nil)
 		if err != nil {
 			return stepOutcome{Err: err}
 		}

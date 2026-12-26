@@ -14,10 +14,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vilox-io/vilox-device/errs"
+	"github.com/vilox-io/vilox-device/executiontrace"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
-	"github.com/vilox-io/vilox/engine/internal/errs"
-	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"

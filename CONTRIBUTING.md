@@ -22,9 +22,6 @@ the repository root.
 | Root Go SDK (`go.mod`, `sdk/`) | Go 1.26 | `GOWORK=off go mod tidy -diff`, `GOWORK=off go mod verify`, `GOWORK=off go build ./...`, `GOWORK=off go vet ./...` |
 | Engine, CLI or MCP (`engine/`) | Go 1.26, Command Line Tools on macOS | `gofmt -l ./internal ./cmd` (expect no output), `GOWORK=off go mod tidy -diff`, `GOWORK=off go mod verify`, `GOWORK=off go build ./...`, `GOWORK=off go vet ./...` |
 | Worker (`worker/`) or Studio (`studio/`) | Node 24 and npm | `npm ci` on first use or after lockfile changes, then `npm run -s check` in the changed package |
-| Android (`device/android/`) | JDK 17, Gradle 8.13, Android SDK 36 and Build Tools 36.0.0 | `gradle :app:assembleDebug` in a login shell |
-| iOS (`device/ios/`) | Xcode and iOS Simulator SDK | `xcodebuild -project Vilox.xcodeproj -scheme ViloxAutomation -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build-for-testing` |
-| HarmonyOS (repository root) | DevEco Studio and OpenHarmony SDK | `python3 scripts/build-harmony.py --target default` and `python3 scripts/build-harmony.py --target ohosTest` |
 
 Run `python3 scripts/check-sdk-consumer.py` to verify the independent plugin
 author workflow. It consumes the root SDK module through a temporary module
@@ -32,8 +29,7 @@ proxy built from `git ls-files` and builds with `GOPROXY=off`. Candidate files
 must be tracked in Git, because untracked files and nested modules are excluded
 from the module archive.
 
-After editing `contracts/schema.json`, `contracts/*.schema.json`, or device
-sources, regenerate from the root before building (Python 3.12+ and Go for
+After editing `contracts/schema.json` or changing the pinned Device module, regenerate from the root before building (Python 3.12+ and Go for
 `gofmt`). Run the check separately and confirm exit code 0.
 
 ```sh
@@ -41,8 +37,8 @@ python3 contracts/generate.py
 python3 contracts/generate.py --check
 ```
 
-Check affected producers and consumers together. For HarmonyOS UiTest changes,
-also run `python3 scripts/build-harmony.py --bridge-only` and include both `.so` files.
+Check affected producers and consumers together. The Device repository owns the native schema, executors and signing helpers.
+Upgrade the Engine module and its matching Runtime together. See [Device integration](docs/device-integration.md).
 
 To build and check Engine, Worker and Studio together, run from the root
 with Go, Node, npm and Python installed.

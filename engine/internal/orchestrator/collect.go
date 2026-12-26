@@ -9,9 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/vilox-io/vilox-device/executiontrace"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
-	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
