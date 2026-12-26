@@ -20,13 +20,16 @@ type predicate struct {
 	boolean *bool
 }
 type expressionNode struct {
-	kind                           string
-	predicates                     []predicate
-	children                       []*expressionNode
-	ancestor, locator, has, hasNot *expressionNode
-	hasText, hasNotText            *textMatcher
-	index                          int
-	anchored, hierarchy            bool
+	kind                                   string
+	predicates                             []predicate
+	children                               []*expressionNode
+	ancestor, parent, locator, has, hasNot *expressionNode
+	match                                  *expressionNode
+	hasText, hasNotText                    *textMatcher
+	index                                  int
+	direction                              string
+	hasIndex                               bool
+	anchored, hierarchy                    bool
 }
 type parser struct{ nodes int }
 
@@ -140,6 +143,62 @@ func (p *parser) parse(value any, depth int) (*expressionNode, error) {
 			}
 			expression.hierarchy = true
 			expression.anchored = expression.locator.anchored
+		case "child":
+			expression.parent, err = child("parent")
+			if err != nil {
+				return nil, err
+			}
+			expression.locator, err = child("locator")
+			if err != nil {
+				return nil, err
+			}
+			if _, exists := object["index"]; exists {
+				allowed["index"] = true
+				index, ok := integer(object["index"])
+				if !ok || index < -10000 || index > 10000 {
+					return nil, errors.New("SELECTOR_INDEX_INVALID")
+				}
+				expression.index = index
+				expression.hasIndex = true
+			}
+			expression.hierarchy = true
+			expression.anchored = expression.locator.anchored
+		case "ancestor", "sibling":
+			expression.locator, err = child("locator")
+			if err != nil {
+				return nil, err
+			}
+			if kind == "sibling" {
+				allowed["direction"] = true
+				raw, exists := object["direction"]
+				if !exists {
+					return nil, errors.New("SELECTOR_INVALID")
+				}
+				direction, ok := raw.(string)
+				if !ok {
+					return nil, errors.New("SELECTOR_INVALID")
+				}
+				if direction != "following" && direction != "preceding" {
+					return nil, errors.New("SELECTOR_DIRECTION_INVALID")
+				}
+				expression.direction = direction
+			}
+			if _, exists := object["match"]; exists {
+				expression.match, err = child("match")
+				if err != nil {
+					return nil, err
+				}
+			}
+			if _, exists := object["index"]; exists {
+				allowed["index"] = true
+				index, ok := integer(object["index"])
+				if !ok {
+					return nil, errors.New("SELECTOR_INDEX_INVALID")
+				}
+				expression.index = index
+				expression.hasIndex = true
+			}
+			expression.hierarchy = true
 		case "nth":
 			expression.locator, err = child("locator")
 			if err != nil {

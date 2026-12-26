@@ -65,6 +65,9 @@ type matchSet struct {
 type evaluator struct {
 	nodes           []contracts.UINode
 	parents         []int
+	children        [][]int
+	roots           []int
+	all             []int
 	complete        bool
 	work, textBytes int
 	reasons         map[string]bool
@@ -148,6 +151,274 @@ func (e *evaluator) descendants(parent int, domain []int) ([]int, error) {
 	}
 	return result, nil
 }
+
+func (e *evaluator) allNodes() []int {
+	if e.all == nil {
+		e.all = make([]int, len(e.nodes))
+		for index := range e.all {
+			e.all[index] = index
+		}
+	}
+	return e.all
+}
+
+func (e *evaluator) siblings(index int) []int {
+	if parent := e.parents[index]; parent >= 0 {
+		return e.children[parent]
+	}
+	return e.roots
+}
+
+func (e *evaluator) axisCandidates(anchor int, expression *expressionNode) ([]int, error) {
+	candidates := []int{}
+	if expression.kind == "ancestor" {
+		for parent := e.parents[anchor]; parent >= 0; parent = e.parents[parent] {
+			if err := e.tick(); err != nil {
+				return nil, err
+			}
+			candidates = append(candidates, parent)
+		}
+		return candidates, nil
+	}
+	siblings := e.siblings(anchor)
+	position := -1
+	for index, sibling := range siblings {
+		if err := e.tick(); err != nil {
+			return nil, err
+		}
+		if sibling == anchor {
+			position = index
+			break
+		}
+	}
+	if position < 0 {
+		return candidates, nil
+	}
+	if expression.direction == "following" {
+		for index := position + 1; index < len(siblings); index++ {
+			if err := e.tick(); err != nil {
+				return nil, err
+			}
+			candidates = append(candidates, siblings[index])
+		}
+		return candidates, nil
+	}
+	for index := position - 1; index >= 0; index-- {
+		if err := e.tick(); err != nil {
+			return nil, err
+		}
+		candidates = append(candidates, siblings[index])
+	}
+	return candidates, nil
+}
+
+func relationMatch(match *matchSet, index int) truth {
+	if match == nil {
+		return selectorTrue
+	}
+	return match.values[index]
+}
+
+func addRelationValue(result *matchSet, inDomain []bool, index int, value truth) {
+	if value == selectorFalse {
+		return
+	}
+	if index >= 0 && index < len(inDomain) && inDomain[index] {
+		result.values[index] = selectorOr(result.values[index], value)
+		return
+	}
+	result.outside = selectorOr(result.outside, value)
+}
+
+func (e *evaluator) selectRelationIndex(result *matchSet, inDomain []bool, candidates []int, match *matchSet, index int) {
+	if index < 0 {
+		allowed := []int{}
+		for _, candidate := range candidates {
+			value := relationMatch(match, candidate)
+			if value == selectorUnknown {
+				for _, possible := range candidates {
+					if relationMatch(match, possible) != selectorFalse {
+						addRelationValue(result, inDomain, possible, selectorUnknown)
+					}
+				}
+				return
+			}
+			if value == selectorTrue {
+				allowed = append(allowed, candidate)
+			}
+		}
+		target := index + len(allowed)
+		if target >= 0 && target < len(allowed) {
+			addRelationValue(result, inDomain, allowed[target], selectorTrue)
+		}
+		return
+	}
+	knownBefore, unknownBefore := 0, 0
+	for _, candidate := range candidates {
+		value := relationMatch(match, candidate)
+		if value == selectorFalse {
+			continue
+		}
+		low, high := knownBefore, knownBefore+unknownBefore
+		if index < low {
+			break
+		}
+		if index <= high {
+			selected := selectorUnknown
+			if value == selectorTrue && unknownBefore == 0 && index == knownBefore {
+				selected = selectorTrue
+			}
+			addRelationValue(result, inDomain, candidate, selected)
+		}
+		if value == selectorTrue {
+			knownBefore++
+		} else {
+			unknownBefore++
+		}
+	}
+}
+
+func (e *evaluator) evaluateRelation(expression *expressionNode, domain []int, complete bool) (matchSet, error) {
+	result := e.blank()
+	anchors, err := e.evaluate(expression.locator, domain, complete)
+	if err != nil {
+		return result, err
+	}
+	var match *matchSet
+	if expression.match != nil {
+		evaluated, err := e.evaluate(expression.match, e.allNodes(), complete)
+		if err != nil {
+			return result, err
+		}
+		match = &evaluated
+	}
+	result.outside = selectorOr(result.outside, anchors.outside)
+	if !complete {
+		result.outside = selectorOr(result.outside, e.unavailable("HIERARCHY_SCOPE_INCOMPLETE"))
+	}
+	inDomain := make([]bool, len(e.nodes))
+	for _, index := range domain {
+		inDomain[index] = true
+	}
+	for _, anchor := range domain {
+		anchorTruth := anchors.values[anchor]
+		if anchorTruth == selectorFalse {
+			continue
+		}
+		candidates, err := e.axisCandidates(anchor, expression)
+		if err != nil {
+			return result, err
+		}
+		if !expression.hasIndex {
+			for _, candidate := range candidates {
+				value := selectorAnd(anchorTruth, relationMatch(match, candidate))
+				addRelationValue(&result, inDomain, candidate, value)
+			}
+			continue
+		}
+		if anchorTruth == selectorUnknown {
+			for _, candidate := range candidates {
+				if relationMatch(match, candidate) != selectorFalse {
+					addRelationValue(&result, inDomain, candidate, selectorUnknown)
+				}
+			}
+			continue
+		}
+		e.selectRelationIndex(&result, inDomain, candidates, match, expression.index)
+	}
+	if expression.hasIndex && !complete {
+		for index := range result.values {
+			if result.values[index] == selectorTrue {
+				result.values[index] = selectorUnknown
+			}
+		}
+		if result.outside == selectorTrue {
+			result.outside = selectorUnknown
+		}
+	}
+	return result, nil
+}
+
+func (e *evaluator) evaluateChild(expression *expressionNode, domain []int, complete bool) (matchSet, error) {
+	result := e.blank()
+	all := e.allNodes()
+	parents, err := e.evaluate(expression.parent, all, complete)
+	if err != nil {
+		return result, err
+	}
+	locators, err := e.evaluate(expression.locator, all, complete)
+	if err != nil {
+		return result, err
+	}
+	inDomain := make([]bool, len(e.nodes))
+	for _, index := range domain {
+		inDomain[index] = true
+	}
+	if !complete {
+		e.unavailable("HIERARCHY_SCOPE_INCOMPLETE")
+	}
+
+	positions := make([]int, len(e.nodes))
+	groupSizes := map[int]int{}
+	if expression.hasIndex {
+		for _, child := range all {
+			if err := e.tick(); err != nil {
+				return result, err
+			}
+			parent := e.parents[child]
+			if parent < 0 || locators.values[child] == selectorFalse || parents.values[parent] == selectorFalse {
+				positions[child] = -1
+				continue
+			}
+			positions[child] = groupSizes[parent]
+			groupSizes[parent]++
+		}
+	}
+
+	for _, child := range all {
+		if err := e.tick(); err != nil {
+			return result, err
+		}
+		parent := e.parents[child]
+		if parent < 0 {
+			continue
+		}
+		value := selectorAnd(parents.values[parent], locators.values[child])
+		if expression.hasIndex && value != selectorFalse {
+			if value == selectorUnknown || positions[child] < 0 {
+				value = selectorUnknown
+			} else {
+				target := expression.index
+				if target < 0 {
+					target += groupSizes[parent]
+				}
+				if target != positions[child] {
+					value = selectorFalse
+				}
+			}
+		}
+		if value == selectorFalse {
+			continue
+		}
+		if inDomain[child] {
+			result.values[child] = value
+		} else {
+			result.outside = selectorOr(result.outside, value)
+		}
+	}
+	if expression.hasIndex && !complete {
+		for index := range result.values {
+			if result.values[index] == selectorTrue {
+				result.values[index] = selectorUnknown
+			}
+		}
+		if result.outside == selectorTrue {
+			result.outside = selectorUnknown
+		}
+	}
+	return result, nil
+}
+
 func selectorExists(set matchSet, domain []int) truth {
 	value := set.outside
 	for _, index := range domain {
@@ -269,6 +540,18 @@ func (e *evaluator) evaluate(expression *expressionNode, domain []int, complete 
 			}
 			result.values[index] = selectorAnd(children.values[index], ancestor)
 		}
+	case "ancestor", "sibling":
+		relation, err := e.evaluateRelation(expression, domain, complete)
+		if err != nil {
+			return result, err
+		}
+		result = relation
+	case "child":
+		relation, err := e.evaluateChild(expression, domain, complete)
+		if err != nil {
+			return result, err
+		}
+		result = relation
 	case "filter":
 		base, err := e.evaluate(expression.locator, domain, complete)
 		if err != nil {
@@ -385,6 +668,12 @@ func Resolve(observation contracts.Observation, selector any) (Resolution, error
 			index := len(e.nodes)
 			e.nodes = append(e.nodes, node)
 			e.parents = append(e.parents, parent)
+			e.children = append(e.children, nil)
+			if parent < 0 {
+				e.roots = append(e.roots, index)
+			} else {
+				e.children[parent] = append(e.children[parent], index)
+			}
 			if err := flatten(node.Children, index, depth+1); err != nil {
 				return err
 			}
@@ -394,10 +683,7 @@ func Resolve(observation contracts.Observation, selector any) (Resolution, error
 	if err = flatten(observation.Tree, -1, 0); err != nil {
 		return resolution, err
 	}
-	domain := make([]int, len(e.nodes))
-	for index := range domain {
-		domain[index] = index
-	}
+	domain := e.allNodes()
 	set, err := e.evaluate(expression, domain, e.complete)
 	if err != nil {
 		return resolution, err

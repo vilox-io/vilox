@@ -559,16 +559,48 @@
        "requirement": {
         "type": "object",
         "properties": {
-         "id": {"type": "string"},
-         "sourceId": {"type": "string"},
-         "kind": {"type": "string", "enum": ["case", "plugin", "resource"]},
-         "actions": {"type": "array", "items": {"type": "string"}},
-         "version": {"type": "string"},
-         "as": {"type": "string"},
-         "policy": {"type": "string", "enum": ["fixed", "track-branch", "follow-build"]},
-         "revision": {"type": "string"}
+         "id": {
+          "type": "string"
+         },
+         "sourceId": {
+          "type": "string"
+         },
+         "kind": {
+          "type": "string",
+          "enum": [
+           "case",
+           "plugin",
+           "resource"
+          ]
+         },
+         "actions": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "version": {
+          "type": "string"
+         },
+         "as": {
+          "type": "string"
+         },
+         "policy": {
+          "type": "string",
+          "enum": [
+           "fixed",
+           "track-branch",
+           "follow-build"
+          ]
+         },
+         "revision": {
+          "type": "string"
+         }
         },
-        "required": ["id", "kind"],
+        "required": [
+         "id",
+         "kind"
+        ],
         "additionalProperties": false
        },
        "versionConstraint": {
@@ -1063,19 +1095,40 @@
   "Application": {
    "type": "object",
    "properties": {
-    "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$"},
-    "name": {"type": "string", "minLength": 1},
-    "targets": {"type": "object", "additionalProperties": {"type": "string"}}
+    "id": {
+     "type": "string",
+     "pattern": "^[a-z0-9][a-z0-9._-]*$"
+    },
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "targets": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     }
+    }
    },
-   "required": ["id", "name", "targets"],
+   "required": [
+    "id",
+    "name",
+    "targets"
+   ],
    "additionalProperties": false
   },
   "TaskInput": {
    "type": "object",
    "properties": {
-    "text": {"type": "string"},
-    "issue": {"type": "string"},
-    "mr": {"type": "string"},
+    "text": {
+     "type": "string"
+    },
+    "issue": {
+     "type": "string"
+    },
+    "mr": {
+     "type": "string"
+    },
     "sessionId": {
      "type": "string",
      "description": "Exploration session whose bounded, redacted observations may be used as factual evidence. The session never supplies business expectations by itself."
@@ -1097,7 +1150,10 @@
      ],
      "description": "requirement and knowledge refs point to retrieved sources; user refs are verbatim user text; author marks an expectation explicitly confirmed through task.start."
     },
-    "ref": {"type": "string", "minLength": 1},
+    "ref": {
+     "type": "string",
+     "minLength": 1
+    },
     "excerpt": {
      "type": "string",
      "description": "Server-bound excerpt of the retrieved evidence hit behind this basis. Written only by the plan engine from a hit the task input is entitled to read; authors never supply or edit it."
@@ -1122,7 +1178,10 @@
      "minLength": 1,
      "description": "Stable Engine-assigned candidate id. Authors accept candidates by id; they cannot fabricate observation or node bindings."
     },
-    "observationId": {"type": "string", "minLength": 1},
+    "observationId": {
+     "type": "string",
+     "minLength": 1
+    },
     "nodeRef": {
      "type": "integer",
      "minimum": 1,
@@ -1140,17 +1199,21 @@
      "type": "string",
      "enum": [
       "text",
-     "inputValue",
-     "visual",
+      "inputValue",
+      "visual",
       "checked"
      ]
     },
     "expected": {
      "oneOf": [
-      {"type": "string"},
-      {"type": "boolean"}
+      {
+       "type": "string"
+      },
+      {
+       "type": "boolean"
+      }
      ],
-      "description": "Expectation text or checked state, editable by the author through checkReviews. text requires a string, checked requires a boolean, and visual requires a non-empty string bound to the observation alone that stays model-reviewed. inputValue candidates carry no expectation: the observed input value is unknowable at plan time, so any planned value would be invented; the author enters the expected string through checkReviews."
+     "description": "Expectation text or checked state, editable by the author through checkReviews. text requires a string, checked requires a boolean, and visual requires a non-empty string bound to the observation alone that stays model-reviewed. inputValue candidates carry no expectation: the observed input value is unknowable at plan time, so any planned value would be invented; the author enters the expected string through checkReviews."
     },
     "status": {
      "type": "string",
@@ -1169,91 +1232,135 @@
     "condition",
     "status"
    ],
-    "allOf": [
-     {
-      "if": {
-       "properties": {
-        "condition": {"const": "visual"}
-       },
-       "required": [
-        "condition"
-       ]
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "condition": {
+        "const": "visual"
+       }
       },
-      "then": {
-       "not": {"required": ["nodeRef"]},
-       "properties": {
-        "expected": {"type": "string", "minLength": 1}
-       },
-       "required": [
-        "expected"
-       ]
-      }
+      "required": [
+       "condition"
+      ]
      },
-     {
-      "if": {
-       "properties": {
-        "condition": {"enum": ["text", "inputValue", "checked"]}
-       },
-       "required": [
-        "condition"
-       ]
-      },
-      "then": {
+     "then": {
+      "not": {
        "required": [
         "nodeRef"
        ]
-      }
-     },
-     {
-      "if": {
-       "properties": {
-        "condition": {"enum": ["text", "checked"]}
-       },
-       "required": [
-        "condition"
-       ]
       },
-      "then": {
+      "properties": {
+       "expected": {
+        "type": "string",
+        "minLength": 1
+       }
+      },
+      "required": [
+       "expected"
+      ]
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "condition": {
+        "enum": [
+         "text",
+         "inputValue",
+         "checked"
+        ]
+       }
+      },
+      "required": [
+       "condition"
+      ]
+     },
+     "then": {
+      "required": [
+       "nodeRef"
+      ]
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "condition": {
+        "enum": [
+         "text",
+         "checked"
+        ]
+       }
+      },
+      "required": [
+       "condition"
+      ]
+     },
+     "then": {
+      "required": [
+       "expected"
+      ]
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "condition": {
+        "const": "inputValue"
+       }
+      },
+      "required": [
+       "condition"
+      ]
+     },
+     "then": {
+      "not": {
        "required": [
         "expected"
        ]
       }
-     },
-     {
-      "if": {
-       "properties": {
-        "condition": {"const": "inputValue"}
-       },
-       "required": [
-        "condition"
-       ]
-      },
-      "then": {
-       "not": {"required": ["expected"]}
-      }
      }
-    ],
+    }
+   ],
    "additionalProperties": false
   },
   "TaskPoint": {
    "type": "object",
    "properties": {
-    "id": {"type": "string", "minLength": 1},
-    "text": {"type": "string", "minLength": 1},
-    "basis": {"$ref": "#/$defs/TaskBasis"},
-    "expected": {"type": "string"},
+    "id": {
+     "type": "string",
+     "minLength": 1
+    },
+    "text": {
+     "type": "string",
+     "minLength": 1
+    },
+    "basis": {
+     "$ref": "#/$defs/TaskBasis"
+    },
+    "expected": {
+     "type": "string"
+    },
     "checks": {
      "type": "array",
-     "items": {"$ref": "#/$defs/TaskPlanCheck"}
+     "items": {
+      "$ref": "#/$defs/TaskPlanCheck"
+     }
     },
     "cases": {
      "type": "array",
-     "items": {"type": "string"}
+     "items": {
+      "type": "string"
+     }
     },
-    "new": {"type": "boolean"},
+    "new": {
+     "type": "boolean"
+    },
     "mocks": {
      "type": "array",
-     "items": {"type": "string"}
+     "items": {
+      "type": "string"
+     }
     }
    },
    "required": [
@@ -1268,8 +1375,14 @@
   "PlannedMock": {
    "type": "object",
    "properties": {
-    "name": {"type": "string", "minLength": 1},
-    "rule": {"type": "object", "additionalProperties": true}
+    "name": {
+     "type": "string",
+     "minLength": 1
+    },
+    "rule": {
+     "type": "object",
+     "additionalProperties": true
+    }
    },
    "required": [
     "name",
@@ -1280,21 +1393,38 @@
   "Task": {
    "type": "object",
    "properties": {
-    "id": {"type": "string", "minLength": 1},
-    "title": {"type": "string", "minLength": 1},
-    "input": {"$ref": "#/$defs/TaskInput"},
-    "app": {"type": "object", "additionalProperties": true},
+    "id": {
+     "type": "string",
+     "minLength": 1
+    },
+    "title": {
+     "type": "string",
+     "minLength": 1
+    },
+    "input": {
+     "$ref": "#/$defs/TaskInput"
+    },
+    "app": {
+     "type": "object",
+     "additionalProperties": true
+    },
     "points": {
      "type": "array",
-     "items": {"$ref": "#/$defs/TaskPoint"}
+     "items": {
+      "$ref": "#/$defs/TaskPoint"
+     }
     },
     "devices": {
      "type": "array",
-     "items": {"type": "string"}
+     "items": {
+      "type": "string"
+     }
     },
     "runs": {
      "type": "array",
-     "items": {"type": "string"}
+     "items": {
+      "type": "string"
+     }
     },
     "status": {
      "type": "string",
@@ -1306,15 +1436,21 @@
     },
     "warnings": {
      "type": "array",
-     "items": {"type": "string"}
+     "items": {
+      "type": "string"
+     }
     },
     "plannedMocks": {
      "type": "array",
-     "items": {"$ref": "#/$defs/PlannedMock"}
+     "items": {
+      "$ref": "#/$defs/PlannedMock"
+     }
     },
     "sessionUserMessages": {
      "type": "array",
-     "items": {"type": "string"},
+     "items": {
+      "type": "string"
+     },
      "description": "Bounded user texts copied from the source exploration session for audit. They are user-authored evidence only, not model instructions."
     }
    },
@@ -1332,21 +1468,43 @@
   "AutomationScope": {
    "type": "object",
    "properties": {
-    "appId": {"type":"string"},
-    "status": {"type":"string","enum":["active","stale"]}
+    "appId": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string",
+     "enum": [
+      "active",
+      "stale"
+     ]
+    }
    },
-   "required":["appId","status"],
-   "additionalProperties":false
+   "required": [
+    "appId",
+    "status"
+   ],
+   "additionalProperties": false
   },
   "Workspace": {
    "type": "object",
    "properties": {
     "automationScopes": {
      "description": "Engine-computed state of local test data declarations. Omitted applications require operator review.",
-     "type": "array", "items": {"$ref":"#/$defs/AutomationScope"}
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/AutomationScope"
+     }
     },
-    "applications": {"type": "array", "items": {"$ref": "#/$defs/Application"}},
-    "appId": {"type": "string", "description": "Logical application identity shared across device platforms and case packages."},
+    "applications": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/Application"
+     }
+    },
+    "appId": {
+     "type": "string",
+     "description": "Logical application identity shared across device platforms and case packages."
+    },
     "workspaceId": {
      "type": "string"
     },
@@ -1694,7 +1852,8 @@
       "network",
       "visual",
       "backend",
-      "value"
+      "value",
+      "layout"
      ]
     },
     "method": {
@@ -1784,7 +1943,8 @@
       "network",
       "visual",
       "backend",
-      "value"
+      "value",
+      "layout"
      ]
     },
     "sourceStrength": {
@@ -3856,6 +4016,12 @@
      "$ref": "#/$defs/AttemptCheckVisual"
     },
     {
+     "$ref": "#/$defs/AttemptCheckVisualHealth"
+    },
+    {
+     "$ref": "#/$defs/AttemptCheckLayout"
+    },
+    {
      "$ref": "#/$defs/AttemptBackend"
     },
     {
@@ -3881,6 +4047,9 @@
     },
     {
      "$ref": "#/$defs/AttemptArtifactScreenshot"
+    },
+    {
+     "$ref": "#/$defs/AttemptVisionGround"
     },
     {
      "$ref": "#/$defs/AttemptArtifactAttach"
@@ -4672,6 +4841,121 @@
    ],
    "additionalProperties": false
   },
+  "VisualCompareOptions": {
+   "type": "object",
+   "properties": {
+    "comparator": {
+     "type": "string",
+     "enum": [
+      "pixel",
+      "exact",
+      "perceptual"
+     ],
+     "description": "pixel uses odiff tolerance comparison and is the default; exact preserves strict equality for fully controlled surfaces; perceptual compares aHash, dHash and pHash similarity."
+    },
+    "threshold": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1,
+     "description": "For pixel, the odiff color distance threshold per pixel (default 0.1). For perceptual, the minimum combined hash similarity (default 0.98)."
+    },
+    "antialiasing": {
+     "type": "boolean",
+     "description": "Exclude antialiased pixels from the diff. Defaults to true for the pixel comparator."
+    },
+    "maxDiffRatio": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1,
+     "description": "Maximum ratio of differing pixels tolerated. Defaults to 0."
+    },
+    "cropMargins": {
+     "type": "array",
+     "minItems": 4,
+     "maxItems": 4,
+     "items": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "description": "Edge margins as fractions of width or height in order left, right, top, bottom. Cropping applies to baseline and actual before comparison."
+    },
+    "ignoreRegions": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "x1": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "y1": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "x2": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "y2": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       }
+      },
+      "required": [
+       "x1",
+       "y1",
+       "x2",
+       "y2"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Regions excluded from comparison as fractions of the cropped image dimensions."
+    },
+    "target": {
+     "type": "object",
+     "properties": {
+      "selector": {
+       "$ref": "shared.schema.json#/$defs/Selector"
+      },
+      "expand": {
+       "type": "array",
+       "minItems": 4,
+       "maxItems": 4,
+       "items": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "description": "Expansion fractions of the resolved element width or height in order left, right, top, bottom."
+      }
+     },
+     "required": [
+      "selector"
+     ],
+     "additionalProperties": false,
+     "description": "Resolve one element from the same observation captured for comparison and crop the current screenshot to its bounds before comparing with a component baseline."
+    },
+    "canonicalProfiles": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     },
+     "description": "Render profile keys, or platform shorthands android, ios and harmony, that execute pixel comparison. Other profiles pass without reading a baseline when allowProfileSkip is not false. The pass is profile-skipped and records pixelComparisonExecuted=false."
+    },
+    "allowProfileSkip": {
+     "type": "boolean",
+     "description": "When canonicalProfiles is non-empty, skip pixel comparison for a profile outside that list. Defaults to true. False keeps the normal baseline lookup, including BASELINE_PROFILE_NOT_FOUND."
+    }
+   },
+   "additionalProperties": false,
+   "description": "Visual comparison options. Omitted fields use pixel comparator defaults tuned for real mobile rendering. A target binds the comparison to one element and requires a component baseline manifest."
+  },
   "AttemptCheckVisualParams": {
    "type": "object",
    "properties": {
@@ -4680,6 +4964,9 @@
     },
     "baseline": {
      "type": "string"
+    },
+    "options": {
+     "$ref": "#/$defs/VisualCompareOptions"
     }
    },
    "required": [
@@ -4700,6 +4987,138 @@
     },
     "params": {
      "$ref": "#/$defs/AttemptCheckVisualParams"
+    }
+   },
+   "required": [
+    "attemptId",
+    "operation",
+    "params"
+   ],
+   "additionalProperties": false
+  },
+  "VisualHealthOptions": {
+   "type": "object",
+   "properties": {
+    "target": {
+     "type": "object",
+     "properties": {
+      "selector": {
+       "$ref": "shared.schema.json#/$defs/Selector"
+      },
+      "expand": {
+       "type": "array",
+       "minItems": 4,
+       "maxItems": 4,
+       "items": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "description": "Expansion fractions of the resolved element width or height in order left, right, top, bottom."
+      }
+     },
+     "required": [
+      "selector"
+     ],
+     "additionalProperties": false,
+     "description": "Resolve one element from the same observation and crop the screenshot to its bounds before measuring."
+    },
+    "minStdDev": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 128,
+     "default": 8,
+     "description": "Minimum luminance standard deviation."
+    },
+    "maxDominantRatio": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1,
+     "default": 0.97,
+     "description": "Maximum share of the largest 4-bit RGB color bucket."
+    },
+    "minUniqueColors": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4096,
+     "default": 8,
+     "description": "Minimum number of distinct 4-bit RGB color buckets."
+    },
+    "minContrast": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 255,
+     "default": 15,
+     "description": "Minimum gap between the 5th and 95th percentile luminance."
+    },
+    "ignoreRegions": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "x1": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "y1": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "x2": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       },
+       "y2": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+       }
+      },
+      "required": [
+       "x1",
+       "y1",
+       "x2",
+       "y2"
+      ],
+      "additionalProperties": false
+     },
+     "description": "Regions excluded before measurement, as fractions of the image being measured."
+    }
+   },
+   "additionalProperties": false,
+   "description": "Zero-baseline visual health thresholds. Omitted fields use defaults that reject blank or near-solid regions without a reference image."
+  },
+  "AttemptCheckVisualHealthParams": {
+   "type": "object",
+   "properties": {
+    "obligationId": {
+     "type": "string"
+    },
+    "options": {
+     "$ref": "#/$defs/VisualHealthOptions"
+    }
+   },
+   "required": [
+    "obligationId"
+   ],
+   "additionalProperties": false,
+   "description": "Deterministic visual health check. It measures the current frame only and never reads or writes a baseline image."
+  },
+  "AttemptCheckVisualHealth": {
+   "type": "object",
+   "properties": {
+    "attemptId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "operation": {
+     "const": "check.visualHealth"
+    },
+    "params": {
+     "$ref": "#/$defs/AttemptCheckVisualHealthParams"
     }
    },
    "required": [
@@ -5184,10 +5603,8 @@
      "$ref": "shared.schema.json#/$defs/Selector"
     }
    },
-   "required": [
-    "selector"
-   ],
-   "additionalProperties": false
+   "additionalProperties": false,
+   "description": "Without selector the engine returns the full-screen observation PNG. With selector it crops the uniquely matched element bounds."
   },
   "AttemptArtifactScreenshot": {
    "type": "object",
@@ -5201,6 +5618,83 @@
     },
     "params": {
      "$ref": "#/$defs/AttemptArtifactScreenshotParams"
+    }
+   },
+   "required": [
+    "attemptId",
+    "operation",
+    "params"
+   ],
+   "additionalProperties": false
+  },
+  "AttemptVisionGroundParams": {
+   "type": "object",
+   "properties": {
+    "evidenceId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "query": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 2000
+    },
+    "region": {
+     "type": "object",
+     "properties": {
+      "x1": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "y1": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "x2": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      },
+      "y2": {
+       "type": "number",
+       "minimum": 0,
+       "maximum": 1
+      }
+     },
+     "required": [
+      "x1",
+      "y1",
+      "x2",
+      "y2"
+     ],
+     "additionalProperties": false
+    },
+    "maxResults": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 8
+    }
+   },
+   "required": [
+    "evidenceId",
+    "query"
+   ],
+   "additionalProperties": false
+  },
+  "AttemptVisionGround": {
+   "type": "object",
+   "properties": {
+    "attemptId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "operation": {
+     "const": "vision.ground"
+    },
+    "params": {
+     "$ref": "#/$defs/AttemptVisionGroundParams"
     }
    },
    "required": [
@@ -5401,83 +5895,155 @@
   "AgentDraftRequest": {
    "type": "object",
    "properties": {
-    "sessionRevision": {"type":"integer","minimum":1,"description":"Require the session revision used for the preview."},
-    "sessionId": {"type":"string","minLength":1},
+    "sessionRevision": {
+     "type": "integer",
+     "minimum": 1,
+     "description": "Require the session revision used for the preview."
+    },
+    "sessionId": {
+     "type": "string",
+     "minLength": 1
+    },
     "launchFixture": {
      "type": "string",
      "pattern": "^[.]/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$",
      "description": "Relative module exporting a launch fixture for fresh per-attempt setup. Replaces a single initial launch in the generated test."
     },
     "localSteps": {
-     "type":"array",
-     "description":"Author-selected project modules. Call the exported apply(context) after checks at the given observation, at most one module per observation.",
-     "items":{
-      "type":"object",
-      "properties":{
-       "observationId":{"type":"string","minLength":1},
-       "module":{"type":"string","pattern":"^[.]/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"}
-      },
-      "required":["observationId","module"],
-      "additionalProperties":false
-     }
-    },
-   "network": {
-    "type": "object",
-    "properties": {
-     "proxyOptional": {
-      "type": "boolean",
-      "description": "A batch containing only opted-in tests can skip workspace proxy setup. Active capture, scene rules and explicit network requirements take precedence."
-     }
-    },
-    "required": ["proxyOptional"],
-    "additionalProperties": false,
-    "description": "Network declaration emitted verbatim into the generated test options. Omission keeps the default: a batch inherits the workspace proxy so first requests are captured."
-   },
-    "checks": {
-     "type":"array",
-     "description":"Author-provided expectations at a recorded observation. Defaults to text and the current screen. Native inputValue expects a string and checked expects a boolean. Visual requires a non-empty author expectation string, accepts no node target, emits context.agent.check for model review and remains unverified until run.",
+     "type": "array",
+     "description": "Author-selected project modules. Call the exported apply(context) after checks at the given observation, at most one module per observation.",
      "items": {
-      "type":"object",
-      "properties":{
-       "observationId":{"type":"string","minLength":1},
-       "nodeRef":{"type":"integer","minimum":1},
-       "condition":{"type":"string","enum":["text","inputValue","checked","visual"]},
-       "expected":{"oneOf":[{"type":"string"},{"type":"boolean"}]}
+      "type": "object",
+      "properties": {
+       "observationId": {
+        "type": "string",
+        "minLength": 1
+       },
+       "module": {
+        "type": "string",
+        "pattern": "^[.]/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"
+       }
       },
-      "required":["expected"],
-      "if":{
-       "properties":{"condition":{"const":"visual"}},
-       "required":["condition"]
+      "required": [
+       "observationId",
+       "module"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "network": {
+     "type": "object",
+     "properties": {
+      "proxyOptional": {
+       "type": "boolean",
+       "description": "A batch containing only opted-in tests can skip workspace proxy setup. Active capture, scene rules and explicit network requirements take precedence."
+      }
+     },
+     "required": [
+      "proxyOptional"
+     ],
+     "additionalProperties": false,
+     "description": "Network declaration emitted verbatim into the generated test options. Omission keeps the default: a batch inherits the workspace proxy so first requests are captured."
+    },
+    "checks": {
+     "type": "array",
+     "description": "Author-provided expectations at a recorded observation. Defaults to text and the current screen. Native inputValue expects a string and checked expects a boolean. Visual requires a non-empty author expectation string, accepts no node target, emits context.agent.check for model review and remains unverified until run.",
+     "items": {
+      "type": "object",
+      "properties": {
+       "observationId": {
+        "type": "string",
+        "minLength": 1
+       },
+       "nodeRef": {
+        "type": "integer",
+        "minimum": 1
+       },
+       "condition": {
+        "type": "string",
+        "enum": [
+         "text",
+         "inputValue",
+         "checked",
+         "visual"
+        ]
+       },
+       "expected": {
+        "oneOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "boolean"
+         }
+        ]
+       }
       },
-      "then":{
-       "properties":{"expected":{"type":"string","minLength":1}}
+      "required": [
+       "expected"
+      ],
+      "if": {
+       "properties": {
+        "condition": {
+         "const": "visual"
+        }
+       },
+       "required": [
+        "condition"
+       ]
       },
-      "else":{
-       "required":["nodeRef"]
+      "then": {
+       "properties": {
+        "expected": {
+         "type": "string",
+         "minLength": 1
+        }
+       }
       },
-      "additionalProperties":false
+      "else": {
+       "required": [
+        "nodeRef"
+       ]
+      },
+      "additionalProperties": false
      }
     }
    },
-   "required":["sessionId"],
-   "additionalProperties":false
+   "required": [
+    "sessionId"
+   ],
+   "additionalProperties": false
   },
   "AgentDraftAvailability": {
    "type": "object",
    "properties": {
-    "available": {"type":"boolean"},
-    "reason": {"type":"string"}
+    "available": {
+     "type": "boolean"
+    },
+    "reason": {
+     "type": "string"
+    }
    },
-   "required": ["available"],
+   "required": [
+    "available"
+   ],
    "additionalProperties": false
   },
   "CaseDraftOrigin": {
    "type": "object",
    "properties": {
-    "provenance": {"$ref":"#/$defs/AgentDraftProvenance"},
-    "edited": {"type":"boolean","description":"The saved source differs from the generated draft. References describe the original draft only."}
+    "provenance": {
+     "$ref": "#/$defs/AgentDraftProvenance"
+    },
+    "edited": {
+     "type": "boolean",
+     "description": "The saved source differs from the generated draft. References describe the original draft only."
+    }
    },
-   "required": ["provenance","edited"],
+   "required": [
+    "provenance",
+    "edited"
+   ],
    "additionalProperties": false
   },
   "AgentDraftActionProvenance": {
@@ -6034,9 +6600,16 @@
      "type": "string",
      "maxLength": 65536
     },
-    "frameUrl": {"type":"string","maxLength":16384},
-    "shadowHost": {"type":"boolean"},
-    "protected": {"type":"boolean"},
+    "frameUrl": {
+     "type": "string",
+     "maxLength": 16384
+    },
+    "shadowHost": {
+     "type": "boolean"
+    },
+    "protected": {
+     "type": "boolean"
+    },
     "textComplete": {
      "type": "boolean"
     },
@@ -6918,8 +7491,15 @@
   "CaseEntry": {
    "type": "object",
    "properties": {
-    "testId": {"type":"string"},
-    "runtimeKinds": {"type":"array","items":{"type":"string"}},
+    "testId": {
+     "type": "string"
+    },
+    "runtimeKinds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
     "appId": {
      "type": "string",
      "description": "Logical application declared by the case package. Platform-specific launch IDs are resolved at execution."
@@ -6986,7 +7566,9 @@
   "CaseFile": {
    "type": "object",
    "properties": {
-    "draftOrigin": {"$ref":"#/$defs/CaseDraftOrigin"},
+    "draftOrigin": {
+     "$ref": "#/$defs/CaseDraftOrigin"
+    },
     "path": {
      "type": "string"
     },
@@ -11978,6 +12560,9 @@
     },
     "baseline": {
      "type": "string"
+    },
+    "options": {
+     "$ref": "#/$defs/VisualCompareOptions"
     }
    },
    "required": [
@@ -11995,6 +12580,26 @@
     },
     "params": {
      "$ref": "#/$defs/AuthorPlanCheckVisualParams"
+    }
+   },
+   "required": [
+    "operation",
+    "params"
+   ],
+   "additionalProperties": false
+  },
+  "AuthorPlanCheckVisualHealthParams": {
+   "$ref": "#/$defs/AttemptCheckVisualHealthParams"
+  },
+  "AuthorPlanCheckVisualHealthStep": {
+   "type": "object",
+   "properties": {
+    "operation": {
+     "type": "string",
+     "const": "check.visualHealth"
+    },
+    "params": {
+     "$ref": "#/$defs/AuthorPlanCheckVisualHealthParams"
     }
    },
    "required": [
@@ -12238,6 +12843,12 @@
     },
     {
      "$ref": "#/$defs/AuthorPlanCheckVisualStep"
+    },
+    {
+     "$ref": "#/$defs/AuthorPlanCheckVisualHealthStep"
+    },
+    {
+     "$ref": "#/$defs/AuthorPlanCheckLayoutStep"
     },
     {
      "$ref": "#/$defs/AuthorPlanNetRequestStep"
@@ -12998,7 +13609,9 @@
     },
     "protocol": {
      "type": "string",
-     "enum": ["tcp"]
+     "enum": [
+      "tcp"
+     ]
     },
     "port": {
      "type": "integer",
@@ -13006,7 +13619,11 @@
      "maximum": 65535
     }
    },
-   "required": ["name", "protocol", "port"],
+   "required": [
+    "name",
+    "protocol",
+    "port"
+   ],
    "additionalProperties": false
   },
   "PluginUIField": {
@@ -13423,7 +14040,11 @@
   "ContextSearchResult": {
    "type": "object",
    "properties": {
-    "pluginId": {"type":"string","minLength":1,"description":"Context provider in the selected workspace. Required when more than one provider is available."},
+    "pluginId": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Context provider in the selected workspace. Required when more than one provider is available."
+    },
     "source": {
      "type": "string"
     },
@@ -13528,10 +14149,13 @@
    "type": "object",
    "properties": {
     "searchSources": {
-     "type":"array",
-     "items":{"type":"string","minLength":1},
-     "uniqueItems":true,
-     "description":"Additional source IDs searchable by this plugin without assuming ownership of their artifacts."
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     },
+     "uniqueItems": true,
+     "description": "Additional source IDs searchable by this plugin without assuming ownership of their artifacts."
     },
     "search": {
      "type": "string"
@@ -13628,7 +14252,9 @@
   "PluginSettings": {
    "type": "object",
    "properties": {
-    "accountId": {"type": "string"},
+    "accountId": {
+     "type": "string"
+    },
     "values": {
      "type": "array",
      "items": {
@@ -14855,8 +15481,12 @@
   "RunCase": {
    "type": "object",
    "properties": {
-    "appId": {"type": "string"},
-    "appName": {"type": "string"},
+    "appId": {
+     "type": "string"
+    },
+    "appName": {
+     "type": "string"
+    },
     "caseId": {
      "type": "string"
     },
@@ -14964,7 +15594,9 @@
    "properties": {
     "appIds": {
      "type": "array",
-     "items": {"type": "string"},
+     "items": {
+      "type": "string"
+     },
      "description": "Distinct application IDs frozen from the selected case packages."
     },
     "workspaceId": {
@@ -15844,12 +16476,29 @@
     "distribution": {
      "type": "object",
      "properties": {
-      "count": { "type": "integer", "minimum": 1 },
-      "p50Ms": { "type": "integer", "minimum": 0 },
-      "p95Ms": { "type": "integer", "minimum": 0 },
-      "maxMs": { "type": "integer", "minimum": 0 }
+      "count": {
+       "type": "integer",
+       "minimum": 1
+      },
+      "p50Ms": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "p95Ms": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "maxMs": {
+       "type": "integer",
+       "minimum": 0
+      }
      },
-     "required": ["count", "p50Ms", "p95Ms", "maxMs"],
+     "required": [
+      "count",
+      "p50Ms",
+      "p95Ms",
+      "maxMs"
+     ],
      "additionalProperties": false
     },
     "deviceId": {
@@ -15954,6 +16603,420 @@
     "attachments",
     "other"
    ]
+  },
+  "LayoutSelector": {
+   "$ref": "shared.schema.json#/$defs/Selector"
+  },
+  "LayoutPadding": {
+   "oneOf": [
+    {
+     "type": "number",
+     "minimum": 0
+    },
+    {
+     "type": "array",
+     "minItems": 4,
+     "maxItems": 4,
+     "items": {
+      "type": "number",
+      "minimum": 0
+     }
+    }
+   ],
+   "description": "Padding in logical coordinates. number applies to all edges; array is [left,right,top,bottom]."
+  },
+  "LayoutRule": {
+   "type": "object",
+   "properties": {
+    "type": {
+     "type": "string",
+     "enum": [
+      "inside",
+      "below",
+      "above",
+      "leftOf",
+      "rightOf",
+      "aligned",
+      "noOverlap",
+      "minTouchSize",
+      "visibleCount"
+     ]
+    },
+    "id": {
+     "type": "string"
+    },
+    "selector": {
+     "$ref": "shared.schema.json#/$defs/Selector"
+    },
+    "container": {
+     "$ref": "shared.schema.json#/$defs/Selector"
+    },
+    "other": {
+     "$ref": "shared.schema.json#/$defs/Selector"
+    },
+    "others": {
+     "type": "array",
+     "items": {
+      "$ref": "shared.schema.json#/$defs/Selector"
+     }
+    },
+    "padding": {
+     "$ref": "#/$defs/LayoutPadding"
+    },
+    "edge": {
+     "type": "string",
+     "enum": [
+      "left",
+      "right",
+      "top",
+      "bottom",
+      "centerX",
+      "centerY"
+     ]
+    },
+    "minGap": {
+     "type": "number",
+     "minimum": 0
+    },
+    "maxGap": {
+     "type": "number",
+     "minimum": 0
+    },
+    "tolerance": {
+     "type": "number",
+     "minimum": 0
+    },
+    "allVisible": {
+     "type": "boolean"
+    },
+    "minWidth": {
+     "type": "number",
+     "minimum": 0
+    },
+    "minHeight": {
+     "type": "number",
+     "minimum": 0
+    },
+    "min": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "max": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "exact": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "type",
+    "selector"
+   ],
+   "additionalProperties": false,
+   "description": "Layout relation rule. Required fields vary by type: inside needs container; above/below/leftOf/rightOf/aligned need other (aligned also edge); minTouchSize needs minWidth or minHeight; visibleCount needs min, max or exact."
+  },
+  "LayoutSnapshotNode": {
+   "type": "object",
+   "properties": {
+    "role": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "id": {
+     "type": "string"
+    },
+    "visible": {
+     "type": "boolean"
+    },
+    "bounds": {
+     "type": "array",
+     "minItems": 4,
+     "maxItems": 4,
+     "items": {
+      "type": "number"
+     }
+    },
+    "children": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/LayoutSnapshotNode"
+     }
+    }
+   },
+   "additionalProperties": false,
+   "description": "Stable semantic layout snapshot node. bounds is always [l,t,r,b] on the active logical coordinate plane; optional role/type/text/id/visible and children describe the subtree."
+  },
+  "LayoutCheckSpec": {
+   "type": "object",
+   "properties": {
+    "root": {
+     "$ref": "shared.schema.json#/$defs/Selector"
+    },
+    "rules": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/LayoutRule"
+     }
+    },
+    "snapshot": {
+     "$ref": "#/$defs/LayoutSnapshotNode"
+    },
+    "expectedSnapshotPath": {
+     "type": "string",
+     "minLength": 1
+    },
+    "ignoreSelectors": {
+     "type": "array",
+     "items": {
+      "$ref": "shared.schema.json#/$defs/Selector"
+     }
+    },
+    "ignoreTextSelectors": {
+     "type": "array",
+     "items": {
+      "$ref": "shared.schema.json#/$defs/Selector"
+     }
+    },
+    "coordinateSpace": {
+     "type": "string",
+     "enum": [
+      "logical",
+      "physical",
+      "ratio"
+     ],
+     "default": "logical"
+    },
+    "tolerance": {
+     "type": "number",
+     "minimum": 0
+    },
+    "compareText": {
+     "type": "boolean"
+    },
+    "order": {
+     "type": "object",
+     "properties": {
+      "strictOrder": {
+       "type": "boolean"
+      },
+      "siblingOrder": {
+       "type": "boolean"
+      }
+     },
+     "additionalProperties": false
+    },
+    "maxExtraNodes": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "maxMissingNodes": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "additionalProperties": false
+  },
+  "AttemptCheckLayoutParams": {
+   "type": "object",
+   "properties": {
+    "obligationId": {
+     "type": "string"
+    },
+    "root": {
+     "$ref": "shared.schema.json#/$defs/Selector"
+    },
+    "rules": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/LayoutRule"
+     }
+    },
+    "snapshot": {
+     "$ref": "#/$defs/LayoutSnapshotNode"
+    },
+    "expectedSnapshotPath": {
+     "type": "string",
+     "minLength": 1
+    },
+    "ignoreSelectors": {
+     "type": "array",
+     "items": {
+      "$ref": "shared.schema.json#/$defs/Selector"
+     }
+    },
+    "ignoreTextSelectors": {
+     "type": "array",
+     "items": {
+      "$ref": "shared.schema.json#/$defs/Selector"
+     }
+    },
+    "coordinateSpace": {
+     "type": "string",
+     "enum": [
+      "logical",
+      "physical",
+      "ratio"
+     ],
+     "default": "logical"
+    },
+    "tolerance": {
+     "type": "number",
+     "minimum": 0
+    },
+    "compareText": {
+     "type": "boolean"
+    },
+    "order": {
+     "type": "object",
+     "properties": {
+      "strictOrder": {
+       "type": "boolean"
+      },
+      "siblingOrder": {
+       "type": "boolean"
+      }
+     },
+     "additionalProperties": false
+    },
+    "maxExtraNodes": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "maxMissingNodes": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "obligationId"
+   ],
+   "additionalProperties": false,
+   "description": "Deterministic layout check. Uses rules array for intent assertions or snapshot/expectedSnapshotPath for normalized structural snapshot comparison. Native node bounds are physical pixels and are divided by viewport.transform (fallback physicalSize/logicalSize, then 1) into logical coordinates before rule evaluation."
+  },
+  "AttemptCheckLayout": {
+   "type": "object",
+   "properties": {
+    "attemptId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "operation": {
+     "const": "check.layout"
+    },
+    "params": {
+     "$ref": "#/$defs/AttemptCheckLayoutParams"
+    }
+   },
+   "required": [
+    "attemptId",
+    "operation",
+    "params"
+   ],
+   "additionalProperties": false
+  },
+  "AuthorPlanCheckLayoutParams": {
+   "type": "object",
+   "properties": {
+    "obligationId": {
+     "type": "string"
+    },
+    "root": {
+     "$ref": "shared.schema.json#/$defs/Selector"
+    },
+    "rules": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/LayoutRule"
+     }
+    },
+    "snapshot": {
+     "$ref": "#/$defs/LayoutSnapshotNode"
+    },
+    "expectedSnapshotPath": {
+     "type": "string",
+     "minLength": 1
+    },
+    "ignoreSelectors": {
+     "type": "array",
+     "items": {
+      "$ref": "shared.schema.json#/$defs/Selector"
+     }
+    },
+    "ignoreTextSelectors": {
+     "type": "array",
+     "items": {
+      "$ref": "shared.schema.json#/$defs/Selector"
+     }
+    },
+    "coordinateSpace": {
+     "type": "string",
+     "enum": [
+      "logical",
+      "physical",
+      "ratio"
+     ],
+     "default": "logical"
+    },
+    "tolerance": {
+     "type": "number",
+     "minimum": 0
+    },
+    "compareText": {
+     "type": "boolean"
+    },
+    "order": {
+     "type": "object",
+     "properties": {
+      "strictOrder": {
+       "type": "boolean"
+      },
+      "siblingOrder": {
+       "type": "boolean"
+      }
+     },
+     "additionalProperties": false
+    },
+    "maxExtraNodes": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "maxMissingNodes": {
+     "type": "integer",
+     "minimum": 0
+    }
+   },
+   "required": [
+    "obligationId"
+   ],
+   "additionalProperties": false,
+   "description": "Deterministic layout check. Uses rules array for intent assertions or snapshot/expectedSnapshotPath for normalized structural snapshot comparison. Native node bounds are physical pixels and are divided by viewport.transform (fallback physicalSize/logicalSize, then 1) into logical coordinates before rule evaluation."
+  },
+  "AuthorPlanCheckLayoutStep": {
+   "type": "object",
+   "properties": {
+    "operation": {
+     "type": "string",
+     "const": "check.layout"
+    },
+    "params": {
+     "$ref": "#/$defs/AuthorPlanCheckLayoutParams"
+    }
+   },
+   "required": [
+    "operation",
+    "params"
+   ],
+   "additionalProperties": false
   }
  },
  "x-methods": {
@@ -15986,13 +17049,21 @@
    "params": {
     "type": "object",
     "properties": {
-     "applications": {"type": "array", "items": {"$ref": "#/$defs/Application"}},
+     "applications": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/Application"
+      }
+     },
      "apps": {
       "type": "object",
       "description": "App IDs keyed by platform: android, harmony, ios:simulator or ios:physical.",
       "additionalProperties": true
      },
-     "appId": {"type": "string", "description": "Logical application identity shared across device platforms and case packages."},
+     "appId": {
+      "type": "string",
+      "description": "Logical application identity shared across device platforms and case packages."
+     },
      "root": {
       "type": "string",
       "description": "Existing project directory. Omit for a new managed workspace."
@@ -16020,8 +17091,16 @@
    "params": {
     "type": "object",
     "properties": {
-     "applications": {"type": "array", "items": {"$ref": "#/$defs/Application"}},
-     "appId": {"type": "string", "description": "Logical application identity shared across device platforms and case packages."},
+     "applications": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/Application"
+      }
+     },
+     "appId": {
+      "type": "string",
+      "description": "Logical application identity shared across device platforms and case packages."
+     },
      "workspaceId": {
       "type": "string",
       "description": "Workspace to update; defaults to the call workspace."
@@ -16398,7 +17477,12 @@
      },
      "direction": {
       "type": "string",
-      "enum": ["up", "down", "left", "right"],
+      "enum": [
+       "up",
+       "down",
+       "left",
+       "right"
+      ],
       "description": "Finger direction for one scroll gesture on the selected container. Up reveals later content."
      },
      "selector": {
@@ -16651,7 +17735,10 @@
     "properties": {
      "arguments": {
       "type": "object",
-      "additionalProperties": {"type": "string", "maxLength": 4096},
+      "additionalProperties": {
+       "type": "string",
+       "maxLength": 4096
+      },
       "description": "Portable non-secret test arguments for a prepared device."
      },
      "abilityName": {
@@ -16720,8 +17807,14 @@
    "params": {
     "type": "object",
     "properties": {
-     "appId": {"type":"string","minLength":1},
-     "collect": {"type":"boolean","description":"Collect registered TypeScript tests with their exact platform and runtime constraints."}
+     "appId": {
+      "type": "string",
+      "minLength": 1
+     },
+     "collect": {
+      "type": "boolean",
+      "description": "Collect registered TypeScript tests with their exact platform and runtime constraints."
+     }
     },
     "required": [],
     "additionalProperties": true
@@ -16969,38 +18062,235 @@
      },
      "step": {
       "type": "integer",
-      "description": "Step index whose screenshot becomes the baseline."
+      "description": "Step whose screenshot supplies the candidate."
      },
      "attempt": {
       "type": "integer",
       "minimum": 1,
       "description": "One-based attempt. Defaults to the representative attempt in the matrix."
+     },
+     "requireStable": {
+      "type": "boolean",
+      "description": "When true, reject capture unless an adjacent same-attempt screenshot or secondRunId frame stays within maxDiffRatio. When omitted, compare a same-state adjacent frame when one exists."
+     },
+     "maxDiffRatio": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Maximum differing-pixel ratio for stability. Defaults to 0.02 for secondRunId and 0.01 for an adjacent frame."
+     },
+     "secondRunId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Finished run whose same step screenshot must match this capture before a candidate is written."
+     },
+     "secondAttempt": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Attempt inside secondRunId. Defaults to the attempt being captured."
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "capture",
+       "list",
+       "approve",
+       "reject"
+      ],
+      "description": "Defaults to capture. Only approve publishes a baseline."
+     },
+     "baseline": {
+      "type": "string",
+      "minLength": 1
+     },
+     "candidateId": {
+      "type": "string",
+      "minLength": 1
+     },
+     "replace": {
+      "type": "boolean"
+     },
+     "reason": {
+      "type": "string"
+     },
+     "target": {
+      "type": "object",
+      "required": [
+       "selector"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "selector": {
+        "type": "object",
+        "minProperties": 1
+       },
+       "expand": {
+        "type": "array",
+        "minItems": 4,
+        "maxItems": 4,
+        "items": {
+         "type": "number",
+         "minimum": 0,
+         "maximum": 1
+        }
+       }
+      }
      }
     },
-    "required": [
-     "path",
-     "runId",
-     "cellId",
-     "step"
-    ],
-    "additionalProperties": true
+    "additionalProperties": false,
+    "oneOf": [
+     {
+      "properties": {
+       "path": {},
+       "runId": {},
+       "cellId": {},
+       "step": {},
+       "attempt": {},
+       "requireStable": {},
+       "maxDiffRatio": {},
+       "secondRunId": {},
+       "secondAttempt": {},
+       "baseline": {},
+       "target": {},
+       "action": {
+        "const": "capture"
+       }
+      },
+      "required": [
+       "path",
+       "runId",
+       "cellId",
+       "step"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "properties": {
+       "path": {},
+       "action": {
+        "const": "list"
+       }
+      },
+      "required": [
+       "action"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "properties": {
+       "path": {},
+       "candidateId": {},
+       "replace": {},
+       "baseline": {},
+       "action": {
+        "const": "approve"
+       }
+      },
+      "required": [
+       "action",
+       "candidateId"
+      ],
+      "additionalProperties": false
+     },
+     {
+      "properties": {
+       "path": {},
+       "candidateId": {},
+       "reason": {},
+       "action": {
+        "const": "reject"
+       }
+      },
+      "required": [
+       "action",
+       "candidateId"
+      ],
+      "additionalProperties": false
+     }
+    ]
    },
    "workspace": "required",
    "cli": "case baseline",
    "mcp": "vilox_case",
-   "description": "Save a run screenshot as a case baseline.",
+   "description": "Capture a baseline candidate, list candidates, approve or reject a candidate.",
    "mcpPolicy": "run",
    "result": {
     "type": "object",
     "properties": {
      "file": {
       "type": "string"
+     },
+     "candidateId": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "manifest": {
+      "type": "string"
+     },
+     "profileKey": {
+      "type": "string"
+     },
+     "sha256": {
+      "type": "string"
+     },
+     "sourceCandidate": {
+      "type": "string"
+     },
+     "approvedAt": {
+      "type": "string"
+     },
+     "manifestPath": {
+      "type": "string"
+     },
+     "imagePath": {
+      "type": "string"
+     },
+     "variant": {
+      "type": "string"
+     },
+     "replacedBackup": {
+      "type": "string"
+     },
+     "rejectedAt": {
+      "type": "string"
+     },
+     "action": {
+      "const": "list"
+     },
+     "candidates": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "profile": {
+      "type": "object"
+     },
+     "source": {
+      "type": "object"
+     },
+     "replaced": {
+      "type": "boolean"
      }
     },
-    "required": [
-     "file"
-    ],
-    "additionalProperties": false
+    "additionalProperties": false,
+    "oneOf": [
+     {
+      "required": [
+       "action",
+       "candidates"
+      ]
+     },
+     {
+      "required": [
+       "candidateId",
+       "status",
+       "file"
+      ]
+     }
+    ]
    }
   },
   "case.record.start": {
@@ -17010,7 +18300,11 @@
    "params": {
     "type": "object",
     "properties": {
-     "appId": {"type":"string","minLength":1,"description":"Logical ID of the application being recorded."},
+     "appId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Logical ID of the application being recorded."
+     },
      "deviceId": {
       "type": "string",
       "description": "Device whose actions are recorded."
@@ -18084,7 +19378,10 @@
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "type": "string", "minLength": 1 },
+      "items": {
+       "type": "string",
+       "minLength": 1
+      },
       "description": "Search only these declared source IDs. Use either sources or kinds."
      },
      "kinds": {
@@ -18126,19 +19423,41 @@
    "result": {
     "type": "object",
     "properties": {
-     "results": { "type": "array", "items": { "$ref": "#/$defs/ContextSearchResult" } },
-     "skipped": { "type": "integer", "minimum": 0 },
+     "results": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/ContextSearchResult"
+      }
+     },
+     "skipped": {
+      "type": "integer",
+      "minimum": 0
+     },
      "failures": {
       "type": "array",
       "items": {
        "type": "object",
-       "properties": { "source": { "type": "string" }, "error": { "type": "string" } },
-       "required": ["source", "error"],
+       "properties": {
+        "source": {
+         "type": "string"
+        },
+        "error": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "source",
+        "error"
+       ],
        "additionalProperties": false
       }
      }
     },
-    "required": ["results", "skipped", "failures"],
+    "required": [
+     "results",
+     "skipped",
+     "failures"
+    ],
     "additionalProperties": false
    }
   },
@@ -18149,7 +19468,11 @@
    "params": {
     "type": "object",
     "properties": {
-     "pluginId": {"type":"string","minLength":1,"description":"Context provider in the selected workspace. Required when more than one provider is available."},
+     "pluginId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Context provider in the selected workspace. Required when more than one provider is available."
+     },
      "ref": {
       "type": "string",
       "description": "Source reference returned by context.search, for example repo@<commit>:<path>."
@@ -18203,7 +19526,11 @@
       "type": "boolean",
       "description": "Explicit confirmation for this invocation after reviewing the destination and input. Omission does not authorize a guarded write."
      },
-     "pluginId": {"type":"string","minLength":1,"description":"Context provider in the selected workspace. Required when more than one provider is available."},
+     "pluginId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Context provider in the selected workspace. Required when more than one provider is available."
+     },
      "title": {
       "type": "string",
       "description": "Knowledge entry title."
@@ -19126,47 +20453,65 @@
       "items": {
        "type": "object",
        "properties": {
-        "pointId": {"type":"string","minLength":1},
+        "pointId": {
+         "type": "string",
+         "minLength": 1
+        },
         "expected": {
-        "type": "string",
-        "minLength": 1,
-        "description": "Reviewed expected outcome text. Required only for new test points whose basis is missing or user; author-backed points must repeat their persisted expected text when expected is given. Requirement or knowledge backed points never require it."
-       },
-       "acceptedChecks": {
-        "type": "array",
-       "description": "Engine-assigned checkId values from the point's suggested checks that the author accepts. Only checks still in status suggested require a decision; checks already accepted or rejected keep their persisted adjudication. The accepted observation, node and condition remain server-validated candidate facts, and visual candidates are bound to their observation alone with no node; expected may be overridden through checkReviews.",
-        "items": {"type": "string", "minLength": 1},
-        "uniqueItems": true
-       },
-       "rejectedChecks": {
-        "type": "array",
-        "description": "Engine-assigned checkId values explicitly rejected by the author. Rejected candidates are retained with status rejected and never influence generated assertions. Every suggested check for the point must appear in exactly one of acceptedChecks or rejectedChecks before it can influence generated assertions.",
-        "items": {"type": "string", "minLength": 1},
-        "uniqueItems": true
-       },
-       "checkReviews": {
-        "type": "array",
-        "description": "Expectation overrides for accepted checks. Only expected may be reviewed; observationId, nodeRef and condition remain server-validated candidate facts. The override must keep the type its condition requires: a string for text, inputValue and visual, non-empty for visual; a boolean for checked.",
-        "items": {
-         "type": "object",
-         "properties": {
-          "checkId": {"type": "string", "minLength": 1},
-          "expected": {
-           "oneOf": [
-            {"type": "string"},
-            {"type": "boolean"}
-           ]
-          }
+         "type": "string",
+         "minLength": 1,
+         "description": "Reviewed expected outcome text. Required only for new test points whose basis is missing or user; author-backed points must repeat their persisted expected text when expected is given. Requirement or knowledge backed points never require it."
+        },
+        "acceptedChecks": {
+         "type": "array",
+         "description": "Engine-assigned checkId values from the point's suggested checks that the author accepts. Only checks still in status suggested require a decision; checks already accepted or rejected keep their persisted adjudication. The accepted observation, node and condition remain server-validated candidate facts, and visual candidates are bound to their observation alone with no node; expected may be overridden through checkReviews.",
+         "items": {
+          "type": "string",
+          "minLength": 1
          },
-         "required": [
-          "checkId",
-          "expected"
-         ],
-         "additionalProperties": false
+         "uniqueItems": true
+        },
+        "rejectedChecks": {
+         "type": "array",
+         "description": "Engine-assigned checkId values explicitly rejected by the author. Rejected candidates are retained with status rejected and never influence generated assertions. Every suggested check for the point must appear in exactly one of acceptedChecks or rejectedChecks before it can influence generated assertions.",
+         "items": {
+          "type": "string",
+          "minLength": 1
+         },
+         "uniqueItems": true
+        },
+        "checkReviews": {
+         "type": "array",
+         "description": "Expectation overrides for accepted checks. Only expected may be reviewed; observationId, nodeRef and condition remain server-validated candidate facts. The override must keep the type its condition requires: a string for text, inputValue and visual, non-empty for visual; a boolean for checked.",
+         "items": {
+          "type": "object",
+          "properties": {
+           "checkId": {
+            "type": "string",
+            "minLength": 1
+           },
+           "expected": {
+            "oneOf": [
+             {
+              "type": "string"
+             },
+             {
+              "type": "boolean"
+             }
+            ]
+           }
+          },
+          "required": [
+           "checkId",
+           "expected"
+          ],
+          "additionalProperties": false
+         }
         }
-       }
        },
-       "required": ["pointId"],
+       "required": [
+        "pointId"
+       ],
        "additionalProperties": false
       }
      },
@@ -19277,7 +20622,11 @@
       "description": "Fixed session target {deviceId, app}. workspaceId must match the request workspace when present.",
       "additionalProperties": true
      },
-     "appId": {"type":"string","minLength":1,"description":"Logical application ID for the session and its generated case."},
+     "appId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Logical application ID for the session and its generated case."
+     },
      "library": {
       "type": "boolean",
       "description": "Read-only conversation across accessible applications. Excludes execution and live exploration."
@@ -19318,7 +20667,9 @@
    "result": {
     "type": "object",
     "properties": {
-     "draftAvailability": {"$ref":"#/$defs/AgentDraftAvailability"}
+     "draftAvailability": {
+      "$ref": "#/$defs/AgentDraftAvailability"
+     }
     },
     "additionalProperties": true
    }
@@ -19327,17 +20678,43 @@
    "scope": "view",
    "mutates": false,
    "human": false,
-   "params": {"$ref":"#/$defs/AgentDraftRequest"},
-   "workspace":"required",
-   "cli":"agent draft",
-   "mcp":"vilox_agent",
-   "description":"Preview TypeScript from recorded actions and explicit author checks, including auditable provenance, without writing or executing a case. Visual checks emit context.agent.check for model review; previews stay verified=false.",
-   "mcpPolicy":"view",
-   "result":{
-    "type":"object",
-    "properties":{"sessionRevision":{"type":"integer","minimum":1},"source":{"type":"string"},"verified":{"type":"boolean","const":false},"checkCount":{"type":"integer","minimum":0},"provenance":{"$ref":"#/$defs/AgentDraftProvenance"}},
-    "required":["source","verified","checkCount","provenance"],
-    "additionalProperties":false
+   "params": {
+    "$ref": "#/$defs/AgentDraftRequest"
+   },
+   "workspace": "required",
+   "cli": "agent draft",
+   "mcp": "vilox_agent",
+   "description": "Preview TypeScript from recorded actions and explicit author checks, including auditable provenance, without writing or executing a case. Visual checks emit context.agent.check for model review; previews stay verified=false.",
+   "mcpPolicy": "view",
+   "result": {
+    "type": "object",
+    "properties": {
+     "sessionRevision": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "source": {
+      "type": "string"
+     },
+     "verified": {
+      "type": "boolean",
+      "const": false
+     },
+     "checkCount": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "provenance": {
+      "$ref": "#/$defs/AgentDraftProvenance"
+     }
+    },
+    "required": [
+     "source",
+     "verified",
+     "checkCount",
+     "provenance"
+    ],
+    "additionalProperties": false
    }
   },
   "agent.evidence": {
@@ -19352,21 +20729,45 @@
    "params": {
     "type": "object",
     "properties": {
-     "sessionId": {"type":"string","minLength":1},
-     "evidenceId": {"type":"string","minLength":1}
+     "sessionId": {
+      "type": "string",
+      "minLength": 1
+     },
+     "evidenceId": {
+      "type": "string",
+      "minLength": 1
+     }
     },
-    "required":["sessionId","evidenceId"],
-    "additionalProperties":false
+    "required": [
+     "sessionId",
+     "evidenceId"
+    ],
+    "additionalProperties": false
    },
    "result": {
-    "type":"object",
-    "properties":{
-     "kind":{"type":"string","enum":["tree","dom_snapshot","screenshot"]},
-     "mediaType":{"type":"string"},
-     "bodyBase64":{"type":"string"}
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "tree",
+       "dom_snapshot",
+       "screenshot"
+      ]
+     },
+     "mediaType": {
+      "type": "string"
+     },
+     "bodyBase64": {
+      "type": "string"
+     }
     },
-    "required":["kind","mediaType","bodyBase64"],
-    "additionalProperties":false
+    "required": [
+     "kind",
+     "mediaType",
+     "bodyBase64"
+    ],
+    "additionalProperties": false
    }
   },
   "agent.get": {
@@ -19394,7 +20795,9 @@
    "result": {
     "type": "object",
     "properties": {
-     "draftAvailability": {"$ref":"#/$defs/AgentDraftAvailability"}
+     "draftAvailability": {
+      "$ref": "#/$defs/AgentDraftAvailability"
+     }
     },
     "additionalProperties": true
    }
@@ -19411,7 +20814,8 @@
      },
      "archived": {
       "type": "boolean"
-     }},
+     }
+    },
     "required": [],
     "additionalProperties": true
    },
@@ -19440,12 +20844,35 @@
       "type": "boolean",
       "description": "Return the persisted session immediately. Use agent.get for progress and agent.cancel to stop this turn."
      },
-     "sessionId": {"type":"string","minLength":1,"description":"Session paused for input."},
-     "observationId": {"type":"string","minLength":1,"description":"Current observation from this session."},
-     "nodeRef": {"type":"integer","minimum":1,"description":"Node chosen by the operator on the current screen."},
-     "action": {"type":"string","enum":["tap","longPress"]}
+     "sessionId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Session paused for input."
+     },
+     "observationId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Current observation from this session."
+     },
+     "nodeRef": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Node chosen by the operator on the current screen."
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "tap",
+       "longPress"
+      ]
+     }
     },
-    "required": ["sessionId","observationId","nodeRef","action"],
+    "required": [
+     "sessionId",
+     "observationId",
+     "nodeRef",
+     "action"
+    ],
     "additionalProperties": false
    },
    "workspace": "optional",
@@ -19453,7 +20880,10 @@
    "mcp": "vilox_agent",
    "description": "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.",
    "mcpPolicy": "run",
-   "result": {"type":"object","additionalProperties":true}
+   "result": {
+    "type": "object",
+    "additionalProperties": true
+   }
   },
   "agent.localInput": {
    "lifetime": "caller",
@@ -19467,16 +20897,49 @@
       "type": "boolean",
       "description": "Return the persisted session immediately. Use agent.get for progress and agent.cancel to stop this turn."
      },
-     "sessionId": {"type":"string","minLength":1,"description":"Session paused for local protected input."},
-     "observationId": {"type":"string","minLength":1,"description":"Current observation from this session."},
-     "nodeRef": {"type":"integer","minimum":1,"description":"Protected editable node chosen on the current screen."},
-     "text": {"type":"string","description":"Protected input content for this session. Supply it only through the local same-user channel; it is never persisted."},
-     "expectedText": {"type":"string","description":"Optional full value expected after this input. Only for a named, non-secret test field with unknown platform protection. Compared locally on the immediate readback. Only the comparison outcome and input call reference are recorded. Never use for passwords."},
-     "replace": {"type":"boolean","default":false,"description":"Replace the current input value instead of appending. Defaults to false."},
-     "slot": {"type":"string","description":"Optional non-sensitive slot name supplied by the caller to identify the field's business meaning."},
-     "finalForField": {"type":"boolean","description":"After successful entry, close this named field to further local input requests for the current user turn. Does not establish submission or success."}
+     "sessionId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Session paused for local protected input."
+     },
+     "observationId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Current observation from this session."
+     },
+     "nodeRef": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Protected editable node chosen on the current screen."
+     },
+     "text": {
+      "type": "string",
+      "description": "Protected input content for this session. Supply it only through the local same-user channel; it is never persisted."
+     },
+     "expectedText": {
+      "type": "string",
+      "description": "Optional full value expected after this input. Only for a named, non-secret test field with unknown platform protection. Compared locally on the immediate readback. Only the comparison outcome and input call reference are recorded. Never use for passwords."
+     },
+     "replace": {
+      "type": "boolean",
+      "default": false,
+      "description": "Replace the current input value instead of appending. Defaults to false."
+     },
+     "slot": {
+      "type": "string",
+      "description": "Optional non-sensitive slot name supplied by the caller to identify the field's business meaning."
+     },
+     "finalForField": {
+      "type": "boolean",
+      "description": "After successful entry, close this named field to further local input requests for the current user turn. Does not establish submission or success."
+     }
     },
-    "required": ["sessionId","observationId","nodeRef","text"],
+    "required": [
+     "sessionId",
+     "observationId",
+     "nodeRef",
+     "text"
+    ],
     "additionalProperties": false
    },
    "workspace": "optional",
@@ -19484,7 +20947,10 @@
    "mcp": "",
    "description": "Only for a paused live session; enters protected input locally, records a value-free action fact, observes readback and resumes the loop.",
    "mcpPolicy": "",
-   "result": {"type":"object","additionalProperties":true}
+   "result": {
+    "type": "object",
+    "additionalProperties": true
+   }
   },
   "agent.update": {
    "scope": "run",
@@ -20289,10 +21755,18 @@
       "type": "object",
       "description": "Change one application without renewing or removing other declarations.",
       "properties": {
-       "appId": {"type":"string","minLength":1},
-       "enabled": {"type":"boolean"}
+       "appId": {
+        "type": "string",
+        "minLength": 1
+       },
+       "enabled": {
+        "type": "boolean"
+       }
       },
-      "required": ["appId","enabled"],
+      "required": [
+       "appId",
+       "enabled"
+      ],
       "additionalProperties": false
      },
      "appIds": {
@@ -20316,7 +21790,9 @@
    "mcp": "",
    "mcpPolicy": "",
    "description": "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.",
-   "result": {"$ref":"#/$defs/Workspace"}
+   "result": {
+    "$ref": "#/$defs/Workspace"
+   }
   },
   "workspace.reveal": {
    "scope": "view",

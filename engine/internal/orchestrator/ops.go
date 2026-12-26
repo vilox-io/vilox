@@ -81,7 +81,7 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 	// case deadline to reads without interrupting already dispatched input.
 	opCtx := ctx
 	switch operation {
-	case "observe", "artifact.screenshot", "check.ui", "check.visual", "agent.check", "wait", "native.read":
+	case "observe", "artifact.screenshot", "check.ui", "check.visual", "check.visualHealth", "check.layout", "vision.ground", "agent.check", "wait", "native.read":
 		deadline, _ := c.execution.Deadline()
 		bounded, cancel := context.WithDeadline(ctx, deadline)
 		defer cancel()
@@ -141,6 +141,10 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		return o.checkNetwork(ctx, c, params)
 	case "check.visual":
 		return o.checkVisual(ctx, c, params)
+	case "check.visualHealth":
+		return o.checkVisualHealth(ctx, c, params)
+	case "check.layout":
+		return o.checkLayout(ctx, c, params)
 	case "check.web":
 		return o.checkWeb(ctx, c, params)
 	case "web.targets", "web.bind", "web.inspect":
@@ -183,6 +187,8 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		return o.nativeReadOperation(ctx, c, params)
 	case "artifact.screenshot":
 		return o.artifactScreenshot(ctx, c, params)
+	case "vision.ground":
+		return o.visionGround(ctx, c, params)
 	case "artifact.attach":
 		return o.artifactAttach(c, params)
 	case "fixture.open", "fixture.close":
@@ -1140,7 +1146,27 @@ func fixtureOperation(operation string, params map[string]any) stepOutcome {
 func (o *Orchestrator) artifactScreenshot(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	selector, ok := params["selector"]
 	if !ok {
-		return stepOutcome{Err: errors.New("ARTIFACT_SELECTOR_REQUIRED")}
+		_, raw, err := c.observeCombined(ctx)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		if len(raw.Screenshot) == 0 || o.Evidence == nil {
+			return stepOutcome{Err: errors.New("SCREENSHOT_UNAVAILABLE")}
+		}
+		full, err := png.Decode(bytes.NewReader(raw.Screenshot))
+		if err != nil {
+			return stepOutcome{Err: errors.New("SCREENSHOT_UNAVAILABLE")}
+		}
+		item, err := c.putEvidence("screenshot", raw.Screenshot)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		frame := full.Bounds()
+		return stepOutcome{Value: map[string]any{
+			"evidenceId": item.EvidenceID,
+			"base64":     base64.StdEncoding.EncodeToString(raw.Screenshot),
+			"bounds":     []int{frame.Min.X, frame.Min.Y, frame.Max.X, frame.Max.Y},
+		}}
 	}
 	observation, raw, err := c.observeCombined(ctx)
 	if err != nil {

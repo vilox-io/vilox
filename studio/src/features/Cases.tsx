@@ -1835,16 +1835,16 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                 {baselineFile ? (
                   <p className="case-baseline-file"><ImageIcon size={14} strokeWidth={1.75} /><code>{baselineFile}</code></p>
                 ) : (
-                  <p className="case-muted-line">基线存放在用例同级目录。</p>
+                  <p className="case-muted-line">候选在暂存区，发布后写入正式基线。</p>
                 )}
                 <Button
                   size="sm"
                   variant="secondary"
                   icon={<ImageIcon size={16} strokeWidth={1.75} />}
-                  disabled={!online || !baselineRunId}
-                  disabledReason={!baselineRunId ? "这个用例还没有运行记录" : undefined}
+                  disabled={!online}
+                  disabledReason={!online ? "引擎未连接" : undefined}
                   onClick={() => setModal("baseline")}
-                >从运行设置基线</Button>
+                >审核基线</Button>
               </section>
               <section className="case-property-section">
                 <h3>操作</h3>
@@ -1923,7 +1923,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
             onSaved={file => {
               if (editor.current.workspace !== selectedWorkspace) return;
               setBaselineFile(file);
-              toast("已设为基线", "ok");
+              toast("已发布基线", "ok");
             }}
           />
           <RecordingDrawer

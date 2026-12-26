@@ -2239,12 +2239,47 @@
           "$ref": "#/$defs/SelectorDescendant"
         },
         {
+          "$ref": "#/$defs/SelectorChild"
+        },
+        {
+          "$ref": "#/$defs/SelectorAncestor"
+        },
+        {
+          "$ref": "#/$defs/SelectorSibling"
+        },
+        {
           "$ref": "#/$defs/SelectorFilter"
         },
         {
           "$ref": "#/$defs/SelectorNth"
         }
       ]
+    },
+    "SelectorAncestor": {
+      "type": "object",
+      "description": "Selects ancestors of nodes matching locator, ordered nearest first. Optional match filters candidates before applying the zero-based axis index.",
+      "properties": {
+        "kind": {
+          "const": "ancestor"
+        },
+        "locator": {
+          "$ref": "#/$defs/Selector"
+        },
+        "match": {
+          "$ref": "#/$defs/Selector"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": -10000,
+          "maximum": 10000,
+          "x-preserve-presence": true
+        }
+      },
+      "required": [
+        "kind",
+        "locator"
+      ],
+      "additionalProperties": false
     },
     "SelectorAnd": {
       "type": "object",
@@ -2264,6 +2299,33 @@
       "required": [
         "kind",
         "locators"
+      ],
+      "additionalProperties": false
+    },
+    "SelectorChild": {
+      "type": "object",
+      "description": "Selects direct children of nodes matching parent. Optional index selects the nth matching child per parent in document order, zero-based; negative indexes count from the end.",
+      "properties": {
+        "kind": {
+          "const": "child"
+        },
+        "parent": {
+          "$ref": "#/$defs/Selector"
+        },
+        "locator": {
+          "$ref": "#/$defs/Selector"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": -10000,
+          "maximum": 10000,
+          "x-preserve-presence": true
+        }
+      },
+      "required": [
+        "kind",
+        "parent",
+        "locator"
       ],
       "additionalProperties": false
     },
@@ -2451,6 +2513,40 @@
       "required": [
         "kind",
         "locators"
+      ],
+      "additionalProperties": false
+    },
+    "SelectorSibling": {
+      "type": "object",
+      "description": "Selects following or preceding siblings of nodes matching locator, ordered nearest first. Optional match filters candidates before applying the zero-based axis index.",
+      "properties": {
+        "kind": {
+          "const": "sibling"
+        },
+        "locator": {
+          "$ref": "#/$defs/Selector"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "following",
+            "preceding"
+          ]
+        },
+        "match": {
+          "$ref": "#/$defs/Selector"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": -10000,
+          "maximum": 10000,
+          "x-preserve-presence": true
+        }
+      },
+      "required": [
+        "kind",
+        "locator",
+        "direction"
       ],
       "additionalProperties": false
     },

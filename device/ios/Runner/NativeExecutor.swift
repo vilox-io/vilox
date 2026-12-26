@@ -8,6 +8,17 @@ import CryptoKit
 // read cannot move that anchor, even when the accessibility frame agrees.
 private enum NativeHitPointGuard {
     enum Failure: Error { case invalid, changed }
+    static func currentTheme() -> String {
+        if UITraitCollection.current.userInterfaceStyle == .dark { return "dark" }
+        return "light"
+    }
+    static func viewportFontScale() -> Double {
+        Double(UIFont.preferredFont(forTextStyle: .body).pointSize) / 17.0
+    }
+    static func viewportLocale() -> String {
+        Locale.current.identifier.isEmpty ? "default" : Locale.current.identifier
+    }
+
     static func point(source: [Double]?, live: [Double]?, bounds: [Int], viewport: [String: Any]) throws -> CGPoint {
         guard let source, let live, source.count == 2, live.count == 2,
               source.allSatisfy({ $0.isFinite }), live.allSatisfy({ $0.isFinite }) else { throw Failure.invalid }
@@ -338,7 +349,10 @@ final class NativeExecutor {
         let viewport: [String: Any] = ["physicalSize": [width, height],
                                       "logicalSize": [Int(logicalWidth), Int(logicalHeight)],
                                       "orientation": width > height ? "landscape" : "portrait",
-                                      "transform": [scaleX, 0, 0, scaleY, 0, 0]]
+                                      "transform": [scaleX, 0, 0, scaleY, 0, 0],
+                                      "fontScale": NativeHitPointGuard.viewportFontScale(),
+                                      "locale": NativeHitPointGuard.viewportLocale(),
+                                      "theme": NativeHitPointGuard.currentTheme()]
         for (index, point) in hitPoints {
             guard let bounds = nodes[index]["bounds"] as? [Int],
                   (try? NativeHitPointGuard.point(source: point, live: point, bounds: bounds, viewport: viewport)) != nil else {
@@ -512,7 +526,10 @@ final class NativeExecutor {
             "appContext": foreground ? app : "unknown", "treeStructure": "hierarchical", "treeComplete": foreground,
             "tree": projected.tree, "viewport": ["physicalSize": [width, height],
                 "logicalSize": [Int(logicalWidth), Int(logicalHeight)],
-                "orientation": width > height ? "landscape" : "portrait", "transform": [scaleX, 0, 0, scaleY, 0, 0]]]
+                "orientation": width > height ? "landscape" : "portrait", "transform": [scaleX, 0, 0, scaleY, 0, 0],
+                "fontScale": NativeHitPointGuard.viewportFontScale(),
+                "locale": NativeHitPointGuard.viewportLocale(),
+                "theme": NativeHitPointGuard.currentTheme()]]
         if includeVisibility {
             // A targeted visibility read does not inventory unrelated keyboards.
             // Full V still supplies its additional known inventory as before.

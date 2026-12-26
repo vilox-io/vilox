@@ -5,8 +5,8 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "69522a2eb33859dfd213a591cb59867c7aa7c29c9fdeba66884e52efec2132a1"
-const NativeSchemaHash = "b58dfe3b1ababc9b8aefbf2feacdca6c2d1d5839ef6189c7c311d7d662340e9e"
+const SchemaHash = "9881e587777fe911e1538a158754d5f20d6550434cb199cbe9336608d7d3935b"
+const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
 const RPCResponseBytes = 67108864
@@ -187,7 +187,7 @@ type AttemptArtifactScreenshot struct {
 	Params    AttemptArtifactScreenshotParams `json:"params"`
 }
 type AttemptArtifactScreenshotParams struct {
-	Selector Selector `json:"selector"`
+	Selector Selector `json:"selector,omitempty,omitzero"`
 }
 type AttemptAttachment struct {
 	Name        string  `json:"name"`
@@ -227,6 +227,26 @@ type AttemptCheckBackendParams struct {
 	Path         string `json:"path"`
 	Expected     any    `json:"expected,omitempty,omitzero"`
 	Origin       string `json:"origin,omitempty,omitzero"`
+}
+type AttemptCheckLayout struct {
+	AttemptID string                   `json:"attemptId"`
+	Operation any                      `json:"operation"`
+	Params    AttemptCheckLayoutParams `json:"params"`
+}
+type AttemptCheckLayoutParams struct {
+	ObligationID         string             `json:"obligationId"`
+	Root                 Selector           `json:"root,omitempty,omitzero"`
+	Rules                []LayoutRule       `json:"rules,omitempty,omitzero"`
+	Snapshot             LayoutSnapshotNode `json:"snapshot,omitempty,omitzero"`
+	ExpectedSnapshotPath string             `json:"expectedSnapshotPath,omitempty,omitzero"`
+	IgnoreSelectors      []Selector         `json:"ignoreSelectors,omitempty,omitzero"`
+	IgnoreTextSelectors  []Selector         `json:"ignoreTextSelectors,omitempty,omitzero"`
+	CoordinateSpace      string             `json:"coordinateSpace,omitempty,omitzero"`
+	Tolerance            float64            `json:"tolerance,omitempty,omitzero"`
+	CompareText          bool               `json:"compareText,omitempty,omitzero"`
+	Order                map[string]any     `json:"order,omitempty,omitzero"`
+	MaxExtraNodes        int64              `json:"maxExtraNodes,omitempty,omitzero"`
+	MaxMissingNodes      int64              `json:"maxMissingNodes,omitempty,omitzero"`
 }
 type AttemptCheckNetwork struct {
 	AttemptID string                    `json:"attemptId"`
@@ -268,9 +288,19 @@ type AttemptCheckVisual struct {
 	Operation any                      `json:"operation"`
 	Params    AttemptCheckVisualParams `json:"params"`
 }
+type AttemptCheckVisualHealth struct {
+	AttemptID string                         `json:"attemptId"`
+	Operation any                            `json:"operation"`
+	Params    AttemptCheckVisualHealthParams `json:"params"`
+}
+type AttemptCheckVisualHealthParams struct {
+	ObligationID string              `json:"obligationId"`
+	Options      VisualHealthOptions `json:"options,omitempty,omitzero"`
+}
 type AttemptCheckVisualParams struct {
-	ObligationID string `json:"obligationId"`
-	Baseline     string `json:"baseline"`
+	ObligationID string               `json:"obligationId"`
+	Baseline     string               `json:"baseline"`
+	Options      VisualCompareOptions `json:"options,omitempty,omitzero"`
 }
 type AttemptCheckWeb struct {
 	AttemptID string                `json:"attemptId"`
@@ -608,6 +638,17 @@ type AttemptTypeParams struct {
 	InputID       string   `json:"inputId"`
 	ObservationID string   `json:"observationId,omitempty,omitzero"`
 }
+type AttemptVisionGround struct {
+	AttemptID string                    `json:"attemptId"`
+	Operation any                       `json:"operation"`
+	Params    AttemptVisionGroundParams `json:"params"`
+}
+type AttemptVisionGroundParams struct {
+	EvidenceID string         `json:"evidenceId"`
+	Query      string         `json:"query"`
+	Region     map[string]any `json:"region,omitempty,omitzero"`
+	MaxResults int64          `json:"maxResults,omitempty,omitzero"`
+}
 type AttemptWait struct {
 	AttemptID string            `json:"attemptId"`
 	Operation any               `json:"operation"`
@@ -732,6 +773,25 @@ type AuthorPlanCheckBackendStep struct {
 	Operation string                       `json:"operation"`
 	Params    AuthorPlanCheckBackendParams `json:"params"`
 }
+type AuthorPlanCheckLayoutParams struct {
+	ObligationID         string             `json:"obligationId"`
+	Root                 Selector           `json:"root,omitempty,omitzero"`
+	Rules                []LayoutRule       `json:"rules,omitempty,omitzero"`
+	Snapshot             LayoutSnapshotNode `json:"snapshot,omitempty,omitzero"`
+	ExpectedSnapshotPath string             `json:"expectedSnapshotPath,omitempty,omitzero"`
+	IgnoreSelectors      []Selector         `json:"ignoreSelectors,omitempty,omitzero"`
+	IgnoreTextSelectors  []Selector         `json:"ignoreTextSelectors,omitempty,omitzero"`
+	CoordinateSpace      string             `json:"coordinateSpace,omitempty,omitzero"`
+	Tolerance            float64            `json:"tolerance,omitempty,omitzero"`
+	CompareText          bool               `json:"compareText,omitempty,omitzero"`
+	Order                map[string]any     `json:"order,omitempty,omitzero"`
+	MaxExtraNodes        int64              `json:"maxExtraNodes,omitempty,omitzero"`
+	MaxMissingNodes      int64              `json:"maxMissingNodes,omitempty,omitzero"`
+}
+type AuthorPlanCheckLayoutStep struct {
+	Operation string                      `json:"operation"`
+	Params    AuthorPlanCheckLayoutParams `json:"params"`
+}
 type AuthorPlanCheckNetworkParams struct {
 	ObligationID string `json:"obligationId"`
 	Rule         string `json:"rule"`
@@ -762,9 +822,15 @@ type AuthorPlanCheckValueStep struct {
 	Operation string                     `json:"operation"`
 	Params    AuthorPlanCheckValueParams `json:"params"`
 }
+type AuthorPlanCheckVisualHealthParams = AttemptCheckVisualHealthParams
+type AuthorPlanCheckVisualHealthStep struct {
+	Operation string                            `json:"operation"`
+	Params    AuthorPlanCheckVisualHealthParams `json:"params"`
+}
 type AuthorPlanCheckVisualParams struct {
-	ObligationID string `json:"obligationId"`
-	Baseline     string `json:"baseline"`
+	ObligationID string               `json:"obligationId"`
+	Baseline     string               `json:"baseline"`
+	Options      VisualCompareOptions `json:"options,omitempty,omitzero"`
 }
 type AuthorPlanCheckVisualStep struct {
 	Operation string                      `json:"operation"`
@@ -1496,6 +1562,50 @@ type LabInstallResult struct {
 	Version   string    `json:"version"`
 	Tag       string    `json:"tag"`
 	Platforms []string  `json:"platforms"`
+}
+type LayoutCheckSpec struct {
+	Root                 Selector           `json:"root,omitempty,omitzero"`
+	Rules                []LayoutRule       `json:"rules,omitempty,omitzero"`
+	Snapshot             LayoutSnapshotNode `json:"snapshot,omitempty,omitzero"`
+	ExpectedSnapshotPath string             `json:"expectedSnapshotPath,omitempty,omitzero"`
+	IgnoreSelectors      []Selector         `json:"ignoreSelectors,omitempty,omitzero"`
+	IgnoreTextSelectors  []Selector         `json:"ignoreTextSelectors,omitempty,omitzero"`
+	CoordinateSpace      string             `json:"coordinateSpace,omitempty,omitzero"`
+	Tolerance            float64            `json:"tolerance,omitempty,omitzero"`
+	CompareText          bool               `json:"compareText,omitempty,omitzero"`
+	Order                map[string]any     `json:"order,omitempty,omitzero"`
+	MaxExtraNodes        int64              `json:"maxExtraNodes,omitempty,omitzero"`
+	MaxMissingNodes      int64              `json:"maxMissingNodes,omitempty,omitzero"`
+}
+type LayoutPadding = any
+type LayoutRule struct {
+	Type       string        `json:"type"`
+	ID         string        `json:"id,omitempty,omitzero"`
+	Selector   Selector      `json:"selector"`
+	Container  Selector      `json:"container,omitempty,omitzero"`
+	Other      Selector      `json:"other,omitempty,omitzero"`
+	Others     []Selector    `json:"others,omitempty,omitzero"`
+	Padding    LayoutPadding `json:"padding,omitempty,omitzero"`
+	Edge       string        `json:"edge,omitempty,omitzero"`
+	MinGap     float64       `json:"minGap,omitempty,omitzero"`
+	MaxGap     float64       `json:"maxGap,omitempty,omitzero"`
+	Tolerance  float64       `json:"tolerance,omitempty,omitzero"`
+	AllVisible bool          `json:"allVisible,omitempty,omitzero"`
+	MinWidth   float64       `json:"minWidth,omitempty,omitzero"`
+	MinHeight  float64       `json:"minHeight,omitempty,omitzero"`
+	Min        int64         `json:"min,omitempty,omitzero"`
+	Max        int64         `json:"max,omitempty,omitzero"`
+	Exact      int64         `json:"exact,omitempty,omitzero"`
+}
+type LayoutSelector = Selector
+type LayoutSnapshotNode struct {
+	Role     string               `json:"role,omitempty,omitzero"`
+	Type     string               `json:"type,omitempty,omitzero"`
+	Text     string               `json:"text,omitempty,omitzero"`
+	ID       string               `json:"id,omitempty,omitzero"`
+	Visible  bool                 `json:"visible,omitempty,omitzero"`
+	Bounds   []float64            `json:"bounds,omitempty,omitzero"`
+	Children []LayoutSnapshotNode `json:"children,omitempty,omitzero"`
 }
 type MockAck struct {
 	Ok bool `json:"ok"`
@@ -2566,9 +2676,21 @@ type ScreenTicket struct {
 	Evidence  bool   `json:"evidence"`
 }
 type Selector = any
+type SelectorAncestor struct {
+	Kind    any      `json:"kind"`
+	Locator Selector `json:"locator"`
+	Match   Selector `json:"match,omitempty,omitzero"`
+	Index   *int64   `json:"index,omitempty,omitzero"`
+}
 type SelectorAnd struct {
 	Kind     any        `json:"kind"`
 	Locators []Selector `json:"locators"`
+}
+type SelectorChild struct {
+	Kind    any      `json:"kind"`
+	Parent  Selector `json:"parent"`
+	Locator Selector `json:"locator"`
+	Index   *int64   `json:"index,omitempty,omitzero"`
 }
 type SelectorDescendant struct {
 	Kind     any      `json:"kind"`
@@ -2621,6 +2743,13 @@ type SelectorQueryResult struct {
 	NodeIDs            []string `json:"nodeIds"`
 	Complete           bool     `json:"complete"`
 	UnavailableReasons []string `json:"unavailableReasons"`
+}
+type SelectorSibling struct {
+	Kind      any      `json:"kind"`
+	Locator   Selector `json:"locator"`
+	Direction string   `json:"direction"`
+	Match     Selector `json:"match,omitempty,omitzero"`
+	Index     *int64   `json:"index,omitempty,omitzero"`
 }
 type ServiceStatus struct {
 	Installed bool   `json:"installed"`
@@ -2739,6 +2868,25 @@ type Verdict struct {
 	ExitCode int64    `json:"exitCode"`
 	Reasons  []string `json:"reasons"`
 	Flags    []string `json:"flags"`
+}
+type VisualCompareOptions struct {
+	Comparator        string           `json:"comparator,omitempty,omitzero"`
+	Threshold         float64          `json:"threshold,omitempty,omitzero"`
+	Antialiasing      bool             `json:"antialiasing,omitempty,omitzero"`
+	MaxDiffRatio      float64          `json:"maxDiffRatio,omitempty,omitzero"`
+	CropMargins       []float64        `json:"cropMargins,omitempty,omitzero"`
+	IgnoreRegions     []map[string]any `json:"ignoreRegions,omitempty,omitzero"`
+	Target            map[string]any   `json:"target,omitempty,omitzero"`
+	CanonicalProfiles []string         `json:"canonicalProfiles,omitempty,omitzero"`
+	AllowProfileSkip  bool             `json:"allowProfileSkip,omitempty,omitzero"`
+}
+type VisualHealthOptions struct {
+	Target           map[string]any   `json:"target,omitempty,omitzero"`
+	MinStdDev        float64          `json:"minStdDev,omitempty,omitzero"`
+	MaxDominantRatio float64          `json:"maxDominantRatio,omitempty,omitzero"`
+	MinUniqueColors  int64            `json:"minUniqueColors,omitempty,omitzero"`
+	MinContrast      float64          `json:"minContrast,omitempty,omitzero"`
+	IgnoreRegions    []map[string]any `json:"ignoreRegions,omitempty,omitzero"`
 }
 type WebAction struct {
 	App       string      `json:"app"`
@@ -2909,7 +3057,7 @@ var Methods = map[string]MethodInfo{
 	"case.delete":            {"run", true, false, "required", "case delete", "vilox_case", "run", "Delete a case file.", "rpc", false},
 	"case.check":             {"view", false, false, "required", "case check", "vilox_case", "view", "Type-check and collect a case file.", "rpc", false},
 	"case.qualify":           {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run a case twice without a model to verify it.", "rpc", false},
-	"case.baseline":          {"run", true, false, "required", "case baseline", "vilox_case", "run", "Save a run screenshot as a case baseline.", "rpc", false},
+	"case.baseline":          {"run", true, false, "required", "case baseline", "vilox_case", "run", "Capture a baseline candidate, list candidates, approve or reject a candidate.", "rpc", false},
 	"case.record.start":      {"control.manual", true, false, "required", "case record start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
 	"case.record.stop":       {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording and save the case file.", "rpc", false},
 	"run.start":              {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices. With requireDevicesIdle, occupied, offline, or unprepared devices reject the request before a run is created or queued.", "rpc", false},
@@ -3004,4 +3152,4 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
 
-var NativeSourceHashes = map[string]string{"android": "4344a24b0dbcf1a8a6770ba89ab2ab71539259327f2cce5c81fd2355deb7d876", "ios": "51154b501213136deb20191b31b139ba8efcd8dad6bb0288dda57d750862b77e", "harmony": "aaa34c674666e344e964204731e75b33b2c7343e2f11e43d801a5e754f55c18e"}
+var NativeSourceHashes = map[string]string{"android": "7d8f46286a133a0159b416a55e633c8b7a4fb9d083ccdff0a65f107f7914a2c6", "ios": "87109a32f5ce64ed04d8f60ffe028403e8164dccae3d3f25e7c81f296f10d227", "harmony": "9315ca8df7e8589413fd832345151b4b3184cf0c524c1f3f78bf1c7fd885231c"}

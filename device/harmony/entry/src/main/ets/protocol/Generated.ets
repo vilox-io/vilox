@@ -257,9 +257,21 @@ export interface NativeTargetGuard {
 }
 export type ObservationProjection = string;
 export type Selector = Object;
+export interface SelectorAncestor {
+  kind: Object;
+  locator: Selector;
+  match?: Selector;
+  index?: number;
+}
 export interface SelectorAnd {
   kind: Object;
   locators: Array<Selector>;
+}
+export interface SelectorChild {
+  kind: Object;
+  parent: Selector;
+  locator: Selector;
+  index?: number;
 }
 export interface SelectorDescendant {
   kind: Object;
@@ -302,6 +314,13 @@ export interface SelectorNth {
 export interface SelectorOr {
   kind: Object;
   locators: Array<Selector>;
+}
+export interface SelectorSibling {
+  kind: Object;
+  locator: Selector;
+  direction: string;
+  match?: Selector;
+  index?: number;
 }
 export interface TextContains {
   mode: Object;

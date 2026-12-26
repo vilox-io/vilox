@@ -260,9 +260,21 @@ typealias NativeActFailure = String
 )
 typealias ObservationProjection = String
 typealias Selector = JsonElement
+@Serializable data class SelectorAncestor(
+  val `kind`: JsonElement,
+  val `locator`: Selector,
+  val `match`: Selector? = null,
+  val `index`: Long? = null,
+)
 @Serializable data class SelectorAnd(
   val `kind`: JsonElement,
   val `locators`: List<Selector>,
+)
+@Serializable data class SelectorChild(
+  val `kind`: JsonElement,
+  val `parent`: Selector,
+  val `locator`: Selector,
+  val `index`: Long? = null,
 )
 @Serializable data class SelectorDescendant(
   val `kind`: JsonElement,
@@ -305,6 +317,13 @@ typealias Selector = JsonElement
 @Serializable data class SelectorOr(
   val `kind`: JsonElement,
   val `locators`: List<Selector>,
+)
+@Serializable data class SelectorSibling(
+  val `kind`: JsonElement,
+  val `locator`: Selector,
+  val `direction`: String,
+  val `match`: Selector? = null,
+  val `index`: Long? = null,
 )
 @Serializable data class TextContains(
   val `mode`: JsonElement,

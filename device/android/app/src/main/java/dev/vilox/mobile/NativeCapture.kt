@@ -34,6 +34,30 @@ internal object CaptureBounds {
     }
 }
 
+private fun systemTheme(): String {
+    val mode = android.content.res.Resources.getSystem().configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+    return if (mode == android.content.res.Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
+}
+
+private fun renderViewport(physicalWidth: Int, physicalHeight: Int): JSONObject {
+    val metrics = android.content.res.Resources.getSystem().displayMetrics
+    val density = if (metrics.density > 0f) metrics.density.toDouble() else 1.0
+    val fontScale = if (metrics.scaledDensity > 0f) (metrics.scaledDensity / metrics.density).toDouble() else 1.0
+    val logicalWidth = kotlin.math.round(physicalWidth / density).toInt().coerceAtLeast(1)
+    val logicalHeight = kotlin.math.round(physicalHeight / density).toInt().coerceAtLeast(1)
+    val scaleX = physicalWidth.toDouble() / logicalWidth.toDouble()
+    val scaleY = physicalHeight.toDouble() / logicalHeight.toDouble()
+    val locale = java.util.Locale.getDefault().toLanguageTag().ifBlank { "default" }
+    return JSONObject()
+        .put("physicalSize", JSONArray(listOf(physicalWidth, physicalHeight)))
+        .put("logicalSize", JSONArray(listOf(logicalWidth, logicalHeight)))
+        .put("orientation", if (physicalWidth > physicalHeight) "landscape" else "portrait")
+        .put("transform", JSONArray(listOf(scaleX, 0, 0, scaleY, 0, 0)))
+        .put("fontScale", fontScale)
+        .put("locale", locale)
+        .put("theme", systemTheme())
+}
+
 internal class NativeCapture(private val ui: UiAutomation, private val session: ExecutionSession,
     private val displayRotation: (() -> Int)? = null, private val displaySize: () -> android.graphics.Point,
     private val inScope: (String) -> Boolean) {
@@ -544,10 +568,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
             return@timedRead JSONObject().put("treeStructure", "hierarchical").put("treeComplete", source.treeComplete).put("tree", nodes)
                 .put("appContext", source.fingerprint.app).put("captureSeq", capture)
                 .put("sessionId", source.fingerprint.sessionId)
-                .put("viewport", JSONObject().put("physicalSize", JSONArray(listOf(size.x, size.y)))
-                    .put("logicalSize", JSONArray(listOf(size.x, size.y)))
-                    .put("orientation", if (size.x > size.y) "landscape" else "portrait")
-                    .put("transform", JSONArray(listOf(1, 0, 0, 1, 0, 0))))
+                .put("viewport", renderViewport(size.x, size.y))
                 .apply { if ((fields == null || "keyboardVisible" in fields) && source.fingerprint.windows.isNotEmpty())
                     put("keyboardVisible", source.fingerprint.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) }
         } finally { releaseTargets(source.targets) }
@@ -556,10 +577,7 @@ internal class NativeCapture(private val ui: UiAutomation, private val session: 
     private fun publish(capture: String, projection: String, timing: CaptureTiming, frame: Frame, screenshot: String? = null): JSONObject {
         val result = JSONObject().put("projection", projection)
             .put("appContext", frame.app).put("captureSeq", capture).put("sessionId", frame.sessionId)
-            .put("viewport", JSONObject().put("physicalSize", JSONArray(listOf(frame.width, frame.height)))
-                .put("logicalSize", JSONArray(listOf(frame.width, frame.height)))
-                .put("orientation", if (frame.width > frame.height) "landscape" else "portrait")
-                .put("transform", JSONArray(listOf(1, 0, 0, 1, 0, 0))))
+            .put("viewport", renderViewport(frame.width, frame.height))
         if (projection != "pixels") result.put("treeStructure", "hierarchical").put("treeComplete", frame.treeComplete)
             .put("tree", frame.nodes).put("keyboardVisible", frame.windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD })
         if (screenshot != null) {

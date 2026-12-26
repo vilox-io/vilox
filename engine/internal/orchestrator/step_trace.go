@@ -240,9 +240,20 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 		step.Screenshot, shotErr = c.writeStepScreenshot(step.Index, observation.Screenshot)
 	}
 	step.Tree, treeErr = c.writeStepTree(step.Index, observation.Projection, observation.AppContext, observation.Viewport, observation.Tree)
+	step.Facts = stepProfileFacts(string(c.device.Platform), observation.Viewport, observation.Screenshot)
 	if err := errors.Join(captureErr, shotErr, treeErr); err != nil {
 		step.EvidenceError = err.Error()
 	}
+}
+
+func stepProfileFacts(platform string, viewport map[string]any, screenshot []byte) map[string]any {
+	if len(viewport) == 0 && len(screenshot) == 0 {
+		return nil
+	}
+	profile := profileFromObservation(platform, viewport, screenshot)
+	facts := map[string]any{}
+	mergeProfileFacts(facts, profile)
+	return facts
 }
 
 func (c *cellRun) captureStepEvidence(ctx context.Context, wait bool) (providers.RawObservation, error) {

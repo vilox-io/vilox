@@ -77,15 +77,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		}
 		return map[string]any{"runId": runID}, nil
 	case "case.baseline":
-		step, err := decodeParams[int](x["step"])
-		if err != nil {
-			return nil, err
-		}
-		file, err := s.Orchestrator.SaveCaseBaseline(ctx, ws, str(x, "path"), str(x, "runId"), str(x, "cellId"), attempt, step)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"file": file}, nil
+		return s.caseBaselineOperation(ctx, r, attempt)
 	case "case.record.start":
 		return s.caseRecordStart(ctx, r)
 	case "case.record.stop":

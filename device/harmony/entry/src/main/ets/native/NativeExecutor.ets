@@ -3,7 +3,10 @@ import { EditorLayoutFailure, EditorLayoutReader } from './EditorLayout';
 import { UiTestBackend, NativePoint, NativeComponentHandle, NativeWindowHandle, AccessibilityScope,
   LayoutReadPurpose, LayoutBasis, ComponentLookupStage, NativeComponentSelector, ComponentSelectorKind } from './UiTestBackend';
 import keyCode from '@ohos.multimodalInput.keyCode';
+import common from '@ohos.app.ability.common';
+import ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
 import util from '@ohos.util';
+import display from '@ohos.display';
 import systemDateTime from '@ohos.systemDateTime';
 import { Capability, NativeActRequest, NativeActResult, NativeCaptureRef, NativeCommand, NativeExecutionReply, NativeTargetGuard,
   NativeActTargetIdentity, UINode } from '../protocol/Generated';
@@ -18,7 +21,39 @@ import { CaptureStage, NativeObservationFailure, ObservationFailureCode, NativeA
 import { freshConditionIntervalMs } from './ComponentChanges';
 interface Selector { nodeId: string; }
 interface Params { app: string; abilityName?: string; arguments?: Record<string, string>; selector?: Selector; text?: string; replace?: boolean; verifyValue?: string; key?: string; x?: number; y?: number; from?: Array<number>; to?: Array<number>; center?: Array<number>; scale?: number; durationMs?: number; }
-interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; orientation: string; transform: Array<number>; }
+interface Viewport { physicalSize: Array<number>; logicalSize: Array<number>; orientation: string; transform: Array<number>; fontScale?: number; locale?: string; theme?: string; }
+function abilityContext(): common.UIAbilityContext | undefined {
+  try {
+    return getContext() as common.UIAbilityContext;
+  } catch (error) {
+    return undefined;
+  }
+}
+function renderViewport(width: number, height: number): Viewport {
+  const density = display.getDefaultDisplaySync().densityPixels > 0 ? display.getDefaultDisplaySync().densityPixels : 1;
+  const logicalWidth = Math.max(1, Math.round(width / density));
+  const logicalHeight = Math.max(1, Math.round(height / density));
+  let fontScale = 1;
+  let locale = 'default';
+  const context = abilityContext();
+  const config = context === undefined ? undefined : context.config;
+  if (config !== undefined && config.fontSizeScale !== undefined && config.fontSizeScale > 0) {
+    fontScale = config.fontSizeScale;
+  }
+  if (config !== undefined && config.language !== undefined && config.language.length > 0) {
+    locale = config.language;
+  }
+  return { physicalSize: [width, height], logicalSize: [logicalWidth, logicalHeight],
+    orientation: width > height ? 'landscape' : 'portrait', transform: [width / logicalWidth, 0, 0, height / logicalHeight, 0, 0],
+    fontScale: fontScale, locale: locale, theme: currentTheme() };
+}
+function currentTheme(): string {
+  const context = abilityContext();
+  if (context !== undefined && context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK) {
+    return 'dark';
+  }
+  return 'light';
+}
 interface NodeFrame { sequence: string; app: string; sessionId: string; rotation: number; width: number; height: number; nodes: Array<UINode>; identities: Array<LayoutIdentity>; png: ArrayBuffer; layoutPurpose: LayoutReadPurpose; layoutBasis: LayoutBasis | undefined; }
 export interface Capture { projection: string; screenReadMs?: number; treeStructure?: string; treeComplete?: boolean; tree?: Array<UINode>; screenshot?: string; appContext: string; viewport: Viewport; captureSeq: string; sessionId: string; }
 interface PendingCapture { frame: NodeFrame; capture: Capture; }
@@ -231,8 +266,7 @@ export class NativeExecutor implements ActPort {
     const started = actNow(); const timing = new ActStageTimer(); timing.start('prepare');
     let replyStatus: string | undefined; let replyReturned = false; let failedStage: string | undefined;
     params['app'] = frame.app;
-    const viewport: Viewport = { physicalSize: [frame.width, frame.height], logicalSize: [frame.width, frame.height],
-      orientation: frame.width > frame.height ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
+    const viewport: Viewport = renderViewport(frame.width, frame.height);
     const observation: NativeCaptureRef = { captureSeq: frame.sequence, sessionId: frame.sessionId, appContext: frame.app, viewport: viewport };
     // Text entry intentionally changes focus and value. Admit the editor by
     // stable identity facts while its focused/text fields legitimately change.
@@ -302,7 +336,7 @@ export class NativeExecutor implements ActPort {
     if (current) { current(); }
     const screenReadMs = actNow() - screenStarted;
     const screenshot = projection === 'tree' ? undefined : new util.Base64Helper().encodeToStringSync(new Uint8Array(png));
-    const viewport: Viewport = { physicalSize: [size.x, size.y], logicalSize: [size.x, size.y], orientation: size.x > size.y ? 'landscape' : 'portrait', transform: [1, 0, 0, 1, 0, 0] };
+    const viewport: Viewport = renderViewport(size.x, size.y);
     pending = {
       frame: { sequence: sequence, app: app, sessionId: sessionId, rotation: rotation, width: size.x, height: size.y, nodes: layout.nodes, identities: layout.identities, png: new ArrayBuffer(0),
         layoutPurpose: LayoutReadPurpose.Screen, layoutBasis: projection === 'pixels' ? undefined : LayoutBasis.Merged },

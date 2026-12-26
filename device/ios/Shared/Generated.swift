@@ -258,9 +258,21 @@ struct NativeTargetGuard: Codable {
 }
 typealias ObservationProjection = String
 typealias Selector = JSONValue
+struct SelectorAncestor: Codable {
+  var `kind`: JSONValue
+  var `locator`: Selector
+  var `match`: Selector?
+  var `index`: Int64?
+}
 struct SelectorAnd: Codable {
   var `kind`: JSONValue
   var `locators`: [Selector]
+}
+struct SelectorChild: Codable {
+  var `kind`: JSONValue
+  var `parent`: Selector
+  var `locator`: Selector
+  var `index`: Int64?
 }
 struct SelectorDescendant: Codable {
   var `kind`: JSONValue
@@ -303,6 +315,13 @@ struct SelectorNth: Codable {
 struct SelectorOr: Codable {
   var `kind`: JSONValue
   var `locators`: [Selector]
+}
+struct SelectorSibling: Codable {
+  var `kind`: JSONValue
+  var `locator`: Selector
+  var `direction`: String
+  var `match`: Selector?
+  var `index`: Int64?
 }
 struct TextContains: Codable {
   var `mode`: JSONValue
