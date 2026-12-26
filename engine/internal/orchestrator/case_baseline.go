@@ -555,13 +555,16 @@ func resolveCaptureBaselineRef(casePath, recordedRef, explicitRef string) (ref, 
 		if !visualComponentBaseline(clean) {
 			return "", "", "", errors.New("CASE_BASELINE_REF_INVALID")
 		}
-		dir = path.Join("cases", clean)
-		return clean, "component", dir, nil
+		dir = casepkg.ComponentBaselineDir(casePath, clean)
+		return dir, "component", dir, nil
 	}
 	if hasPathSegment(clean, baselineDirName) {
 		dir = clean
 		if !strings.HasPrefix(dir, "cases/") {
 			dir = path.Join("cases", clean)
+		}
+		if strings.HasPrefix(dir, casepkg.ComponentBaselineDir(casePath, "components")+"/") {
+			return dir, "component", dir, nil
 		}
 		return clean, "local-baseline", dir, nil
 	}
@@ -994,6 +997,7 @@ func (o *Orchestrator) ApproveCaseBaseline(ctx context.Context, workspace, origi
 	if err := registerBaselineInCaseManifest(root, baselineDir, &manifest); err != nil {
 		return BaselineCandidate{}, err
 	}
+	candidate.BaselineRef, candidate.BaselineKind, candidate.BaselineDir = baselineRef, baselineKind, baselineDir
 	candidate.Status = baselineCandidateApproved
 	candidate.ApprovedAt = approvedAt
 	candidate.SourceCandidate = candidate.CandidateID

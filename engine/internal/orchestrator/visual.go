@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
@@ -551,6 +552,9 @@ func resolveBaseline(root, baseline string, profile renderProfile) (baselineReso
 		}
 	}
 	if resolved == "" {
+		if visualComponentBaseline(baseline) || strings.Contains(filepath.ToSlash(clean), "/__baselines__/components/") {
+			return fail, errors.New("BASELINE_NOT_FOUND")
+		}
 		matches := []string{}
 		_ = filepath.WalkDir(filepath.Join(root, "cases"), func(path string, entry os.DirEntry, walkErr error) error {
 			if walkErr != nil {
@@ -653,7 +657,7 @@ func encodePNG8(data []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[string]any) (outcome stepOutcome) {
 	id, baseline := getString(params, "obligationId"), getString(params, "baseline")
 	target := baseline
 	assertion := rundirAssertion(id, "visual", baseline, "")
@@ -671,6 +675,8 @@ func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[s
 	if len(raw.Screenshot) == 0 {
 		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("SCREENSHOT_UNAVAILABLE")}
 	}
+	// Archive the exact frame used by the assertion, including failure evidence.
+	defer func() { outcome.RawObservation = &raw }()
 	profile := profileFromObservation(string(c.device.Platform), raw.Viewport, raw.Screenshot)
 	facts := map[string]any{}
 	mergeProfileFacts(facts, profile)
@@ -686,7 +692,8 @@ func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[s
 		updateFacts()
 		return stepOutcome{Target: target, Assertion: assertion, Value: typedCheckResult(c, id, "visual", "deterministic", "profile-skipped", "pass")}
 	}
-	resolution, err := resolveBaseline(c.inputsRoot, baseline, profile)
+	input := casepkg.ComponentBaselineInput(c.inputsRoot, c.casePath, baseline)
+	resolution, err := resolveBaseline(c.inputsRoot, input, profile)
 	if err != nil {
 		facts["error"] = err.Error()
 		updateFacts()
@@ -696,6 +703,16 @@ func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[s
 	facts["variant"] = resolution.Variant
 	updateFacts()
 	actualBytes := raw.Screenshot
+	// Approved run candidates are cropped from archived step JPEGs. Project
+	// the same frame to that pixel grid before resolving the target bounds.
+	provenance, _ := manifest.Provenance[resolution.Variant].(map[string]any)
+	if source, _ := provenance["sourceCandidate"].(string); source != "" {
+		actualBytes, err = screenshotJPEG(raw.Screenshot)
+		if err != nil {
+			return stepOutcome{Target: target, Assertion: assertion, Err: err}
+		}
+		facts["comparisonSource"] = "step-jpeg"
+	}
 	var targetBounds *[4]int
 	if options.Target != nil {
 		if !visualComponentBaseline(baseline) {
@@ -708,7 +725,7 @@ func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[s
 			updateFacts()
 			return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("COMPONENT_BASELINE_MANIFEST_REQUIRED")}
 		}
-		cropped, bounds, err := cropVisualTarget(observation, raw.Screenshot, options.Target)
+		cropped, bounds, err := cropVisualTarget(observation, actualBytes, options.Target)
 		if err != nil {
 			facts["error"] = err.Error()
 			updateFacts()
@@ -798,6 +815,7 @@ func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[s
 		updateFacts()
 		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("VISUAL_COMPARISON_INVALID:" + detail)}
 	}
+	facts["pixelComparisonExecuted"] = true
 	facts["comparator"] = result.Comparator
 	if targetBounds != nil {
 		facts["targetBounds"] = targetBounds[:]

@@ -160,7 +160,7 @@ func Collect(request CollectRequest) (Collection, error) {
 			if baseline == "" {
 				continue
 			}
-			resolved, err := resolveBaseline(realRoot, baseline)
+			resolved, err := resolveBaseline(realRoot, ComponentBaselineInput(realRoot, relative, baseline))
 			if err != nil {
 				confirmations = append(confirmations, AuthorConfirmation{
 					File: relative, Line: lineAt(raw, match[0]), Reason: err.Error(),
@@ -415,6 +415,25 @@ func visualBaseline(args string) (string, bool) {
 	return "", true
 }
 
+// ComponentBaselineDir keeps the image and its manifest under the case
+// package so approval, catalog installation and snapshotting share one path.
+func ComponentBaselineDir(casePath, reference string) string {
+	return path.Join(path.Dir(filepath.ToSlash(casePath)), "__baselines__", reference)
+}
+
+// ComponentBaselineInput prefers a component owned by the running case.
+// A workspace component can still be explicitly shared across packages.
+func ComponentBaselineInput(root, casePath, reference string) string {
+	if !strings.HasPrefix(reference, "components/") || path.Clean(reference) != reference {
+		return reference
+	}
+	local := ComponentBaselineDir(casePath, reference)
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(local))); !errors.Is(err, fs.ErrNotExist) {
+		return local
+	}
+	return reference
+}
+
 func resolveBaseline(root, baseline string) (string, error) {
 	clean, err := cleanWorkspaceTarget(baseline)
 	if err != nil {
@@ -441,6 +460,9 @@ func resolveBaseline(root, baseline string) (string, error) {
 				return manifestRel, nil
 			}
 		}
+	}
+	if strings.HasPrefix(clean, "components/") || strings.Contains(clean, "/__baselines__/components/") {
+		return "", errors.New("baseline " + baseline + " was not found")
 	}
 	matches := []string{}
 	_ = filepath.WalkDir(filepath.Join(root, "cases"), func(file string, entry fs.DirEntry, walkErr error) error {
