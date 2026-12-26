@@ -1,3 +1,4 @@
+import jpeg from "jpeg-js";
 import { decodePng } from "./visual.js";
 
 export interface TemplateRegion {
@@ -84,11 +85,17 @@ function toScalarImage(raster: ReturnType<typeof decodePng>, compositeAlpha: boo
   return { width, height, luma, alpha };
 }
 
-function decodeScalarImage(png: Buffer, errorCode: string, compositeAlpha: boolean): ScalarImage {
-  if (!Buffer.isBuffer(png)) throw new Error(errorCode);
+function decodeScalarImage(bytes: Buffer, kind: "screenshot" | "template"): ScalarImage {
+  const screenshot = kind === "screenshot";
+  const isJpeg = !screenshot && Buffer.isBuffer(bytes) && bytes[0] === 0xff && bytes[1] === 0xd8;
   try {
-    return toScalarImage(decodePng(png), compositeAlpha);
+    if (isJpeg) {
+      const image = jpeg.decode(bytes, { formatAsRGBA: false, tolerantDecoding: false });
+      return toScalarImage({ ...image, channels: 3 }, false);
+    }
+    return toScalarImage(decodePng(bytes), screenshot);
   } catch (cause) {
+    const errorCode = screenshot ? "TEMPLATE_SCREENSHOT_PNG_INVALID" : isJpeg ? "TEMPLATE_JPEG_INVALID" : "TEMPLATE_PNG_INVALID";
     throw new Error(errorCode, { cause });
   }
 }
@@ -517,7 +524,7 @@ function clampScore(score: number): number {
 
 export function matchTemplate(
   screenshotPng: Buffer,
-  templatePng: Buffer,
+  template: Buffer,
   options: TemplateMatchOptions = {},
 ): TemplateMatchResult {
   const threshold = options.threshold ?? DEFAULT_THRESHOLD;
@@ -539,8 +546,8 @@ export function matchTemplate(
     if (!Number.isFinite(scale) || scale <= 0) throw new Error("TEMPLATE_SCALE_INVALID");
   }
 
-  const screenshot = decodeScalarImage(screenshotPng, "TEMPLATE_SCREENSHOT_PNG_INVALID", true);
-  const templateImage = decodeScalarImage(templatePng, "TEMPLATE_PNG_INVALID", false);
+  const screenshot = decodeScalarImage(screenshotPng, "screenshot");
+  const templateImage = decodeScalarImage(template, "template");
   const region = normalizeRegion(options.region, screenshot.width, screenshot.height);
   if (!region) return { best: null, matches: [] };
 

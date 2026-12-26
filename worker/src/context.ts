@@ -224,9 +224,8 @@ export async function makeContext(
         return bytes;
       },
       locateImage: async (template, options = {}) => {
-        const screenshot = options.screenshot === undefined
-          ? await context.ui.screenshot()
-          : Buffer.from(options.screenshot);
+        const source = options.screenshot ?? await context.ui.screenshot();
+        const screenshot = Buffer.isBuffer(source) ? source : Buffer.from(source);
         const matchOptions: TemplateMatchOptions = {
           ...(options.threshold === undefined ? {} : { threshold: options.threshold }),
           ...(options.region === undefined ? {} : { region: options.region }),
@@ -236,8 +235,8 @@ export async function makeContext(
           ...(options.maxMatches === undefined ? {} : { maxMatches: options.maxMatches }),
         };
         const matched = matchTemplate(screenshot, Buffer.from(template), matchOptions);
-        const evidenceId = screenshotEvidence.get(screenshot)?.evidenceId;
-        const size = Buffer.isBuffer(screenshot) ? readPngSize(screenshot) : readPngSize(Buffer.from(screenshot));
+        const evidenceId = screenshotEvidence.get(source)?.evidenceId;
+        const size = readPngSize(screenshot);
         return { ...matched, ...(evidenceId === undefined ? {} : { evidenceId }), screenshotSize: size };
       },
       ground: async (screenshot, request) => {

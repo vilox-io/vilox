@@ -34,6 +34,8 @@ export function decodePng(input: Buffer): Raster {
   let height = 0;
   let bitDepth = 0;
   let colorType = 0;
+  let palette: Buffer | undefined;
+  let transparency: Buffer | undefined;
   const idat: Buffer[] = [];
   while (offset + 12 <= input.length) {
     const length = input.readUInt32BE(offset);
@@ -45,6 +47,10 @@ export function decodePng(input: Buffer): Raster {
       bitDepth = body[8];
       colorType = body[9];
       if (body[12] !== 0) throw new Error("PNG_INTERLACE_UNSUPPORTED");
+    } else if (type === "PLTE") {
+      palette = body;
+    } else if (type === "tRNS") {
+      transparency = body;
     } else if (type === "IDAT") {
       idat.push(Buffer.from(body));
     } else if (type === "IEND") {
@@ -53,12 +59,14 @@ export function decodePng(input: Buffer): Raster {
     offset += 12 + length;
   }
   if (!width || !height) throw new Error("PNG_IHDR_MISSING");
-  if (bitDepth !== 8 && bitDepth !== 16) throw new Error("PNG_BIT_DEPTH_UNSUPPORTED:" + bitDepth);
-  const sourceChannels = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 0 ? 1 : 0;
+  const indexed = colorType === 3;
+  const depths = indexed ? [1, 2, 4, 8] : [8, 16];
+  if (!depths.includes(bitDepth)) throw new Error("PNG_BIT_DEPTH_UNSUPPORTED:" + bitDepth);
+  const sourceChannels = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 0 || indexed ? 1 : 0;
   if (!sourceChannels) throw new Error("PNG_COLOR_TYPE_UNSUPPORTED:" + colorType);
   const bytesPerSample = bitDepth === 16 ? 2 : 1;
   const sampleWidth = sourceChannels * bytesPerSample;
-  const stride = width * sampleWidth;
+  const stride = indexed ? Math.ceil(width * bitDepth / 8) : width * sampleWidth;
   const inflated = inflateSync(Buffer.concat(idat));
   const expected = (stride + 1) * height;
   if (inflated.length < expected) throw new Error("PNG_DATA_TRUNCATED");
@@ -85,6 +93,27 @@ export function decodePng(input: Buffer): Raster {
       }
       data[rowOut + x] = value & 0xff;
     }
+  }
+  if (indexed) {
+    if (!palette || !palette.length || palette.length % 3 || palette.length > 3 * (1 << bitDepth))
+      throw new Error("PNG_PALETTE_INVALID");
+    const rgba = Buffer.allocUnsafe(width * height * 4);
+    const mask = (1 << bitDepth) - 1;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        // Indexed rows are byte-aligned and pack the leftmost pixel in the high bits.
+        const bit = x * bitDepth;
+        const packed = data[y * stride + Math.floor(bit / 8)];
+        const index = (packed >> (8 - bitDepth - bit % 8)) & mask;
+        if (index * 3 >= palette.length) throw new Error("PNG_PALETTE_INDEX_INVALID");
+        const offset = (y * width + x) * 4;
+        rgba[offset] = palette[index * 3];
+        rgba[offset + 1] = palette[index * 3 + 1];
+        rgba[offset + 2] = palette[index * 3 + 2];
+        rgba[offset + 3] = transparency?.[index] ?? 255;
+      }
+    }
+    return { width, height, channels: 4, data: rgba };
   }
   if (bitDepth === 8) return { width, height, channels: sourceChannels, data };
   const channels = sourceChannels;
