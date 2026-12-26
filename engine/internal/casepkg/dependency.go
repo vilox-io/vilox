@@ -11,6 +11,7 @@ import (
 var (
 	dependencyIdentifierPattern   = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$`)
 	dependencyResourcePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	dependencyAliasPattern        = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$`)
 	dependencyActionPattern       = regexp.MustCompile(`^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+$`)
 	dependencyConstraintSeparator = regexp.MustCompile(`(\S)\s+([<>=!^~])`)
 )
@@ -131,7 +132,7 @@ func validateDependency(dependency Dependency) error {
 		default:
 			return invalid("CASE_DEPENDENCY_POLICY_INVALID", dependency.Policy)
 		}
-		if dependency.As != "" && !dependencyIdentifierPattern.MatchString(dependency.As) {
+		if dependency.As != "" && !dependencyAliasPattern.MatchString(dependency.As) {
 			return invalid("CASE_DEPENDENCY_ALIAS_INVALID", dependency.As)
 		}
 	}

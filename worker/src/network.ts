@@ -33,6 +33,7 @@ export interface NetworkRequestAssertion {
   toHaveNotBeenCalledWithinWith(matcher: NetworkRequestMatcher, options: { withinMs: number; signal?: AbortSignal }): Promise<CheckResult>;
 }
 export interface NetworkMockHandle extends NetworkMockRegistration { stop(): Promise<NetworkMockMutation> }
+export interface NetworkMockOptions { replace?: boolean }
 export interface NetworkRecordingHandle extends NetworkRecording { stop(options?: {signal?: AbortSignal}): Promise<NetworkRecording> }
 function readSignal(signal?: AbortSignal): AbortSignal {
   return signal ? AbortSignal.any([runtime().signal, signal]) : runtime().signal;
@@ -100,12 +101,21 @@ export function createNetworkScope() {
     registrations.add(handle);
     return handle;
   };
-  function mock(rules: NetworkRule[]): Promise<NetworkMockHandle>;
-  function mock(ruleName: string, responseName: string): Promise<NetworkMockHandle>;
-  function mock(input: NetworkRule[] | string, responseName?: string): Promise<NetworkMockHandle> {
+  function mock(rules: NetworkRule[], options: { replace: true }): Promise<NetworkMockHandle | undefined>;
+  function mock(rules: NetworkRule[], options?: { replace?: false }): Promise<NetworkMockHandle>;
+  function mock(rules: NetworkRule[], options: NetworkMockOptions): Promise<NetworkMockHandle | undefined>;
+  function mock(ruleName: string, responseName: string, options?: NetworkMockOptions): Promise<NetworkMockHandle>;
+  function mock(
+    input: NetworkRule[] | string,
+    responseNameOrOptions?: string | NetworkMockOptions,
+    options?: NetworkMockOptions,
+  ): Promise<NetworkMockHandle | undefined> {
+    const replace = (typeof responseNameOrOptions === "string" ? options : responseNameOrOptions)?.replace === true;
     return ownOperation(async () => {
+      if (replace) await Promise.all([...registrations].map(handle => handle.stop()));
+      if (replace && Array.isArray(input) && input.length === 0) return;
       const params = typeof input === "string"
-        ? { selections: [{ ruleName: input, responseName: responseName as string }] }
+        ? { selections: [{ ruleName: input, responseName: responseNameOrOptions as string }] }
         : { rules: input };
       return trackMock(await op<NetworkMockRegistration>("net.mock", params));
     });

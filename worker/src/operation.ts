@@ -7,7 +7,7 @@ import type {NativeInput} from "./generated/protocol.js";
 import {INPUT_OPERATIONS} from "./generated/protocol.js";
 import type {NativeInputArgs,OperationArgs} from "./operation-contract.js";
 import {runtime} from "./runtime.js";
-import {parseEngineResultJSON} from "./json.js";
+import {parseEngineResultJSON, stringifyLosslessJSON} from "./json.js";
 import {SelectorError} from "./selector.js";
 import {AgentWaitError} from "./agent.js";
 import {WebWaitError,WebOperationError} from "./webview.js";
@@ -148,11 +148,11 @@ export async function sendOperation<T>(
   if (nativeInput) {
     if (r.signal.aborted) throw new OpError("CANCELLED", { notAdmitted: true });
   }
-  const wireParams: object = JSON.parse(JSON.stringify(params));
-  const payload = JSON.stringify({
+  const serialize = operation === "net.mock" ? stringifyLosslessJSON : JSON.stringify;
+  const payload = serialize({
     method: "attempt.op",
     workspaceId: r.workspaceId,
-    params: { attemptId: r.attemptId, operation, params:wireParams },
+    params: { attemptId: r.attemptId, operation, params },
   });
   const result = new Promise<T>((res, rej) => {
     let complete = false;

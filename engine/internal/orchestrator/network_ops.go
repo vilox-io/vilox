@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -767,6 +768,34 @@ func (o *Orchestrator) networkProxy(ctx context.Context, c *cellRun) stepOutcome
 	}}
 }
 
+// pluginVersionCompatible accepts either the exact bound version or a semver
+// range constraint (as declared in case.json dependencies) that the bound
+// version satisfies. Case code should be able to carry the declared range
+// instead of a hardcoded exact version so plugin upgrades do not break cases.
+func pluginVersionCompatible(bound, requested string) error {
+	if bound == requested {
+		return nil
+	}
+	mismatch := fmt.Errorf("PLUGIN_BINDING_VERSION_MISMATCH: %s bound, requested %s", bound, requested)
+	if !strings.ContainsAny(requested, "<>=!^~") {
+		return mismatch
+	}
+	if !(casepkg.Dependency{Version: requested}).Accepts(bound) {
+		return mismatch
+	}
+	return nil
+}
+
+// decodePluginVersion returns the installed binding version after the requested
+// exact version or semver range is accepted. The extensions manager matches an
+// exact registry version, so a compatible range must not be forwarded.
+func decodePluginVersion(bound, requested string) (string, error) {
+	if err := pluginVersionCompatible(bound, requested); err != nil {
+		return "", err
+	}
+	return bound, nil
+}
+
 func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
@@ -785,8 +814,9 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 		return stepOutcome{Err: errors.New("PLUGIN_NOT_BOUND")}
 	}
 	manager.ExpectedPackageDigest = bound.PackageDigest
-	if bound.Version != query.PluginVersion {
-		return stepOutcome{Err: fmt.Errorf("PLUGIN_BINDING_VERSION_MISMATCH: %s requires %s, requested %s", query.PluginID, bound.Version, query.PluginVersion)}
+	pluginVersion, err := decodePluginVersion(bound.Version, query.PluginVersion)
+	if err != nil {
+		return stepOutcome{Err: err}
 	}
 	flow, err := o.Net.AttemptFlow(c.workspaceID, c.device.DeviceID, c.attemptID, query.FlowID)
 	if err != nil {
@@ -816,7 +846,7 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 		}
 		chunks := decoderChunks(flow.FlowID, request, response)
 		complete := metadata.Lifecycle == "closed" && !flow.Truncated && flow.Error == ""
-		_, output, err = manager.DecodeStream(ctx, query.PluginID, query.PluginVersion, query.DecoderID, header, chunks, complete, nil)
+		_, output, err = manager.DecodeStream(ctx, query.PluginID, pluginVersion, query.DecoderID, header, chunks, complete, nil)
 		if err != nil {
 			return stepOutcome{Err: err}
 		}
@@ -825,7 +855,7 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 		if err != nil {
 			return stepOutcome{Err: err}
 		}
-		_, output, err = manager.Decode(ctx, query.PluginID, query.PluginVersion, query.DecoderID, input, nil)
+		_, output, err = manager.Decode(ctx, query.PluginID, pluginVersion, query.DecoderID, input, nil)
 		if err != nil {
 			return stepOutcome{Err: err}
 		}
