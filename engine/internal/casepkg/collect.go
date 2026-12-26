@@ -24,7 +24,7 @@ var (
 	dynamicAssetPattern     = regexp.MustCompile(`(?:\basset|data\.(?:json|csv)|context\.net\.replay)\s*\(\s*`)
 	visualPattern           = regexp.MustCompile(`expect\.visual(?:Component)?\s*\(\s*([^;]+?)\)\s*(?:\.\s*toMatch\s*\(|;|$)`)
 	componentKeyPattern     = regexp.MustCompile(`(?:^|[,{])\s*["']?(component|state)["']?\s*:\s*["']([A-Za-z0-9][A-Za-z0-9._-]*)["']`)
-	quotedPattern           = regexp.MustCompile(`"([^"]*)"|'([^']*)'`)
+	quotedPattern           = regexp.MustCompile(`"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\\\r\n]|\\.)*)'`)
 	expectedSnapshotPattern = regexp.MustCompile(`expectedSnapshotPath\s*:\s*["']([^"']+)["']`)
 )
 
@@ -558,6 +558,7 @@ func resolveLayoutSnapshotLiteral(root, source, name string) (string, bool) {
 }
 
 func pathCandidates(raw []byte) []string {
+	// Keep quoted matches on one line so a comment cannot hide a later asset.
 	values := []string{}
 	for _, match := range quotedPattern.FindAllSubmatch(raw, -1) {
 		value := string(match[1])
