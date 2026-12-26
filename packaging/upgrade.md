@@ -4,11 +4,14 @@ The CLI, MCP server, and browser UI share the runtime registry for the current O
 
 ## Install from GitHub Releases
 
-The release installer targets Apple silicon Macs and requires OpenSSL 3 or newer on `PATH`.
+The release installer targets Apple silicon Macs and requires OpenSSL 3 or newer.
+Ed25519 verification fails under the macOS system LibreSSL. The installer uses
+OpenSSL on `PATH` first and otherwise probes the Homebrew `openssl@3`
+installation, so installing Homebrew's `openssl@3` is enough even though brew
+does not link it onto `PATH`.
 
 ```sh
 brew install openssl@3
-export PATH="$(brew --prefix openssl@3)/bin:$PATH"
 curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
 ```
 
@@ -236,17 +239,17 @@ when the aggregate P95 passes. Keep this diagnostic report local.
 The default above is the strict matrix: one simulator and one physical device
 per platform. A release may instead use a scope named in
 `ACCEPTANCE_SCOPES` in `packaging/acceptance.py`, where each scope is bound to
-exactly one candidate version. For v0.4.2, use `simulators-v0.4.2` to promote
+exactly one candidate version. For v0.5.0, use `simulators-v0.5.0` to promote
 a candidate after one complete run of the 65 reviewed cases on each of the
 Android, iOS and HarmonyOS simulators. All 195 cells must pass. Declare the
 scope when collecting the inventory from the verified candidate.
 
 ```sh
 python3 packaging/acceptance.py collect --runtime "$VILOX_RUNTIME" --lab "$LAB_ROOT" \
-  --scope simulators-v0.4.2 > "$STAGE/lab-cases.json"
+  --scope simulators-v0.5.0 > "$STAGE/lab-cases.json"
 ```
 
-The v0.4.0 scope is `simulators-v0.4.0` and uses the same three roles.
+The v0.4.0 and v0.4.2 scopes use the same three roles with their corresponding version names.
 For the 0.4.1 simulator preflight, collect with `--scope simulators-v0.4.1`
 and save the inventory and summary separately. The promotion command rejects
 this preflight summary. Collect without a scope for the full six-device run.

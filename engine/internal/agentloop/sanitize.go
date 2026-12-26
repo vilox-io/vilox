@@ -86,6 +86,47 @@ func isFlowResult(fields map[string]any) bool {
 	return false
 }
 
+// isFailureTriage confirms a run.triage result: the FailureTriage shape has
+// a string summary, an integer failedStep and an evidence map whose
+// contract requires a cell key. Other summaries never carry that bundle.
+func isFailureTriage(fields map[string]any) bool {
+	summary, ok := getField(fields, "summary")
+	if !ok {
+		return false
+	}
+	if _, isString := summary.(string); !isString {
+		return false
+	}
+	if step, ok := getField(fields, "failedstep"); !ok {
+		return false
+	} else if _, isInteger := contracts.JSONInteger(step); !isInteger {
+		return false
+	}
+	evidence, ok := getField(fields, "evidence")
+	if !ok {
+		return false
+	}
+	evidenceFields, ok := evidence.(map[string]any)
+	if !ok {
+		return false
+	}
+	_, ok = getField(evidenceFields, "cell")
+	return ok
+}
+
+// projectTriage keeps the structured triage fields and omits the narrative
+// summary entirely: the producer composes it verbatim from step action and
+// error text, which can echo raw user input the sanitizers cannot classify.
+func projectTriage(fields map[string]any, depth int) map[string]any {
+	out := make(map[string]any)
+	for _, name := range []string{"failedStep", "attempt", "facts", "comparison", "evidence"} {
+		if value, ok := getField(fields, normalizeKey(name)); ok {
+			out[name] = sanitizeValue(value, depth+1)
+		}
+	}
+	return out
+}
+
 func isCapturedRequest(fields map[string]any) bool {
 	raw, ok := getField(fields, "flow")
 	if !ok {
@@ -190,6 +231,9 @@ func projectCapturedRequest(fields map[string]any, depth int) map[string]any {
 }
 
 func sanitizeMap(fields map[string]any, depth int) any {
+	if isFailureTriage(fields) {
+		return projectTriage(fields, depth)
+	}
 	if isFlowResult(fields) {
 		return projectFlow(fields, depth)
 	}

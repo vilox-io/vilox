@@ -13,6 +13,7 @@ import (
 	"github.com/vilox-io/vilox-device/errs"
 	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/hoststorage"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -34,6 +35,7 @@ type fileRun struct {
 func (o *Orchestrator) registerFileRun(workspace string, run *rundir.Run, definition workersup.Definition) *fileRun {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	state := &fileRun{o: o, run: run, ctx: ctx, cancel: cancel, workspace: workspace, definition: definition}
+	run.OnStorageFailure(cancel)
 	o.fileRuns.Store(run.ID(), state)
 	return state
 }
@@ -61,10 +63,17 @@ func (r *fileRun) moveBatch(from, to string, count int) error {
 }
 
 func (r *fileRun) finish(status string) error {
+	if cause := context.Cause(r.ctx); hoststorage.Failure(cause) != nil {
+		r.run.MarkArchiveFailure(errs.CodeOf(cause))
+		slog.Error("host storage exhausted", "runId", r.run.ID(), "error", cause)
+	}
 	err := r.run.Finish(status)
 	r.o.fileRuns.Delete(r.run.ID())
 	r.cancel(nil)
 	if err != nil {
+		if cause := hoststorage.Failure(err); cause != nil {
+			err = cause
+		}
 		slog.Error("finish run", "runId", r.run.ID(), "error", err)
 		return err
 	}
@@ -492,14 +501,14 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	// stream to the resulting connection and release it before proxy restore.
 	var logs BatchLogSession
 	if o.StartBatchLogs != nil {
-		logs = o.StartBatchLogs(ctx, deviceID)
+		logs = o.StartBatchLogs(ctx, deviceID, state.run.ReportWriteError)
 		defer func() {
 			state.run.MarkDeviceLogFailures(logs.Close())
 		}()
 	}
 	// The batch loop is the cell-dispatch boundary: once the run is cancelled
 	// no further cell may start executing, and every undispatched cell settles
-	// as cancelled before the batch teardown defers run.
+	// before teardown. A host storage failure blocks pending work.
 	for index, item := range batch {
 		if ctx.Err() != nil {
 			for _, pending := range batch[index:] {
@@ -782,7 +791,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 		// restores the phone's Wi-Fi proxy use a live session before the
 		// batch releases the device. The ended cell stays failed: nothing
 		// is replayed and its action result stays unknown.
-		if err == nil && o.runnerDeathAfterCell(ctx, current) {
+		if err == nil && ctx.Err() == nil && o.runnerDeathAfterCell(ctx, current) {
 			o.reprepareHeldRunner(ctx, item.deviceID)
 		}
 		if err != nil {
@@ -914,7 +923,8 @@ func (o *Orchestrator) failBatchBlocked(ctx context.Context, batch []*queuedCell
 }
 
 func (o *Orchestrator) markQueuedCancelled(item *queuedCell) {
-	o.finishQueuedCell(item, rundir.StatusCancelled, "CANCELLED")
+	status, reason := stoppedCell(item.state.ctx)
+	o.finishQueuedCell(item, status, reason)
 }
 
 func (o *Orchestrator) finishQueuedCell(item *queuedCell, status, reason string) {

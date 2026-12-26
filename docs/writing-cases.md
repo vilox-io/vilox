@@ -193,7 +193,21 @@ await expect(request, 'twice').toHaveBeenCalled({ recordingId: recording.recordi
 // 查看流量与字段（flows 参数：host/path/method/limit）
 await ctx.net.flows({ host: 'api.example.com', limit: 50 });
 await ctx.net.replay('mocks/saved-flow.json');   // 用工作区内录好的流量做 Mock
+
+// 按匹配条件观察一批请求，batch 携带本次观察的归档步骤号
+const batch = await ctx.net.observe({ match: { host: 'api.example.com', path: '/api/items' } });
 ```
+
+`ctx.net.observe({ match, afterSeq?, timeoutMs? })` 返回一个 `NetworkRequestObservation`。设置 `timeoutMs` 可以等待匹配的请求。`requests` 包含此次读取匹配到的已结束请求，`complete` 标明此次读取的捕获完整性。返回的 `step` 是这次观察在本次执行中的归档步骤号，后续自定义断言可以引用它。
+
+用任意值断言时，把依赖的观察批次显式传给 `toEqual` 的第三个参数，`observations` 最多 256 个，引用本次执行中已成功归档的 `net.observe` 步骤：
+
+```ts
+const list = await ctx.net.observe({ match: { host: 'api.example.com', path: '/api/items' } });
+await expect(list.requests.length).toEqual(3, 'items-request-count', { observations: [list] });
+```
+
+声明的引用在 Studio 运行详情和 triage 中显示为 `declared` 观察窗口；时间上排在断言之前但未声明的观察只标记为 `preceding`，不被当作断言依据。计算 `actual` 的业务过滤逻辑仍是用例自己的代码，Engine 只校验引用并保留观察，不代为解释过滤器。
 
 ## WebView：`ctx.web`
 

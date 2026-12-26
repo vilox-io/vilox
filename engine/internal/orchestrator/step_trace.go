@@ -21,6 +21,7 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
+	Network           *contracts.NetworkTrace
 	NativeTiming      *contracts.NativeActTiming
 	NativeEffect      string
 	NativeDiagnostics *contracts.NativeActDiagnostics
@@ -97,6 +98,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		Index:             index,
 		Action:            operation,
 		NativeAction:      outcome.NativeAction,
+		Network:           outcome.Network,
 		NativeTiming:      outcome.NativeTiming,
 		NativeEffect:      outcome.NativeEffect,
 		NativeDiagnostics: outcome.NativeDiagnostics,
@@ -118,6 +120,9 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 	step.FinishedAt = finished.UTC().Format(time.RFC3339Nano)
 	if err := c.cell.Step(step); err != nil {
 		c.cell.MarkEvidenceIncomplete()
+		if outcome.Err != nil {
+			err = errors.Join(outcome.Err, err)
+		}
 		slog.Error("write run step", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		return err
 	}
@@ -213,6 +218,13 @@ func (c *cellRun) stepVerdict(status, reason string) (string, string, int) {
 	return status, reason, 0
 }
 
+func stepTreeObservation(frame *contracts.Observation) providers.RawObservation {
+	return providers.RawObservation{
+		Projection: frame.Projection, AppContext: frame.AppContext, Viewport: frame.Viewport,
+		Tree: frame.Tree, TreeStructure: frame.TreeStructure, TreeComplete: frame.TreeComplete,
+	}
+}
+
 // Save both artifacts independently. If a new capture failed, the validated
 // assertion tree remains useful and the missing screenshot stays explicit.
 func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outcome stepOutcome) {
@@ -224,7 +236,7 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 		observation = *outcome.RawObservation
 	} else if original := outcome.Observation; original != nil {
 		step.EvidenceTiming.Source = "operation"
-		observation = providers.RawObservation{Projection: original.Projection, AppContext: original.AppContext, Viewport: original.Viewport, Tree: original.Tree}
+		observation = stepTreeObservation(original)
 		if original.ScreenshotRef != "" {
 			observation.Screenshot, _, shotErr = c.o.Evidence.ReadOwned(ctx, original.ScreenshotRef, c.workspaceID)
 		}
@@ -233,13 +245,12 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 	}
 	if captureErr != nil && outcome.CheckedUIObservation != nil {
 		step.EvidenceTiming.Source = "checkedTree"
-		checked := outcome.CheckedUIObservation
-		observation = providers.RawObservation{Projection: checked.Projection, AppContext: checked.AppContext, Viewport: checked.Viewport, Tree: checked.Tree}
+		observation = stepTreeObservation(outcome.CheckedUIObservation)
 	}
 	if shotErr == nil {
 		step.Screenshot, shotErr = c.writeStepScreenshot(step.Index, observation.Screenshot)
 	}
-	step.Tree, treeErr = c.writeStepTree(step.Index, observation.Projection, observation.AppContext, observation.Viewport, observation.Tree)
+	step.Tree, treeErr = c.writeStepTree(step.Index, observation)
 	step.Facts = stepProfileFacts(string(c.device.Platform), observation.Viewport, observation.Screenshot)
 	if err := errors.Join(captureErr, shotErr, treeErr); err != nil {
 		step.EvidenceError = err.Error()
@@ -279,27 +290,34 @@ func (c *cellRun) writeStepScreenshot(index int, pixels []byte) (string, error) 
 	}
 	path, err := c.cell.File(fmt.Sprintf("step-%03d.jpg", index), encoded)
 	if err != nil {
-		return "", fmt.Errorf("screenshot write failed: %v", err)
+		return "", fmt.Errorf("screenshot write failed: %w", err)
 	}
 	return path, nil
 }
 
-func (c *cellRun) writeStepTree(index int, projection contracts.ObservationProjection, app string, viewport map[string]any, nodes []contracts.UINode) (string, error) {
-	if len(nodes) == 0 {
+type archivedStepTree struct {
+	Projection    contracts.ObservationProjection `json:"projection"`
+	AppContext    string                          `json:"appContext"`
+	Viewport      map[string]any                  `json:"viewport"`
+	Tree          []contracts.UINode              `json:"tree"`
+	TreeStructure string                          `json:"treeStructure"`
+	TreeComplete  *bool                           `json:"treeComplete"`
+}
+
+func (c *cellRun) writeStepTree(index int, frame providers.RawObservation) (string, error) {
+	if len(frame.Tree) == 0 {
 		return "", errors.New("interface tree missing")
 	}
-	raw, err := json.MarshalIndent(map[string]any{
-		"projection": projection,
-		"appContext": app,
-		"viewport":   viewport,
-		"tree":       nodes,
+	raw, err := json.MarshalIndent(archivedStepTree{
+		Projection: frame.Projection, AppContext: frame.AppContext, Viewport: frame.Viewport,
+		Tree: frame.Tree, TreeStructure: frame.TreeStructure, TreeComplete: frame.TreeComplete,
 	}, "", "  ")
 	if err != nil {
 		return "", fmt.Errorf("tree encode failed: %v", err)
 	}
 	path, err := c.cell.File(fmt.Sprintf("tree-%03d.json", index), append(raw, '\n'))
 	if err != nil {
-		return "", fmt.Errorf("tree write failed: %v", err)
+		return "", fmt.Errorf("tree write failed: %w", err)
 	}
 	return path, nil
 }

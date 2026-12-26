@@ -17,15 +17,14 @@
 ## 安装发布版
 
 [安装器](scripts/install.sh)在配备 **Apple 芯片的 Mac** 上下载并验证 [GitHub 最新正式包](https://github.com/vilox-io/vilox/releases)。
-安装器需要 **OpenSSL 3** 或更新版本。若 `PATH` 中没有，先从 [brew.sh](https://brew.sh) 安装 Homebrew，
-再执行以下命令。已有 OpenSSL 3 时从 `curl` 开始。
+安装器需要 **OpenSSL 3** 或更新版本，先在 `PATH` 中查找，再探测 Homebrew 的 `openssl@3` 安装位置。
+两者都没有时，先从 [brew.sh](https://brew.sh) 安装 Homebrew，再执行下面第一条命令。已有 OpenSSL 3 时从 `curl` 开始。
 
-本文适用于 Vilox 0.4.0。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
+本文适用于 Vilox 0.5.0。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
 
 
 ```sh
 brew install openssl@3
-export PATH="$(brew --prefix openssl@3)/bin:$PATH"
 curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
 export PATH="${VILOX_BIN:-$HOME/.local/bin}:$PATH"
 command -v vilox
@@ -44,9 +43,11 @@ vilox web open
 | --- | --- | --- |
 | Android | SDK Platform Tools（`adb`）、Build Tools（`aapt2`、`apksigner`）、JDK 17（`keytool`） | Android Studio → Device Manager，API 26+ |
 | iOS | Xcode 的 `xcrun simctl` 和已安装的模拟器运行时 | Xcode → Open Developer Tool → Simulator，iOS 17+ |
-| HarmonyOS | DevEco Studio 和 OpenHarmony SDK 的 `hdc` | DevEco 设备管理器，API 22+。首次开机后先完成键盘初始化。 |
+| HarmonyOS | DevEco Studio 和 OpenHarmony SDK 的 `hdc` | DevEco 设备管理器，API 22+。首次运行前先连接 WLAN，并完成输入法设置（Basic 模式）。 |
 
 执行 `vilox device list`，找到 `kind` 为 `simulator` 的设备。若目标缺失，查看 `failures` 和 [SDK 路径配置](docs/devices.md#工具发现)。自定义安装位置可设置 `ANDROID_HOME` 或 `OHOS_BASE_SDK_HOME`。
+
+iOS 模拟器抓包期间，Vilox 会临时切换 Mac 系统代理，并将其他流量转给原代理。需要解密 HTTPS 时，请在对应设备上执行一次 `vilox capture ca --device-id DEVICE_ID` 并确认信任证书。鸿蒙无法通过只读接口查询信任状态，`ca.status` 可显示为 `unknown`。详见[抓包与 Mock](docs/capture-and-mock.md)。
 
 ### 运行 Lab 示例
 
@@ -234,6 +235,8 @@ Runtime 更新后，在每台设备下次运行前重新准备设备。重启已
 构建脚本按 `engine/go.mod` 选择同版本的 Device 签名资源包。
 本地联调和未发布版本的构建方式见 [Device 集成说明](docs/device-integration.md)。
 
+设备执行器和设备锁也以独立的 [`vilox-device`](https://github.com/vilox-io/vilox-device) 模块发布，供 Go 程序和本地 stdio MCP 客户端直接做设备自动化。需要工作区、用例、运行、抓包和 Studio 时使用本仓库的 Vilox；程序只需要列设备、准备、观察和操作时，使用 `vilox-device`。
+
 ```sh
 go -C engine mod download github.com/vilox-io/vilox-device
 python3 scripts/prepare-node.py
@@ -267,4 +270,4 @@ vilox web open
 
 ## 许可证
 
-Vilox 使用 [MIT License](LICENSE)。第三方组件和其他许可信息见 [NOTICE](NOTICE)。
+Vilox 使用 [MIT 非商业许可证](LICENSE)：个人、学术、教育和社区用途免费；任何形式的商业使用需另行取得版权持有人的书面授权。第三方组件和其他许可信息见 [NOTICE](NOTICE)。

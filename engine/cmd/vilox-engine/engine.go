@@ -258,8 +258,8 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		server.Inherited = &api.InheritedListeners{Restricted: taken.Restricted, Operator: taken.Operator}
 		inheritedStudio = taken.Studio
 	}
-	orch.StartBatchLogs = func(ctx context.Context, deviceID string) orchestrator.BatchLogSession {
-		return logs.StartBatch(ctx, deviceID)
+	orch.StartBatchLogs = func(ctx context.Context, deviceID string, writeError func(error)) orchestrator.BatchLogSession {
+		return logs.StartBatch(ctx, deviceID, writeError)
 	}
 	studioFinished := startup.begin("studio.open")
 	studio, e := openStudio(c, inheritedStudio, media.ServeVideo,

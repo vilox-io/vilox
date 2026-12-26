@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` 应指向安装器放在 `$VILOX_BIN` 或 `$HOME/.local/bin` 中的受管启动器。
 `vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
-本指南适用于 Vilox 0.4.0。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
+本指南适用于 Vilox 0.5.0。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
 
 首次运行的 Lab 示例由 Studio 按所选平台下载官方 [Vilox Lab](https://github.com/vilox-io/vilox-lab) release 资产，并合并安装到受管的 Lab 工作区；Vilox 运行时不预置 Lab App、用例或 Lab 工作区。完整的源码 Lab 及其验收套件仍在独立的 `vilox-lab` 仓库中。
 
@@ -29,9 +29,11 @@ vilox web open
 | iOS | Xcode → Open Developer Tool → Simulator | Xcode 的 `simctl` 和已安装的 iOS 模拟器运行时。 |
 | HarmonyOS | DevEco Studio → 设备管理器 | HarmonyOS SDK 的 `hdc`。自定义 SDK 位置可用 `OHOS_BASE_SDK_HOME` 指定。 |
 
-首次使用 HarmonyOS 模拟器时，先等系统完成开机，在任意输入框唤起输入法，按个人偏好完成键盘初始化。Celia Keyboard 可选择「Cancel」→「Use Basic mode」，选定键盘布局和外观后点「Done」。若键盘声明遮住输入框，示例会在填写昵称时超时，可从失败步骤的截图确认。
+首次使用 HarmonyOS 模拟器时，先等系统完成开机并连接一个 WLAN，再在任意输入框唤起输入法，按个人偏好完成键盘初始化。Celia Keyboard 可选择「Cancel」→「Use Basic mode」，选定键盘布局和外观后点「Done」。若键盘声明遮住输入框，示例会在填写昵称时超时，可从失败步骤的截图确认。
 
 启动后可用 `vilox device list` 检查目标的 `kind` 是否为 `simulator`。若列表为空，查看输出中的 `failures` 和[设备接入指南](devices.md)。
+
+iOS 模拟器抓包期间，Vilox 会临时切换 Mac 系统代理，并将其他流量转给原代理。需要解密 HTTPS 时，请在对应设备上执行一次 `vilox capture ca --device-id DEVICE_ID` 并确认信任证书。鸿蒙无法通过只读接口查询信任状态，`ca.status` 可显示为 `unknown`。详见[抓包与 Mock](capture-and-mock.md)。
 
 ## 运行示例
 
@@ -127,8 +129,11 @@ vilox case check --path cases/example.vilox.ts
 检查返回 `"ok": true` 后，运行用例。`--wait` 会等待运行结束。
 
 ```sh
+vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]'
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
 ```
+
+运行前检查也可以在 Studio 的「新建运行」中触发。参考用量来自相同格数的历史归档，实际用量随截图、日志和请求变化。磁盘写满或超出配额时，Engine 会停止派发该次运行的后续操作，保留已完成的结果。
 
 同一文件可以注册多个 `test()`。只传文件路径会运行其中所有已注册测试；要只跑一个测试，请先列出收集结果，再把返回的 `path` 与 `testId` 拼成 `path#testId`。`testId` 由 Worker 分配，报告、定位失败和复跑沿用同一个 `caseId`。
 
@@ -149,12 +154,14 @@ vilox run get --run-id RUN_ID
 
 运行状态 `passed` 表示业务通过，`failed` 表示业务失败，`unverified` 表示证据或观察不足，无法判定通过或失败，不计入通过或失败且默认复跑会选择它，`unstable` 表示同一格既有成功也有失败的执行记录。`blocked`、`interrupted`、`skipped` 和 `cancelled` 分别表示前置条件阻塞、执行中断、平台不适用和用户取消。另需查看 `run.cleanupErrors` 与 `run.evidenceIncomplete`，它们不会被业务 `passed` 掩盖。
 
-如果用例失败，从顶层 `matrix` 找到需要处理的格，将完整的 `caseId`（含 `#testId`）和 `deviceId` 用 `/` 拼起来。默认读取该格的代表记录，也可指定 `result.cells` 中的 `attempt`。
+如果用例失败，从顶层 `matrix` 找到需要处理的格，将完整的 `caseId`（含 `#testId`）和 `deviceId` 用 `/` 拼起来作为 `cellId`。默认读取该格的代表记录，`attempt` 从 1 起计数，可指定 `result.cells` 中的某次执行。
 
 ```sh
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
+
+triage 返回结构化事实：`facts` 列出失败分类、引用步骤、断言的期望与实际值、网络判定和证据缺口 `gaps`。其中折叠的观察窗口区分断言显式声明的观察（`declared`）与时间上恰好排在失败之前的观察（`preceding`）；相邻出现只表示时序关系，不构成原因。`--compare-run-id RUN_ID` 指定同工作区中较早的一次运行作对照，返回第一个可验证的差异 `comparison`；省略时自动在最近 20 次运行中寻找可比对的通过记录。网络部分列出各匹配条件的排除维度（host、path、method 等）与候选结果，供判断请求为何不命中。
 
 修复源码后可只复跑需要处理的格。默认 `reproduce` 使用原运行归档的源码和绑定，`current` 使用当前工作区中的用例文件与绑定。跨机复跑可用可选 `deviceMap` 将原设备 ID 显式映射为同平台、同设备类型的本机 ID，`cells` 仍按原设备 ID 选择。
 

@@ -97,6 +97,15 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 	outcome.Transfers = transfers
 	if stepErr := c.recordStep(ctx, index, operation, started, outcome); stepErr != nil {
 		outcome.Err = stepErr
+	} else if batch, ok := outcome.Value.(contracts.NetworkRequestObservation); ok && operation == "net.observe" && outcome.Err == nil {
+		batch.Step = int64(index)
+		outcome.Value = batch
+		c.mu.Lock()
+		if c.networkObservations == nil {
+			c.networkObservations = make(map[int64]bool)
+		}
+		c.networkObservations[batch.Step] = true
+		c.mu.Unlock()
 	}
 	if outcome.Err != nil {
 		slog.Debug("attempt operation failed", "runId", c.runID, "caseId", c.casePath, "deviceId", c.device.DeviceID, "operation", operation, "error", outcome.Err)

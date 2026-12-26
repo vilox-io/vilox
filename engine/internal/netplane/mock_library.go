@@ -179,30 +179,16 @@ func (n *Netplane) loadMockLibrary(ctx context.Context, workspace string) (*mock
 // CompileScene compiles the selected responses of the workspace's current
 // scene into proxy rules. workspaceRoot contains vilox.config.ts, cases/ and mocks/.
 func CompileScene(workspaceRoot string) ([]Rule, error) {
-	state, err := readMockLibrary(filepath.Join(workspaceRoot, "mocks"))
-	if err != nil {
-		return nil, err
-	}
-	if err := validateMockLibrary(context.Background(), state); err != nil {
-		return nil, err
-	}
-	scene, err := activeMockScene(&state.Library)
-	if err != nil {
-		return nil, err
-	}
-	return compileMockScene(context.Background(), state.Library, scene.Selections)
+	return PreviewRunScene(context.Background(), workspaceRoot, "")
 }
 
-// RunSceneInputs freezes just the selected scene and its referenced rules.
-// CompileScene reads the staged copy, so a later change to the live workspace
-// cannot alter this run or its reproductions.
-func RunSceneInputs(ctx context.Context, root, name string) (map[string][]byte, error) {
+func selectedRunScene(ctx context.Context, root, name string) (*mockLibraryState, *contracts.MockScene, error) {
 	state, err := readMockLibrary(filepath.Join(root, "mocks"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := validateMockLibrary(ctx, state); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var chosen *contracts.MockScene
 	for i := range state.Library.Scenes {
@@ -215,12 +201,33 @@ func RunSceneInputs(ctx context.Context, root, name string) (map[string][]byte, 
 			continue
 		}
 		if chosen != nil {
-			return nil, errors.New("MOCK_SCENE_AMBIGUOUS")
+			return nil, nil, errors.New("MOCK_SCENE_AMBIGUOUS")
 		}
 		chosen = scene
 	}
 	if chosen == nil {
-		return nil, errors.New("MOCK_SCENE_NOT_FOUND")
+		return nil, nil, errors.New("MOCK_SCENE_NOT_FOUND")
+	}
+	return state, chosen, nil
+}
+
+// PreviewRunScene compiles the same selection RunSceneInputs would freeze
+// without activating it in the workspace.
+func PreviewRunScene(ctx context.Context, root, name string) ([]Rule, error) {
+	state, scene, err := selectedRunScene(ctx, root, name)
+	if err != nil {
+		return nil, err
+	}
+	return compileMockScene(ctx, state.Library, scene.Selections)
+}
+
+// RunSceneInputs freezes just the selected scene and its referenced rules.
+// CompileScene reads the staged copy, so a later change to the live workspace
+// cannot alter this run or its reproductions.
+func RunSceneInputs(ctx context.Context, root, name string) (map[string][]byte, error) {
+	state, chosen, err := selectedRunScene(ctx, root, name)
+	if err != nil {
+		return nil, err
 	}
 	files := make(map[string][]byte)
 	if len(chosen.Selections) == 0 && name == "" {

@@ -40,39 +40,40 @@ type CellJob struct {
 // cellRun is the in-memory attempt behind one attemptId. It is the only state
 // attempt.op needs; steps and results live in the run directory.
 type cellRun struct {
-	o              *Orchestrator
-	runID          string
-	casePath       string
-	workspaceID    string
-	cell           *rundir.Cell
-	definition     workersup.Definition
-	test           workersup.ManifestTest
-	device         contracts.Device
-	provider       providers.Provider
-	workspace      contracts.Workspace
-	inputsRoot     string
-	appID          string
-	appErr         error
-	appPath        string
-	ensureCapture  func(context.Context) (string, error)
-	attemptID      string
-	execution      context.Context
-	operations     sync.RWMutex
-	unsettledInput atomic.Bool
-	mu             sync.Mutex
-	nextStep       int
-	failures       map[int]attemptFailure
-	flowStartSeq   int64
-	flowMu         sync.Mutex
-	traceMu        sync.RWMutex
-	traceClosed    bool
-	observations   map[string]contracts.Observation
-	rules          []netplane.Rule
-	mockMu         sync.Mutex
-	mocks          []mockRegistration
-	recordings     map[string]*networkRecordingState
-	evidence       []string
-	caChecked      bool
+	o                   *Orchestrator
+	runID               string
+	casePath            string
+	workspaceID         string
+	cell                *rundir.Cell
+	definition          workersup.Definition
+	test                workersup.ManifestTest
+	device              contracts.Device
+	provider            providers.Provider
+	workspace           contracts.Workspace
+	inputsRoot          string
+	appID               string
+	appErr              error
+	appPath             string
+	ensureCapture       func(context.Context) (string, error)
+	attemptID           string
+	execution           context.Context
+	operations          sync.RWMutex
+	unsettledInput      atomic.Bool
+	mu                  sync.Mutex
+	nextStep            int
+	failures            map[int]attemptFailure
+	networkObservations map[int64]bool
+	flowStartSeq        int64
+	flowMu              sync.Mutex
+	traceMu             sync.RWMutex
+	traceClosed         bool
+	observations        map[string]contracts.Observation
+	rules               []netplane.Rule
+	mockMu              sync.Mutex
+	mocks               []mockRegistration
+	recordings          map[string]*networkRecordingState
+	evidence            []string
+	caChecked           bool
 }
 
 func (c *cellRun) workspaceSnapshot() WorkspaceSnapshot {
@@ -151,13 +152,16 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		c.traceMu.Lock()
 		c.traceClosed = true
 		c.traceMu.Unlock()
-		if status == rundir.StatusBlocked && ctx.Err() != nil {
-			status, reason = rundir.StatusCancelled, "CANCELLED"
-		}
 		if job.BatchLogs != nil {
 			if err := job.BatchLogs.FinishAttempt(logPath); err != nil {
 				job.Cell.MarkEvidenceIncomplete()
 				slog.Warn("finish run device log attempt", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
+			}
+		}
+		if ctx.Err() != nil && (status == rundir.StatusBlocked || status == rundir.StatusCancelled) {
+			status, reason = stoppedCell(ctx)
+			if status == rundir.StatusBlocked {
+				job.Cell.MarkEvidenceIncomplete()
 			}
 		}
 		finalStatus, finalReason, failedStep := c.stepVerdict(status, reason)
@@ -168,6 +172,9 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		}
 	}()
 
+	if ctx.Err() != nil {
+		return nil
+	}
 	if c.appID == "" {
 		reason = "WORKSPACE_APP_NOT_DECLARED"
 		if c.appErr != nil {
@@ -225,6 +232,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	if len(failures) > 0 {
 		if raw, err := json.MarshalIndent(failures, "", "  "); err == nil {
 			if _, writeErr := job.Cell.File("failures.json", raw); writeErr != nil {
+				job.Cell.MarkEvidenceIncomplete()
 				slog.Warn("write attempt failures", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", writeErr)
 			}
 		}
@@ -312,6 +320,7 @@ func (c *cellRun) archiveFlow(flow netplane.Flow) {
 		slog.Error("encode run flow detail", "runId", c.runID, "flowId", flow.FlowID, "error", detailErr)
 	}
 	err = c.cell.WriteFlow(flow.FlowID, summary, detail)
+	c.cell.Run().ReportWriteError(err)
 	c.flowMu.Unlock()
 	if err != nil {
 		c.cell.MarkEvidenceIncomplete()

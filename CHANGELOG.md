@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Check devices, enabled plugins, selected mock scenes, baseline inputs and host disk space before a run with Studio or `vilox run preflight`. Stop dispatch when the host runs out of space or exceeds its quota.
+- Inspect the failed assertion, linked network observations and the first verifiable difference from an earlier comparable pass. Studio, CLI and MCP share the same `run.triage` evidence. The read-only assistant can cite steps and flow IDs.
+- Attach observation batches to custom value assertions and inspect which matching condition excluded a request. Studio folds consecutive observations and links to the corresponding request, source and snapshots.
+- Capture component unions and enclosing regions on the same frame. Preserve tree completeness and gRPC trailers.
+- Use Vilox Device 0.1.2 for bounded launcher shutdown and clearer prerequisite checks. Re-prepare devices after upgrading.
+- Release validation covers the 65 reviewed Lab cases on each of the Android, iOS and HarmonyOS simulators.
+
 ## 0.4.2
 
 - Release validation covers Android, iOS and HarmonyOS simulators, with 65 Lab cases per platform.

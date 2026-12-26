@@ -278,6 +278,49 @@ func scanRunUsageIn(runs *os.Root, runID string) (contracts.RunStorageUsage, err
 	return scanRunUsageRoot(root, runID)
 }
 
+// ReferenceUsage measures only the newest complete local run with the
+// requested number of planned attempts. Never scan every archive for a launch.
+func ReferenceUsage(workspaceRoot string, cells int64) (contracts.RunStorageUsage, error) {
+	var empty contracts.RunStorageUsage
+	runs, err := openRunsRoot(workspaceRoot)
+	if errors.Is(err, os.ErrNotExist) {
+		return empty, nil
+	}
+	if err != nil {
+		return empty, err
+	}
+	defer runs.Close()
+	dirs, err := fs.ReadDir(runs.FS(), ".")
+	if err != nil {
+		return empty, err
+	}
+	for i := len(dirs) - 1; i >= 0; i-- {
+		if !dirs[i].IsDir() {
+			continue
+		}
+		id := dirs[i].Name()
+		record, err := readManagedRunRecord(runs, id)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return empty, err
+		}
+		if record.Status != StatusPassed || record.EvidenceIncomplete || record.SourceRunID != "" {
+			continue
+		}
+		count := len(record.Cells)
+		if count == 0 {
+			count = len(record.Cases) * len(record.Devices)
+		}
+		if int64(count)*int64(max(1, record.Repeat)) != cells {
+			continue
+		}
+		return scanRunUsageIn(runs, id)
+	}
+	return empty, nil
+}
+
 // RunManagementSnapshot reads pins and usage under one management lock, so a
 // concurrent pin, delete or retention pass cannot appear between the two
 // halves of the answer.

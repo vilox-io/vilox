@@ -6,7 +6,9 @@ import base64
 import gzip
 import hashlib
 import json
+import os
 import re
+import shutil
 import stat
 import subprocess
 import tarfile
@@ -24,6 +26,23 @@ def read_json(path):
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def openssl3():
+    # Ed25519 verification needs OpenSSL 3: the system openssl on macOS is
+    # LibreSSL, whose pkeyutl has no -rawin. Prefer OpenSSL on PATH, then the
+    # Homebrew openssl@3 installation that brew intentionally keeps off PATH.
+    candidates = [shutil.which("openssl"), "/opt/homebrew/opt/openssl@3/bin/openssl",
+                  "/usr/local/opt/openssl@3/bin/openssl"]
+    for candidate in candidates:
+        if not candidate or not os.access(candidate, os.X_OK):
+            continue
+        result = subprocess.run([candidate, "pkeyutl", "-help"],
+                                capture_output=True, text=True)
+        if "-rawin" in (result.stdout + result.stderr):
+            return candidate
+    raise SystemExit(
+        "Ed25519 verification requires OpenSSL 3: install it with 'brew install openssl@3' or put OpenSSL 3 on PATH")
 
 
 def release_key(path):
@@ -218,7 +237,7 @@ def verify_signature(version, sums, signature):
         key.write_bytes(bytes.fromhex("302a300506032b6570032100") + public_key)
         message.write_bytes(signature_message(version, sums))
         result = subprocess.run(
-            ["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER",
+            [openssl3(), "pkeyutl", "-verify", "-pubin", "-keyform", "DER",
              "-inkey", key, "-rawin", "-in", message, "-sigfile", signature],
             capture_output=True,
         )
