@@ -884,7 +884,7 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 	}
 	if session.Target.AppID != "" {
 		switch method {
-		case "case.list", "catalog.list", "case.record.start", "run.start":
+		case "case.list", "catalog.list", "case.record.start", "run.start", "run.preflight":
 			if stringValue(params["appId"]) == "" {
 				params["appId"] = session.Target.AppID
 			}

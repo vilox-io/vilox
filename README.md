@@ -22,19 +22,21 @@ the screenshot and UI tree from that step.
 
 On an **Apple silicon Mac**, the [installer](scripts/install.sh) downloads and
 verifies the latest stable [GitHub release](https://github.com/vilox-io/vilox/releases).
-The installer needs **OpenSSL 3** or newer. If it is unavailable on `PATH`,
-install Homebrew from [brew.sh](https://brew.sh), then run the first two
-commands below. If OpenSSL 3 is already available, start at `curl`.
+The installer needs **OpenSSL 3** or newer and looks on `PATH` first, then the
+Homebrew `openssl@3` location. If neither exists, install Homebrew from
+[brew.sh](https://brew.sh), then run the first command below. If OpenSSL 3 is
+already available, start at `curl`.
 
-This guide covers Vilox 0.4.0. Run `vilox version` after installing. If your
-version differs, use the README at the matching release tag or
-[build from source](#build-from-source) to try this revision.
+This guide covers Vilox 0.5.0, which is under development and not yet
+released. The installer downloads the latest published release. Run
+`vilox version` after installing. If your version differs, use the README at
+the matching release tag or [build from source](#build-from-source) to try
+this revision.
 
 Upgrading an existing installation? See [Updates](#updates).
 
 ```sh
 brew install openssl@3
-export PATH="$(brew --prefix openssl@3)/bin:$PATH"
 curl -fsSL https://raw.githubusercontent.com/vilox-io/vilox/main/scripts/install.sh | sh
 export PATH="${VILOX_BIN:-$HOME/.local/bin}:$PATH"
 command -v vilox
@@ -71,7 +73,7 @@ older OS release is supported.
 | --- | --- | --- |
 | Android | SDK Platform Tools (`adb`), Build Tools (`aapt2`, `apksigner`), JDK 17 (`keytool`) | Android Studio → Device Manager, API 26+ |
 | iOS | Xcode with `xcrun simctl` and an installed simulator runtime | Xcode → Open Developer Tool → Simulator, iOS 17+ |
-| HarmonyOS | DevEco Studio and OpenHarmony SDK `hdc` | DevEco Device Manager, API 22+. Complete keyboard setup on first boot. |
+| HarmonyOS | DevEco Studio and OpenHarmony SDK `hdc` | DevEco Device Manager, API 22+. Before the first run, connect the emulator to a WLAN and finish input-method setup (Basic mode). |
 
 The mobile executor packages have their own minimums: Android API 24+, iOS 16+,
 and HarmonyOS API 22+. The Lab apps declare Android API 26+, iOS 16+, and
@@ -82,6 +84,8 @@ settings.
 Run `vilox device list` and look for `"kind": "simulator"`. If the target is missing,
 check `failures` and the [SDK paths](docs/devices.md#工具发现), including
 `ANDROID_HOME` or `OHOS_BASE_SDK_HOME` for a custom installation.
+
+For iOS Simulator capture, Vilox temporarily switches the Mac system proxy and forwards other traffic to the previous proxy. For HTTPS decryption, run `vilox capture ca --device-id DEVICE_ID` once for each device and confirm trust. HarmonyOS has no read-only trust query, so `ca.status` may be `unknown`. See [Capture and Mock](docs/capture-and-mock.md).
 
 ### Run the Lab example
 
@@ -407,9 +411,10 @@ check .`, and `vilox plugin build .`. Source plugins are rebuilt offline with
 `CGO_ENABLED=0`, `GOFLAGS=-mod=vendor`, `GOWORK=off`, `GOPROXY=off`, and
 `GOTOOLCHAIN=local`, so the package must include `go.mod`, `go.sum`, and
 `vendor/` (including `vendor/modules.txt`). `go mod tidy` and `go mod vendor`
-need access to the dependencies; a fresh 0.4.0 scaffold pins
-`github.com/vilox-io/vilox v0.4.0`, which cannot be resolved from the public
-module proxy until `v0.4.0` is released. See [Plugins](docs/plugins.md) and the
+need access to the dependencies. `vilox plugin create` pins
+`github.com/vilox-io/vilox` to the installed release tag; a scaffold produced
+by an unreleased source build cannot be resolved from the public module proxy
+until that tag is released. See [Plugins](docs/plugins.md) and the
 [extension model](docs/extension-model.md#author-workflow) for details.
 
 The [extension model](docs/extension-model.md) defines an extension source as
@@ -447,6 +452,13 @@ any open MCP process so it loads the new tool catalog. Point your shell and MCP 
 Build on Apple silicon with Go 1.26+, Python 3.12+, OpenSSL 3 and Xcode.
 The packager uses the signed Device Runtime selected by `engine/go.mod`.
 For unpublished changes or a local executor build, follow [Device integration](docs/device-integration.md).
+
+The device executors and the device lock also ship as the standalone
+[`vilox-device`](https://github.com/vilox-io/vilox-device) module for Go
+programs and local stdio MCP clients that want direct device automation.
+Use Vilox here when you need workspaces, cases, runs, capture and Studio;
+use `vilox-device` when a program only needs to list, prepare, observe and
+act on devices.
 
 ```sh
 go -C engine mod download github.com/vilox-io/vilox-device
