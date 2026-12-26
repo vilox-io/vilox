@@ -21923,6 +21923,27 @@
           "scene": {
             "type": "string",
             "description": "Mock scene activated for the run."
+          },
+          "app": {
+            "type": "object",
+            "description": "App under test {platform, source, build, commit, path} for source commit resolution and installation.",
+            "properties": {
+              "platform": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "build": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            }
           }
         },
         "required": [
