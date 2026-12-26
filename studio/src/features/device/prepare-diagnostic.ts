@@ -115,6 +115,14 @@ function androidDiagnostic(
       actions: ["refresh", "retry"],
     };
   }
+  if (code === "ANDROID_EXECUTOR_NEWER") {
+    return {
+      stage: "执行器版本",
+      summary: "设备上已安装的 Android 执行器比当前 Vilox 运行时携带的版本更新。",
+      next: "更新本机 Vilox 到新版后重新准备。真机不要在多个不同版本的 Vilox 之间混用。",
+      actions: ["refresh", "retry"],
+    };
+  }
   if (
     code === "ANDROID_AVD_INSTANCE_PATH_UNAVAILABLE" ||
     code === "ANDROID_RUNTIME_KIND_UNAVAILABLE" ||
@@ -341,6 +349,38 @@ function harmonyDiagnostic(
       stage: "执行器 HAP",
       summary: "entry 与 entry_test HAP 不完整、版本不一致或安装结果无法读回。",
       next: "确认安装的是完整 Vilox 发布包，HAP 成对发布且 module versionCode 一致，然后刷新设备重试。",
+      actions: ["refresh", "retry"],
+    };
+  }
+  if (code === "HARMONY_EXECUTOR_NEWER") {
+    return {
+      stage: "执行器版本",
+      summary: "设备上已安装的鸿蒙执行器比当前 Vilox 运行时携带的版本更新。",
+      next: "更新本机 Vilox 到新版后重新准备。真机不要在多个不同版本的 Vilox 之间混用。",
+      actions: ["refresh", "retry"],
+    };
+  }
+  if (code === "HARMONY_SETTINGS_LAUNCH_FAILED") {
+    return {
+      stage: "系统设置",
+      summary: "未能启动鸿蒙的「设置」应用。",
+      next: "在鸿蒙设备上确认「设置」能正常打开，并处理遮挡设置页的系统提示，然后重试准备。",
+      actions: ["retry"],
+    };
+  }
+  if (code === "HARMONY_PROXY_INPUTS_NOT_FOUND") {
+    return {
+      stage: "WLAN 代理配置",
+      summary: "未能在 WLAN 详情中找到代理的主机名和端口输入框。",
+      next: "在「设置 → WLAN → 已连接网络 → 代理」确认输入框可见；首次使用的设备先在任一输入框唤起键盘、完成布局选择并切回基本模式（Celia Keyboard 可选「Use Basic mode」）后重试。",
+      actions: ["retry"],
+    };
+  }
+  if (code === "HARMONY_PROXY_NETWORK_UNVERIFIED") {
+    return {
+      stage: "WLAN 网络",
+      summary: "无法确认设备当前连接的 WLAN 网络，代理状态不可核实。",
+      next: "模拟器确认 WLAN 已连接 VirtWifi，真机连接原 Wi-Fi，恢复后重试准备并检查原代理设置。",
       actions: ["refresh", "retry"],
     };
   }

@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` 应指向安装器放在 `$VILOX_BIN` 或 `$HOME/.local/bin` 中的受管启动器。
 `vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
-本指南适用于 Vilox 0.4.0。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
+本指南适用于 Vilox 0.4.3，该版本尚未发布。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
 
 首次运行的 Lab 示例由 Studio 按所选平台下载官方 [Vilox Lab](https://github.com/vilox-io/vilox-lab) release 资产，并合并安装到受管的 Lab 工作区；Vilox 运行时不预置 Lab App、用例或 Lab 工作区。完整的源码 Lab 及其验收套件仍在独立的 `vilox-lab` 仓库中。
 
@@ -29,9 +29,11 @@ vilox web open
 | iOS | Xcode → Open Developer Tool → Simulator | Xcode 的 `simctl` 和已安装的 iOS 模拟器运行时。 |
 | HarmonyOS | DevEco Studio → 设备管理器 | HarmonyOS SDK 的 `hdc`。自定义 SDK 位置可用 `OHOS_BASE_SDK_HOME` 指定。 |
 
-首次使用 HarmonyOS 模拟器时，先等系统完成开机，在任意输入框唤起输入法，按个人偏好完成键盘初始化。Celia Keyboard 可选择「Cancel」→「Use Basic mode」，选定键盘布局和外观后点「Done」。若键盘声明遮住输入框，示例会在填写昵称时超时，可从失败步骤的截图确认。
+首次使用 HarmonyOS 模拟器时，先等系统完成开机并连接一个 WLAN，再在任意输入框唤起输入法，按个人偏好完成键盘初始化。Celia Keyboard 可选择「Cancel」→「Use Basic mode」，选定键盘布局和外观后点「Done」。若键盘声明遮住输入框，示例会在填写昵称时超时，可从失败步骤的截图确认。
 
 启动后可用 `vilox device list` 检查目标的 `kind` 是否为 `simulator`。若列表为空，查看输出中的 `failures` 和[设备接入指南](devices.md)。
+
+iOS 模拟器抓包期间，Vilox 会临时切换 Mac 系统代理，并将其他流量转给原代理。需要解密 HTTPS 时，请在对应设备上执行一次 `vilox capture ca --device-id DEVICE_ID` 并确认信任证书。鸿蒙无法通过只读接口查询信任状态，`ca.status` 可显示为 `unknown`。详见[抓包与 Mock](capture-and-mock.md)。
 
 ## 运行示例
 
@@ -127,8 +129,11 @@ vilox case check --path cases/example.vilox.ts
 检查返回 `"ok": true` 后，运行用例。`--wait` 会等待运行结束。
 
 ```sh
+vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]'
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
 ```
+
+运行前检查也可以在 Studio 的「新建运行」中触发。参考用量来自相同格数的历史归档，实际用量随截图、日志和请求变化。磁盘写满或超出配额时，Engine 会停止派发该次运行的后续操作，保留已完成的结果。
 
 同一文件可以注册多个 `test()`。只传文件路径会运行其中所有已注册测试；要只跑一个测试，请先列出收集结果，再把返回的 `path` 与 `testId` 拼成 `path#testId`。`testId` 由 Worker 分配，报告、定位失败和复跑沿用同一个 `caseId`。
 

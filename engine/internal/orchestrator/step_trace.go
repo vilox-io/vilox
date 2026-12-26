@@ -118,6 +118,9 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 	step.FinishedAt = finished.UTC().Format(time.RFC3339Nano)
 	if err := c.cell.Step(step); err != nil {
 		c.cell.MarkEvidenceIncomplete()
+		if outcome.Err != nil {
+			err = errors.Join(outcome.Err, err)
+		}
 		slog.Error("write run step", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		return err
 	}
@@ -279,7 +282,7 @@ func (c *cellRun) writeStepScreenshot(index int, pixels []byte) (string, error) 
 	}
 	path, err := c.cell.File(fmt.Sprintf("step-%03d.jpg", index), encoded)
 	if err != nil {
-		return "", fmt.Errorf("screenshot write failed: %v", err)
+		return "", fmt.Errorf("screenshot write failed: %w", err)
 	}
 	return path, nil
 }
@@ -299,7 +302,7 @@ func (c *cellRun) writeStepTree(index int, projection contracts.ObservationProje
 	}
 	path, err := c.cell.File(fmt.Sprintf("tree-%03d.json", index), append(raw, '\n'))
 	if err != nil {
-		return "", fmt.Errorf("tree write failed: %v", err)
+		return "", fmt.Errorf("tree write failed: %w", err)
 	}
 	return path, nil
 }

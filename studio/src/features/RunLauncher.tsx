@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Search, ShieldCheck } from "lucide-react";
 import { useStudio } from "../StudioContext";
+import type { RunPreflight } from "../generated/protocol";
 import {
   type CaseSummary,
   type DeviceLike,
@@ -8,7 +9,9 @@ import {
   caseFileName,
   caseRunSelector,
   deviceName,
+  formatSize,
   listCases,
+  preflightRun,
   useRunStarter,
 } from "../run-submission";
 import {
@@ -102,6 +105,9 @@ export function RunLauncher({
   const [order, setOrder] = useState<"sequential" | "random">("sequential");
   const [seed, setSeed] = useState("");
   const [scene, setScene] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [preflight, setPreflight] = useState<RunPreflight | null>(null);
+  const [preflightError, setPreflightError] = useState("");
   const deviceList = devices as unknown as DeviceLike[];
 
   const caseByKey = useMemo(
@@ -200,6 +206,9 @@ export function RunLauncher({
     setOrder("sequential");
     setSeed("");
     setScene("");
+    setChecking(false);
+    setPreflight(null);
+    setPreflightError("");
   }, [open]);
 
   useEffect(() => {
@@ -242,6 +251,14 @@ export function RunLauncher({
                 : !executableCellCount
                   ? "所选用例与设备不适用"
                   : "";
+
+  const currentCheck = useRef<Promise<RunPreflight> | null>(null);
+  useEffect(() => {
+    currentCheck.current = null;
+    setChecking(false);
+    setPreflight(null);
+    setPreflightError("");
+  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat]);
 
   function pruneDevicesForCases(items: CaseSummary[]) {
     if (!items.length) return;
@@ -315,18 +332,43 @@ export function RunLauncher({
     }));
   }
 
-  function start() {
-    if (unavailable) return;
+  function runParams() {
     const count = Number.parseInt(repeat, 10);
-    void starter.start({
+    return {
       cases: selectedCaseItems.map(caseRunSelector),
       deviceIds: selectedDeviceItems.map(device => device.deviceId),
-      kind: "run",
       ...(Number.isSafeInteger(count) && count > 1 ? { repeat: count } : {}),
+    };
+  }
+
+  function start() {
+    if (unavailable) return;
+    void starter.start({
+      ...runParams(),
+      kind: "run",
       ...(order === "random" ? { order } : {}),
       ...(order === "random" && seedValue !== undefined ? { seed: seedValue } : {}),
       ...(scene.trim() ? { scene: scene.trim() } : {}),
     });
+  }
+
+  async function check() {
+    if (unavailable || checking || !selectedWorkspaceId) return;
+    setChecking(true);
+    setPreflight(null);
+    setPreflightError("");
+    const request = preflightRun(selectedWorkspaceId, runParams());
+    currentCheck.current = request;
+    try {
+      const result = await request;
+      if (currentCheck.current === request) setPreflight(result);
+    } catch (reason) {
+      if (currentCheck.current === request) {
+        setPreflightError(reason instanceof Error ? reason.message : "运行前检查失败");
+      }
+    } finally {
+      if (currentCheck.current === request) setChecking(false);
+    }
   }
 
   return (
@@ -338,6 +380,15 @@ export function RunLauncher({
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>取消</Button>
+          <Button
+            variant="secondary"
+            icon={<ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />}
+            disabled={checking}
+            disabledReason={unavailable || undefined}
+            onClick={check}
+          >
+            {checking ? "检查中…" : "运行前检查"}
+          </Button>
           <Button
             variant="primary"
             disabled={starter.busy}
@@ -551,6 +602,43 @@ export function RunLauncher({
             </Field>
           </div>
         </details>
+
+        {preflightError && <p className="s4-inline-error" role="alert">{preflightError}</p>}
+
+        {preflight && (
+          <div className="s4-preflight">
+            <div className="s4-preflight-head">
+              <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
+              <strong>运行前检查</strong>
+              <span className="s4-preflight-cells">{preflight.cells} 个可执行格</span>
+            </div>
+            {preflight.checks.length === 0 ? (
+              <p className="s4-preflight-ok">没有需要报告的问题。</p>
+            ) : (
+              <div className="s4-preflight-list">
+                {preflight.checks.map((checkItem, index) => {
+                  const tone = ({ ok: "ok", warning: "warn", blocked: "err", unknown: "muted" } as const)[checkItem.level] ?? "muted";
+                  const context = [
+                    checkItem.deviceId ? deviceName(checkItem.deviceId, deviceList) : "",
+                    checkItem.caseId ? caseFileName(checkItem.caseId.split("#", 1)[0]) : "",
+                    checkItem.availableBytes !== undefined ? `可用 ${formatSize(checkItem.availableBytes)}` : "",
+                    checkItem.referenceBytes !== undefined ? `参考 ${formatSize(checkItem.referenceBytes)}` : "",
+                    checkItem.referenceRunId ? `参考 ${checkItem.referenceRunId}` : "",
+                  ].filter(Boolean).join(" · ");
+                  return (
+                    <div className="s4-preflight-row" key={index}>
+                      <StatusDot tone={tone} label={checkItem.code} title={checkItem.message} />
+                      <span className="s4-preflight-copy">
+                        <span className="s4-preflight-message">{checkItem.message}</span>
+                        {context && <small className="s4-preflight-context">{context}</small>}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
         {starter.error && <p className="s4-inline-error" role="alert">{starter.error}</p>}
       </div>

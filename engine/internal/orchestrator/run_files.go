@@ -29,6 +29,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/hoststorage"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
 	"github.com/vilox-io/vilox/engine/internal/resources"
@@ -228,50 +229,90 @@ func (o *Orchestrator) SetProviders(values []providers.Provider) {
 	}
 }
 
-// StartFiles creates runs/<runId>/run.json and starts one queue per device.
-func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request RunRequest) (string, error) {
+func (request *RunRequest) normalize() error {
 	if len(request.Cases) == 0 || len(request.Devices) == 0 {
-		return "", errors.New("RUN_CASES_AND_DEVICES_REQUIRED")
+		return errors.New("RUN_CASES_AND_DEVICES_REQUIRED")
 	}
-	kind := request.Kind
-	if kind == "" {
-		kind = "run"
+	if request.Kind == "" {
+		request.Kind = "run"
 	}
-	if kind != "run" && kind != "qualify" {
-		return "", errors.New("RUN_KIND_INVALID")
+	if request.Kind != "run" && request.Kind != "qualify" {
+		return errors.New("RUN_KIND_INVALID")
 	}
-	repeat := request.Repeat
-	if repeat == 0 {
-		repeat = 1
-		if kind == "qualify" {
-			repeat = 2
+	if request.Repeat == 0 {
+		request.Repeat = 1
+		if request.Kind == "qualify" {
+			request.Repeat = 2
 		}
 	}
-	if repeat < 1 || (kind == "qualify" && repeat != 2) {
-		return "", errors.New("RUN_REPEAT_INVALID")
+	if request.Repeat < 1 || (request.Kind == "qualify" && request.Repeat != 2) {
+		return errors.New("RUN_REPEAT_INVALID")
 	}
-	order := request.Order
-	if order == "" {
-		order = "sequential"
+	if request.Order == "" {
+		request.Order = "sequential"
 	}
-	if order != "sequential" && order != "random" {
-		return "", errors.New("RUN_ORDER_INVALID")
+	if request.Order != "sequential" && request.Order != "random" {
+		return errors.New("RUN_ORDER_INVALID")
 	}
-	if order != "random" && request.Seed != nil {
-		return "", errors.New("RUN_SEED_REQUIRES_RANDOM_ORDER")
+	if request.Order != "random" && request.Seed != nil {
+		return errors.New("RUN_SEED_REQUIRES_RANDOM_ORDER")
 	}
 	seenDevices := map[string]bool{}
 	for _, id := range request.Devices {
 		if seenDevices[id] {
-			return "", errors.New("RUN_DEVICE_DUPLICATE")
+			return errors.New("RUN_DEVICE_DUPLICATE")
 		}
 		seenDevices[id] = true
 	}
+	return nil
+}
+
+func (request RunRequest) selectedCases(collectRoot, workspaceName string, definition workersup.Definition, selections []runCaseSelection, archivedApps map[string]string) ([]rundir.Case, error) {
+	cases, err := runCasesForManifest(collectRoot, definition.Manifest, selections)
+	if err != nil {
+		return nil, err
+	}
+	frozen := definitionWorkspaceSnapshot(definition)
+	for index := range cases {
+		item := &cases[index]
+		if item.AppID == "" {
+			item.AppID = archivedApps[item.CaseID]
+		}
+		if request.AppID != "" {
+			if item.AppID != "" && item.AppID != request.AppID {
+				return nil, errors.New("CASE_APPLICATION_CONFLICT")
+			}
+			item.AppID = request.AppID
+		}
+		if item.AppID == "" {
+			item.AppID = frozen.AppID
+		}
+		if item.AppName == "" {
+			item.AppName = applicationName(frozen.Applications, item.AppID, workspaceName)
+		}
+	}
+	return cases, nil
+}
+
+// StartFiles creates runs/<runId>/run.json and starts one queue per device.
+func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request RunRequest) (id string, err error) {
+	defer func() {
+		if cause := hoststorage.Failure(err); cause != nil {
+			err = cause
+		}
+	}()
+	if err := request.normalize(); err != nil {
+		return "", err
+	}
+	kind, repeat, order := request.Kind, request.Repeat, request.Order
 	admission, w, err := o.beginWorkspaceAdmission(ctx, workspace)
 	if err != nil {
 		return "", err
 	}
 	defer admission.release()
+	if err := o.checkRunSpace(w.Root); err != nil {
+		return "", err
+	}
 	mode := request.Mode
 	if mode == "" {
 		mode = "reproduce"
@@ -341,28 +382,9 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			o.Workers.ReleaseDefinition(definition)
 		}
 	}()
-	cases, err := runCasesForManifest(collectRoot, definition.Manifest, selections)
+	cases, err := request.selectedCases(collectRoot, w.Name, definition, selections, archivedApps)
 	if err != nil {
 		return "", err
-	}
-	frozen := definitionWorkspaceSnapshot(definition)
-	for index := range cases {
-		item := &cases[index]
-		if item.AppID == "" {
-			item.AppID = archivedApps[item.CaseID]
-		}
-		if request.AppID != "" {
-			if item.AppID != "" && item.AppID != request.AppID {
-				return "", errors.New("CASE_APPLICATION_CONFLICT")
-			}
-			item.AppID = request.AppID
-		}
-		if item.AppID == "" {
-			item.AppID = frozen.AppID
-		}
-		if item.AppName == "" {
-			item.AppName = applicationName(frozen.Applications, item.AppID, w.Name)
-		}
 	}
 	devices := []contracts.Device{}
 	app := rundir.App{
@@ -835,7 +857,7 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	}
 	fromDisk := run == nil
 	if fromDisk {
-		run, err = rundir.Open(w.Root, runID)
+		run, err = rundir.OpenObserved(w.Root, runID)
 		if err != nil {
 			return nil, err
 		}

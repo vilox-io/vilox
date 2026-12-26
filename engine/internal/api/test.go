@@ -82,7 +82,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		return s.caseRecordStart(ctx, r)
 	case "case.record.stop":
 		return s.caseRecordStop(ctx, r)
-	case "run.start":
+	case "run.preflight", "run.start":
 		repeat := 0
 		if value, exists := x["repeat"]; exists {
 			decoded, err := decodeParams[int](value)
@@ -107,11 +107,15 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			}
 			app = decoded
 		}
-		runID, err := s.Orchestrator.StartFiles(ctx, ws, orchestrator.RunRequest{
+		request := orchestrator.RunRequest{
 			Cases: stringsParam(x, "cases"), Devices: stringsParam(x, "deviceIds"), Kind: str(x, "kind"),
 			AppID: str(x, "appId"), Repeat: repeat, Order: str(x, "order"), Seed: seed, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
 			RequireDevicesIdle: boolean(x, "requireDevicesIdle"),
-		})
+		}
+		if r.Method == "run.preflight" {
+			return s.Orchestrator.PreflightFiles(ctx, ws, request)
+		}
+		runID, err := s.Orchestrator.StartFiles(ctx, ws, request)
 		if err != nil {
 			return nil, err
 		}

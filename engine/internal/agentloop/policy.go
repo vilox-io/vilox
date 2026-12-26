@@ -20,7 +20,7 @@ var toolWhitelist = map[string]string{
 	"case.save": "", "case.qualify": "", "case.delete": "删除用例",
 	"case.baseline": "更新用例基准",
 	"run.start":     "", "run.get": "", "run.list": "", "run.cancel": "停止指定运行",
-	"run.rerun": "", "run.triage": "", "run.manage": "",
+	"run.rerun": "", "run.triage": "", "run.preflight": "", "run.manage": "",
 	"capture.start": "在设备上启用抓包代理", "capture.stop": "", "capture.flows": "",
 	"capture.flow": "", "capture.ca": "", "capture.clear": "清空所选抓包记录",
 	"mock.list": "", "mock.fromFlow": "从请求创建 Mock", "mock.save": "",
@@ -153,7 +153,7 @@ func (s Session) allowedTool(capability, method string) bool {
 			return false
 		}
 		switch method {
-		case "run.list", "case.list", "case.history", "agent.history", "run.get", "run.triage", "case.read",
+		case "run.list", "case.list", "case.history", "agent.history", "run.get", "run.triage", "run.preflight", "case.read",
 			"workspace.list", "device.list", "engine.status", "engine.storageStatus", "model.get":
 			return true
 		}
@@ -282,7 +282,7 @@ func ValidateTarget(method string, target Target, params json.RawMessage) error 
 	}
 	if target.AppID != "" {
 		switch method {
-		case "case.list", "case.record.start", "catalog.list", "run.start":
+		case "case.list", "case.record.start", "catalog.list", "run.start", "run.preflight":
 			if appID := stringValue(values["appId"]); appID != "" && appID != target.AppID {
 				return errors.New("AGENT_APP_SWITCH_DENIED")
 			}
