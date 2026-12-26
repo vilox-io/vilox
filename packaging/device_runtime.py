@@ -1,5 +1,9 @@
 """Package the executor release selected by engine/go.mod or its local workspace."""
 from pathlib import Path
+import argparse
+import base64
+import re
+import tempfile
 import importlib.util
 import json
 import os
@@ -23,10 +27,19 @@ def load(source, name):
 def download(source, work):
     release = load(source, 'release')
     version = release.read_version()
+    key = re.search(r"^RELEASE_PUBLIC_KEY='([A-Za-z0-9+/=]+)'$", (ROOT / 'scripts/install.sh').read_text(), re.M)
+    if not key or release.trust_anchor() != base64.b64decode(key[1], validate=True):
+        raise SystemExit('Device publisher key differs from Vilox')
+
     archive = release.release_names(version, 'darwin-arm64')[1]
     base = 'https://github.com/vilox-io/vilox-device/releases/download/v' + version + '/'
+    cache = os.environ.get('VILOX_DEVICE_ASSETS')
+
     def fetch(name):
         target = work / name
+        if cache:
+            shutil.copyfile(Path(cache) / name, target)
+            return target
         subprocess.run(['curl', '--proto', '=https', '--proto-redir', '=https', '-fsSL',
                         base + name, '-o', target], check=True)
         return target
@@ -65,13 +78,29 @@ def integrate(work, host, runtime, without_ios_physical):
                       ROOT/'third_party/scrcpy/build/scrcpy-server',without_ios_physical)
     else:
         payload = download(source, work)
-    builder.check_complete(payload)
-    if json.loads((payload/'device-runtime.json').read_text()) != expected:
-        raise SystemExit('Device Runtime version, native source or protocol differs from the Go dependency')
-    if not without_ios_physical and not (payload/'native/ios-physical/vilox-physical.xctestrun').is_file():
-        raise SystemExit('Physical iOS Runner is missing')
+    check_payload(builder, expected, payload, without_ios_physical)
     ignore = shutil.ignore_patterns('ios-physical') if without_ios_physical else None
     shutil.copytree(payload/'native',runtime/'native',ignore=ignore)
     shutil.copytree(payload/'templates/ios',runtime/'templates/ios')
     shutil.copy2(payload/'device-runtime.json',runtime/'device-runtime.json')
     return payload/'web/vilox-harmony.zip'
+
+
+def check_payload(builder, expected, payload, without_ios_physical):
+    builder.check_complete(payload)
+    if json.loads((payload/'device-runtime.json').read_text()) != expected:
+        raise SystemExit('Device Runtime version, native source or protocol differs from the Go dependency')
+    if not without_ios_physical and not (payload/'native/ios-physical/vilox-physical.xctestrun').is_file():
+        raise SystemExit('Physical iOS Runner is missing')
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--verify-release', action='store_true', required=True)
+    parser.parse_args()
+    source = device_root()
+    builder = load(source, 'runtime')
+    expected = builder.read_manifest(source)
+    with tempfile.TemporaryDirectory(prefix='vilox-check-device-') as tmp:
+        check_payload(builder, expected, download(source, Path(tmp)), False)
+    print('Verified signed Device Runtime', expected['version'])

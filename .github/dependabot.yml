@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # Only the executor Runtime module is upgraded automatically; every other
+  # Engine dependency is still pinned and reviewed by hand.
+  - package-ecosystem: gomod
+    directory: /engine
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-name: github.com/vilox-io/vilox-device

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- Use Vilox Device 0.1.0 for local Android, iOS and HarmonyOS automation. The existing Vilox CLI, Studio and MCP share the same execution library as the standalone Device client.
+- Package the signed executor Runtime pinned by the Engine module. Re-prepare devices after the update and preserve the local signing identity for in-place upgrades.
+- Add component baselines, layout snapshots, visual health checks and image template location. Preserve numeric tokens in network mock patches.
+
 ## 0.4.0
 
 - Keep `unverified` as its own terminal run, cell, device-stat and rerun-resolution state across the contract, Engine and Studio without counting it as passed or failed.

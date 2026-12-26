@@ -75,16 +75,9 @@ func (a *Authority) runApp(ctx context.Context, id, action, appID, path string, 
 		ctx, cancel = context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 	}
-	// Extra launch parameters travel through the prepared executor so they
-	// reach the runner and its active App memory stays aligned. Plain iOS
-	// launches keep the existing activate lifecycle.
-	nativeLaunch := request.Action == "launch" && (len(launch.Arguments) > 0 || launch.AbilityName != "")
-	nativeOperation := ""
-	if nativeLaunch {
-		nativeOperation = "launch"
-	} else if request.Action == "launch" && target.Platform == "ios" && target.SessionID != "" {
-		nativeOperation = "activate"
-	}
+	request.Ability = launch.AbilityName
+	request.Arguments = launch.Arguments
+	nativeOperation, params := device.NativeLaunch(target, request)
 	if nativeOperation != "" {
 		sequence, seqErr := a.NextNativeSequence(target.DeviceID)
 		if seqErr != nil {
@@ -92,15 +85,6 @@ func (a *Authority) runApp(ctx context.Context, id, action, appID, path string, 
 				return AppResult{}, a.recoverDeadRunner(ctx, target, seqErr)
 			}
 			return AppResult{}, seqErr
-		}
-		params := map[string]any{"app": request.AppID}
-		if nativeLaunch {
-			if len(launch.Arguments) > 0 {
-				params["arguments"] = launch.Arguments
-			}
-			if launch.AbilityName != "" {
-				params["abilityName"] = launch.AbilityName
-			}
 		}
 		reply, execErr := device.LaunchNative(ctx, a.providers[target.Platform], target, nativeOperation, sequence, params)
 		if execErr != nil {

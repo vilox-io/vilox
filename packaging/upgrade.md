@@ -318,19 +318,11 @@ python3 packaging/release.py sign \
 ```
 
 Dispatch the workflow on the default branch. The release version comes from `.codex-plugin/plugin.json`.
-Python, Go, Node, and the source checks can run on the GitHub-hosted `macos-15` image, as
-they do in CI. The complete payload uses a self-hosted Apple silicon Mac labeled
-`vilox-release`. Provision it with:
-
-- Xcode with the iOS Simulator SDK, Android Platform 36 and Build Tools 36.0.0, Android
-  Platform Tools, JDK 17, and `gh` on `PATH`.
-- DevEco Studio at `/Applications/DevEco-Studio.app`, including its bundled Node, Hvigor,
-  and OpenHarmony native compilers. Provide one OpenHarmony SDK through `OHOS_BASE_SDK_HOME`
-  or a locally installed SDK; the repository-local `.toolchains/ohos-sdk-26` is only the
-  fallback used when no usable SDK is already present.
-
-The workflow downloads the Vilox Gradle and Node versions recorded in `packaging/`.
-The scrcpy build uses the separate Gradle wrapper pinned by the upstream scrcpy source.
+The release workflow uses a self-hosted Apple silicon Mac labeled
+`vilox-release`. Install Xcode, Python 3.12+, OpenSSL 3, Go, JDK 17, and `gh` on the runner.
+The workflow prepares the pinned Node and Gradle toolchains and verifies the
+Device distribution pinned in `engine/go.mod`. See [Device integration](../docs/device-integration.md).
+The Device release process owns the native toolchains and the scrcpy build.
 The candidate includes the unsigned Android APK, both unsigned HarmonyOS HAPs,
 the iOS Simulator executor, and the unsigned physical iOS Runner. Device
 preparation handles device signing on the user's machine.
