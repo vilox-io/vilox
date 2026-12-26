@@ -46,6 +46,7 @@ export interface RunStep {
   nativeTiming?: NativeActTiming;
   nativeDiagnostics?: NativeActResult["diagnostics"];
   nativeEffect?: NativeActResult["effect"];
+  nativeTarget?: NativeActResult["target"];
   nativeAction?: string;
   finishedAt?: string;
   transfers?: {

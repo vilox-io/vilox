@@ -8468,6 +8468,14 @@
         },
         "nextCheck": {
           "type": "string"
+        },
+        "authorFailure": {
+          "$ref": "#/$defs/TraceAuthorFailure",
+          "x-preserve-presence": true
+        },
+        "precedingInput": {
+          "$ref": "#/$defs/TraceInput",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -8530,6 +8538,10 @@
         },
         "flows": {
           "type": "string"
+        },
+        "authorFailures": {
+          "type": "string",
+          "description": "Attempt-relative evidence reference from the run root for failures.json."
         }
       },
       "required": [
@@ -16090,6 +16102,26 @@
         },
         "network": {
           "$ref": "#/$defs/NetworkTrace"
+        },
+        "aggregationGap": {
+          "type": "string",
+          "enum": [
+            "missing",
+            "invalid",
+            "overlap",
+            "nonContiguous",
+            "differentConditions"
+          ],
+          "description": "Why the observed batches cannot be added together. Each original step remains individually inspectable."
+        },
+        "detailStep": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Most recent valid observation with candidate evidence, or the most recent valid empty batch. Its counts describe just that step."
+        },
+        "detailNetwork": {
+          "$ref": "#/$defs/NetworkTrace",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -19341,6 +19373,54 @@
       ],
       "additionalProperties": false
     },
+    "TraceAuthorFailure": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "enum": [
+            "beforeEach",
+            "body",
+            "afterEach",
+            "fixture",
+            "operation"
+          ],
+          "type": "string"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Z][A-Z0-9_]{1,79}$"
+        },
+        "messageCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Z][A-Z0-9_]{1,79}$"
+        },
+        "causeCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "^[A-Z][A-Z0-9_]{1,79}$"
+        },
+        "diagnosticsTruncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stage",
+        "index",
+        "code"
+      ],
+      "additionalProperties": false,
+      "description": "First archived author failure matching this verdict. Index is local to the author stage. MessageCode is only a leading code token. No error text or stack is included."
+    },
     "TraceDifference": {
       "type": "object",
       "properties": {
@@ -19385,6 +19465,52 @@
         "reason"
       ],
       "additionalProperties": false
+    },
+    "TraceInput": {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "action": {
+          "type": "string"
+        },
+        "effect": {
+          "type": "string",
+          "enum": [
+            "applied",
+            "not_applied",
+            "unknown"
+          ]
+        },
+        "bounds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "point": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "matchCount": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "step",
+        "action"
+      ],
+      "additionalProperties": false,
+      "description": "Executor receipt for the immediately preceding native input. The target geometry belongs to the resolved node. Input delivery alone cannot prove a particular receiver or navigation."
     },
     "UINode": {
       "type": "object",
