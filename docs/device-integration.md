@@ -8,7 +8,7 @@ With adjacent checkouts, create a local workspace in their parent. Use a workspa
 
 ```sh
 go work init ./vilox/engine ./vilox-device
-go work edit -replace=github.com/vilox-io/vilox-device@v0.1.1=./vilox-device
+go work edit -replace=github.com/vilox-io/vilox-device@v0.1.2=./vilox-device
 cd vilox
 python3 contracts/generate.py --check
 go -C engine build ./...
