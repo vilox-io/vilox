@@ -3,7 +3,8 @@
 from pathlib import Path
 import argparse,concurrent.futures,hashlib,importlib.util,json,subprocess,tempfile,time
 ROOT=Path(__file__).resolve().parent.parent
-p=argparse.ArgumentParser();p.add_argument('--native-builds',action='store_true');p.add_argument('--sign-identity',help='explicit local Apple identity for the newly built idle binaries');args=p.parse_args()
+p=argparse.ArgumentParser();p.add_argument('--native-builds',action='store_true',help='moved to the vilox-device checkout');p.add_argument('--sign-identity',help='explicit local Apple identity for the newly built idle binaries');args=p.parse_args()
+if args.native_builds:raise SystemExit('native executor builds moved to the vilox-device checkout; run its verification there')
 BASE=ROOT/'.checks/verification';BASE.mkdir(parents=True,exist_ok=True)
 OUT=Path(tempfile.mkdtemp(prefix='run-',dir=BASE))
 spec=importlib.util.spec_from_file_location('source_manifest',ROOT/'scripts/source-manifest.py');source=importlib.util.module_from_spec(spec);spec.loader.exec_module(source)
@@ -28,22 +29,9 @@ def finish(blocked_before_build=False):
  (BASE/'latest.json').write_text(json.dumps({'report':str(OUT/'results.json'),'sourceTreeSha256':after['sourceTreeSha256'],'success':report['success']},indent=2)+'\n')
  print('local acceptance',report['success'],'report',str(OUT/'results.json'));return 0 if report['success'] else 1
 # npm build rewrites the SDK/frontend used by a running local Engine.
-# Reject before any build command, including optional native builds.
+# Reject before any build command.
 results.append(run('runtime-idle',['python3','packaging/local_signing.py','--check-idle','--binaries',str(ROOT/'dist')]))
 if results[-1]['exitCode']!=0:raise SystemExit(finish(blocked_before_build=True))
-# Generated source material belongs to the preparation phase, before acceptance
-# freezes all source bytes. HAP checks below may verify it but never replace it.
-if args.native_builds:
- preparation_before=source.manifest();(OUT/'source-preparation-before.json').write_text(json.dumps(preparation_before,indent=2)+'\n')
- results.append(run('harmony-bridge-material',['python3','scripts/build-harmony.py','--bridge-only']))
- preparation_after=source.manifest();(OUT/'source-preparation-after.json').write_text(json.dumps(preparation_after,indent=2)+'\n')
- allowed={'device/harmony/entry/src/main/resources/rawfile/vilox-uitest-bridge-'+abi+'.so' for abi in ('arm64','x86_64')}
- previous={item['path']:item for item in preparation_before['files']};current={item['path']:item for item in preparation_after['files']}
- changed=sorted(name for name in previous.keys()|current.keys() if previous.get(name)!=current.get(name));unexpected=sorted(set(changed)-allowed)
- checked={'name':'harmony-bridge-inputs','command':[],'cwd':str(ROOT),'exitCode':1 if unexpected else 0,'allowedGeneratedPaths':sorted(allowed),'changedPaths':changed,'unexpectedChangedPaths':unexpected,'sourceBeforeSha256':preparation_before['sourceTreeSha256'],'sourceAfterSha256':preparation_after['sourceTreeSha256']}
- check_log=OUT/'harmony-bridge-inputs.json';check_log.write_text(json.dumps(checked,indent=2)+'\n');checked['log']=str(check_log);checked['logSha256']=hashlib.sha256(check_log.read_bytes()).hexdigest();results.append(checked)
- if any(item['exitCode']!=0 for item in results):raise SystemExit(finish())
- before=preparation_after
 if before is None:before=source.manifest()
 (OUT/'source-before.json').write_text(json.dumps(before,indent=2)+'\n')
 # Process integration checks share this Mac with SDKs and simulators.
@@ -58,16 +46,4 @@ if all(x['exitCode']==0 for x in results):
   results.append(run('runtime-binaries',['sh','-c','mkdir -p ../dist && go build -o ../dist/vilox-engine ./cmd/vilox-engine && go build -o ../dist/vilox ./cmd/vilox'],ROOT/'engine'))
  if results[-1]['exitCode']==0 and args.sign_identity:
   results.append(run('runtime-signing',['python3','packaging/local_signing.py','--identity',args.sign_identity,'--binaries',str(ROOT/'dist')]))
-if args.native_builds:
- native=[
-  ('android',[str(ROOT/'.toolchains/gradle-8.13/bin/gradle'),'-p','device/android',':app:assembleDebug','--no-daemon'],ROOT,None),
-  ('ios',['xcodebuild','-project','device/ios/Vilox.xcodeproj','-scheme','ViloxAutomation','-sdk','iphonesimulator',
-          '-destination','generic/platform=iOS Simulator','-derivedDataPath','.checks/ios-derived',
-          'CODE_SIGNING_ALLOWED=YES','CODE_SIGNING_REQUIRED=YES','CODE_SIGN_STYLE=Manual','CODE_SIGN_IDENTITY=-',
-          'DEVELOPMENT_TEAM=','build-for-testing'],ROOT,None),
-  ('harmony-status',['python3','scripts/build-harmony.py','--target','default','--check-bridge'],ROOT,None),
-  ('harmony-runner',['python3','scripts/build-harmony.py','--target','ohosTest','--check-bridge'],ROOT,None),
- ]
- # Do not overlap SDK builds against the same project outputs.
- for job in native:results.append(run(*job))
 raise SystemExit(finish())

@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/orchestrator"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/webui"
 )
 

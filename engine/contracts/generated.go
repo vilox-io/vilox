@@ -2,6 +2,7 @@
 package contracts
 
 import "github.com/vilox-io/vilox/sdk/types"
+import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
@@ -108,18 +109,8 @@ type AgentDraftRequest struct {
 	Network         map[string]any   `json:"network,omitempty,omitzero"`
 	Checks          []map[string]any `json:"checks,omitempty,omitzero"`
 }
-type AppInventory struct {
-	DeviceID   string         `json:"deviceId"`
-	Apps       []InstalledApp `json:"apps"`
-	Scope      string         `json:"scope"`
-	Complete   bool           `json:"complete"`
-	Source     string         `json:"source"`
-	ObservedAt string         `json:"observedAt"`
-}
-type AppLaunchTarget struct {
-	Ability string `json:"ability"`
-	Module  string `json:"module"`
-}
+type AppInventory = device.AppInventory
+type AppLaunchTarget = device.AppLaunchTarget
 type AppResult struct {
 	DeviceID string `json:"deviceId"`
 	AppID    string `json:"appId,omitempty,omitzero"`
@@ -969,16 +960,7 @@ type AutomationStats struct {
 	MaxMs         int64  `json:"maxMs"`
 	SlowestCaseID string `json:"slowestCaseId"`
 }
-type Capability struct {
-	Operation       string            `json:"operation"`
-	Status          string            `json:"status"`
-	Basis           string            `json:"basis"`
-	ProbedAt        string            `json:"probedAt,omitempty,omitzero"`
-	ProtocolVersion string            `json:"protocolVersion,omitempty,omitzero"`
-	CertaintyMode   string            `json:"certaintyMode"`
-	SupportedKeys   []string          `json:"supportedKeys,omitempty,omitzero"`
-	ActSupport      *NativeActSupport `json:"actSupport,omitempty,omitzero"`
-}
+type Capability = device.Capability
 type CaptureFlowEvent = NetworkFlowSummary
 type CaseCheck struct {
 	Ok     bool        `json:"ok"`
@@ -1135,40 +1117,9 @@ type ContextSource struct {
 	Commit     string `json:"commit,omitempty,omitzero"`
 	Fallback   bool   `json:"fallback,omitempty,omitzero"`
 }
-type Device struct {
-	DeviceID            string                `json:"deviceId"`
-	PlatformIdentityRef string                `json:"platformIdentityRef"`
-	Platform            string                `json:"platform"`
-	Model               string                `json:"model,omitempty,omitzero"`
-	OSVersion           string                `json:"osVersion,omitempty,omitzero"`
-	Alias               string                `json:"alias,omitempty,omitzero"`
-	BootIdentity        string                `json:"bootIdentity,omitempty,omitzero"`
-	Epoch               string                `json:"epoch"`
-	HoldID              string                `json:"holdId,omitempty,omitzero"`
-	Readiness           map[string]Readiness  `json:"readiness"`
-	Capabilities        map[string]Capability `json:"capabilities"`
-	ActiveInputID       string                `json:"activeInputId,omitempty,omitzero"`
-	DebugTarget         string                `json:"debugTarget,omitempty,omitzero"`
-	PreparationID       string                `json:"preparationId,omitempty,omitzero"`
-	Presence            DevicePresence        `json:"presence,omitempty,omitzero"`
-	Control             DeviceControl         `json:"control,omitempty,omitzero"`
-	Kind                string                `json:"kind"`
-	Architectures       []string              `json:"architectures,omitempty,omitzero"`
-	NativeSequence      int64                 `json:"nativeSequence,omitempty,omitzero"`
-	SessionID           string                `json:"sessionId,omitempty,omitzero"`
-	Proxy               DeviceProxy           `json:"proxy,omitempty,omitzero"`
-}
-type DeviceCarrier struct {
-	DebugTarget string `json:"debugTarget"`
-	Kind        string `json:"kind"`
-	State       string `json:"state"`
-}
-type DeviceControl struct {
-	Status    string `json:"status"`
-	CheckedAt string `json:"checkedAt"`
-	Basis     string `json:"basis"`
-	SessionID string `json:"sessionId,omitempty,omitzero"`
-}
+type Device = device.Device
+type DeviceCarrier = device.DeviceCarrier
+type DeviceControl = device.DeviceControl
 type DeviceEndpoint struct {
 	Name     string `json:"name"`
 	Protocol string `json:"protocol"`
@@ -1193,17 +1144,8 @@ type DeviceObservation struct {
 	CasePath      string   `json:"casePath,omitempty,omitzero"`
 	CaseID        string   `json:"caseId,omitempty,omitzero"`
 }
-type DevicePresence struct {
-	Status    string          `json:"status"`
-	CheckedAt string          `json:"checkedAt"`
-	Basis     string          `json:"basis"`
-	Carriers  []DeviceCarrier `json:"carriers"`
-}
-type DeviceProxy struct {
-	Address string `json:"address"`
-	Hint    string `json:"hint,omitempty,omitzero"`
-	Mode    string `json:"mode"`
-}
+type DevicePresence = device.DevicePresence
+type DeviceProxy = device.DeviceProxy
 type DeviceRunStats struct {
 	AiTiming        *ReviewTiming    `json:"aiTiming,omitempty,omitzero"`
 	AutomationStats *AutomationStats `json:"automationStats,omitempty,omitzero"`
@@ -1462,75 +1404,20 @@ type GoalWebScope struct {
 	Until     []GoalWebCondition `json:"until,omitempty,omitzero"`
 	DebugPort int64              `json:"debugPort,omitempty,omitzero"`
 }
-type HarmonyCertificateMaterial struct {
-	OperationID      string `json:"operationId"`
-	DeviceID         string `json:"deviceId"`
-	PreparationID    string `json:"preparationId"`
-	NetworkSessionID string `json:"networkSessionId"`
-	CaDer            string `json:"caDer"`
-	CaSha256         string `json:"caSha256"`
-}
-type HarmonyCertificateOperation struct {
-	OperationID        string                   `json:"operationId"`
-	CurrentOperationID string                   `json:"currentOperationId"`
-	Record             HarmonyCertificateRecord `json:"record"`
-}
-type HarmonyCertificateRecord struct {
-	Version           int64                        `json:"version"`
-	Request           HarmonyCertificateMaterial   `json:"request"`
-	Material          HarmonyCertificateValidation `json:"material"`
-	Trust             HarmonyCertificateTrust      `json:"trust"`
-	LastCompleteTrust *HarmonyCertificateTrust     `json:"lastCompleteTrust,omitempty,omitzero"`
-	QuerySequence     int64                        `json:"querySequence"`
-	Actions           []HarmonyCertificateUIAction `json:"actions"`
-	UpdatedAt         string                       `json:"updatedAt"`
-}
-type HarmonyCertificateTrust struct {
-	State      string                         `json:"state"`
-	Scope      string                         `json:"scope"`
-	ObservedAt string                         `json:"observedAt"`
-	Matches    []HarmonyCertificateTrustMatch `json:"matches"`
-	SdkCode    *int64                         `json:"sdkCode,omitempty,omitzero"`
-	Error      string                         `json:"error,omitempty,omitzero"`
-}
-type HarmonyCertificateTrustMatch struct {
-	Uri               string `json:"uri"`
-	Enabled           bool   `json:"enabled"`
-	SystemCaDer       string `json:"systemCaDer"`
-	DerSha256         string `json:"derSha256"`
-	FingerprintSha256 string `json:"fingerprintSha256"`
-	SubjectName       string `json:"subjectName"`
-}
-type HarmonyCertificateUIAction struct {
-	ActionID   string `json:"actionId"`
-	Kind       string `json:"kind"`
-	Stage      string `json:"stage"`
-	State      string `json:"state"`
-	AdmittedAt string `json:"admittedAt"`
-	ObservedAt string `json:"observedAt,omitempty,omitzero"`
-	Uri        string `json:"uri,omitempty,omitzero"`
-	FileSha256 string `json:"fileSha256,omitempty,omitzero"`
-	SdkCode    *int64 `json:"sdkCode,omitempty,omitzero"`
-	Error      string `json:"error,omitempty,omitzero"`
-}
-type HarmonyCertificateValidation struct {
-	DerBytes     int64  `json:"derBytes"`
-	SelfSignedCA bool   `json:"selfSignedCA"`
-	CheckedAt    string `json:"checkedAt"`
-	NotBefore    string `json:"notBefore"`
-	NotAfter     string `json:"notAfter"`
-}
+type HarmonyCertificateMaterial = device.HarmonyCertificateMaterial
+type HarmonyCertificateOperation = device.HarmonyCertificateOperation
+type HarmonyCertificateRecord = device.HarmonyCertificateRecord
+type HarmonyCertificateTrust = device.HarmonyCertificateTrust
+type HarmonyCertificateTrustMatch = device.HarmonyCertificateTrustMatch
+type HarmonyCertificateUIAction = device.HarmonyCertificateUIAction
+type HarmonyCertificateValidation = device.HarmonyCertificateValidation
 type HostRouteFlowSource struct {
 	RouteID        string `json:"routeId"`
 	AttachmentID   string `json:"attachmentId"`
 	ConnectionID   string `json:"connectionId"`
 	SourceStrength string `json:"sourceStrength"`
 }
-type InstalledApp struct {
-	AppID   string `json:"appId"`
-	Name    string `json:"name,omitempty,omitzero"`
-	Version string `json:"version,omitempty,omitzero"`
-}
+type InstalledApp = device.InstalledApp
 type InstalledPlugin struct {
 	SchemaVersion int64              `json:"schemaVersion"`
 	ID            string             `json:"id"`
@@ -1687,127 +1574,21 @@ type ModelSettings struct {
 	Connections []ModelConnection `json:"connections"`
 	Bindings    ModelBindings     `json:"bindings"`
 }
-type NativeActAction struct {
-	Kind       string          `json:"kind"`
-	Text       string          `json:"text,omitempty,omitzero"`
-	Mode       string          `json:"mode,omitempty,omitzero"`
-	Key        string          `json:"key,omitempty,omitzero"`
-	Direction  string          `json:"direction,omitempty,omitzero"`
-	To         NativeActTarget `json:"to,omitempty,omitzero"`
-	Until      Selector        `json:"until,omitempty,omitzero"`
-	DurationMs int64           `json:"durationMs,omitempty,omitzero"`
-	MaxSwipes  int64           `json:"maxSwipes,omitempty,omitzero"`
-	Scale      float64         `json:"scale,omitempty,omitzero"`
-	Checked    *bool           `json:"checked,omitempty,omitzero"`
-}
-type NativeActAfter struct {
-	Screenshot        string               `json:"screenshot,omitempty,omitzero"`
-	TreeDiff          []NativeActDiffEntry `json:"treeDiff,omitempty,omitzero"`
-	CaptureSeq        string               `json:"captureSeq,omitempty,omitzero"`
-	AppContext        string               `json:"appContext,omitempty,omitzero"`
-	TreeDiffTruncated bool                 `json:"treeDiffTruncated,omitempty,omitzero"`
-}
-type NativeActCandidate struct {
-	Bounds  []int64 `json:"bounds"`
-	ID      string  `json:"id,omitempty,omitzero"`
-	Text    string  `json:"text,omitempty,omitzero"`
-	Label   string  `json:"label,omitempty,omitzero"`
-	Class   string  `json:"class,omitempty,omitzero"`
-	NodeRef string  `json:"nodeRef,omitempty,omitzero"`
-}
-type NativeActDiagnostics struct {
-	Phase                 string                    `json:"phase"`
-	FailureOrigin         string                    `json:"failureOrigin,omitempty,omitzero"`
-	ExceptionType         string                    `json:"exceptionType,omitempty,omitzero"`
-	PreflightCode         string                    `json:"preflightCode,omitempty,omitzero"`
-	ScrollInputAttempts   int64                     `json:"scrollInputAttempts"`
-	ScrollInputsCompleted int64                     `json:"scrollInputsCompleted"`
-	LastInput             NativeActInputDiagnostics `json:"lastInput,omitempty,omitzero"`
-}
-type NativeActDiffEntry struct {
-	Change  string  `json:"change"`
-	NodeRef string  `json:"nodeRef"`
-	Class   string  `json:"class,omitempty,omitzero"`
-	ID      string  `json:"id,omitempty,omitzero"`
-	Text    string  `json:"text,omitempty,omitzero"`
-	Bounds  []int64 `json:"bounds,omitempty,omitzero"`
-}
-type NativeActFailure = string
-type NativeActInputDiagnostics struct {
-	MutationsStarted       int64  `json:"mutationsStarted"`
-	AcceptedEvents         int64  `json:"acceptedEvents"`
-	ContactOpen            bool   `json:"contactOpen"`
-	KeysOpen               bool   `json:"keysOpen"`
-	CompletedTouchContacts int64  `json:"completedTouchContacts"`
-	CleanupConfirmed       bool   `json:"cleanupConfirmed"`
-	Status                 string `json:"status"`
-	Code                   string `json:"code"`
-	Effect                 string `json:"effect"`
-}
-type NativeActRequest struct {
-	ProtocolVersion  string                  `json:"protocolVersion"`
-	ActionID         string                  `json:"actionId"`
-	SessionID        string                  `json:"sessionId"`
-	Sequence         string                  `json:"sequence"`
-	App              string                  `json:"app"`
-	Target           NativeActTarget         `json:"target,omitempty,omitzero"`
-	TargetIdentity   NativeActTargetIdentity `json:"targetIdentity,omitempty,omitzero"`
-	Action           NativeActAction         `json:"action"`
-	TimeoutMs        int64                   `json:"timeoutMs"`
-	Verify           NativeActVerify         `json:"verify,omitempty,omitzero"`
-	Capture          string                  `json:"capture,omitempty,omitzero"`
-	FollowForeground bool                    `json:"followForeground,omitempty,omitzero"`
-}
-type NativeActResult struct {
-	ActionID    string               `json:"actionId"`
-	SessionID   string               `json:"sessionId"`
-	Effect      string               `json:"effect"`
-	Failure     NativeActFailure     `json:"failure,omitempty,omitzero"`
-	Target      NativeActTargetInfo  `json:"target,omitempty,omitzero"`
-	Candidates  []NativeActCandidate `json:"candidates,omitempty,omitzero"`
-	Timing      NativeActTiming      `json:"timing"`
-	After       NativeActAfter       `json:"after,omitempty,omitzero"`
-	Diagnostics NativeActDiagnostics `json:"diagnostics,omitempty,omitzero"`
-}
-type NativeActSupport struct {
-	Actions           []string `json:"actions"`
-	SelectorFields    []string `json:"selectorFields"`
-	SelectorOperators []string `json:"selectorOperators"`
-	TextMatches       []string `json:"textMatches"`
-	RegexFlags        []string `json:"regexFlags"`
-	TypeModes         []string `json:"typeModes"`
-	Keys              []string `json:"keys"`
-	VerifyKinds       []string `json:"verifyKinds"`
-	CaptureKinds      []string `json:"captureKinds"`
-	RegexDialect      string   `json:"regexDialect"`
-}
-type NativeActTarget struct {
-	Selector Selector  `json:"selector,omitempty,omitzero"`
-	Point    []float64 `json:"point,omitempty,omitzero"`
-}
-type NativeActTargetIdentity struct {
-	ID       string `json:"id"`
-	Class    string `json:"class"`
-	Enabled  bool   `json:"enabled"`
-	Editable bool   `json:"editable"`
-}
-type NativeActTargetInfo struct {
-	Bounds     []int64   `json:"bounds"`
-	MatchCount int64     `json:"matchCount"`
-	NodeRef    string    `json:"nodeRef,omitempty,omitzero"`
-	Point      []float64 `json:"point,omitempty,omitzero"`
-}
-type NativeActTiming struct {
-	Resolve int64 `json:"resolve"`
-	Wait    int64 `json:"wait"`
-	Act     int64 `json:"act"`
-	Verify  int64 `json:"verify"`
-}
-type NativeActVerify struct {
-	Kind     string   `json:"kind"`
-	Value    string   `json:"value,omitempty,omitzero"`
-	Selector Selector `json:"selector,omitempty,omitzero"`
-}
+type NativeActAction = device.NativeActAction
+type NativeActAfter = device.NativeActAfter
+type NativeActCandidate = device.NativeActCandidate
+type NativeActDiagnostics = device.NativeActDiagnostics
+type NativeActDiffEntry = device.NativeActDiffEntry
+type NativeActFailure = device.NativeActFailure
+type NativeActInputDiagnostics = device.NativeActInputDiagnostics
+type NativeActRequest = device.NativeActRequest
+type NativeActResult = device.NativeActResult
+type NativeActSupport = device.NativeActSupport
+type NativeActTarget = device.NativeActTarget
+type NativeActTargetIdentity = device.NativeActTargetIdentity
+type NativeActTargetInfo = device.NativeActTargetInfo
+type NativeActTiming = device.NativeActTiming
+type NativeActVerify = device.NativeActVerify
 type NativeActionRequest struct {
 	OperationID    string          `json:"operationId"`
 	Action         string          `json:"action"`
@@ -1824,77 +1605,16 @@ type NativeActionRequest struct {
 	Verify         NativeActVerify `json:"verify,omitempty,omitzero"`
 	Capture        string          `json:"capture,omitempty,omitzero"`
 }
-type NativeAppContext struct {
-	DeviceID   string `json:"deviceId"`
-	SessionID  string `json:"sessionId"`
-	AppContext string `json:"appContext"`
-}
-type NativeCandidate struct {
-	CaptureSeq      string         `json:"captureSeq"`
-	AppContext      string         `json:"appContext"`
-	Viewport        map[string]any `json:"viewport"`
-	Tree            []UINode       `json:"tree"`
-	TreeStructure   string         `json:"treeStructure"`
-	TreeComplete    bool           `json:"treeComplete"`
-	KeyboardVisible *bool          `json:"keyboardVisible,omitempty,omitzero"`
-	SessionID       string         `json:"sessionId"`
-}
-type NativeCandidateRequest struct {
-	Selectors        []Selector `json:"selectors"`
-	SessionID        string     `json:"sessionId"`
-	Fields           []string   `json:"fields"`
-	FollowForeground bool       `json:"followForeground,omitempty,omitzero"`
-}
-type NativeCaptureRef struct {
-	CaptureSeq string         `json:"captureSeq"`
-	AppContext string         `json:"appContext"`
-	Viewport   map[string]any `json:"viewport"`
-	SessionID  string         `json:"sessionId"`
-}
-type NativeCommand struct {
-	ProtocolVersion string            `json:"protocolVersion"`
-	RequestID       string            `json:"requestId"`
-	SessionID       string            `json:"sessionId"`
-	Sequence        string            `json:"sequence"`
-	Operation       string            `json:"operation"`
-	Params          map[string]any    `json:"params"`
-	Observation     NativeCaptureRef  `json:"observation,omitempty,omitzero"`
-	TargetGuard     NativeTargetGuard `json:"targetGuard,omitempty,omitzero"`
-	TimeoutMs       int64             `json:"timeoutMs"`
-}
-type NativeDefaultHTTPProxy struct {
-	DeviceID  string `json:"deviceId"`
-	SessionID string `json:"sessionId"`
-	Host      string `json:"host"`
-	Port      int64  `json:"port"`
-}
-type NativeExecutionReply struct {
-	RequestID    string                    `json:"requestId"`
-	SessionID    string                    `json:"sessionId"`
-	Status       string                    `json:"status"`
-	Code         string                    `json:"code,omitempty,omitzero"`
-	Partial      bool                      `json:"partial,omitempty,omitzero"`
-	Act          *NativeActResult          `json:"act,omitempty,omitzero"`
-	NetworkProbe *NativeNetworkProbeResult `json:"networkProbe,omitempty,omitzero"`
-}
-type NativeExecutionStatus struct {
-	SessionID       string `json:"sessionId"`
-	State           string `json:"state"`
-	ActiveRequestID string `json:"activeRequestId,omitempty,omitzero"`
-}
-type NativeHello struct {
-	ProtocolVersion   string                  `json:"protocolVersion"`
-	DeviceID          string                  `json:"deviceId"`
-	Platform          string                  `json:"platform"`
-	Session           NativeExecutionStatus   `json:"session"`
-	Capabilities      map[string]Capability   `json:"capabilities"`
-	BootIdentity      string                  `json:"bootIdentity,omitempty,omitzero"`
-	NetworkInterfaces NativeNetworkInterfaces `json:"networkInterfaces,omitempty,omitzero"`
-}
-type NativeHelloRequest struct {
-	DeviceID  string `json:"deviceId"`
-	VerifySDK bool   `json:"verifySDK,omitempty,omitzero"`
-}
+type NativeAppContext = device.NativeAppContext
+type NativeCandidate = device.NativeCandidate
+type NativeCandidateRequest = device.NativeCandidateRequest
+type NativeCaptureRef = device.NativeCaptureRef
+type NativeCommand = device.NativeCommand
+type NativeDefaultHTTPProxy = device.NativeDefaultHTTPProxy
+type NativeExecutionReply = device.NativeExecutionReply
+type NativeExecutionStatus = device.NativeExecutionStatus
+type NativeHello = device.NativeHello
+type NativeHelloRequest = device.NativeHelloRequest
 type NativeInput struct {
 	InputID             string                `json:"inputId"`
 	OwnerID             string                `json:"ownerId"`
@@ -1923,28 +1643,10 @@ type NativeInputDiagnostic struct {
 	Stage  string   `json:"stage"`
 	Causes []string `json:"causes"`
 }
-type NativeNetworkInterface struct {
-	Name         string `json:"name"`
-	Address      string `json:"address"`
-	PrefixLength int64  `json:"prefixLength"`
-}
-type NativeNetworkInterfaces struct {
-	Status     string                   `json:"status"`
-	Interfaces []NativeNetworkInterface `json:"interfaces"`
-	ErrorCode  string                   `json:"errorCode,omitempty,omitzero"`
-}
-type NativeNetworkProbeResult struct {
-	StatusCode  int64  `json:"statusCode,omitempty,omitzero"`
-	BodyBytes   int64  `json:"bodyBytes,omitempty,omitzero"`
-	Error       string `json:"error,omitempty,omitzero"`
-	ContentType string `json:"contentType,omitempty,omitzero"`
-}
-type NativeObservationRequest struct {
-	Fields           []string              `json:"fields,omitempty,omitzero"`
-	SessionID        string                `json:"sessionId"`
-	Projection       ObservationProjection `json:"projection"`
-	FollowForeground bool                  `json:"followForeground,omitempty,omitzero"`
-}
+type NativeNetworkInterface = device.NativeNetworkInterface
+type NativeNetworkInterfaces = device.NativeNetworkInterfaces
+type NativeNetworkProbeResult = device.NativeNetworkProbeResult
+type NativeObservationRequest = device.NativeObservationRequest
 type NativeOperationOutcome struct {
 	OperationID     string           `json:"operationId"`
 	Status          string           `json:"status"`
@@ -1955,25 +1657,10 @@ type NativeOperationOutcome struct {
 	EvidenceRefs    []string         `json:"evidenceRefs"`
 	Act             *NativeActResult `json:"act,omitempty,omitzero"`
 }
-type NativePreparationDisposeRequest struct {
-	DeviceID      string `json:"deviceId"`
-	PreparationID string `json:"preparationId"`
-	SessionID     string `json:"sessionId"`
-}
-type NativePreparationDisposeResult struct {
-	DeviceID      string `json:"deviceId"`
-	PreparationID string `json:"preparationId"`
-	SessionID     string `json:"sessionId"`
-	State         string `json:"state"`
-}
-type NativeQualificationError struct {
-	Method string `json:"method"`
-	Code   string `json:"code"`
-}
-type NativeReadError struct {
-	Method string `json:"method"`
-	Code   string `json:"code"`
-}
+type NativePreparationDisposeRequest = device.NativePreparationDisposeRequest
+type NativePreparationDisposeResult = device.NativePreparationDisposeResult
+type NativeQualificationError = device.NativeQualificationError
+type NativeReadError = device.NativeReadError
 type NativeReadRequest struct {
 	Property  string   `json:"property"`
 	Selector  Selector `json:"selector,omitempty,omitzero"`
@@ -1999,14 +1686,8 @@ type NativeScrollRequest struct {
 	Verify      NativeActVerify `json:"verify,omitempty,omitzero"`
 	Capture     string          `json:"capture,omitempty,omitzero"`
 }
-type NativeSessionRequest struct {
-	SessionID        string `json:"sessionId"`
-	FollowForeground bool   `json:"followForeground,omitempty,omitzero"`
-}
-type NativeSessionStopResult struct {
-	SessionID string `json:"sessionId"`
-	State     string `json:"state"`
-}
+type NativeSessionRequest = device.NativeSessionRequest
+type NativeSessionStopResult = device.NativeSessionStopResult
 type NativeStreamTransportFacts struct {
 	CaptureSourceID        string `json:"captureSourceId,omitempty,omitzero"`
 	TunnelID               string `json:"tunnelId"`
@@ -2020,10 +1701,7 @@ type NativeStreamTransportFacts struct {
 	ApplicationEndpoint    string `json:"applicationEndpoint,omitempty,omitzero"`
 	DialAttemptDestination string `json:"dialAttemptDestination,omitempty,omitzero"`
 }
-type NativeTargetGuard struct {
-	Kind   string   `json:"kind"`
-	Fields []string `json:"fields,omitempty,omitzero"`
-}
+type NativeTargetGuard = device.NativeTargetGuard
 type NetworkCA struct {
 	File      string `json:"file"`
 	Installed bool   `json:"installed,omitempty,omitzero"`
@@ -2268,11 +1946,8 @@ type Observation struct {
 	SessionID            string                `json:"sessionId"`
 	Projection           ObservationProjection `json:"projection"`
 }
-type ObservationOrigin struct {
-	HoldID         string `json:"holdId"`
-	ConnectionHash string `json:"connectionHash"`
-}
-type ObservationProjection = string
+type ObservationOrigin = device.ObservationOrigin
+type ObservationProjection = device.ObservationProjection
 type PlannedMock struct {
 	Name string         `json:"name"`
 	Rule map[string]any `json:"rule"`
@@ -2376,27 +2051,8 @@ type PluginUIField struct {
 	Placeholder string `json:"placeholder,omitempty,omitzero"`
 	Source      string `json:"source,omitempty,omitzero"`
 }
-type PreparationRecord struct {
-	PreparationID   string            `json:"preparationId"`
-	WorkspaceID     string            `json:"workspaceId"`
-	DeviceID        string            `json:"deviceId"`
-	Kind            string            `json:"kind"`
-	State           string            `json:"state"`
-	BaseDevice      Device            `json:"baseDevice"`
-	CandidateDevice Device            `json:"candidateDevice,omitempty,omitzero"`
-	Bindings        map[string]any    `json:"bindings,omitempty,omitzero"`
-	Resources       []ResourceClosure `json:"resources"`
-	Parameters      map[string]any    `json:"parameters"`
-	CreatedAt       string            `json:"createdAt"`
-	UpdatedAt       string            `json:"updatedAt"`
-	ErrorCode       string            `json:"errorCode,omitempty,omitzero"`
-	Steps           []PreparationStep `json:"steps"`
-}
-type PreparationStep struct {
-	StepID      string   `json:"stepId"`
-	Kind        string   `json:"kind"`
-	ResourceIDs []string `json:"resourceIds"`
-}
+type PreparationRecord = device.PreparationRecord
+type PreparationStep = device.PreparationStep
 type ProtoPatch = types.ProtoPatch
 type PublishPreview struct {
 	TargetSource        CatalogSource    `json:"targetSource"`
@@ -2410,12 +2066,7 @@ type PublishResult struct {
 	MergeRequest string `json:"mergeRequest,omitempty,omitzero"`
 	Status       string `json:"status"`
 }
-type Readiness struct {
-	Status      string `json:"status"`
-	Basis       string `json:"basis"`
-	CheckedAt   string `json:"checkedAt,omitempty,omitzero"`
-	EvidenceRef string `json:"evidenceRef,omitempty,omitzero"`
-}
+type Readiness = device.Readiness
 type Receipt struct {
 	InputID       string `json:"inputId"`
 	PayloadHash   string `json:"payloadHash"`
@@ -2448,10 +2099,7 @@ type ResourceBinding struct {
 	VersionPolicy    string          `json:"versionPolicy"`
 	ResolvedRevision string          `json:"resolvedRevision,omitempty,omitzero"`
 }
-type ResourceClosure struct {
-	ResourceID string `json:"resourceId"`
-	Kind       string `json:"kind"`
-}
+type ResourceClosure = device.ResourceClosure
 type ResourceContent struct {
 	Source   string `json:"source"`
 	Revision string `json:"revision"`
@@ -2676,65 +2324,15 @@ type ScreenTicket struct {
 	Mode      string `json:"mode"`
 	Evidence  bool   `json:"evidence"`
 }
-type Selector = any
-type SelectorAncestor struct {
-	Kind    any      `json:"kind"`
-	Locator Selector `json:"locator"`
-	Match   Selector `json:"match,omitempty,omitzero"`
-	Index   *int64   `json:"index,omitempty,omitzero"`
-}
-type SelectorAnd struct {
-	Kind     any        `json:"kind"`
-	Locators []Selector `json:"locators"`
-}
-type SelectorChild struct {
-	Kind    any      `json:"kind"`
-	Parent  Selector `json:"parent"`
-	Locator Selector `json:"locator"`
-	Index   *int64   `json:"index,omitempty,omitzero"`
-}
-type SelectorDescendant struct {
-	Kind     any      `json:"kind"`
-	Ancestor Selector `json:"ancestor"`
-	Locator  Selector `json:"locator"`
-}
-type SelectorFilter struct {
-	Kind       any       `json:"kind"`
-	Locator    Selector  `json:"locator"`
-	HasText    TextMatch `json:"hasText,omitempty,omitzero"`
-	HasNotText TextMatch `json:"hasNotText,omitempty,omitzero"`
-	Has        Selector  `json:"has,omitempty,omitzero"`
-	HasNot     Selector  `json:"hasNot,omitempty,omitzero"`
-}
-type SelectorIdentity struct {
-	ID          string    `json:"id,omitempty,omitzero"`
-	NodeID      string    `json:"nodeId,omitempty,omitzero"`
-	Class       string    `json:"class,omitempty,omitzero"`
-	TypeName    string    `json:"typeName,omitempty,omitzero"`
-	Package     string    `json:"package,omitempty,omitzero"`
-	Role        string    `json:"role,omitempty,omitzero"`
-	Text        TextMatch `json:"text,omitempty,omitzero"`
-	Label       TextMatch `json:"label,omitempty,omitzero"`
-	Placeholder TextMatch `json:"placeholder,omitempty,omitzero"`
-	Hint        TextMatch `json:"hint,omitempty,omitzero"`
-	Enabled     bool      `json:"enabled,omitempty,omitzero"`
-	Visible     bool      `json:"visible,omitempty,omitzero"`
-	Clickable   bool      `json:"clickable,omitempty,omitzero"`
-	Checked     bool      `json:"checked,omitempty,omitzero"`
-	Focused     bool      `json:"focused,omitempty,omitzero"`
-	Scrollable  bool      `json:"scrollable,omitempty,omitzero"`
-	Selected    bool      `json:"selected,omitempty,omitzero"`
-	Editable    bool      `json:"editable,omitempty,omitzero"`
-}
-type SelectorNth struct {
-	Kind    any      `json:"kind"`
-	Locator Selector `json:"locator"`
-	Index   int64    `json:"index"`
-}
-type SelectorOr struct {
-	Kind     any        `json:"kind"`
-	Locators []Selector `json:"locators"`
-}
+type Selector = device.Selector
+type SelectorAncestor = device.SelectorAncestor
+type SelectorAnd = device.SelectorAnd
+type SelectorChild = device.SelectorChild
+type SelectorDescendant = device.SelectorDescendant
+type SelectorFilter = device.SelectorFilter
+type SelectorIdentity = device.SelectorIdentity
+type SelectorNth = device.SelectorNth
+type SelectorOr = device.SelectorOr
 type SelectorQuery struct {
 	QueryID  string   `json:"queryId"`
 	Selector Selector `json:"selector"`
@@ -2745,13 +2343,7 @@ type SelectorQueryResult struct {
 	Complete           bool     `json:"complete"`
 	UnavailableReasons []string `json:"unavailableReasons"`
 }
-type SelectorSibling struct {
-	Kind      any      `json:"kind"`
-	Locator   Selector `json:"locator"`
-	Direction string   `json:"direction"`
-	Match     Selector `json:"match,omitempty,omitzero"`
-	Index     *int64   `json:"index,omitempty,omitzero"`
-}
+type SelectorSibling = device.SelectorSibling
 type ServiceStatus struct {
 	Installed bool   `json:"installed"`
 	Running   bool   `json:"running"`
@@ -2824,41 +2416,11 @@ type TaskPoint struct {
 	New      bool            `json:"new"`
 	Mocks    []string        `json:"mocks"`
 }
-type TextContains struct {
-	Mode  any    `json:"mode"`
-	Value string `json:"value"`
-}
-type TextLiteral = string
-type TextMatch = any
-type TextRegex struct {
-	Mode    any    `json:"mode"`
-	Pattern string `json:"pattern"`
-	Flags   string `json:"flags,omitempty,omitzero"`
-}
-type UINode struct {
-	NodeID            string   `json:"nodeId"`
-	ID                string   `json:"id,omitempty,omitzero"`
-	Text              string   `json:"text"`
-	Class             string   `json:"class,omitempty,omitzero"`
-	TypeName          string   `json:"typeName,omitempty,omitzero"`
-	Package           string   `json:"package,omitempty,omitzero"`
-	Bounds            []int64  `json:"bounds"`
-	Enabled           bool     `json:"enabled"`
-	Clickable         bool     `json:"clickable,omitempty,omitzero"`
-	Children          []UINode `json:"children,omitempty,omitzero"`
-	Checked           *bool    `json:"checked,omitempty,omitzero"`
-	Visible           *bool    `json:"visible,omitempty,omitzero"`
-	Focused           *bool    `json:"focused,omitempty,omitzero"`
-	InputProtection   string   `json:"inputProtection,omitempty,omitzero"`
-	Label             *string  `json:"label,omitempty,omitzero"`
-	Placeholder       *string  `json:"placeholder,omitempty,omitzero"`
-	Hint              *string  `json:"hint,omitempty,omitzero"`
-	Role              *string  `json:"role,omitempty,omitzero"`
-	Scrollable        *bool    `json:"scrollable,omitempty,omitzero"`
-	Selected          *bool    `json:"selected,omitempty,omitzero"`
-	Editable          *bool    `json:"editable,omitempty,omitzero"`
-	UnavailableFields []string `json:"unavailableFields,omitempty,omitzero"`
-}
+type TextContains = device.TextContains
+type TextLiteral = device.TextLiteral
+type TextMatch = device.TextMatch
+type TextRegex = device.TextRegex
+type UINode = device.UINode
 type UpdateStatus struct {
 	State   string `json:"state"`
 	Version string `json:"version,omitempty,omitzero"`
@@ -2956,32 +2518,10 @@ type WebRoot struct {
 	Selector    string `json:"selector"`
 	ExpectedURL string `json:"expectedUrl,omitempty,omitzero"`
 }
-type WebSelector struct {
-	Steps []WebSelectorStep `json:"steps"`
-}
-type WebSelectorStep struct {
-	Kind          string `json:"kind"`
-	Value         string `json:"value,omitempty,omitzero"`
-	Name          string `json:"name,omitempty,omitzero"`
-	Exact         bool   `json:"exact,omitempty,omitzero"`
-	IncludeHidden bool   `json:"includeHidden,omitempty,omitzero"`
-	Index         *int64 `json:"index,omitempty,omitzero"`
-}
-type WebTarget struct {
-	TargetID string `json:"targetId"`
-	App      string `json:"app"`
-	URL      string `json:"url"`
-	Title    string `json:"title"`
-}
-type WirelessCandidate struct {
-	Name            string `json:"name"`
-	Kind            string `json:"kind"`
-	Target          string `json:"target"`
-	HardwareID      string `json:"hardwareId,omitempty,omitzero"`
-	Transport       string `json:"transport"`
-	PairingState    string `json:"pairingState,omitempty,omitzero"`
-	ConnectionState string `json:"connectionState,omitempty,omitzero"`
-}
+type WebSelector = device.WebSelector
+type WebSelectorStep = device.WebSelectorStep
+type WebTarget = device.WebTarget
+type WirelessCandidate = device.WirelessCandidate
 type Workspace struct {
 	AutomationScopes            []AutomationScope           `json:"automationScopes,omitempty,omitzero"`
 	Applications                []Application               `json:"applications,omitempty,omitzero"`
@@ -3152,5 +2692,3 @@ var Methods = map[string]MethodInfo{
 	"workspace.setDataScope": {"control.manual", true, true, "required", "workspace set-data-scope", "", "", "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.", "rpc", false},
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 }
-
-var NativeSourceHashes = map[string]string{"android": "7d8f46286a133a0159b416a55e633c8b7a4fb9d083ccdff0a65f107f7914a2c6", "ios": "87109a32f5ce64ed04d8f60ffe028403e8164dccae3d3f25e7c81f296f10d227", "harmony": "9315ca8df7e8589413fd832345151b4b3184cf0c524c1f3f78bf1c7fd885231c"}

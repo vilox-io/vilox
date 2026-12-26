@@ -8,13 +8,13 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/orchestrator"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {

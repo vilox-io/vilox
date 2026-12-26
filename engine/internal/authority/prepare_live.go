@@ -3,12 +3,10 @@ package authority
 import (
 	"context"
 	"errors"
-	"time"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
-	"github.com/vilox-io/vilox/engine/internal/providers"
-	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 // PrepareDevice runs the platform's declared preparation steps and keeps the
@@ -96,52 +94,11 @@ func (a *Authority) prepareDeviceLocked(ctx context.Context, id string, preparat
 		return providers.Prepared{}, err
 	}
 	adapter := a.providers[device.Platform]
-	record := contracts.PreparationRecord{
-		PreparationID:   store.ID("prepare"),
-		WorkspaceID:     preparation.WorkspaceID,
-		DeviceID:        id,
-		Kind:            "native",
-		State:           "preparing",
-		BaseDevice:      device,
-		CandidateDevice: device,
-		Bindings:        map[string]any{},
-		Parameters:      map[string]any{},
-		CreatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
-		UpdatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
-	}
-	record, err = adapter.PlanPreparation(ctx, record, preparation)
+	prepared, launcherExit, err := providers.Prepare(ctx, adapter, device, preparation, func(step string, done bool, err error) {
+		a.emitPreparation(preparation.WorkspaceID, device.DeviceID, step, done, err)
+	})
 	if err != nil {
 		return providers.Prepared{}, err
-	}
-	directories, _ := adapter.(providers.PreparationDirectories)
-	if directories != nil {
-		if err := directories.RecordPreparation(id, record.PreparationID); err != nil {
-			return providers.Prepared{}, err
-		}
-	}
-	var launcherExit providers.LauncherExit
-	for index := range record.Steps {
-		step := record.Steps[index].Kind
-		a.emitPreparation(preparation.WorkspaceID, id, step, false, nil)
-		result, err := adapter.ExecutePreparation(ctx, record, index)
-		if err != nil {
-			a.emitPreparation(preparation.WorkspaceID, id, step, true, err)
-			return providers.Prepared{}, err
-		}
-		a.emitPreparation(preparation.WorkspaceID, id, step, true, nil)
-		if result.Device.DeviceID != "" {
-			record.CandidateDevice = result.Device
-			launcherExit = result.LauncherExit
-		}
-		for key, value := range result.Binding {
-			record.Bindings[key] = value
-		}
-	}
-	prepared := providers.Prepared{Device: record.CandidateDevice}
-	prepared.Device.DeviceID = id
-	prepared.Device.PreparationID = record.PreparationID
-	if directories != nil {
-		directories.CompletePreparation(id, record.PreparationID)
 	}
 	a.mu.Lock()
 	a.prepared[id] = preparedSession{Device: prepared.Device, input: preparation, launcherExit: launcherExit}

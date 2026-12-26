@@ -15,9 +15,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vilox-io/vilox-device/processgroup"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
-	"github.com/vilox-io/vilox/engine/internal/processgroup"
 )
 
 const processExitGrace = 250 * time.Millisecond

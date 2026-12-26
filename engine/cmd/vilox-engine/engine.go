@@ -12,6 +12,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vilox-io/vilox-device"
+	"github.com/vilox-io/vilox-device/providers"
+	"github.com/vilox-io/vilox-device/providers/harmony"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/api"
@@ -27,10 +30,6 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 	"github.com/vilox-io/vilox/engine/internal/protocolsource"
-	"github.com/vilox-io/vilox/engine/internal/providers"
-	"github.com/vilox-io/vilox/engine/internal/providers/android"
-	"github.com/vilox-io/vilox/engine/internal/providers/harmony"
-	"github.com/vilox-io/vilox/engine/internal/providers/ios"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/resources"
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
@@ -110,56 +109,20 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	if e != nil {
 		return e
 	}
-	registry := providers.NewRegistry()
-	registry.Root = filepath.Join(c.root, "preparation")
-	registry.Workspace = func(ctx context.Context, id string) (contracts.Workspace, error) {
-		var w contracts.Workspace
-		_, e := db.Get(ctx, "workspace", id, &w)
-		return w, e
-	}
 	providersFinished := startup.begin("providers.assemble")
-	iosProvider := ios.New(providers.InstalledTool("xcrun"), registry)
-	iosProvider.WebInspector = c.iosWebInspector
-	harmonyTool, harmonyToolErr := providers.InstalledToolE("hdc")
-	harmonyProvider := harmony.New(harmonyTool, registry)
-	harmonyProvider.ToolFailure = harmonyToolErr
-	androidTool := providers.InstalledTool("adb")
-	androidExecutor := ""
+	payloadDir := ""
 	if c.payloadManifest != "" {
-		nativeDir := filepath.Join(filepath.Dir(c.payloadManifest), "native")
-		payloadDir := filepath.Dir(c.payloadManifest)
-		androidExecutor = filepath.Join(nativeDir, "vilox-device.apk")
-		// The Harmony executor ships unsigned; device preparation signs frozen
-		// copies with the operator's local DevEco debug material, exactly like
-		// the physical iOS Runner's local re-signing path.
-		harmonyProvider.ExecutorArtifact = filepath.Join(nativeDir, "harmony", "entry-default-unsigned.hap")
-		harmonyProvider.ExecutorTestArtifact = filepath.Join(nativeDir, "harmony", "entry-ohosTest-unsigned.hap")
-		iosProvider.ExecutorArtifactSimulator = filepath.Join(nativeDir, "ios-simulator", "vilox-simulator.xctestrun")
-		// The physical iOS executor ships unsigned; preparation re-signs one
-		// frozen copy with the operator's local material through the packaged
-		// brand-runner.py. A payload built --without-ios-physical leaves
-		// physical preparation to an explicit artifact, exactly like a bare
-		// engine without a payload.
-		iosProvider.RunnerBrandScript = filepath.Join(payloadDir, "templates", "ios", "brand-runner.py")
-		physical := filepath.Join(nativeDir, "ios-physical", "vilox-physical.xctestrun")
-		if info, statErr := os.Stat(physical); statErr == nil && info.Mode().IsRegular() {
-			iosProvider.ExecutorArtifactPhysical = physical
-		}
-	} else if c.scrcpy != "" {
-		androidExecutor = filepath.Join(filepath.Dir(c.scrcpy), "vilox-device.apk")
+		payloadDir = filepath.Dir(c.payloadManifest)
 	}
-	ps := []providers.Provider{android.New(androidTool, registry, androidExecutor), iosProvider, harmonyProvider}
-	providersByPlatform := map[string]providers.Provider{}
-	for _, provider := range ps {
-		providersByPlatform[provider.Platform()] = provider
-	}
+	runtime := device.NewRuntime(c.root, payloadDir, c.scrcpy, c.iosWebInspector)
+	harmonyProvider := runtime.Platforms["harmony"].(*harmony.Provider)
 	providersFinished(nil)
-	a := authority.New(ps)
+	a := authority.New(runtime.Providers)
 	// Runner-death recovery is the authority's preparation engine driven from
 	// the registry's transport evidence. The registry exists before the
 	// authority, so the delegate is injected here rather than imported — the
 	// same construction order that keeps the providers themselves decoupled.
-	registry.SetRepreparer(a.ReprepareDevice)
+	runtime.Registry.SetRepreparer(a.ReprepareDevice)
 	if rows, err := db.List(ctx, "device_alias", ""); err != nil {
 		return err
 	} else {
@@ -187,7 +150,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		}
 	}
 	adapters := map[string]webview.Adapter{}
-	for _, provider := range ps {
+	for _, provider := range runtime.Providers {
 		if v, ok := provider.(interface{ WebViewAdapter() webview.Adapter }); ok {
 			adapters[provider.Platform()] = v.WebViewAdapter()
 		}
@@ -200,7 +163,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)
 		defer cancel()
-		result = errors.Join(result, registry.Processes.StopAll(cleanup), harmonyProvider.Close(cleanup))
+		result = errors.Join(result, runtime.Close(cleanup))
 	}()
 	n := netplane.New(db, ev)
 	plugins := extensions.Manager{Root: db.Root, Kind: "cli", WorkspaceStore: db}
@@ -214,7 +177,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	protocolSources.Store = &envvars.Service{Store: db}
 	n.Descriptors = protocolSources
 	defer func() { result = errors.Join(result, n.Close()) }()
-	n.ProxyPlatforms = providersByPlatform
+	n.ProxyPlatforms = runtime.Platforms
 	n.LiveDevice = a.LiveDevice
 	n.AcquireDevice = a.AcquireDevice
 	n.NativeSequence = a.NextNativeSequence
@@ -261,7 +224,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	orch := orchestrator.New(db, a, ev, n, supervisor)
 	orch.RuntimeVersion, orch.RuntimeBuildID = version, buildID
-	orch.SetProviders(ps)
+	orch.SetProviders(runtime.Providers)
 	orch.Endpoints = deviceendpoint.New(orch.Providers)
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), orchestrator.ShutdownTimeout)
@@ -284,7 +247,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 		return e
 	}
 	defer media.Close()
-	logs, e := devicestream.NewLogs(a.Device, devicestream.LogTools{Android: androidTool, Harmony: harmonyTool, IOS: providers.InstalledTool("xcrun")})
+	logs, e := devicestream.NewLogs(a.Device, devicestream.LogTools{Android: providers.InstalledTool("adb"), Harmony: providers.InstalledTool("hdc"), IOS: providers.InstalledTool("xcrun")})
 	if e != nil {
 		return e
 	}

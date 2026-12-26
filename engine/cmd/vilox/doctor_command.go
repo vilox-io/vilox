@@ -15,10 +15,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 	"github.com/vilox-io/vilox/engine/internal/toolchain"
 )

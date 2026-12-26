@@ -15,7 +15,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOTS = (
-    '.codex-plugin', '.github', 'contracts', 'studio', 'device', 'docs',
+    '.codex-plugin', '.github', 'contracts', 'studio', 'docs',
     'engine', 'extensions', 'packaging', 'scripts', 'sdk', 'skills', 'third_party', 'worker',
 )
 ROOT_FILES = (
@@ -34,7 +34,6 @@ GENERATED_DIRS = {
 }
 IGNORED_FILES = {'source.tar.gz', 'local.properties', '.DS_Store', '__vilox_draft__.vilox.ts'}
 IGNORED_PATHS = {
-    'device/android/signing.properties',
     'engine/vilox',
     'engine/vilox-engine',
 }

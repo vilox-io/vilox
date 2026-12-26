@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/digest"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	uiselect "github.com/vilox-io/vilox/engine/internal/selector"
 	"github.com/vilox-io/vilox/engine/internal/store"

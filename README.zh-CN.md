@@ -230,19 +230,13 @@ Runtime 更新后，在每台设备下次运行前重新准备设备。重启已
 
 ## 源码构建
 
-在 Apple 芯片的 Mac 上构建完整 Runtime 需要三个平台的工具链。准备 Go 1.26、Python 3.12+、JDK 17、带 iOS 和模拟器 SDK 的 Xcode、
-Android SDK Platform 36、Build Tools 36.0.0、Platform Tools，以及 DevEco Studio 和 OpenHarmony SDK。
-SDK 在自定义位置时，可将 `OHOS_BASE_SDK_HOME` 指向 SDK 根目录或 API 版本目录。
-
-在仓库根目录执行，按实际位置修改 `ANDROID_HOME`。
+在 Apple 芯片的 Mac 上准备 Go 1.26+、Python 3.12+、OpenSSL 3 和 Xcode。
+构建脚本按 `engine/go.mod` 选择同版本的 Device 签名资源包。
+本地联调和未发布版本的构建方式见 [Device 集成说明](docs/device-integration.md)。
 
 ```sh
-export ANDROID_HOME="$HOME/Library/Android/sdk"
+go -C engine mod download github.com/vilox-io/vilox-device
 python3 scripts/prepare-node.py
-python3 scripts/prepare-gradle.py
-python3 third_party/scrcpy/build.py \
-  --gradle third_party/scrcpy/source/gradlew \
-  --android-sdk "$ANDROID_HOME"
 ```
 
 构建开发版 Runtime，构建会替换 `--output` 指定的候选包目录。

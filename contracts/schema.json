@@ -59,10 +59,10 @@
      "description": "The launcher of this device’s last prepared session has exited."
     },
     "proxy": {
-     "$ref": "#/$defs/DeviceProxy"
+     "$ref": "shared.schema.json#/$defs/DeviceProxy"
     },
     "ca": {
-     "$ref": "#/$defs/Readiness",
+     "$ref": "shared.schema.json#/$defs/Readiness",
      "description": "Capture CA readiness. status ready means the Vilox CA is in the device trust store, needs_setup means it is absent, unknown means this platform cannot be read without a privileged path. basis carries the evidence code."
     }
    },
@@ -214,162 +214,6 @@
    "required": [
     "deviceId",
     "action"
-   ],
-   "additionalProperties": false
-  },
-  "Readiness": {
-   "type": "object",
-   "properties": {
-    "status": {
-     "type": "string",
-     "enum": [
-      "unknown",
-      "ready",
-      "unavailable",
-      "needs_setup",
-      "offline"
-     ]
-    },
-    "basis": {
-     "type": "string"
-    },
-    "checkedAt": {
-     "type": "string"
-    },
-    "evidenceRef": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "status",
-    "basis"
-   ],
-   "additionalProperties": false
-  },
-  "Device": {
-   "type": "object",
-   "properties": {
-    "deviceId": {
-     "type": "string"
-    },
-    "platformIdentityRef": {
-     "type": "string"
-    },
-    "platform": {
-     "type": "string",
-     "enum": [
-      "android",
-      "ios",
-      "harmony"
-     ]
-    },
-    "model": {
-     "type": "string"
-    },
-    "osVersion": {
-     "type": "string"
-    },
-    "alias": {
-     "type": "string"
-    },
-    "bootIdentity": {
-     "type": "string",
-     "description": "Platform-observed runtime lifetime boundary: kernel boot nonce for Android, system boot count for Harmony, and verified simulator runtime root-process lifetime for iOS Simulator. Unavailable until proven by the platform adapter."
-    },
-    "epoch": {
-     "type": "string"
-    },
-    "holdId": {
-     "type": "string"
-    },
-    "readiness": {
-     "type": "object",
-     "additionalProperties": {
-      "$ref": "#/$defs/Readiness"
-     }
-    },
-    "capabilities": {
-     "type": "object",
-     "additionalProperties": {
-      "$ref": "shared.schema.json#/$defs/Capability"
-     }
-    },
-    "activeInputId": {
-     "type": "string"
-    },
-    "debugTarget": {
-     "type": "string"
-    },
-    "preparationId": {
-     "type": "string"
-    },
-    "presence": {
-     "$ref": "#/$defs/DevicePresence"
-    },
-    "control": {
-     "$ref": "#/$defs/DeviceControl"
-    },
-    "kind": {
-     "type": "string",
-     "enum": [
-      "physical",
-      "simulator",
-      "unknown"
-     ]
-    },
-    "architectures": {
-     "type": "array",
-     "items": {
-      "type": "string"
-     }
-    },
-    "nativeSequence": {
-     "type": "integer",
-     "minimum": 0,
-     "maximum": 9007199254740991,
-     "description": "Monotonic native dispatch sequence; independent of USB handles and executor process identity."
-    },
-    "sessionId": {
-     "type": "string"
-    },
-    "proxy": {
-     "$ref": "#/$defs/DeviceProxy"
-    }
-   },
-   "required": [
-    "deviceId",
-    "platformIdentityRef",
-    "platform",
-    "epoch",
-    "readiness",
-    "capabilities",
-    "kind"
-   ],
-   "additionalProperties": false
-  },
-  "DeviceProxy": {
-   "type": "object",
-   "description": "设备应使用的 Vilox 代理",
-   "properties": {
-    "address": {
-     "type": "string"
-    },
-    "hint": {
-     "type": "string",
-     "description": "面向用户的设备代理设置提示"
-    },
-    "mode": {
-     "type": "string",
-     "enum": [
-      "automatic",
-      "mac_system",
-      "manual"
-     ]
-    }
-   },
-   "required": [
-    "address",
-    "mode"
    ],
    "additionalProperties": false
   },
@@ -1820,22 +1664,6 @@
    ],
    "additionalProperties": false
   },
-  "ResourceClosure": {
-   "type": "object",
-   "properties": {
-    "resourceId": {
-     "type": "string"
-    },
-    "kind": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "resourceId",
-    "kind"
-   ],
-   "additionalProperties": false
-  },
   "CheckResult": {
    "type": "object",
    "properties": {
@@ -2251,30 +2079,11 @@
    "additionalProperties": false,
    "description": "On-disk run.json record written by engine/internal/rundir."
   },
-  "ObservationOrigin": {
-   "type": "object",
-   "description": "Engine-owned capture source: the original hold and exact native connection generation. This is nonsecret control metadata, not a credential.",
-   "properties": {
-    "holdId": {
-     "type": "string",
-     "minLength": 1
-    },
-    "connectionHash": {
-     "type": "string",
-     "pattern": "^[a-f0-9]{64}$"
-    }
-   },
-   "required": [
-    "holdId",
-    "connectionHash"
-   ],
-   "additionalProperties": false
-  },
   "Observation": {
    "type": "object",
    "properties": {
     "origin": {
-     "$ref": "#/$defs/ObservationOrigin"
+     "$ref": "shared.schema.json#/$defs/ObservationOrigin"
     },
     "obsId": {
      "type": "string"
@@ -3780,202 +3589,6 @@
      }
     }
    ]
-  },
-  "PreparationRecord": {
-   "type": "object",
-   "properties": {
-    "preparationId": {
-     "type": "string"
-    },
-    "workspaceId": {
-     "type": "string"
-    },
-    "deviceId": {
-     "type": "string"
-    },
-    "kind": {
-     "type": "string",
-     "enum": [
-      "native"
-     ]
-    },
-    "state": {
-     "type": "string",
-     "enum": [
-      "preparing",
-      "needs_attention",
-      "completed",
-      "interrupted",
-      "resources_closed",
-      "superseded",
-      "closing"
-     ]
-    },
-    "baseDevice": {
-     "$ref": "#/$defs/Device"
-    },
-    "candidateDevice": {
-     "$ref": "#/$defs/Device"
-    },
-    "bindings": {
-     "type": "object",
-     "description": "Per-step output bindings (endpoint, forwarded port, Android user ID, configuration preparation ID)."
-    },
-    "resources": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/ResourceClosure"
-     }
-    },
-    "parameters": {
-     "type": "object"
-    },
-    "createdAt": {
-     "type": "string"
-    },
-    "updatedAt": {
-     "type": "string"
-    },
-    "errorCode": {
-     "type": "string"
-    },
-    "steps": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/PreparationStep"
-     }
-    }
-   },
-   "required": [
-    "preparationId",
-    "workspaceId",
-    "deviceId",
-    "kind",
-    "state",
-    "baseDevice",
-    "resources",
-    "parameters",
-    "createdAt",
-    "updatedAt",
-    "steps"
-   ],
-   "additionalProperties": false
-  },
-  "PreparationStep": {
-   "type": "object",
-   "properties": {
-    "stepId": {
-     "type": "string"
-    },
-    "kind": {
-     "type": "string"
-    },
-    "resourceIds": {
-     "type": "array",
-     "items": {
-      "type": "string"
-     }
-    }
-   },
-   "required": [
-    "stepId",
-    "kind",
-    "resourceIds"
-   ],
-   "additionalProperties": false
-  },
-  "DeviceCarrier": {
-   "type": "object",
-   "properties": {
-    "debugTarget": {
-     "type": "string"
-    },
-    "kind": {
-     "type": "string",
-     "enum": [
-      "usb",
-      "wifi",
-      "platform",
-      "local",
-      "network",
-      "unknown"
-     ]
-    },
-    "state": {
-     "type": "string",
-     "enum": [
-      "available",
-      "needs_setup"
-     ]
-    }
-   },
-   "required": [
-    "debugTarget",
-    "kind",
-    "state"
-   ],
-   "additionalProperties": false
-  },
-  "DevicePresence": {
-   "type": "object",
-   "properties": {
-    "status": {
-     "type": "string",
-     "enum": [
-      "present",
-      "absent",
-      "unknown"
-     ]
-    },
-    "checkedAt": {
-     "type": "string"
-    },
-    "basis": {
-     "type": "string"
-    },
-    "carriers": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/DeviceCarrier"
-     }
-    }
-   },
-   "required": [
-    "status",
-    "checkedAt",
-    "basis",
-    "carriers"
-   ],
-   "additionalProperties": false
-  },
-  "DeviceControl": {
-   "type": "object",
-   "properties": {
-    "status": {
-     "type": "string",
-     "enum": [
-      "connected",
-      "reconnecting",
-      "disconnected",
-      "needs_attention"
-     ]
-    },
-    "checkedAt": {
-     "type": "string"
-    },
-    "basis": {
-     "type": "string"
-    },
-    "sessionId": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "status",
-    "checkedAt",
-    "basis"
-   ],
-   "additionalProperties": false
   },
   "AttemptOperationRequest": {
    "oneOf": [
@@ -6406,37 +6019,6 @@
     }
    ]
   },
-  "WebTarget": {
-   "type": "object",
-   "properties": {
-    "targetId": {
-     "type": "string",
-     "maxLength": 200,
-     "minLength": 1
-    },
-    "app": {
-     "type": "string",
-     "maxLength": 300,
-     "minLength": 1
-    },
-    "url": {
-     "type": "string",
-     "maxLength": 16384,
-     "minLength": 1
-    },
-    "title": {
-     "type": "string",
-     "maxLength": 4096
-    }
-   },
-   "required": [
-    "targetId",
-    "app",
-    "url",
-    "title"
-   ],
-   "additionalProperties": false
-  },
   "WebRoot": {
    "type": "object",
    "properties": {
@@ -8390,67 +7972,6 @@
       "networkRequest"
      ]
     }
-   ],
-   "additionalProperties": false
-  },
-  "InstalledApp": {
-   "type": "object",
-   "properties": {
-    "appId": {
-     "type": "string",
-     "minLength": 1,
-     "maxLength": 1024
-    },
-    "name": {
-     "type": "string"
-    },
-    "version": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "appId"
-   ],
-   "additionalProperties": false
-  },
-  "AppInventory": {
-   "type": "object",
-   "properties": {
-    "deviceId": {
-     "type": "string",
-     "minLength": 1,
-     "maxLength": 1024
-    },
-    "apps": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/InstalledApp"
-     }
-    },
-    "scope": {
-     "type": "string"
-    },
-    "complete": {
-     "type": "boolean"
-    },
-    "source": {
-     "type": "string",
-     "minLength": 1,
-     "maxLength": 1024
-    },
-    "observedAt": {
-     "type": "string",
-     "minLength": 1,
-     "maxLength": 1024
-    }
-   },
-   "required": [
-    "deviceId",
-    "apps",
-    "scope",
-    "complete",
-    "source",
-    "observedAt"
    ],
    "additionalProperties": false
   },
@@ -14947,26 +14468,6 @@
    ],
    "additionalProperties": false
   },
-  "AppLaunchTarget": {
-   "type": "object",
-   "properties": {
-    "ability": {
-     "type": "string",
-     "minLength": 1,
-     "maxLength": 256
-    },
-    "module": {
-     "type": "string",
-     "minLength": 1,
-     "maxLength": 256
-    }
-   },
-   "required": [
-    "ability",
-    "module"
-   ],
-   "additionalProperties": false
-  },
   "AuthorPlanInterruptionParams": {
    "oneOf": [
     {
@@ -15330,69 +14831,6 @@
      }
     }
    ]
-  },
-  "WirelessCandidate": {
-   "type": "object",
-   "properties": {
-    "name": {
-     "type": "string",
-     "minLength": 0,
-     "maxLength": 256
-    },
-    "kind": {
-     "type": "string",
-     "enum": [
-      "pairing_service",
-      "connect_service",
-      "legacy_service",
-      "device"
-     ]
-    },
-    "target": {
-     "type": "string",
-     "minLength": 1,
-     "maxLength": 256
-    },
-    "hardwareId": {
-     "type": "string",
-     "minLength": 1,
-     "maxLength": 256,
-     "description": "Stable hardware identity such as an Apple UDID when the platform exposes one. The target remains the callable setup identity."
-    },
-    "transport": {
-     "type": "string",
-     "enum": [
-      "usb",
-      "network",
-      "local",
-      "unknown"
-     ]
-    },
-    "pairingState": {
-     "type": "string",
-     "enum": [
-      "paired",
-      "unpaired",
-      "unknown"
-     ]
-    },
-    "connectionState": {
-     "type": "string",
-     "enum": [
-      "connected",
-      "disconnected",
-      "unavailable",
-      "unknown"
-     ]
-    }
-   },
-   "required": [
-    "name",
-    "kind",
-    "target",
-    "transport"
-   ],
-   "additionalProperties": false
   },
   "NativeStreamTransportFacts": {
    "type": "object",
@@ -17299,7 +16737,7 @@
      "candidates": {
       "type": "array",
       "items": {
-       "$ref": "#/$defs/WirelessCandidate"
+       "$ref": "shared.schema.json#/$defs/WirelessCandidate"
       }
      },
      "checkedAt": {
@@ -17400,7 +16838,7 @@
    "description": "Pair and connect a wireless device.",
    "mcpPolicy": "device",
    "result": {
-    "$ref": "#/$defs/Device"
+    "$ref": "shared.schema.json#/$defs/Device"
    }
   },
   "device.rename": {
@@ -17431,7 +16869,7 @@
    "description": "Rename a device.",
    "mcpPolicy": "device",
    "result": {
-    "$ref": "#/$defs/Device"
+    "$ref": "shared.schema.json#/$defs/Device"
    }
   },
   "device.observe": {
@@ -17662,7 +17100,7 @@
    "description": "List installed apps on a device.",
    "mcpPolicy": "device",
    "result": {
-    "$ref": "#/$defs/AppInventory"
+    "$ref": "shared.schema.json#/$defs/AppInventory"
    }
   },
   "app.install": {
@@ -21848,13 +21286,7 @@
   "networkStreamBatchFrames": 64,
   "maxNetworkStreamChunks": 4096,
   "maxNetworkMetadataBytes": 134217728,
-  "networkMetadataChunkBytes": 262144,
-  "selectorDepth": 8,
-  "selectorNodes": 64,
-  "selectorPatternBytes": 1024,
-  "selectorTextBytes": 16384,
-  "selectorEvaluationNodes": 1000000,
-  "selectorEvaluationTextBytes": 67108864
+  "networkMetadataChunkBytes": 262144
  },
  "x-input-operations": {
   "web.click": {

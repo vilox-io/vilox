@@ -2,34 +2,23 @@ package webview
 
 import (
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"strings"
+
+	dwebview "github.com/vilox-io/vilox-device/webview"
 )
 
 //go:embed dom.js
 var domSource string
+
+var remoteObject = dwebview.RemoteObject
+var remoteValue = dwebview.RemoteValue
 
 func fixedFunction(parameters, body string) string {
 	return "function(" + parameters + "){\"use strict\";" + domSource + "\n" + body + "}"
 }
 
 var resolveRootFunction = fixedFunction("config", `return rootPath(this,config.rootPath);`)
-
-// A frame bind must resolve the document the frame's committed navigation
-// produced, never the initial about:blank document a pending navigation is
-// about to replace: every later inspect/action compares that document's URL
-// against the bind expectation. The URL check rides inside this single
-// evaluation so a matching frame costs exactly one round trip. A mismatch
-// yields null (no object), which the caller treats as a navigation still in
-// flight and waits out within the protocol deadline.
-func frameDocumentExpression(url string) string {
-	encoded, err := json.Marshal(url)
-	if err != nil {
-		return "null"
-	}
-	return "document.location.href===" + string(encoded) + "?document:null"
-}
 
 var inspectFunction = fixedFunction("root,config", `if(this.location&&config.url&&this.location.href!==config.url)throw Error("WEBVIEW_DOCUMENT_UNAVAILABLE");const all=query(root,config.selector);const nodes=all.slice(0,1000);const shown=rootVisible(this,config.rootPath);return{snapshot:{complete:all.length<=1000,total:all.length,elements:nodes.map(element=>{const value=state(element);value.visible=value.visible&&shown;return value})},nodes};`)
 var snapshotFunction = `function(){"use strict";return this.snapshot;}`
@@ -97,28 +86,4 @@ func validateRoots(roots []Root) error {
 		}
 	}
 	return nil
-}
-
-type remoteResult struct {
-	Result struct {
-		ObjectID string          `json:"objectId"`
-		Value    json.RawMessage `json:"value"`
-	} `json:"result"`
-	Exception json.RawMessage `json:"exceptionDetails"`
-	WasThrown bool            `json:"wasThrown"`
-}
-
-func remoteObject(raw json.RawMessage) (string, error) {
-	var result remoteResult
-	if json.Unmarshal(raw, &result) != nil || len(result.Exception) > 0 || result.WasThrown || result.Result.ObjectID == "" {
-		return "", errors.New("WEBVIEW_DOCUMENT_UNAVAILABLE")
-	}
-	return result.Result.ObjectID, nil
-}
-func remoteValue(raw json.RawMessage, out any) error {
-	var result remoteResult
-	if json.Unmarshal(raw, &result) != nil || len(result.Exception) > 0 || result.WasThrown || len(result.Result.Value) == 0 {
-		return errors.New("WEBVIEW_RESULT_UNAVAILABLE")
-	}
-	return json.Unmarshal(result.Result.Value, out)
 }

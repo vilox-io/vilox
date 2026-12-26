@@ -2,6 +2,8 @@
 
 本包负责把 Engine 的 Web 定位、读取和输入请求转成目标 App 自带调试协议调用。它不做设备调度、抓包、证书准备或业务断言；这些能力分别由设备准备、网络和用例执行层提供。
 
+浏览器、页面和 frame 链路实现（CDP、WebKit Inspector、Linux 进程/socket 盘点）在 `github.com/vilox-io/vilox-device/webview`，本包经类型别名与之共享同一套接口。
+
 ## 绑定模型
 
 - 每次 DOM 操作都以原生执行会话给出的 App 身份和 `NativeAnchor` 为前提。两者不匹配时请求直接失败。

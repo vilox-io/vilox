@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/internal/providers/ios/webinspector"
 	"fmt"
+	"github.com/vilox-io/vilox-device/providers/ios/webinspector"
 	"os"
 	"os/signal"
 	"syscall"

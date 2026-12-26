@@ -5,10 +5,10 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/vilox-io/vilox-device/executiontrace"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/authz"
-	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 )
 
 func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {

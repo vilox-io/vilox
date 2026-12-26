@@ -236,16 +236,17 @@ when the aggregate P95 passes. Keep this diagnostic report local.
 The default above is the strict matrix: one simulator and one physical device
 per platform. A release may instead use a scope named in
 `ACCEPTANCE_SCOPES` in `packaging/acceptance.py`, where each scope is bound to
-exactly one candidate version. For v0.4.0 the scope `simulators-v0.4.0` accepts
-one simulator per platform for 195 passing cells, with physical devices optional.
-Declare it once when collecting the inventory; collection rejects the scope for
-any other candidate version:
+exactly one candidate version. For v0.4.2, use `simulators-v0.4.2` to promote
+a candidate after one complete run of the 65 reviewed cases on each of the
+Android, iOS and HarmonyOS simulators. All 195 cells must pass. Declare the
+scope when collecting the inventory from the verified candidate.
 
 ```sh
 python3 packaging/acceptance.py collect --runtime "$VILOX_RUNTIME" --lab "$LAB_ROOT" \
-  --scope simulators-v0.4.0 > "$STAGE/lab-cases.json"
+  --scope simulators-v0.4.2 > "$STAGE/lab-cases.json"
 ```
 
+The v0.4.0 scope is `simulators-v0.4.0` and uses the same three roles.
 For the 0.4.1 simulator preflight, collect with `--scope simulators-v0.4.1`
 and save the inventory and summary separately. The promotion command rejects
 this preflight summary. Collect without a scope for the full six-device run.
@@ -318,19 +319,12 @@ python3 packaging/release.py sign \
 ```
 
 Dispatch the workflow on the default branch. The release version comes from `.codex-plugin/plugin.json`.
-Python, Go, Node, and the source checks can run on the GitHub-hosted `macos-15` image, as
-they do in CI. The complete payload uses a self-hosted Apple silicon Mac labeled
-`vilox-release`. Provision it with:
-
-- Xcode with the iOS Simulator SDK, Android Platform 36 and Build Tools 36.0.0, Android
-  Platform Tools, JDK 17, and `gh` on `PATH`.
-- DevEco Studio at `/Applications/DevEco-Studio.app`, including its bundled Node, Hvigor,
-  and OpenHarmony native compilers. Provide one OpenHarmony SDK through `OHOS_BASE_SDK_HOME`
-  or a locally installed SDK; the repository-local `.toolchains/ohos-sdk-26` is only the
-  fallback used when no usable SDK is already present.
-
-The workflow downloads the Vilox Gradle and Node versions recorded in `packaging/`.
-The scrcpy build uses the separate Gradle wrapper pinned by the upstream scrcpy source.
+The release workflow uses a self-hosted Apple silicon Mac labeled
+`vilox-release`. Install Xcode, Python 3.12+, OpenSSL 3, Go, JDK 17, and `gh` on the runner.
+The workflow prepares the pinned Node and Gradle toolchains and verifies the
+Device distribution pinned in `engine/go.mod`. See [Device integration](../docs/device-integration.md).
+Use `-f checkout_ssh=true` on a build dispatch when the runner is provisioned with a GitHub SSH identity and known host key. This selects SSH only for that repository checkout. Keep the normal promotion inputs for publishing.
+The Device release process owns the native toolchains and the scrcpy build.
 The candidate includes the unsigned Android APK, both unsigned HarmonyOS HAPs,
 the iOS Simulator executor, and the unsigned physical iOS Runner. Device
 preparation handles device signing on the user's machine.

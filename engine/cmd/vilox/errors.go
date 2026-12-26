@@ -6,8 +6,8 @@ import (
 	"errors"
 	"io"
 
+	"github.com/vilox-io/vilox-device/errs"
 	"github.com/vilox-io/vilox/engine/internal/client"
-	"github.com/vilox-io/vilox/engine/internal/errs"
 )
 
 func cliErrorMessage(err error) string {
