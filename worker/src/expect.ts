@@ -1,4 +1,4 @@
-import type { AttemptCheckBackendParams, CheckResult, LayoutRule as GeneratedLayoutRule, LayoutSnapshotNode as GeneratedLayoutSnapshotNode } from "./generated/protocol.js";
+import type { NetworkRequestObservation, AttemptCheckBackendParams, CheckResult, LayoutRule as GeneratedLayoutRule, LayoutSnapshotNode as GeneratedLayoutSnapshotNode } from "./generated/protocol.js";
 import {op,OpError,rejectedStepIndex} from "./operation.js";
 import {runtime} from "./runtime.js";
 import {Locator} from "./locator.js";
@@ -6,7 +6,11 @@ import {WebLocator,webAssertion,type WebLocatorAssertion} from "./webview.js";
 import type {Selector} from "./selector.js";
 import {NetworkRequestExpectation,type NetworkRequestAssertion} from "./network.js";
 export interface ValueAssertion {
-  toEqual: (expected: unknown, obligationId?: string) => Promise<CheckResult>;
+  toEqual: (
+    expected: unknown,
+    obligationId?: string,
+    evidence?: { observations: readonly NetworkRequestObservation[] },
+  ) => Promise<CheckResult>;
 }
 export interface RejectionAssertion {
   toHaveCode: (expectedCode: string) => Promise<CheckResult>;
@@ -38,8 +42,16 @@ export function expect(value: unknown, obligationId?: string): ValueAssertion | 
   if (value instanceof NetworkRequestExpectation) return value.assertion(obligationId);
   if (value instanceof WebLocator) return webAssertion(value, obligationId ?? "author-ui");
   const result: ValueAssertion = {
-    toEqual: (expected: unknown, id = obligationId ?? "author-value") =>
-      op<CheckResult>("check.value", { obligationId: id, actual: value, expected }),
+    toEqual: (expected: unknown, id = obligationId ?? "author-value", evidence) =>
+      op<CheckResult>("check.value", {
+        obligationId: id,
+        actual: value,
+        expected,
+        ...(evidence && { observationSteps: evidence.observations.map(batch => {
+          if (batch.step === undefined) throw new OpError("OBSERVATION_STEP_NOT_FOUND", {});
+          return batch.step;
+        }) }),
+      }),
   };
   if (!(value instanceof Locator)) return result;
   const id = obligationId ?? value.obligationId;

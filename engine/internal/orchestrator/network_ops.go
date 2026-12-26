@@ -86,7 +86,7 @@ func (o *Orchestrator) networkRecordStop(c *cellRun, params map[string]any) step
 		recording.throughSeq = lastFlowSeq(o.Net.FlowsSince(c.device.DeviceID, recording.afterSeq))
 		recording.stoppedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		recording.state = "complete"
-		scan := o.scanRecordingFlows(context.Background(), c, recording.afterSeq, recording.throughSeq, recording.match)
+		scan := o.scanRecordingFlows(context.Background(), c, recording.afterSeq, recording.throughSeq, recording.match, nil)
 		recording.count = int64(len(scan.verified))
 		if len(scan.unverifiable) != 0 || scan.windowIncomplete {
 			recording.state = "incomplete"
@@ -114,9 +114,17 @@ type networkFlowScan struct {
 // nonmatches, so absence and exact-count assertions must treat them as an
 // evidence gap instead of silently dropping them.
 func scanNetworkFlows(ctx context.Context, flows []netplane.FlowSummary, match map[string]any, detail func(string) (netplane.Flow, error)) networkFlowScan {
+	return scanNetworkFlowsTraced(ctx, flows, match, detail, nil)
+}
+
+// scanNetworkFlowsTraced is scanNetworkFlows plus an optional decision
+// recorder. The trace only observes the branch each flow actually took; it
+// adds no reads, decodes, or retries, and changes no outcome.
+func scanNetworkFlowsTraced(ctx context.Context, flows []netplane.FlowSummary, match map[string]any, detail func(string) (netplane.Flow, error), trace *networkTracer) networkFlowScan {
 	scan := networkFlowScan{verified: []netplane.FlowSummary{}, unverifiable: []netplane.FlowSummary{}}
 	for _, flow := range flows {
-		if !flowMatches(flow, match) {
+		if dimension := flowRejectDimension(flow, match); dimension != "" {
+			trace.decide(flow, "rejected", dimension)
 			continue
 		}
 		if needsFlowDetail(match) {
@@ -124,21 +132,27 @@ func scanNetworkFlows(ctx context.Context, flows []netplane.FlowSummary, match m
 			if err != nil {
 				scan.windowIncomplete = true
 				scan.unverifiable = append(scan.unverifiable, flow)
+				trace.decide(flow, "uncertain", "detail")
 				continue
 			}
-			switch classifyFlowDetail(ctx, captured, match) {
+			certainty, dimension := classifyFlowDetail(ctx, captured, match)
+			switch certainty {
 			case flowDetailNonmatch:
+				trace.decide(flow, "rejected", dimension)
 				continue
 			case flowDetailUncertain:
 				scan.unverifiable = append(scan.unverifiable, flow)
+				trace.decide(flow, "uncertain", dimension)
 				continue
 			}
 		}
 		if flow.Incomplete || flow.Truncated {
 			scan.unverifiable = append(scan.unverifiable, flow)
+			trace.decide(flow, "uncertain", "capture")
 			continue
 		}
 		scan.verified = append(scan.verified, flow)
+		trace.decide(flow, "matched", "")
 	}
 	return scan
 }
@@ -211,11 +225,11 @@ func networkRecordingValue(c *cellRun, recording *networkRecordingState) contrac
 	return value
 }
 
-func (o *Orchestrator) scanRecordingFlows(ctx context.Context, c *cellRun, after, through int64, match map[string]any) networkFlowScan {
+func (o *Orchestrator) scanRecordingFlows(ctx context.Context, c *cellRun, after, through int64, match map[string]any, trace *networkTracer) networkFlowScan {
 	window := scanWindowFlows(o.Net.FlowsSince(c.device.DeviceID, after), after, through)
-	return scanNetworkFlows(ctx, window, match, func(flowID string) (netplane.Flow, error) {
+	return scanNetworkFlowsTraced(ctx, window, match, func(flowID string) (netplane.Flow, error) {
 		return o.Net.Flow(c.workspaceID, flowID)
-	})
+	}, trace)
 }
 
 func (o *Orchestrator) networkFlows(c *cellRun, params map[string]any) stepOutcome {
@@ -342,6 +356,7 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 	timeout := durationParam(params, 10*time.Second)
 	deadline := time.Now().Add(timeout)
 	seen := map[string]bool{}
+	trace := newNetworkTracer(match)
 	scan := networkFlowScan{verified: []netplane.FlowSummary{}, unverifiable: []netplane.FlowSummary{}}
 	detail := func(flowID string) (netplane.Flow, error) {
 		return o.Net.Flow(c.workspaceID, flowID)
@@ -355,7 +370,7 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 			seen[flow.FlowID] = true
 			fresh = append(fresh, flow)
 		}
-		batch := scanNetworkFlows(ctx, fresh, match, detail)
+		batch := scanNetworkFlowsTraced(ctx, fresh, match, detail, trace)
 		scan.verified = append(scan.verified, batch.verified...)
 		scan.unverifiable = append(scan.unverifiable, batch.unverifiable...)
 		scan.windowIncomplete = scan.windowIncomplete || batch.windowIncomplete
@@ -372,17 +387,21 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
+	complete := len(scan.unverifiable) == 0 && !scan.windowIncomplete
+	outcomeNetwork := trace.finalize(c.flowStart(), -1, complete, "", "")
 	result := map[string]any{
 		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
 		"requests": requests,
 		"count":    len(scan.verified),
-		"complete": len(scan.unverifiable) == 0 && !scan.windowIncomplete,
+		"complete": complete,
 	}
 	if obligationID == "" {
-		return stepOutcome{Value: result}
+		return stepOutcome{Value: result, Network: outcomeNetwork}
 	}
 	assertion := &rundir.Assertion{ID: obligationID, Kind: "network"}
-	return networkPositiveOutcome(assertion, result, scan, times)
+	outcome := networkPositiveOutcome(assertion, result, scan, times)
+	outcome.Network = outcomeNetwork
+	return outcome
 }
 
 func (o *Orchestrator) networkRequestRecording(ctx context.Context, c *cellRun, params map[string]any, recordingID string) stepOutcome {
@@ -398,7 +417,8 @@ func (o *Orchestrator) networkRequestRecording(ctx context.Context, c *cellRun, 
 	if value, ok := contracts.JSONInteger(params["times"]); ok {
 		times = int(value)
 	}
-	scan := o.scanRecordingFlows(ctx, c, recording.afterSeq, recording.throughSeq, match)
+	trace := newNetworkTracer(match)
+	scan := o.scanRecordingFlows(ctx, c, recording.afterSeq, recording.throughSeq, match, trace)
 	requests, err := o.capturedRequests(c, scan.verified)
 	if err != nil {
 		return stepOutcome{Err: err}
@@ -414,11 +434,12 @@ func (o *Orchestrator) networkRequestRecording(ctx context.Context, c *cellRun, 
 			evidenceRefs = append(evidenceRefs, ref)
 		}
 	}
+	complete := len(scan.unverifiable) == 0 && !scan.windowIncomplete
 	result := map[string]any{
 		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
 		"requests": requests,
 		"count":    len(scan.verified),
-		"complete": len(scan.unverifiable) == 0 && !scan.windowIncomplete,
+		"complete": complete,
 		"window": map[string]any{
 			"recordingId":  recording.id,
 			"afterSeq":     recording.afterSeq,
@@ -427,12 +448,15 @@ func (o *Orchestrator) networkRequestRecording(ctx context.Context, c *cellRun, 
 			"evidenceRefs": evidenceRefs,
 		},
 	}
+	outcomeNetwork := trace.finalize(recording.afterSeq, recording.throughSeq, complete, recording.startedAt, recording.stoppedAt)
 	obligationID := getString(params, "obligationId")
 	if obligationID == "" {
-		return stepOutcome{Value: result}
+		return stepOutcome{Value: result, Network: outcomeNetwork}
 	}
 	assertion := &rundir.Assertion{ID: obligationID, Kind: "network"}
-	return networkRecordingOutcome(assertion, result, scan, times)
+	outcome := networkRecordingOutcome(assertion, result, scan, times)
+	outcome.Network = outcomeNetwork
+	return outcome
 }
 
 func networkRequestCheck(assertion *rundir.Assertion, status string) contracts.CheckResult {
@@ -462,12 +486,12 @@ func (o *Orchestrator) networkObserve(ctx context.Context, c *cellRun, params ma
 	match := object(params, "match")
 	deadline, wait := operationDeadline(params)
 	for {
-		batch, err := o.readNetworkObservation(ctx, c, after, match)
+		batch, trace, err := o.readNetworkObservation(ctx, c, after, match)
 		if err != nil {
 			return stepOutcome{Err: err}
 		}
 		if len(batch.Requests) != 0 || !wait || time.Now().After(deadline) {
-			return stepOutcome{Value: batch}
+			return stepOutcome{Value: batch, Network: trace.finalize(after, batch.AfterSeq, batch.Complete && trace.uncertain == 0, "", "")}
 		}
 		select {
 		case <-ctx.Done():
@@ -485,11 +509,12 @@ func operationDeadline(params map[string]any) (time.Time, bool) {
 	return time.Now().Add(time.Duration(value) * time.Millisecond), true
 }
 
-func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, after int64, match map[string]any) (contracts.NetworkRequestObservation, error) {
+func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, after int64, match map[string]any) (contracts.NetworkRequestObservation, *networkTracer, error) {
 	matched := []netplane.FlowSummary{}
 	terminal := []netplane.FlowSummary{}
 	maxSeq := after
 	complete := true
+	trace := newNetworkTracer(match)
 	for _, flow := range o.Net.FlowsSince(c.device.DeviceID, after) {
 		if flow.Lifecycle == "open" {
 			continue
@@ -501,25 +526,38 @@ func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, a
 		if flow.Incomplete || flow.Truncated {
 			complete = false
 		}
-		if flowMatches(flow, match) {
+		if dimension := flowRejectDimension(flow, match); dimension != "" {
+			trace.decide(flow, "rejected", dimension)
+		} else {
 			if needsFlowDetail(match) {
 				detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
-				if err != nil || !flowDetailMatches(ctx, detail, match) {
+				if err != nil {
+					trace.decide(flow, "uncertain", "detail")
+					continue
+				}
+				certainty, dimension := classifyFlowDetail(ctx, detail, match)
+				switch certainty {
+				case flowDetailNonmatch:
+					trace.decide(flow, "rejected", dimension)
+					continue
+				case flowDetailUncertain:
+					trace.decide(flow, "uncertain", dimension)
 					continue
 				}
 			}
 			matched = append(matched, flow)
+			trace.decide(flow, "matched", "")
 		}
 	}
 	requests := []contracts.NetworkCapturedRequest{}
 	for _, flow := range matched {
 		detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
 		if err != nil {
-			return contracts.NetworkRequestObservation{}, err
+			return contracts.NetworkRequestObservation{}, nil, err
 		}
 		captured, err := o.capturedRequest(c, flow, detail, nil)
 		if err != nil {
-			return contracts.NetworkRequestObservation{}, err
+			return contracts.NetworkRequestObservation{}, nil, err
 		}
 		requests = append(requests, captured)
 	}
@@ -530,7 +568,7 @@ func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, a
 		Complete:        complete,
 		PendingFlowIDs:  []string{},
 		ResolvedFlowIDs: flowIDs(terminal),
-	}, nil
+	}, trace, nil
 }
 
 func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
@@ -1141,8 +1179,17 @@ func flowIDs(flows []netplane.FlowSummary) []string {
 }
 
 func flowMatches(flow netplane.FlowSummary, match map[string]any) bool {
+	return flowRejectDimension(flow, match) == ""
+}
+
+// flowRejectDimension names the first authored dimension that excludes the
+// flow, in the same order flowMatches has always evaluated them, or "" when
+// the head dimensions all pass. "url" marks an unparseable captured URL,
+// which also excludes the flow. Only the dimension name is reported; the
+// declared values never leave this layer.
+func flowRejectDimension(flow netplane.FlowSummary, match map[string]any) string {
 	if host := getString(match, "host"); host != "" && !flowMatchesHost(flow.URL, host) {
-		return false
+		return "host"
 	}
 	if hosts, ok := match["hosts"].([]any); ok && len(hosts) > 0 {
 		allowed := false
@@ -1154,26 +1201,26 @@ func flowMatches(flow netplane.FlowSummary, match map[string]any) bool {
 			}
 		}
 		if !allowed {
-			return false
+			return "hosts"
 		}
 	}
 	if method := getString(match, "method"); method != "" && !strings.EqualFold(flow.Method, method) {
-		return false
+		return "method"
 	}
 	parsed, err := url.Parse(flow.URL)
 	if err != nil {
-		return false
+		return "url"
 	}
 	if path := getString(match, "path"); path != "" && parsed.Path != path {
-		return false
+		return "path"
 	}
 	if pattern := getString(match, "pathRegex"); pattern != "" {
 		compiled, err := regexp.Compile(pattern)
 		if err != nil || !compiled.MatchString(parsed.Path) {
-			return false
+			return "pathRegex"
 		}
 	}
-	return true
+	return ""
 }
 
 func needsFlowDetail(match map[string]any) bool {
@@ -1194,38 +1241,40 @@ const (
 // mismatch still excludes the flow. A body shape can only decide on complete,
 // decodable request bytes; truncation, interruption, decode failure or a body
 // matcher error leaves the flow as a possible match rather than absent
-// evidence.
-func classifyFlowDetail(ctx context.Context, flow netplane.Flow, match map[string]any) flowDetailCertainty {
-	if !flowHeadMatches(flow, match) {
-		return flowDetailNonmatch
+// evidence. The returned string names the dimension that decided a nonmatch
+// or left the flow uncertain; it is "" for a definite match.
+func classifyFlowDetail(ctx context.Context, flow netplane.Flow, match map[string]any) (flowDetailCertainty, string) {
+	if dimension := flowHeadRejectDimension(flow, match); dimension != "" {
+		return flowDetailNonmatch, dimension
 	}
 	if body, ok := match["body"].(map[string]any); ok {
 		matched, uncertain, err := requestBodyMatchEvidence(ctx, flow, body, match)
 		if err != nil || uncertain {
-			return flowDetailUncertain
+			return flowDetailUncertain, "body"
 		}
 		if !matched {
-			return flowDetailNonmatch
+			return flowDetailNonmatch, "body"
 		}
 	}
-	return flowDetailMatch
+	return flowDetailMatch, ""
 }
 
 func flowDetailMatches(ctx context.Context, flow netplane.Flow, match map[string]any) bool {
-	return classifyFlowDetail(ctx, flow, match) == flowDetailMatch
+	certainty, _ := classifyFlowDetail(ctx, flow, match)
+	return certainty == flowDetailMatch
 }
 
-func flowHeadMatches(flow netplane.Flow, match map[string]any) bool {
+func flowHeadRejectDimension(flow netplane.Flow, match map[string]any) string {
 	parsed, err := url.Parse(flow.URL)
 	if err != nil {
-		return false
+		return "url"
 	}
 	if query, ok := match["query"].(map[string]any); ok {
 		values := parsed.Query()
 		for key, raw := range query {
 			want, _ := raw.(string)
 			if !slices.Contains(values[key], want) {
-				return false
+				return "query"
 			}
 		}
 	}
@@ -1240,11 +1289,11 @@ func flowHeadMatches(flow netplane.Flow, match map[string]any) bool {
 				}
 			}
 			if !matched {
-				return false
+				return "headers"
 			}
 		}
 	}
-	return true
+	return ""
 }
 
 // requestBodyMatchEvidence applies one authored body shape to a captured request.

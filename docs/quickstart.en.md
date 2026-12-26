@@ -13,9 +13,9 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide covers Vilox 0.4.3, which is not yet released. Check your installed
-version with `vilox version` and use the matching tag on
-[GitHub Releases](https://github.com/vilox-io/vilox/releases).
+This guide covers Vilox 0.5.0, which is under development and not yet
+released. Check your installed version with `vilox version` and use the
+matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
 Studio installs the first-run Lab example from official
@@ -167,12 +167,14 @@ vilox run get --run-id RUN_ID
 
 Run status `passed` means the test passed. `failed` means the test failed. `unverified` means evidence is insufficient to decide whether the test passed or failed; it is neither passing nor failing, and default reruns include it. `unstable` means the same cell has both passing and failing execution records. `blocked`, `interrupted`, `skipped`, and `cancelled` indicate a blocked precondition, interrupted execution, inapplicable platform, and user cancellation respectively. Also inspect `run.cleanupErrors` and `run.evidenceIncomplete`. A business `passed` status does not hide either field.
 
-If a case fails, find the cell in the top-level `matrix`. Combine the complete `caseId`, including `#testId`, with `deviceId` using `/`. By default, triage reads the representative record for the cell. You can also pass an `attempt` from `result.cells`.
+If a case fails, find the cell in the top-level `matrix`. Combine the complete `caseId`, including `#testId`, with `deviceId` using `/` as the `cellId`. By default, triage reads the representative record for the cell. `attempt` is one-based and selects an execution from `result.cells`.
 
 ```sh
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
+
+Triage returns structured facts: `facts` lists the failure category, cited steps, the assertion's expected and actual values, network decisions, and evidence gaps. The collapsed observation window distinguishes observations a check declared (`declared`) from observations that merely preceded the failure (`preceding`); adjacency shows timing, not causality. `--compare-run-id RUN_ID` names an earlier run from the same workspace and `comparison` reports the first verifiable difference; without it, triage looks back at up to 20 recent runs for a comparable passing attempt. The network section lists the exclusion dimension per condition (host, path, method and so on) and each candidate's outcome, which shows why a request did not match.
 
 After fixing the source, rerun only the cells that need attention. By default, `reproduce` uses the source and bindings archived with the run. `current` uses the current workspace's case files and bindings. For a cross-machine rerun, the optional `deviceMap` explicitly maps the recorded device IDs to local devices of the same platform and device kind. `cells` are selected by the recorded device IDs.
 

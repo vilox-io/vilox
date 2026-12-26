@@ -21,6 +21,7 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
+	Network           *contracts.NetworkTrace
 	NativeTiming      *contracts.NativeActTiming
 	NativeEffect      string
 	NativeDiagnostics *contracts.NativeActDiagnostics
@@ -97,6 +98,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		Index:             index,
 		Action:            operation,
 		NativeAction:      outcome.NativeAction,
+		Network:           outcome.Network,
 		NativeTiming:      outcome.NativeTiming,
 		NativeEffect:      outcome.NativeEffect,
 		NativeDiagnostics: outcome.NativeDiagnostics,

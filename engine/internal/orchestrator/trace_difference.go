@@ -1,0 +1,299 @@
+package orchestrator
+
+import (
+	"fmt"
+	"maps"
+	"reflect"
+	"time"
+
+	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
+)
+
+// compareTrace finds the first verifiable step difference between the current
+// cell and the most recent comparable passing attempt. A candidate run is only
+// comparable when its recorded plan proves the same case executed against the
+// same application build on the same device model under the same runtime and
+// environment; anything the archive cannot prove excludes it rather than
+// producing a confident-looking comparison of different work.
+func compareTrace(root string, current *rundir.Run, cell rundir.CellResult, steps []rundir.Step, requested string) contracts.TraceDifference {
+	unavailable := func(reason string) contracts.TraceDifference {
+		return contracts.TraceDifference{Status: "unavailable", Reason: reason}
+	}
+
+	record := current.Record()
+	if record.SourceRunID != "" {
+		return unavailable("当前记录来自导入包，无法核实其原始运行环境")
+	}
+	if cell.EvidenceIncomplete || record.ArchiveError != "" || !continuousTrace(steps) {
+		return unavailable("当前尝试的步骤或证据不完整")
+	}
+	if record.App.Commit == "" && record.App.Build == "" {
+		return unavailable("当前运行未记录应用构建或提交，无法确认版本相同")
+	}
+	created, err := time.Parse(time.RFC3339Nano, record.CreatedAt)
+	if err != nil {
+		return unavailable("当前运行缺少有效的创建时间")
+	}
+	earlier := func(value string) bool {
+		t, err := time.Parse(time.RFC3339Nano, value)
+		return err == nil && t.Before(created)
+	}
+	inspect := func(id string) contracts.TraceDifference {
+		candidate, err := rundir.Open(root, id)
+		if err != nil {
+			return unavailable("参照记录不存在或不可读")
+		}
+		ref := candidate.Record()
+		if !rundir.Terminal(ref.Status) || !earlier(ref.CreatedAt) {
+			return unavailable("请选择此前已结束的运行")
+		}
+		row, reason := comparableCell(current, candidate, cell)
+		if reason != "" {
+			return unavailable(reason)
+		}
+		previous, err := readAttemptSteps(candidate, row)
+		if err != nil || !continuousTrace(previous) {
+			return unavailable("参照通过记录的步骤不完整")
+		}
+		return diffSteps(candidate, row, steps, previous)
+	}
+	if requested != "" {
+		return inspect(requested)
+	}
+	summaries, err := rundir.List(root)
+	if err != nil {
+		return unavailable("无法读取工作区运行记录")
+	}
+	examined := 0
+	reason := ""
+	for _, summary := range summaries {
+		if !earlier(summary.CreatedAt) || !rundir.Terminal(summary.Status) {
+			continue
+		}
+		result := inspect(summary.RunID)
+		if result.Status != "unavailable" {
+			return result
+		}
+		if reason == "" {
+			reason = result.Reason
+		}
+		examined++
+		if examined == 20 {
+			break
+		}
+	}
+	if examined == 0 {
+		return unavailable("没有更早的已完成记录")
+	}
+	return unavailable(fmt.Sprintf("此前 %d 条记录均不可比，最近一条%s", examined, reason))
+}
+
+// comparableCell returns the candidate's passing row for this cell, or the
+// concrete reason the archive cannot prove an identical execution context.
+// Rows with mixed or non-passing outcomes, incomplete evidence or unverifiable
+// provenance are refused: a comparison against them would explain nothing
+// about the current failure.
+func comparableCell(current, candidate *rundir.Run, cell rundir.CellResult) (rundir.CellResult, string) {
+	record := candidate.Record()
+	if record.SourceRunID != "" {
+		return rundir.CellResult{}, "记录是导入归档，来源不可核实"
+	}
+	if record.EvidenceIncomplete || record.ArchiveError != "" {
+		return rundir.CellResult{}, "记录证据不完整"
+	}
+	plan, currentPlan := candidate.Plan(), current.Plan()
+
+	appID := func(plan rundir.Plan) string {
+		for _, item := range plan.Cases {
+			if item.CaseID == cell.CaseID {
+				return item.AppID
+			}
+		}
+		return ""
+	}
+	if id := appID(plan); id == "" || id != appID(currentPlan) {
+		return rundir.CellResult{}, "目标应用不同或未记录"
+	}
+
+	device, found := snapshotDevice(plan, cell.DeviceID)
+	currentDevice, currentFound := snapshotDevice(currentPlan, cell.DeviceID)
+	if !found || !currentFound || !reflect.DeepEqual(device.App, currentDevice.App) ||
+		device.Platform != currentDevice.Platform || device.Kind != currentDevice.Kind ||
+		device.Model != currentDevice.Model || device.OSVersion != currentDevice.OSVersion {
+		return rundir.CellResult{}, "设备或应用绑定不同"
+	}
+	if !runtimeEqual(plan, currentPlan) {
+		return rundir.CellResult{}, "运行时版本或协议 schema 不同"
+	}
+	if plan.App.Source != currentPlan.App.Source {
+		return rundir.CellResult{}, "应用来源不同"
+	}
+	// Every artifact identity either side declared must match, and at least
+	// one must exist on both: two empty declarations prove nothing.
+	if plan.App.Build != currentPlan.App.Build || plan.App.Commit != currentPlan.App.Commit ||
+		(plan.App.Build == "" && plan.App.Commit == "") {
+		return rundir.CellResult{}, "缺少一致的可核实应用构建或提交信息"
+	}
+	if !maps.Equal(plan.Commits, currentPlan.Commits) {
+		return rundir.CellResult{}, "解析的源码提交不同"
+	}
+	if !reflect.DeepEqual(plan.Environment, currentPlan.Environment) || !reflect.DeepEqual(plan.Scene, currentPlan.Scene) {
+		return rundir.CellResult{}, "环境或场景配置不同"
+	}
+
+	var row rundir.CellResult
+	attempts := map[int]bool{}
+	for _, item := range candidate.Results() {
+		if item.CaseID != cell.CaseID || item.DeviceID != cell.DeviceID {
+			continue
+		}
+		// Mixed attempts — a pass followed or preceded by any other verdict —
+		// are unstable evidence, not a clean reference.
+		if item.Status != rundir.StatusPassed || item.EvidenceIncomplete || item.Attempt < 1 || attempts[item.Attempt] {
+			return rundir.CellResult{}, "该格没有全部通过的稳定尝试"
+		}
+		attempts[item.Attempt] = true
+		if item.Attempt >= row.Attempt {
+			row = item
+		}
+	}
+	if row.Attempt == 0 {
+		return rundir.CellResult{}, "该格没有通过尝试"
+	}
+	if row.Attempt != max(1, plan.Repeat) || len(attempts) != row.Attempt {
+		return rundir.CellResult{}, "通过尝试记录不完整"
+	}
+	return row, ""
+}
+
+func snapshotDevice(plan rundir.Plan, deviceID string) (contracts.RunDeviceSnapshot, bool) {
+	if plan.Snapshot == nil {
+		return contracts.RunDeviceSnapshot{}, false
+	}
+	for _, device := range plan.Snapshot.Devices {
+		if device.DeviceID == deviceID {
+			return device, true
+		}
+	}
+	return contracts.RunDeviceSnapshot{}, false
+}
+
+func runtimeEqual(left, right rundir.Plan) bool {
+	if left.Snapshot == nil || right.Snapshot == nil {
+		return false
+	}
+	for _, key := range []string{"version", "schemaHash", "buildId"} {
+		leftValue, leftOK := left.Snapshot.Runtime[key].(string)
+		rightValue, rightOK := right.Snapshot.Runtime[key].(string)
+		if !leftOK || !rightOK || leftValue == "" || leftValue != rightValue {
+			return false
+		}
+	}
+	return true
+}
+
+func continuousTrace(steps []rundir.Step) bool {
+	if len(steps) == 0 {
+		return false
+	}
+	for i, s := range steps {
+		if s.Index != i+1 {
+			return false
+		}
+	}
+	return true
+}
+
+// diffSteps reports the first step whose observable shape diverged. Only enum
+// values — action names, statuses and assertion kinds — are disclosed in
+// before/after; expected and actual values may carry author data, so their
+// difference is reported without the text.
+func diffSteps(candidate *rundir.Run, row rundir.CellResult, steps, previous []rundir.Step) contracts.TraceDifference {
+	out := contracts.TraceDifference{
+		Status:  "different",
+		RunID:   candidate.ID(),
+		Attempt: int64(row.Attempt),
+	}
+	count := min(len(steps), len(previous))
+	for i := 0; i < count; i++ {
+		now, then := steps[i], previous[i]
+		out.Step, out.PreviousStep = int64(now.Index), int64(then.Index)
+		switch {
+		case now.Action != then.Action:
+			out.Field, out.Before, out.After = "action", then.Action, now.Action
+		case now.NativeAction != then.NativeAction:
+			out.Field, out.Before, out.After = "nativeAction", then.NativeAction, now.NativeAction
+		case now.Status != then.Status:
+			out.Field, out.Before, out.After = "status", then.Status, now.Status
+		default:
+			if field, different := assertionField(now.Assertion, then.Assertion); different {
+				out.Field = field
+				if field == "assertion.kind" {
+					out.Before, out.After = assertionKind(then.Assertion), assertionKind(now.Assertion)
+				}
+			} else {
+				continue
+			}
+		}
+		if !traceToken.MatchString(out.Before) || !traceToken.MatchString(out.After) {
+			out.Before, out.After = "", ""
+		}
+		out.Reason = differenceReason(out)
+		return out
+	}
+	if len(steps) != len(previous) {
+		out.Field = "step"
+		if len(steps) > len(previous) {
+			out.Step, out.PreviousStep = int64(steps[len(previous)].Index), 0
+			out.Reason = fmt.Sprintf("当前轨迹比参照通过记录多出第 %d 步", steps[len(previous)].Index)
+		} else {
+			out.Step, out.PreviousStep = 0, int64(previous[len(steps)].Index)
+			out.Reason = fmt.Sprintf("当前轨迹缺少参照通过记录中的第 %d 步", previous[len(steps)].Index)
+		}
+		return out
+	}
+	out.Status = "same"
+	out.Step, out.PreviousStep = 0, 0
+	out.Reason = "步骤操作、状态和断言值一致"
+	return out
+}
+
+// assertionField names the first diverging assertion dimension. Obligation
+// IDs are allocation-order artifacts and never count as a difference.
+func assertionField(now, then *rundir.Assertion) (string, bool) {
+	if (now == nil) != (then == nil) {
+		return "assertion.kind", true
+	}
+	if now == nil {
+		return "", false
+	}
+	switch {
+	case now.Kind != then.Kind:
+		return "assertion.kind", true
+	case now.Expected != then.Expected:
+		return "assertion.expected", true
+	case now.Actual != then.Actual:
+		return "assertion.actual", true
+	}
+	return "", false
+}
+
+func assertionKind(a *rundir.Assertion) string {
+	if a == nil {
+		return "none"
+	}
+	return a.Kind
+}
+
+func differenceReason(out contracts.TraceDifference) string {
+	if out.Field == "assertion.expected" || out.Field == "assertion.actual" {
+		return fmt.Sprintf("第 %d 步的%s值有变化（内容不披露）", out.Step, map[string]string{
+			"assertion.expected": "断言期望", "assertion.actual": "断言实际",
+		}[out.Field])
+	}
+	if out.Before == "" || out.After == "" {
+		return fmt.Sprintf("第 %d 步的 %s 有变化", out.Step, out.Field)
+	}
+	return fmt.Sprintf("第 %d 步的 %s 由 %s 变为 %s", out.Step, out.Field, out.Before, out.After)
+}

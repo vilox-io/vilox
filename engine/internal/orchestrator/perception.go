@@ -615,6 +615,22 @@ func (c *cellRun) checkValue(params map[string]any) stepOutcome {
 	expected, _ := json.Marshal(params["expected"])
 	actual, _ := json.Marshal(params["actual"])
 	assertion := &rundir.Assertion{ID: id, Kind: "value", Expected: string(expected), Actual: string(actual)}
+	if raw, exists := params["observationSteps"]; exists {
+		steps, ok := raw.([]any)
+		if !ok || len(steps) == 0 || len(steps) > 256 {
+			return stepOutcome{Err: errors.New("OBSERVATION_STEPS_INVALID")}
+		}
+		c.mu.Lock()
+		for _, ref := range steps {
+			step, valid := contracts.JSONInteger(ref)
+			if !valid || !c.networkObservations[step] {
+				c.mu.Unlock()
+				return stepOutcome{Err: errors.New("OBSERVATION_STEP_NOT_FOUND")}
+			}
+			assertion.ObservationSteps = append(assertion.ObservationSteps, step)
+		}
+		c.mu.Unlock()
+	}
 	if string(expected) != string(actual) {
 		return stepOutcome{Assertion: assertion, Err: fmt.Errorf("ASSERTION_FAILED: expected %s, got %s", expected, actual)}
 	}

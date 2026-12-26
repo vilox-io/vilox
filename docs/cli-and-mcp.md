@@ -81,6 +81,39 @@ vilox run get --run-id RUN_ID
 
 `cleanupErrors` 按设备记录 App、WebView 和抓包的收尾错误码。即使业务通过，也要核对该数组和证据缺失标记 `evidenceIncomplete`。
 
+### 预检与失败分析
+
+`run preflight` 在发起运行前检查所选测试、在线设备、依赖和主机磁盘空间，不准备设备、不创建运行。检查反映当前状态，不占用或预留设备。
+
+```sh
+vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]'
+```
+
+返回 `cells`（格数）和 `checks[]`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自格数相同的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。
+
+`run triage` 解释运行中的一格，不调用模型、不改变结论。`cellId` 由完整 `caseId`（含 `#testId`）与 `deviceId` 用 `/` 拼接，`attempt` 从 1 起计数，默认读矩阵选中的代表记录。
+
+```sh
+vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
+vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --compare-run-id EARLIER_RUN_ID
+```
+
+`--compare-run-id` 指定同工作区中较早的一次运行作对照；省略时回看最近 20 次运行寻找可比对的成功执行。返回字段的含义：
+
+- `facts`：失败事实。`category` 分类为 `assertion`、`network`、`device`、`storage`、`execution`、`unverified` 或 `none`，`code` 是错误码，`step` 是引用步骤，`expected`/`actual` 是断言两侧的值，`nativeEffect` 标记该操作实际效果是否落到设备。
+- `facts.network`：有界的网络判定。`conditions` 是请求使用的匹配维度，`examined`/`matched`/`uncertain` 是判定计数，`candidates[]` 逐个候选给出 `outcome`（`matched`/`uncertain`/`rejected`）和排除它的 `dimension`（host、path、method 等）。
+- `facts.observations`：折叠的观察窗口。`relation` 区分断言经 `toEqual` 的 `observations` 显式声明的引用（`declared`）与时间上排在失败之前但未声明的观察（`preceding`）。前序观察只表明时序，不构成原因。
+- `facts.gaps` 与 `facts.nextCheck`：证据缺口和下一步建议。
+- `comparison`：与对照执行的第一个可验证差异，`status` 为 `different`、`same` 或 `unavailable`，附带差异的 `field`、`before`、`after` 和步骤号。
+
+MCP 在 `vilox_run` 工具中选择 `preflight` 或 `triage`，参数放入 `params`。
+
+```json
+{"action":"triage","workspaceId":"WORKSPACE_ID","params":{"runId":"RUN_ID","cellId":"CASE_ID/DEVICE_ID","attempt":1}}
+```
+
+历史对照要求同一用例和设备、相同应用来源和已记录的构建或提交、相同运行时及环境配置，并且参照格每次执行都通过。缺少依据时，`comparison.reason` 会说明原因。结构化事实中仅保留简短数字、布尔值和标准计数，详细内容可查看归档步骤。
+
 ### 诊断运行耗时
 
 Studio 的「运行 → 耗时」、CLI 的 `run get` 和 MCP 的 `vilox_run` 读取同一组毫秒数据。先看整轮耗时，再按设备、尝试和步骤定位慢点。

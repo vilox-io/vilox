@@ -1291,7 +1291,7 @@ func selectAttempt(run *rundir.Run, cellID string, attempt int) (rundir.CellResu
 	return rundir.CellResult{}, errors.New("RUN_ATTEMPT_NOT_FOUND")
 }
 
-func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cellID string, attempt int) (map[string]any, error) {
+func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cellID string, attempt int, compareRunID string) (map[string]any, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -1304,99 +1304,8 @@ func (o *Orchestrator) TriageFileRun(ctx context.Context, workspace, runID, cell
 	if err != nil {
 		return nil, err
 	}
-	cellDir := filepath.Join(run.Dir(), rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt))
-	steps, err := readSteps(filepath.Join(cellDir, "steps.jsonl"))
-	if err != nil {
-		return nil, err
-	}
-	failedStep := -1
-	summary := cell.Reason
-	if cell.Status == rundir.StatusUnverified {
-		failedStep = 0
-		if summary == "" {
-			summary = "ASSERTION_UNVERIFIED"
-		}
-	}
-	if summary == "" {
-		summary = "no failed step"
-	}
-	screenshot, tree := "", ""
-	for _, step := range steps {
-		if step.Attempt != cell.Attempt {
-			continue
-		}
-		if cell.FailedStep > 0 {
-			if step.Index != cell.FailedStep {
-				continue
-			}
-			failedStep = step.Index
-		} else if cell.Status == rundir.StatusUnverified {
-			if step.Status != rundir.StatusUnverified {
-				continue
-			}
-			failedStep = 0
-		} else {
-			break
-		}
-		detail := strings.TrimSpace(step.Action + " " + step.Target)
-		if step.Error != "" {
-			if detail != "" {
-				detail += ": "
-			}
-			detail += step.Error
-		}
-		if detail != "" {
-			summary = detail
-		}
-		screenshot, tree = step.Screenshot, step.Tree
-		break
-	}
-	relative := func(name string) string {
-		file := filepath.Join(cellDir, name)
-		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return ""
-		}
-		value, _ := filepath.Rel(run.Dir(), file)
-		return filepath.ToSlash(value)
-	}
-	runFile := func(name string) string {
-		clean := filepath.Clean(filepath.FromSlash(name))
-		if clean == "." || filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-			return ""
-		}
-		file := filepath.Join(run.Dir(), clean)
-		if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-			return ""
-		}
-		value, err := filepath.Rel(run.Dir(), file)
-		if err != nil {
-			return ""
-		}
-		return filepath.ToSlash(value)
-	}
-	screenshot, tree = runFile(screenshot), runFile(tree)
-	if failedStep > 0 {
-		if screenshot == "" {
-			screenshot = relative(fmt.Sprintf("step-%03d.jpg", failedStep))
-		}
-		if tree == "" {
-			tree = relative(fmt.Sprintf("tree-%03d.json", failedStep))
-		}
-	}
-	deviceLog := relative("device.log")
-	if deviceLog == "" {
-		deviceLog = relative("device.log.gz")
-	}
-	return map[string]any{
-		"summary": summary, "failedStep": failedStep, "attempt": cell.Attempt,
-		"evidence": map[string]any{
-			"cell": cellID, "screenshot": screenshot,
-			"tree":      tree,
-			"deviceLog": deviceLog, "deviceLogStatus": relative("device-log-status.json"), "flows": relative("flows.jsonl"),
-		},
-	}, nil
+	return triageAttempt(run, cell, compareRunID)
 }
-
 func splitCellID(cellID string) (string, string) {
 	cellID = strings.TrimSuffix(filepath.ToSlash(cellID), "/")
 	index := strings.LastIndex(cellID, "/")
@@ -1414,6 +1323,10 @@ func readSteps(file string) ([]rundir.Step, error) {
 	if err != nil {
 		return nil, err
 	}
+	return decodeSteps(raw)
+}
+
+func decodeSteps(raw []byte) ([]rundir.Step, error) {
 	steps := []rundir.Step{}
 	for _, line := range bytes.Split(raw, []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {

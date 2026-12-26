@@ -80,6 +80,7 @@ import {
 } from "../ui";
 import { LiveRun, RunStats, RunStatusBadge, countCells } from "./LiveRun";
 import { DeviceMatrixHeadCell, DeviceTimingDrawer } from "./RunDeviceStats";
+import { RunIssues, FailureSummary } from "./RunIssues";
 import { RunTrace, useEngineFile } from "./RunTrace";
 import { CodeView } from "./cases/CodeView";
 import { RunBindingsDrawer } from "./cases/RunBindingsDrawer";
@@ -372,7 +373,8 @@ function runCaseTitle(run: RunPlan | undefined, caseId: string, caseIndex: Map<s
 
 function askViloxPrompt(workspace: string, appName: string, runId: string, cell: RunCell, step: RunStep) {
   return [
-    "请结合当前应用的运行记录，解释我选中的步骤并给出下一步建议。",
+    "请先调用 run.triage，结合归档证据解释所选步骤。列出已核实事实、尚未确定的原因和下一项检查。为结论引用运行、尝试、步骤和相关请求 ID，区分用例明确引用的观察与仅在时间上相邻的观察。",
+    `cellId=${cell.caseId}/${cell.deviceId}`,
     `工作区 ID：${workspace}`,
     `应用：${appName || "当前应用"}`,
     `运行 ID：${runId}`,
@@ -1192,6 +1194,7 @@ function RunDetail({
   attempts,
   requestedStep,
   onAttempt,
+  onShowSource,
   onExportCell,
   exportBusy,
   onClose,
@@ -1210,6 +1213,7 @@ function RunDetail({
   attempts: RunCell[];
   requestedStep?: number;
   onAttempt: (attempt: number) => void;
+  onShowSource: (path: string) => void;
   onExportCell: () => void;
   exportBusy: boolean;
   onClose?: () => void;
@@ -1272,6 +1276,10 @@ function RunDetail({
       return failed?.index ?? steps.at(-1)?.index ?? -1;
     });
   }, [steps, failedStep, requestedStep]);
+  function openFlow(id: string) {
+    setSelectedFlowId(id);
+    setTab("flows");
+  }
   function askVilox() {
     if (!selectedStep) return;
     const payload = {
@@ -1388,6 +1396,16 @@ function RunDetail({
             <p className="s4-evidence-gap">本次证据不完整，请查看步骤和设备日志。</p>
           )}
           <RunReason cell={cell} workspace={workspace} devices={devices} onOpenDevice={onOpenDevice} />
+          {open && needsRerun(cell.status) && (
+            <FailureSummary
+              workspace={workspace}
+              runId={run.runId}
+              cell={cell}
+              onStep={index => { setSelectedStepIndex(index); setTab("steps"); }}
+              onFlow={openFlow}
+              onSource={onShowSource}
+            />
+          )}
           {cell.status === "failed" && failedStep?.tree && devices.some(d => d.deviceId === cell.deviceId && d.platform === "ios") && (
             <SystemAlertEvidence
               key={failedStep.tree}
@@ -1460,6 +1478,7 @@ function RunDetail({
                 laterOutcome={laterOutcome}
                 selectedIndex={selectedStepIndex}
                 onSelect={setSelectedStepIndex}
+                onFlow={openFlow}
                 attachmentsByStep={attachmentsByStep}
                 onOpenEvidence={(step, kind) => {
                   setSelectedStepIndex(step.index);
@@ -2674,6 +2693,16 @@ export default function RunsPage() {
                   <span>{counts.running} 运行中</span>
                   <span>{counts.queued} 排队中</span>
                 </div>
+                {selectedRun.archiveError && (
+                  <Banner tone="warn">
+                    {selectedRun.archiveError === "RUN_DISK_FULL" ? "归档磁盘已满" : "归档磁盘配额已用尽"}，已停止派发。请检查宿主机空间与证据完整性。
+                  </Banner>
+                )}
+                <RunIssues
+                  cells={applicableCells}
+                  devices={deviceList}
+                  onSelect={cell => openCell(detailWorkspace, selectedRunId, cell)}
+                />
                 <div className="s4-matrix-wrap">
                   <ResultMatrix
                     rows={matrix.rows}
@@ -2723,6 +2752,7 @@ export default function RunsPage() {
               attempt,
             })}
             attachments={selectedResult?.attachments?.[attemptPath(selectedCellWithTitle)] ?? []}
+            onShowSource={showSource}
             onExportCell={() => void handleExport(selectedCellWithTitle)}
             exportBusy={exportBusy}
             onClose={() => setDetailHidden(true)}

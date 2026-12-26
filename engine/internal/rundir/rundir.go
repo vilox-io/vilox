@@ -179,6 +179,7 @@ type ObservationTransfer struct {
 
 // Step is one line of steps.jsonl.
 type Step struct {
+	Network           *contracts.NetworkTrace         `json:"network,omitempty"`
 	NativeTiming      *contracts.NativeActTiming      `json:"nativeTiming,omitempty"`
 	NativeEffect      string                          `json:"nativeEffect,omitempty"`
 	NativeDiagnostics *contracts.NativeActDiagnostics `json:"nativeDiagnostics,omitempty"`
@@ -207,14 +208,15 @@ type Step struct {
 }
 
 type Assertion struct {
-	Matcher      string `json:"matcher,omitempty"`
-	Negated      bool   `json:"negated,omitempty"`
-	ID           string `json:"id"`
-	Kind         string `json:"kind"`
-	RejectedStep int    `json:"rejectedStep,omitempty"`
-	Expected     string `json:"expected"`
-	Actual       string `json:"actual"`
-	ModelJudged  bool   `json:"modelJudged"`
+	ObservationSteps []int64 `json:"observationSteps,omitempty"`
+	Matcher          string  `json:"matcher,omitempty"`
+	Negated          bool    `json:"negated,omitempty"`
+	ID               string  `json:"id"`
+	Kind             string  `json:"kind"`
+	RejectedStep     int     `json:"rejectedStep,omitempty"`
+	Expected         string  `json:"expected"`
+	Actual           string  `json:"actual"`
+	ModelJudged      bool    `json:"modelJudged"`
 }
 
 type Run struct {

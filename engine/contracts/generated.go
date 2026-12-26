@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "e511f9108ab25735c86d2dbdc556c224b82fe6e71a589259aea0f8d6acd60ef6"
+const SchemaHash = "14b0c10c7e79c2fd107eaceda8b01e6357ea3c09873cec6d7b7e51c33a0da409"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -269,10 +269,11 @@ type AttemptCheckValue struct {
 	Params    AttemptCheckValueParams `json:"params"`
 }
 type AttemptCheckValueParams struct {
-	ObligationID string `json:"obligationId"`
-	Actual       any    `json:"actual"`
-	Expected     any    `json:"expected"`
-	RejectedStep int64  `json:"rejectedStep,omitempty,omitzero"`
+	ObligationID     string  `json:"obligationId"`
+	Actual           any     `json:"actual"`
+	Expected         any     `json:"expected"`
+	RejectedStep     int64   `json:"rejectedStep,omitempty,omitzero"`
+	ObservationSteps []int64 `json:"observationSteps,omitempty,omitzero"`
 }
 type AttemptCheckVisual struct {
 	AttemptID string                   `json:"attemptId"`
@@ -1337,11 +1338,28 @@ type ExplicitProxyFlowSource struct {
 	AttemptID      string `json:"attemptId,omitempty,omitzero"`
 	SourceStrength string `json:"sourceStrength"`
 }
+type FailureFacts struct {
+	Category      string            `json:"category"`
+	Code          string            `json:"code,omitempty,omitzero"`
+	Step          int64             `json:"step,omitempty,omitzero"`
+	Action        string            `json:"action,omitempty,omitzero"`
+	AssertionKind string            `json:"assertionKind,omitempty,omitzero"`
+	Expected      string            `json:"expected,omitempty,omitzero"`
+	Actual        string            `json:"actual,omitempty,omitzero"`
+	NativeEffect  string            `json:"nativeEffect,omitempty,omitzero"`
+	Source        string            `json:"source,omitempty,omitzero"`
+	Network       NetworkTrace      `json:"network,omitempty,omitzero"`
+	Observations  ObservationWindow `json:"observations,omitempty,omitzero"`
+	Gaps          []string          `json:"gaps"`
+	NextCheck     string            `json:"nextCheck"`
+}
 type FailureTriage struct {
 	Summary    string                `json:"summary"`
 	FailedStep int64                 `json:"failedStep"`
 	Evidence   FailureTriageEvidence `json:"evidence"`
 	Attempt    int64                 `json:"attempt,omitempty,omitzero"`
+	Facts      FailureFacts          `json:"facts,omitempty,omitzero"`
+	Comparison TraceDifference       `json:"comparison,omitempty,omitzero"`
 }
 type FailureTriageEvidence struct {
 	Cell            string `json:"cell"`
@@ -1895,6 +1913,7 @@ type NetworkRequestObservation struct {
 	Complete        bool                     `json:"complete"`
 	PendingFlowIDs  []string                 `json:"pendingFlowIds"`
 	ResolvedFlowIDs []string                 `json:"resolvedFlowIds"`
+	Step            int64                    `json:"step,omitempty,omitzero"`
 }
 type NetworkRequestResult struct {
 	ReadAt   string                   `json:"readAt"`
@@ -1913,6 +1932,23 @@ type NetworkRequestWindow struct {
 }
 type NetworkRule = types.NetworkRule
 type NetworkStreamChunk = types.NetworkStreamChunk
+type NetworkTrace struct {
+	Conditions []string                `json:"conditions"`
+	AfterSeq   int64                   `json:"afterSeq"`
+	ThroughSeq int64                   `json:"throughSeq"`
+	Examined   int64                   `json:"examined"`
+	Matched    int64                   `json:"matched"`
+	Uncertain  int64                   `json:"uncertain"`
+	Complete   bool                    `json:"complete"`
+	Candidates []NetworkTraceCandidate `json:"candidates"`
+	StartedAt  string                  `json:"startedAt,omitempty,omitzero"`
+	StoppedAt  string                  `json:"stoppedAt,omitempty,omitzero"`
+}
+type NetworkTraceCandidate struct {
+	FlowID    string `json:"flowId"`
+	Outcome   string `json:"outcome"`
+	Dimension string `json:"dimension,omitempty,omitzero"`
+}
 type Obligation struct {
 	ObligationID   string `json:"obligationId"`
 	Required       bool   `json:"required"`
@@ -1948,6 +1984,15 @@ type Observation struct {
 }
 type ObservationOrigin = device.ObservationOrigin
 type ObservationProjection = device.ObservationProjection
+type ObservationWindow struct {
+	FirstStep  int64        `json:"firstStep"`
+	LastStep   int64        `json:"lastStep"`
+	Count      int64        `json:"count"`
+	DurationMs int64        `json:"durationMs,omitempty,omitzero"`
+	Relation   string       `json:"relation"`
+	Steps      []int64      `json:"steps,omitempty,omitzero"`
+	Network    NetworkTrace `json:"network,omitempty,omitzero"`
+}
 type PlannedMock struct {
 	Name string         `json:"name"`
 	Rule map[string]any `json:"rule"`
@@ -2436,6 +2481,17 @@ type TextContains = device.TextContains
 type TextLiteral = device.TextLiteral
 type TextMatch = device.TextMatch
 type TextRegex = device.TextRegex
+type TraceDifference struct {
+	Status       string `json:"status"`
+	Reason       string `json:"reason"`
+	RunID        string `json:"runId,omitempty,omitzero"`
+	Attempt      int64  `json:"attempt,omitempty,omitzero"`
+	Step         int64  `json:"step,omitempty,omitzero"`
+	PreviousStep int64  `json:"previousStep,omitempty,omitzero"`
+	Field        string `json:"field,omitempty,omitzero"`
+	Before       string `json:"before,omitempty,omitzero"`
+	After        string `json:"after,omitempty,omitzero"`
+}
 type UINode = device.UINode
 type UpdateStatus struct {
 	State   string `json:"state"`
@@ -2623,7 +2679,7 @@ var Methods = map[string]MethodInfo{
 	"run.get":                {"view", false, false, "optional", "run get", "vilox_run", "view", "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.", "rpc", false},
 	"run.cancel":             {"run", true, false, "optional", "run cancel", "vilox_run", "run", "Cancel a run.", "rpc", false},
 	"run.rerun":              {"run", true, false, "optional", "run rerun", "vilox_run", "run", "Reproduce selected cells or all failed, unstable, unverified, interrupted and blocked cells.", "rpc", false},
-	"run.triage":             {"view", false, false, "optional", "run triage", "vilox_run", "view", "Summarize a failed run cell and its evidence.", "rpc", false},
+	"run.triage":             {"view", false, false, "optional", "run triage", "vilox_run", "view", "Explain one caseId/deviceId attempt with cited steps, bounded network decisions, evidence gaps and the first verifiable difference from a comparable previous pass. Preceding observations alone do not establish causality.", "rpc", false},
 	"run.export":             {"view", false, false, "optional", "run export", "vilox_run", "view", "Export a reproduction zip for a run.", "rpc", false},
 	"run.import":             {"run", true, false, "required", "run import", "vilox_run", "run", "Restore an archived run under a new local run ID without executing the imported case. Use run.rerun explicitly to reproduce it.", "rpc", false},
 	"capture.start":          {"network.manual", true, false, "required", "capture start", "vilox_capture", "network", "Start capture on a device and return its proxy address.", "rpc", false},
