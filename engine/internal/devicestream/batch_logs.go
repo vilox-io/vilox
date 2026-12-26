@@ -54,6 +54,7 @@ type attemptLog struct {
 // One process per device batch. logcat can deliver a burst after the
 // originating attempt has ended. Route by timestamp and keep one open file.
 type BatchLogSession struct {
+	writeError              func(error)
 	mu                      sync.Mutex
 	cancel                  context.CancelFunc
 	stdout                  io.ReadCloser
@@ -64,9 +65,9 @@ type BatchLogSession struct {
 	attempts                []*attemptLog
 }
 
-func (l *Logs) StartBatch(ctx context.Context, deviceID string) *BatchLogSession {
+func (l *Logs) StartBatch(ctx context.Context, deviceID string, writeError func(error)) *BatchLogSession {
 	ctx, cancel := context.WithCancel(ctx)
-	session := &BatchLogSession{cancel: cancel}
+	session := &BatchLogSession{cancel: cancel, writeError: writeError}
 	if err := l.startLogReader(ctx, deviceID, session); err != nil {
 		session.streamError = "DEVICE_LOG_STREAM_START_FAILED"
 		if err.Error() == "DEVICE_LOGS_UNSUPPORTED" {
@@ -132,6 +133,7 @@ func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform stri
 	closeFile := func() {
 		if file != nil {
 			if err := file.Close(); err != nil && current.reason == "" {
+				s.writeError(err)
 				current.reason = "DEVICE_LOG_CLOSE_FAILED"
 			}
 			file = nil
@@ -163,6 +165,7 @@ func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform stri
 				var err error
 				file, err = os.OpenFile(current.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 				if err != nil {
+					s.writeError(err)
 					current.reason = "DEVICE_LOG_OPEN_FAILED"
 				}
 			}
@@ -171,6 +174,7 @@ func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform stri
 			n, err := file.Write(append(sanitizeLogLine(scanner.Bytes()), '\n'))
 			current.written += int64(n)
 			if err != nil {
+				s.writeError(err)
 				current.reason = "DEVICE_LOG_WRITE_FAILED"
 				slog.Warn("write device log", "error", err)
 				closeFile()
@@ -256,6 +260,7 @@ func (s *BatchLogSession) Close() map[string]bool {
 	for _, a := range s.attempts {
 		status, err := s.archive(a)
 		if err != nil {
+			s.writeError(err)
 			slog.Warn("archive device log status", "error", err)
 		}
 		if err != nil || status.Status == "failed" {

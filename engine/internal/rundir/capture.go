@@ -33,9 +33,8 @@ func (c *Cell) WriteFlow(flowID string, summary, detail []byte) error {
 	if err != nil {
 		return errors.Join(detailErr, err)
 	}
-	defer file.Close()
 	_, err = file.Write(append(summary, '\n'))
-	return errors.Join(detailErr, err)
+	return errors.Join(detailErr, err, file.Close())
 }
 
 func ReadFlowArtifact(workspaceRoot string, cell contracts.RunFlowCell, flowID string) ([]byte, error) {

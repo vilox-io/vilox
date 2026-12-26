@@ -31,7 +31,7 @@ type Orchestrator struct {
 	WebViews       *webview.Manager
 	RuntimeVersion string
 	RuntimeBuildID string
-	StartBatchLogs func(ctx context.Context, deviceID string) BatchLogSession
+	StartBatchLogs func(ctx context.Context, deviceID string, writeError func(error)) BatchLogSession
 	runMu          sync.Mutex
 	closing        bool
 	runAdmissions  map[string]int

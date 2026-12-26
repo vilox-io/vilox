@@ -105,9 +105,12 @@ type BaselineCandidateListEntry struct {
 }
 
 type BaselineCaptureOptions struct {
-	BaselineRef string
-	Selector    json.RawMessage
-	Expand      []float64
+	BaselineRef      string
+	Selector         json.RawMessage
+	Expand           []float64
+	Include          []json.RawMessage
+	Enclosing        json.RawMessage
+	ExpandRelativeTo string
 	// RequireStable demands a second frame. Nil still compares a same-state
 	// adjacent screenshot when the run has one, and always honors SecondRunID.
 	RequireStable *bool
@@ -116,6 +119,20 @@ type BaselineCaptureOptions struct {
 	MaxDiffRatio  *float64
 	SecondRunID   string
 	SecondAttempt int
+}
+
+// SetTarget decodes the same selector and geometry used by check.visual.
+func (opts *BaselineCaptureOptions) SetTarget(raw json.RawMessage) error {
+	var target visualTarget
+	if err := json.Unmarshal(raw, &target); err != nil {
+		return errors.New("VISUAL_TARGET_INVALID")
+	}
+	if err := target.validate("VISUAL_TARGET"); err != nil {
+		return err
+	}
+	opts.Selector, opts.Include, opts.Enclosing = target.Selector, target.Include, target.Enclosing
+	opts.Expand, opts.ExpandRelativeTo = target.Expand, target.ExpandRelativeTo
+	return nil
 }
 
 func (c BaselineCandidate) DirPath() string {
@@ -225,16 +242,21 @@ func (o *Orchestrator) CaptureCaseBaseline(ctx context.Context, workspace, origi
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
-	target, bounds, err := captureTargetForStep(observation, raw, opts)
+	// Use the recorded crop even on a missing-baseline failure. Both stability
+	// samples must resolve these same selectors against their own observations.
+	if len(opts.Selector) == 0 && selected.Assertion != nil && selected.Assertion.Kind == "visual" {
+		var facts struct {
+			Target json.RawMessage `json:"visualTarget"`
+		}
+		if json.Unmarshal([]byte(selected.Assertion.Actual), &facts) == nil && facts.Target != nil {
+			if err := opts.SetTarget(facts.Target); err != nil {
+				return BaselineCandidate{}, err
+			}
+		}
+	}
+	target, cropped, bounds, err := captureTargetForStep(observation, raw, opts)
 	if err != nil {
 		return BaselineCandidate{}, err
-	}
-	var cropped []byte
-	if target != nil {
-		cropped, _, err = cropVisualTarget(observation, raw, target)
-		if err != nil {
-			return BaselineCandidate{}, err
-		}
 	}
 	imageBytes, width, height, err := normalizeCandidateImage(raw, cropped)
 	if err != nil {
@@ -424,14 +446,9 @@ func readValidatedScreenshot(run *rundir.Run, cell rundir.CellResult, stepIndex 
 }
 
 func capturePixels(observation contracts.Observation, raw []byte, opts BaselineCaptureOptions) ([]byte, error) {
-	var cropped []byte
-	if len(opts.Selector) != 0 && string(opts.Selector) != "null" {
-		target := &visualTarget{Selector: opts.Selector, Expand: opts.Expand}
-		var err error
-		cropped, _, err = cropVisualTarget(observation, raw, target)
-		if err != nil {
-			return nil, err
-		}
+	_, cropped, _, err := captureTargetForStep(observation, raw, opts)
+	if err != nil {
+		return nil, err
 	}
 	pixels, _, _, err := normalizeCandidateImage(raw, cropped)
 	return pixels, err
@@ -481,25 +498,22 @@ func readStepObservation(runDir, treeRel string) (contracts.Observation, map[str
 	if err != nil {
 		return observation, viewport, err
 	}
-	var archived struct {
-		Projection string             `json:"projection"`
-		AppContext string             `json:"appContext"`
-		Viewport   map[string]any     `json:"viewport"`
-		Tree       []contracts.UINode `json:"tree"`
-	}
+	// Older step files omitted both fields. New files always include them,
+	// including explicit null when the provider could not report completeness.
+	complete := true
+	archived := archivedStepTree{TreeStructure: "hierarchical", TreeComplete: &complete}
 	if err := json.Unmarshal(raw, &archived); err != nil {
 		return observation, viewport, errors.New("CASE_BASELINE_TREE_INVALID")
 	}
 	if archived.Viewport != nil {
 		viewport = archived.Viewport
 	}
-	complete := true
-	observation.TreeStructure = "hierarchical"
-	observation.TreeComplete = &complete
+	observation.TreeStructure = archived.TreeStructure
+	observation.TreeComplete = archived.TreeComplete
 	observation.Tree = archived.Tree
 	observation.Viewport = viewport
 	observation.AppContext = archived.AppContext
-	observation.Projection = contracts.ObservationProjection(archived.Projection)
+	observation.Projection = archived.Projection
 	return observation, viewport, nil
 }
 
@@ -577,33 +591,24 @@ func resolveCaptureBaselineRef(casePath, recordedRef, explicitRef string) (ref, 
 	return ref, "local-baseline", dir, nil
 }
 
-func captureTargetForStep(observation contracts.Observation, raw []byte, opts BaselineCaptureOptions) (*visualTarget, [4]int, error) {
+func captureTargetForStep(observation contracts.Observation, raw []byte, opts BaselineCaptureOptions) (*visualTarget, []byte, [4]int, error) {
 	var bounds [4]int
 	if len(opts.Selector) == 0 || string(opts.Selector) == "null" {
-		if len(opts.Expand) != 0 {
-			return nil, bounds, errors.New("VISUAL_TARGET_INVALID")
+		if len(opts.Expand) != 0 || opts.Include != nil || opts.Enclosing != nil || opts.ExpandRelativeTo != "" {
+			return nil, nil, bounds, errors.New("VISUAL_TARGET_INVALID")
 		}
-		return nil, bounds, nil
+		return nil, nil, bounds, nil
 	}
-	if len(opts.Expand) != 0 {
-		if len(opts.Expand) != 4 {
-			return nil, bounds, errors.New("VISUAL_TARGET_EXPAND_INVALID")
-		}
-		for _, value := range opts.Expand {
-			if value < 0 || value > 1 {
-				return nil, bounds, errors.New("VISUAL_TARGET_EXPAND_INVALID")
-			}
-		}
+	target := &visualTarget{Selector: opts.Selector, Expand: opts.Expand, Include: opts.Include,
+		Enclosing: opts.Enclosing, ExpandRelativeTo: opts.ExpandRelativeTo}
+	if err := target.validate("VISUAL_TARGET"); err != nil {
+		return nil, nil, bounds, err
 	}
-	target := &visualTarget{Selector: opts.Selector, Expand: opts.Expand}
-	if observation.TreeComplete == nil || len(observation.Tree) == 0 {
-		return nil, bounds, errors.New("CASE_BASELINE_TARGET_TREE_UNAVAILABLE")
+	if observation.TreeComplete == nil || !*observation.TreeComplete || len(observation.Tree) == 0 {
+		return nil, nil, bounds, errors.New("CASE_BASELINE_TARGET_TREE_UNAVAILABLE")
 	}
-	_, bounds, err := cropVisualTarget(observation, raw, target)
-	if err != nil {
-		return nil, bounds, err
-	}
-	return target, bounds, nil
+	cropped, bounds, err := cropVisualTarget(observation, raw, target)
+	return target, cropped, bounds, err
 }
 
 func normalizeCandidateImage(raw, target []byte) ([]byte, int, int, error) {
