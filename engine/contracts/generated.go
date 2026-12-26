@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "14b0c10c7e79c2fd107eaceda8b01e6357ea3c09873cec6d7b7e51c33a0da409"
+const SchemaHash = "cd3ace7196dc370cd0339d8699e1bd67148246142477397cac15d1eda519049b"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864

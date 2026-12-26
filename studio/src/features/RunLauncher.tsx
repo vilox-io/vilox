@@ -263,7 +263,7 @@ export function RunLauncher({
     setChecking(false);
     setPreflight(null);
     setPreflightError("");
-  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat]);
+  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat, scene]);
 
   function pruneDevicesForCases(items: CaseSummary[]) {
     if (!items.length) return;
@@ -341,6 +341,7 @@ export function RunLauncher({
     const count = Number.parseInt(repeat, 10);
     return {
       cases: selectedCaseItems.map(caseRunSelector),
+      ...(scene.trim() ? { scene: scene.trim() } : {}),
       deviceIds: selectedDeviceItems.map(device => device.deviceId),
       ...(Number.isSafeInteger(count) && count > 1 ? { repeat: count } : {}),
     };
@@ -353,7 +354,6 @@ export function RunLauncher({
       kind: "run",
       ...(order === "random" ? { order } : {}),
       ...(order === "random" && seedValue !== undefined ? { seed: seedValue } : {}),
-      ...(scene.trim() ? { scene: scene.trim() } : {}),
     });
   }
 

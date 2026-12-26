@@ -1276,6 +1276,16 @@ function RunDetail({
       return failed?.index ?? steps.at(-1)?.index ?? -1;
     });
   }, [steps, failedStep, requestedStep]);
+  const tracePanel = useRef<HTMLDivElement>(null);
+  function focusStep(index: number) {
+    setSelectedStepIndex(index);
+    setTab("steps");
+    requestAnimationFrame(() => {
+      const row = tracePanel.current?.querySelector<HTMLButtonElement>(`[data-step="${index}"]`);
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "nearest" });
+    });
+  }
   function openFlow(id: string) {
     setSelectedFlowId(id);
     setTab("flows");
@@ -1401,7 +1411,7 @@ function RunDetail({
               workspace={workspace}
               runId={run.runId}
               cell={cell}
-              onStep={index => { setSelectedStepIndex(index); setTab("steps"); }}
+              onStep={focusStep}
               onFlow={openFlow}
               onSource={onShowSource}
             />
@@ -1447,7 +1457,7 @@ function RunDetail({
           />
         </div>
 
-        <div className="s4-detail-body">
+        <div className="s4-detail-body" ref={tracePanel}>
           {tab === "steps" && (
             stepsError ? (
               <EmptyState
