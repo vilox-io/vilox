@@ -322,6 +322,7 @@ The release workflow uses a self-hosted Apple silicon Mac labeled
 `vilox-release`. Install Xcode, Python 3.12+, OpenSSL 3, Go, JDK 17, and `gh` on the runner.
 The workflow prepares the pinned Node and Gradle toolchains and verifies the
 Device distribution pinned in `engine/go.mod`. See [Device integration](../docs/device-integration.md).
+Use `-f checkout_ssh=true` on a build dispatch when the runner is provisioned with a GitHub SSH identity and known host key. This selects SSH only for that repository checkout. Keep the normal promotion inputs for publishing.
 The Device release process owns the native toolchains and the scrcpy build.
 The candidate includes the unsigned Android APK, both unsigned HarmonyOS HAPs,
 the iOS Simulator executor, and the unsigned physical iOS Runner. Device

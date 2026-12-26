@@ -3,6 +3,10 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      checkout_ssh:
+        description: "Fetch the candidate via the release Mac's configured GitHub SSH identity"
+        type: boolean
+        default: false
       candidate_run_id:
         description: "Run ID of a successful manual build to publish as-is; empty builds and signs without publishing"
         required: false
@@ -36,7 +40,15 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+        env:
+          # The release Mac has a pinned GitHub host key. Keep this rewrite
+          # local to the checkout step and this repository.
+          GIT_CONFIG_COUNT: ${{ inputs.checkout_ssh && '1' || '0' }}
+          GIT_CONFIG_KEY_0: "url.git@github.com:${{ github.repository }}.insteadOf"
+          GIT_CONFIG_VALUE_0: "${{ github.server_url }}/${{ github.repository }}"
+          GIT_SSH_COMMAND: "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes"
         with:
+          persist-credentials: false
           fetch-depth: 0
           # The self-hosted runner keeps the pinned OpenHarmony/Node/Gradle
           # toolchains in the ignored .toolchains directory.
