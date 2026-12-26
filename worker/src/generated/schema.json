@@ -1342,6 +1342,17 @@
           "type": "integer",
           "minimum": 1,
           "description": "One-based step index in the same attempt whose already recorded canonical failure this value check explicitly expects."
+        },
+        "observationSteps": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true,
+          "description": "Earlier successful net.observe steps the author used to compute this value. The custom filter remains author code."
         }
       },
       "required": [
@@ -8398,6 +8409,74 @@
         }
       ]
     },
+    "FailureFacts": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "enum": [
+            "assertion",
+            "network",
+            "device",
+            "storage",
+            "execution",
+            "unverified",
+            "none"
+          ]
+        },
+        "code": {
+          "type": "string"
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "action": {
+          "type": "string"
+        },
+        "assertionKind": {
+          "type": "string"
+        },
+        "expected": {
+          "type": "string"
+        },
+        "actual": {
+          "type": "string"
+        },
+        "nativeEffect": {
+          "type": "string",
+          "enum": [
+            "applied",
+            "not_applied",
+            "unknown"
+          ]
+        },
+        "source": {
+          "type": "string"
+        },
+        "network": {
+          "$ref": "#/$defs/NetworkTrace"
+        },
+        "observations": {
+          "$ref": "#/$defs/ObservationWindow"
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "nextCheck": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "category",
+        "gaps",
+        "nextCheck"
+      ],
+      "additionalProperties": false
+    },
     "FailureTriage": {
       "type": "object",
       "properties": {
@@ -8414,6 +8493,12 @@
         "attempt": {
           "type": "integer",
           "minimum": 1
+        },
+        "facts": {
+          "$ref": "#/$defs/FailureFacts"
+        },
+        "comparison": {
+          "$ref": "#/$defs/TraceDifference"
         }
       },
       "required": [
@@ -14920,6 +15005,11 @@
             "minLength": 1
           },
           "description": "Requests resolved in this event batch, including definite nonmatches. Remove these IDs from this consumer's pending set. Terminal unverifiable captures are resolved with complete=false."
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Archived net.observe step in this attempt. May be cited by a subsequent value assertion."
         }
       },
       "required": [
@@ -15686,6 +15776,114 @@
       "additionalProperties": false,
       "description": "Committed immutable payload batch. Body chunks are at most 256KiB; complete WebSocket frames are never split, so a single larger frame may exceed that flush target. Encoded WS batches remain at most the existing 32MiB capture limit and are charged with serializer growth. Oversized/budget failures forward unchanged and mark an explicit gap."
     },
+    "NetworkTrace": {
+      "type": "object",
+      "properties": {
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "host",
+              "hosts",
+              "method",
+              "path",
+              "pathRegex",
+              "query",
+              "headers",
+              "body"
+            ]
+          },
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "afterSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "throughSeq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "examined": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "matched": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "uncertain": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "complete": {
+          "type": "boolean"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NetworkTraceCandidate"
+          },
+          "maxItems": 12
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "stoppedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "conditions",
+        "afterSeq",
+        "throughSeq",
+        "examined",
+        "matched",
+        "uncertain",
+        "complete",
+        "candidates"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkTraceCandidate": {
+      "type": "object",
+      "properties": {
+        "flowId": {
+          "type": "string",
+          "pattern": "^flow_[0-9a-f]{32}$"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "matched",
+            "uncertain",
+            "rejected"
+          ]
+        },
+        "dimension": {
+          "type": "string",
+          "enum": [
+            "host",
+            "hosts",
+            "method",
+            "path",
+            "pathRegex",
+            "query",
+            "headers",
+            "body",
+            "detail",
+            "capture",
+            "url"
+          ]
+        }
+      },
+      "required": [
+        "flowId",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
     "Obligation": {
       "type": "object",
       "properties": {
@@ -15853,6 +16051,54 @@
         "pixels",
         "combined"
       ]
+    },
+    "ObservationWindow": {
+      "type": "object",
+      "properties": {
+        "firstStep": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "lastStep": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "relation": {
+          "type": "string",
+          "enum": [
+            "declared",
+            "preceding"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 1,
+          "maxItems": 256,
+          "uniqueItems": true
+        },
+        "network": {
+          "$ref": "#/$defs/NetworkTrace"
+        }
+      },
+      "required": [
+        "firstStep",
+        "lastStep",
+        "count",
+        "relation"
+      ],
+      "additionalProperties": false
     },
     "PlannedMock": {
       "type": "object",
@@ -19095,6 +19341,51 @@
       ],
       "additionalProperties": false
     },
+    "TraceDifference": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "different",
+            "same",
+            "unavailable"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "previousStep": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "field": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
     "UINode": {
       "type": "object",
       "properties": {
@@ -21916,6 +22207,11 @@
             "type": "integer",
             "minimum": 1,
             "description": "One-based attempt. Defaults to the representative attempt in the matrix."
+          },
+          "compareRunId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional earlier run from the same workspace. By default inspect up to 20 recent runs for a comparable passing attempt."
           }
         },
         "required": [
@@ -21927,7 +22223,7 @@
       "workspace": "optional",
       "cli": "run triage",
       "mcp": "vilox_run",
-      "description": "Summarize a failed run cell and its evidence.",
+      "description": "Explain one caseId/deviceId attempt with cited steps, bounded network decisions, evidence gaps and the first verifiable difference from a comparable previous pass. Preceding observations alone do not establish causality.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/FailureTriage"

@@ -252,6 +252,11 @@ export function RunLauncher({
                   ? "所选用例与设备不适用"
                   : "";
 
+  const resultPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (preflight || preflightError) resultPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [preflight, preflightError]);
+
   const currentCheck = useRef<Promise<RunPreflight> | null>(null);
   useEffect(() => {
     currentCheck.current = null;
@@ -603,10 +608,10 @@ export function RunLauncher({
           </div>
         </details>
 
-        {preflightError && <p className="s4-inline-error" role="alert">{preflightError}</p>}
+        {preflightError && <div ref={resultPanel} className="s4-inline-error" role="alert">{preflightError}</div>}
 
         {preflight && (
-          <div className="s4-preflight">
+          <div ref={resultPanel} className="s4-preflight" role="region" aria-label="运行前检查结果" aria-live="polite">
             <div className="s4-preflight-head">
               <ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />
               <strong>运行前检查</strong>
@@ -627,7 +632,11 @@ export function RunLauncher({
                   ].filter(Boolean).join(" · ");
                   return (
                     <div className="s4-preflight-row" key={index}>
-                      <StatusDot tone={tone} label={checkItem.code} title={checkItem.message} />
+                      <StatusDot
+                        tone={tone}
+                        label={{ ok: "通过", warning: "注意", blocked: "阻塞", unknown: "未知" }[checkItem.level]}
+                        title={checkItem.code}
+                      />
                       <span className="s4-preflight-copy">
                         <span className="s4-preflight-message">{checkItem.message}</span>
                         {context && <small className="s4-preflight-context">{context}</small>}

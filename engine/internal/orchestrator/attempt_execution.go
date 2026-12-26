@@ -40,39 +40,40 @@ type CellJob struct {
 // cellRun is the in-memory attempt behind one attemptId. It is the only state
 // attempt.op needs; steps and results live in the run directory.
 type cellRun struct {
-	o              *Orchestrator
-	runID          string
-	casePath       string
-	workspaceID    string
-	cell           *rundir.Cell
-	definition     workersup.Definition
-	test           workersup.ManifestTest
-	device         contracts.Device
-	provider       providers.Provider
-	workspace      contracts.Workspace
-	inputsRoot     string
-	appID          string
-	appErr         error
-	appPath        string
-	ensureCapture  func(context.Context) (string, error)
-	attemptID      string
-	execution      context.Context
-	operations     sync.RWMutex
-	unsettledInput atomic.Bool
-	mu             sync.Mutex
-	nextStep       int
-	failures       map[int]attemptFailure
-	flowStartSeq   int64
-	flowMu         sync.Mutex
-	traceMu        sync.RWMutex
-	traceClosed    bool
-	observations   map[string]contracts.Observation
-	rules          []netplane.Rule
-	mockMu         sync.Mutex
-	mocks          []mockRegistration
-	recordings     map[string]*networkRecordingState
-	evidence       []string
-	caChecked      bool
+	o                   *Orchestrator
+	runID               string
+	casePath            string
+	workspaceID         string
+	cell                *rundir.Cell
+	definition          workersup.Definition
+	test                workersup.ManifestTest
+	device              contracts.Device
+	provider            providers.Provider
+	workspace           contracts.Workspace
+	inputsRoot          string
+	appID               string
+	appErr              error
+	appPath             string
+	ensureCapture       func(context.Context) (string, error)
+	attemptID           string
+	execution           context.Context
+	operations          sync.RWMutex
+	unsettledInput      atomic.Bool
+	mu                  sync.Mutex
+	nextStep            int
+	failures            map[int]attemptFailure
+	networkObservations map[int64]bool
+	flowStartSeq        int64
+	flowMu              sync.Mutex
+	traceMu             sync.RWMutex
+	traceClosed         bool
+	observations        map[string]contracts.Observation
+	rules               []netplane.Rule
+	mockMu              sync.Mutex
+	mocks               []mockRegistration
+	recordings          map[string]*networkRecordingState
+	evidence            []string
+	caChecked           bool
 }
 
 func (c *cellRun) workspaceSnapshot() WorkspaceSnapshot {

@@ -14,6 +14,7 @@ import type {
   DeviceSummary,
   RunDeviceSnapshot,
   NetworkFlowSummary,
+  NetworkTrace,
   NativeActTiming,
   NativeActResult,
 } from "./generated/protocol";
@@ -34,12 +35,14 @@ export interface RunAssertion {
   id?: string;
   kind?: string;
   rejectedStep?: number;
+  observationSteps?: number[];
   expected?: unknown;
   actual?: unknown;
   modelJudged?: boolean;
 }
 
 export interface RunStep {
+  network?: NetworkTrace;
   nativeTiming?: NativeActTiming;
   nativeDiagnostics?: NativeActResult["diagnostics"];
   nativeEffect?: NativeActResult["effect"];

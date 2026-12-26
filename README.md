@@ -27,10 +27,11 @@ Homebrew `openssl@3` location. If neither exists, install Homebrew from
 [brew.sh](https://brew.sh), then run the first command below. If OpenSSL 3 is
 already available, start at `curl`.
 
-This guide covers Vilox 0.4.3, which is not yet released. The installer
-downloads the latest published release. Run `vilox version` after installing.
-If your version differs, use the README at the matching release tag or
-[build from source](#build-from-source) to try this revision.
+This guide covers Vilox 0.5.0, which is under development and not yet
+released. The installer downloads the latest published release. Run
+`vilox version` after installing. If your version differs, use the README at
+the matching release tag or [build from source](#build-from-source) to try
+this revision.
 
 Upgrading an existing installation? See [Updates](#updates).
 
