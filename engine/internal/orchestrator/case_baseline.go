@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -111,6 +112,7 @@ type BaselineCaptureOptions struct {
 	Include          []json.RawMessage
 	Enclosing        json.RawMessage
 	ExpandRelativeTo string
+	cropMargins      []float64
 	// RequireStable demands a second frame. Nil still compares a same-state
 	// adjacent screenshot when the run has one, and always honors SecondRunID.
 	RequireStable *bool
@@ -244,12 +246,14 @@ func (o *Orchestrator) CaptureCaseBaseline(ctx context.Context, workspace, origi
 	}
 	// Use the recorded crop even on a missing-baseline failure. Both stability
 	// samples must resolve these same selectors against their own observations.
-	if len(opts.Selector) == 0 && selected.Assertion != nil && selected.Assertion.Kind == "visual" {
-		var facts struct {
-			Target json.RawMessage `json:"visualTarget"`
+	if len(opts.Selector) == 0 {
+		region, err := recordedVisualRegion(selected)
+		if err != nil {
+			return BaselineCandidate{}, err
 		}
-		if json.Unmarshal([]byte(selected.Assertion.Actual), &facts) == nil && facts.Target != nil {
-			if err := opts.SetTarget(facts.Target); err != nil {
+		opts.cropMargins = region.CropMargins
+		if region.Target != nil {
+			if err := opts.SetTarget(region.Target); err != nil {
 				return BaselineCandidate{}, err
 			}
 		}
@@ -274,6 +278,9 @@ func (o *Orchestrator) CaptureCaseBaseline(ctx context.Context, workspace, origi
 
 	facts := map[string]any{"profileSource": "archived-step"}
 	mergeProfileFacts(facts, profile)
+	if len(opts.cropMargins) > 0 {
+		facts["cropMargins"] = opts.cropMargins
+	}
 	candidate := BaselineCandidate{
 		SchemaVersion: baselineCandidateVersion,
 		CandidateID:   candidateID,
@@ -312,6 +319,23 @@ func (o *Orchestrator) CaptureCaseBaseline(ctx context.Context, workspace, origi
 	return candidate, nil
 }
 
+type archivedVisualRegion struct {
+	Target      json.RawMessage `json:"visualTarget"`
+	CropMargins []float64       `json:"cropMargins"`
+	ProfileKey  string          `json:"profileKey"`
+}
+
+func recordedVisualRegion(step *rundir.Step) (archivedVisualRegion, error) {
+	var region archivedVisualRegion
+	if step.Assertion == nil || step.Assertion.Kind != "visual" || step.Assertion.Actual == "" {
+		return region, nil
+	}
+	if err := json.Unmarshal([]byte(step.Assertion.Actual), &region); err != nil || !validCropMargins(region.CropMargins) {
+		return region, errors.New("CASE_BASELINE_VISUAL_FACTS_INVALID")
+	}
+	return region, nil
+}
+
 func captureDiffLimit(opts BaselineCaptureOptions, secondRun bool) float64 {
 	if opts.MaxDiffRatio != nil {
 		return *opts.MaxDiffRatio
@@ -323,12 +347,13 @@ func captureDiffLimit(opts BaselineCaptureOptions, secondRun bool) float64 {
 }
 
 func (o *Orchestrator) ensureCandidateStable(workspaceRoot, cellID string, run *rundir.Run, cell rundir.CellResult, steps []rundir.Step, selected *rundir.Step, primary []byte, opts BaselineCaptureOptions) error {
-	if strings.TrimSpace(opts.SecondRunID) != "" {
-		other, err := loadSecondRunPixels(workspaceRoot, cellID, cell, selected.Index, opts)
+	hasSecond := strings.TrimSpace(opts.SecondRunID) != ""
+	if hasSecond {
+		other, err := loadSecondRunPixels(workspaceRoot, cellID, run.ID(), cell, selected, opts)
 		if err != nil {
 			return err
 		}
-		if err := rejectUnstablePair(primary, other, captureDiffLimit(opts, true)); err != nil {
+		if err := rejectUnstablePair(primary, other, captureDiffLimit(opts, true), opts.cropMargins); err != nil {
 			return err
 		}
 	}
@@ -336,9 +361,10 @@ func (o *Orchestrator) ensureCandidateStable(workspaceRoot, cellID string, run *
 		return nil
 	}
 	explicit := opts.RequireStable != nil && *opts.RequireStable
-	neighbor := adjacentStableStep(steps, cell.Attempt, selected.Index, selected, explicit)
+	visual := selected.Assertion != nil && selected.Assertion.Kind == "visual"
+	neighbor := adjacentStableStep(steps, cell.Attempt, selected.Index, selected, explicit && !visual)
 	if neighbor == nil {
-		if explicit && strings.TrimSpace(opts.SecondRunID) == "" {
+		if explicit && !hasSecond {
 			return errors.New("BASELINE_CANDIDATE_UNSTABLE: no adjacent frame to prove stability")
 		}
 		return nil
@@ -347,7 +373,7 @@ func (o *Orchestrator) ensureCandidateStable(workspaceRoot, cellID string, run *
 	if err != nil {
 		return err
 	}
-	return rejectUnstablePair(primary, other, captureDiffLimit(opts, false))
+	return rejectUnstablePair(primary, other, captureDiffLimit(opts, false), opts.cropMargins)
 }
 
 func adjacentStableStep(steps []rundir.Step, attempt, stepIndex int, selected *rundir.Step, anyScreenshot bool) *rundir.Step {
@@ -374,15 +400,20 @@ func sameCaptureState(selected, other *rundir.Step) bool {
 	if selected == nil || other == nil {
 		return false
 	}
-	if selected.Assertion != nil && other.Assertion != nil &&
-		selected.Assertion.Kind == "visual" && other.Assertion.Kind == "visual" &&
-		selected.Assertion.ID != "" && selected.Assertion.ID == other.Assertion.ID {
-		return true
+	if selected.Assertion != nil && selected.Assertion.Kind == "visual" {
+		if other.Assertion == nil || other.Assertion.Kind != "visual" || selected.Assertion.ID == "" ||
+			selected.Assertion.ID != other.Assertion.ID || selected.Assertion.Expected != other.Assertion.Expected {
+			return false
+		}
+		left, err := recordedVisualRegion(selected)
+		right, otherErr := recordedVisualRegion(other)
+		return err == nil && otherErr == nil && left.ProfileKey == right.ProfileKey &&
+			slices.Equal(left.CropMargins, right.CropMargins) && bytes.Equal(left.Target, right.Target)
 	}
 	return selected.Target != "" && selected.Target == other.Target && absInt(selected.Index-other.Index) == 1
 }
 
-func loadSecondRunPixels(workspaceRoot, cellID string, primary rundir.CellResult, stepIndex int, opts BaselineCaptureOptions) ([]byte, error) {
+func loadSecondRunPixels(workspaceRoot, cellID, primaryRunID string, primary rundir.CellResult, first *rundir.Step, opts BaselineCaptureOptions) ([]byte, error) {
 	second, err := rundir.Open(workspaceRoot, strings.TrimSpace(opts.SecondRunID))
 	if err != nil {
 		return nil, fmt.Errorf("BASELINE_CANDIDATE_UNSTABLE: second run unavailable: %w", err)
@@ -394,6 +425,9 @@ func loadSecondRunPixels(workspaceRoot, cellID string, primary rundir.CellResult
 	attempt := opts.SecondAttempt
 	if attempt == 0 {
 		attempt = primary.Attempt
+	}
+	if second.ID() == primaryRunID && attempt == primary.Attempt {
+		return nil, errors.New("BASELINE_CANDIDATE_UNSTABLE: distinct capture required")
 	}
 	cell, err := selectAttempt(second, cellID, attempt)
 	if err != nil {
@@ -409,13 +443,16 @@ func loadSecondRunPixels(workspaceRoot, cellID string, primary rundir.CellResult
 	}
 	var selected *rundir.Step
 	for index := range steps {
-		if steps[index].Attempt == cell.Attempt && steps[index].Index == stepIndex {
+		if steps[index].Attempt == cell.Attempt && steps[index].Index == first.Index {
 			selected = &steps[index]
 			break
 		}
 	}
 	if selected == nil {
 		return nil, errors.New("BASELINE_CANDIDATE_UNSTABLE: second run step not found")
+	}
+	if first.Assertion != nil && first.Assertion.Kind == "visual" && !sameCaptureState(first, selected) {
+		return nil, errors.New("BASELINE_CANDIDATE_UNSTABLE: second run visual checkpoint mismatch")
 	}
 	return loadStepPixels(second, cell, *selected, opts)
 }
@@ -454,8 +491,8 @@ func capturePixels(observation contracts.Observation, raw []byte, opts BaselineC
 	return pixels, err
 }
 
-func rejectUnstablePair(left, right []byte, limit float64) error {
-	ratio, err := imageDiffRatio(left, right)
+func rejectUnstablePair(left, right []byte, limit float64, margins []float64) error {
+	ratio, err := imageDiffRatio(left, right, margins)
 	if err != nil {
 		return err
 	}
@@ -465,7 +502,7 @@ func rejectUnstablePair(left, right []byte, limit float64) error {
 	return nil
 }
 
-func imageDiffRatio(left, right []byte) (float64, error) {
+func imageDiffRatio(left, right []byte, margins []float64) (float64, error) {
 	leftImage, _, err := image.Decode(bytes.NewReader(left))
 	if err != nil {
 		return 0, errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
@@ -474,11 +511,25 @@ func imageDiffRatio(left, right []byte) (float64, error) {
 	if err != nil {
 		return 0, errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
 	}
-	diffPixels, total := compareDecodedPixels(leftImage, rightImage)
+	// Keep the full PNG for replay. Only the stability measurement uses the
+	// same fractional edge cuts as the worker's cropMarginsFraction.
+	diffPixels, total := compareDecodedPixels(leftImage, rightImage, margins)
 	if total == 0 {
 		return 0, errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
 	}
 	return float64(diffPixels) / float64(total), nil
+}
+
+func stabilityRegion(box image.Rectangle, margins []float64) image.Rectangle {
+	if len(margins) == 0 {
+		return box
+	}
+	width, height := float64(box.Dx()), float64(box.Dy())
+	box.Min.X += int(math.Round(width * margins[0]))
+	box.Max.X -= int(math.Round(width * margins[1]))
+	box.Min.Y += int(math.Round(height * margins[2]))
+	box.Max.Y -= int(math.Round(height * margins[3]))
+	return box
 }
 
 func readStepObservation(runDir, treeRel string) (contracts.Observation, map[string]any, error) {
@@ -835,7 +886,7 @@ func computeCandidateDiff(workspaceRoot string, candidate BaselineCandidate, ima
 		summary.Summary = "candidate bytes match the current formal baseline variant"
 		return summary
 	}
-	diffPixels, total := compareDecodedPixels(existingDecoded, candidateDecoded)
+	diffPixels, total := compareDecodedPixels(existingDecoded, candidateDecoded, nil)
 	summary.State = "different"
 	summary.DiffPixels = diffPixels
 	if total > 0 {
@@ -851,8 +902,12 @@ func computeCandidateDiff(workspaceRoot string, candidate BaselineCandidate, ima
 	return summary
 }
 
-func compareDecodedPixels(left, right image.Image) (int, int) {
-	leftBounds, rightBounds := left.Bounds(), right.Bounds()
+func compareDecodedPixels(left, right image.Image, margins []float64) (int, int) {
+	leftBounds := stabilityRegion(left.Bounds(), margins)
+	rightBounds := stabilityRegion(right.Bounds(), margins)
+	if leftBounds.Empty() || rightBounds.Empty() {
+		return 0, 0
+	}
 	width := min(leftBounds.Dx(), rightBounds.Dx())
 	height := min(leftBounds.Dy(), rightBounds.Dy())
 	total := max(leftBounds.Dx()*leftBounds.Dy(), rightBounds.Dx()*rightBounds.Dy())
