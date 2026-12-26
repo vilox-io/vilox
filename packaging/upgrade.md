@@ -236,16 +236,17 @@ when the aggregate P95 passes. Keep this diagnostic report local.
 The default above is the strict matrix: one simulator and one physical device
 per platform. A release may instead use a scope named in
 `ACCEPTANCE_SCOPES` in `packaging/acceptance.py`, where each scope is bound to
-exactly one candidate version. For v0.4.0 the scope `simulators-v0.4.0` accepts
-one simulator per platform for 195 passing cells, with physical devices optional.
-Declare it once when collecting the inventory; collection rejects the scope for
-any other candidate version:
+exactly one candidate version. For v0.4.2, use `simulators-v0.4.2` to promote
+a candidate after one complete run of the 65 reviewed cases on each of the
+Android, iOS and HarmonyOS simulators. All 195 cells must pass. Declare the
+scope when collecting the inventory from the verified candidate.
 
 ```sh
 python3 packaging/acceptance.py collect --runtime "$VILOX_RUNTIME" --lab "$LAB_ROOT" \
-  --scope simulators-v0.4.0 > "$STAGE/lab-cases.json"
+  --scope simulators-v0.4.2 > "$STAGE/lab-cases.json"
 ```
 
+The v0.4.0 scope is `simulators-v0.4.0` and uses the same three roles.
 For the 0.4.1 simulator preflight, collect with `--scope simulators-v0.4.1`
 and save the inventory and summary separately. The promotion command rejects
 this preflight summary. Collect without a scope for the full six-device run.
