@@ -481,25 +481,22 @@ func readStepObservation(runDir, treeRel string) (contracts.Observation, map[str
 	if err != nil {
 		return observation, viewport, err
 	}
-	var archived struct {
-		Projection string             `json:"projection"`
-		AppContext string             `json:"appContext"`
-		Viewport   map[string]any     `json:"viewport"`
-		Tree       []contracts.UINode `json:"tree"`
-	}
+	// Older step files omitted both fields. New files always include them,
+	// including explicit null when the provider could not report completeness.
+	complete := true
+	archived := archivedStepTree{TreeStructure: "hierarchical", TreeComplete: &complete}
 	if err := json.Unmarshal(raw, &archived); err != nil {
 		return observation, viewport, errors.New("CASE_BASELINE_TREE_INVALID")
 	}
 	if archived.Viewport != nil {
 		viewport = archived.Viewport
 	}
-	complete := true
-	observation.TreeStructure = "hierarchical"
-	observation.TreeComplete = &complete
+	observation.TreeStructure = archived.TreeStructure
+	observation.TreeComplete = archived.TreeComplete
 	observation.Tree = archived.Tree
 	observation.Viewport = viewport
 	observation.AppContext = archived.AppContext
-	observation.Projection = contracts.ObservationProjection(archived.Projection)
+	observation.Projection = archived.Projection
 	return observation, viewport, nil
 }
 
@@ -596,7 +593,7 @@ func captureTargetForStep(observation contracts.Observation, raw []byte, opts Ba
 		}
 	}
 	target := &visualTarget{Selector: opts.Selector, Expand: opts.Expand}
-	if observation.TreeComplete == nil || len(observation.Tree) == 0 {
+	if observation.TreeComplete == nil || !*observation.TreeComplete || len(observation.Tree) == 0 {
 		return nil, bounds, errors.New("CASE_BASELINE_TARGET_TREE_UNAVAILABLE")
 	}
 	_, bounds, err := cropVisualTarget(observation, raw, target)
