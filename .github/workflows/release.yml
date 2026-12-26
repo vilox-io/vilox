@@ -88,6 +88,9 @@ jobs:
       # so untracked directories such as lab/ stay untouched.
       - name: Restore tracked build leftovers
         run: git restore --source=HEAD --staged --worktree -- .
+      - name: Resolve pinned device module
+        working-directory: engine
+        run: go mod download github.com/vilox-io/vilox-device
       - name: Gate
         run: |
           python3 scripts/check-layout.py
@@ -117,13 +120,6 @@ jobs:
           echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
           python3 scripts/prepare-node.py
           python3 scripts/prepare-gradle.py
-          python3 third_party/scrcpy/build.py \
-            --gradle third_party/scrcpy/source/gradlew \
-            --android-sdk "$ANDROID_HOME"
-      # build.py rewrites the tracked provenance receipt. Restore the pinned
-      # committed copy before recording the manifest and packaging it.
-      - name: Restore pinned third-party provenance
-        run: git restore --source=HEAD --staged --worktree -- third_party/scrcpy/artifact.json
       - name: Record candidate source
         run: |
           mkdir -p dist

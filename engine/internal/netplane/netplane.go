@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/evidence"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 	"github.com/vilox-io/vilox/engine/internal/store"
 	"golang.org/x/net/http/httpguts"
 )

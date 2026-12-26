@@ -6,10 +6,10 @@ import (
 	"sync"
 	"time"
 
+	mobile "github.com/vilox-io/vilox-device"
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/digest"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 type preparedSession struct {
@@ -177,5 +177,5 @@ func (a *Authority) runObservation(deviceID string) (RunObservation, bool) {
 }
 
 func stableDeviceID(platform, identityRef string) string {
-	return "device_" + digest.Hash([]byte(platform + ":" + identityRef))[:32]
+	return mobile.StableDeviceID(platform, identityRef)
 }

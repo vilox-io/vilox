@@ -2,14 +2,13 @@
 """Bump the Vilox product version from one authoritative source.
 
 `.codex-plugin/plugin.json` owns the version. This tool propagates it to every
-hand-written location, then regenerates contract bindings and the Harmony
-UiTest bridge so a release carries one consistent identity. It edits the
-working tree only; committing, tagging and pushing stay manual steps.
+hand-written location in this checkout, then regenerates contract bindings so
+a release carries one consistent identity. It edits the working tree only;
+committing, tagging and pushing stay manual steps.
 
-Integer build numbers (iOS CURRENT_PROJECT_VERSION, Harmony versionCode) are
-read from the current tree and incremented by one, never hardcoded. They only
-advance when the marketing version actually changes, so re-running the same
-target version is idempotent.
+Executor build numbers and the Harmony UiTest bridge live in the vilox-device
+checkout and are bumped there; this tool never reads or writes another
+checkout.
 """
 from pathlib import Path
 import argparse, json, re, subprocess
@@ -74,14 +73,6 @@ def json_version(path, dry):
     return changed
 
 
-def read_int(path, key, quoted):
-    pattern = r'"%s"\s*=\s*"(\d+)"' % key if quoted else r'"%s"\s*:\s*(\d+)' % key
-    match = re.search(pattern, path.read_text())
-    if not match:
-        fail('cannot read integer %s from %s' % (key, path.relative_to(ROOT)))
-    return int(match.group(1))
-
-
 def run(command):
     result = subprocess.run(command)
     if result.returncode:
@@ -95,7 +86,6 @@ args = parser.parse_args()
 
 TARGET = parse_version(args.version)
 current = read_plugin_version()
-version_changed = TARGET != current
 dry = args.check_only
 edits = []
 
@@ -117,40 +107,21 @@ if document.get('version') != TARGET:
 # Marketing-version (X.Y.Z) textual locations.
 edit('engine/cmd/vilox/main.go', r'buildVersion = "[0-9]+\.[0-9]+\.[0-9]+"', 'buildVersion = "' + TARGET + '"', 1)
 edit('worker/src/index.ts', r'VERSION = "[0-9]+\.[0-9]+\.[0-9]+"', 'VERSION = "' + TARGET + '"', 1)
-edit('device/android/app/build.gradle.kts', r'versionName = "[0-9]+\.[0-9]+\.[0-9]+"', 'versionName = "' + TARGET + '"', 1)
-edit('device/harmony/AppScope/app.json5', r'"versionName": "[0-9]+\.[0-9]+\.[0-9]+"', '"versionName": "' + TARGET + '"', 1)
-edit('device/harmony/oh-package.json5', r'"version": "[0-9]+\.[0-9]+\.[0-9]+"', '"version": "' + TARGET + '"', 1)
-edit('device/harmony/entry/oh-package.json5', r'"version": "[0-9]+\.[0-9]+\.[0-9]+"', '"version": "' + TARGET + '"', 1)
-edit('device/ios/Vilox.xcodeproj/project.pbxproj', r'MARKETING_VERSION" = "[0-9]+\.[0-9]+\.[0-9]+"', 'MARKETING_VERSION" = "' + TARGET + '"', 2)
 
 # JSON package versions (package.json + package-lock.json pairs).
 for relative in ('worker/package.json', 'worker/package-lock.json', 'studio/package.json', 'studio/package-lock.json'):
     if json_version(ROOT / relative, dry):
         edits.append(relative)
 
-# Integer build numbers: read current, advance by one only on a real version
-# change, and write back. They are independent of the marketing string.
-pbxproj = ROOT / 'device/ios/Vilox.xcodeproj/project.pbxproj'
-appjson = ROOT / 'device/harmony/AppScope/app.json5'
-ios_build = read_int(pbxproj, 'CURRENT_PROJECT_VERSION', quoted=True)
-harmony_build = read_int(appjson, 'versionCode', quoted=False)
-if version_changed:
-    ios_build += 1
-    harmony_build += 1
-    edit('device/ios/Vilox.xcodeproj/project.pbxproj', r'CURRENT_PROJECT_VERSION" = "\d+"', 'CURRENT_PROJECT_VERSION" = "%d"' % ios_build, 2)
-    edit('device/harmony/AppScope/app.json5', r'"versionCode": \d+', '"versionCode": %d' % harmony_build, 1)
-
-report = {'version': TARGET, 'previous': current, 'versionChanged': version_changed,
-          'iosBuildNumber': ios_build, 'harmonyBuildNumber': harmony_build, 'edited': edits}
+report = {'version': TARGET, 'previous': current, 'edited': edits}
 
 if dry:
     print(json.dumps({'checkOnly': True, **report}, indent=2))
     raise SystemExit(0)
 
-# Regenerate contract bindings and the Harmony bridge. Generation is driven by
-# the schema and native source hashes, not the marketing version, so a pure
-# version bump regenerates byte-identical outputs and adds no diff noise.
+# Regenerate contract bindings. Generation is driven by the schema and source
+# hashes, not the marketing version, so a pure version bump regenerates
+# byte-identical outputs and adds no diff noise.
 run(['python3', str(ROOT / 'contracts/generate.py')])
-run(['python3', str(ROOT / 'scripts/build-harmony.py'), '--bridge-only'])
 
 print(json.dumps(report, indent=2))

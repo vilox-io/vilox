@@ -1,18 +1,13 @@
 package occupy
 
 import (
-	"crypto/sha256"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
-	"syscall"
 
-	"github.com/vilox-io/vilox/engine/internal/localipc"
+	"github.com/vilox-io/vilox-device/lock"
 )
 
-var ErrBusy = errors.New("DEVICE_BUSY")
+var ErrBusy = lock.ErrBusy
 
 // Kind is the class of a device hold. The table separates observation from
 // control because watching a run's device is harmless while injecting input
@@ -50,7 +45,7 @@ type Table struct {
 }
 
 type deviceHolds struct {
-	lock          *os.File
+	lease         *lock.Lease
 	writeOwner    string
 	writeKind     Kind
 	writeOwnerID  string
@@ -79,31 +74,17 @@ func New() *Table {
 	return &Table{owners: map[string]*deviceHolds{}}
 }
 
-// All Engines for this OS user share the same physical executors, including
-// Engines started with a private state directory or a different TMPDIR.
-// Hold the descriptor until the last local operation releases the device.
-// Leave the inode in place so concurrent openers always lock the same file.
+// The cross-process device mutex lives in vilox-device/lock so every local
+// Vilox process excludes each other, including older Engines.
 func (t *Table) acquireDevice(deviceID string) (*deviceHolds, error) {
 	if held := t.owners[deviceID]; held != nil {
 		return held, nil
 	}
-	dir := filepath.Join("/tmp", fmt.Sprintf("dev.vilox.devices-%d", os.Getuid()))
-	if err := localipc.SecureDir(dir); err != nil {
-		return nil, err
-	}
-	path := filepath.Join(dir, fmt.Sprintf("%x.lock", sha256.Sum256([]byte(deviceID))))
-	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	lease, err := lock.Acquire(deviceID)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		lock.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, ErrBusy
-		}
-		return nil, err
-	}
-	held := &deviceHolds{lock: lock, nativeReads: make(map[*hold]string)}
+	held := &deviceHolds{lease: lease, nativeReads: make(map[*hold]string)}
 	t.owners[deviceID] = held
 	return held, nil
 }
@@ -111,7 +92,7 @@ func (t *Table) acquireDevice(deviceID string) (*deviceHolds, error) {
 func (t *Table) releaseIdle(deviceID string, held *deviceHolds) {
 	if held.writeOwner == "" && len(held.nativeReads) == 0 {
 		delete(t.owners, deviceID)
-		held.lock.Close()
+		held.lease.Close()
 	}
 }
 

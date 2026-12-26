@@ -223,7 +223,7 @@ scutil --proxy
 
 ### `TARGET_NOT_RENDERED_AT_AX_FRAME`
 
-来源：`device/ios/Runner/NativeExecutor.swift`。
+来源：`vilox-device` 仓库的 `device/ios/Runner/NativeExecutor.swift`。
 
 iOS 特有：无障碍树给出了目标的位置，但屏幕像素上该位置还没有真实渲染出目标内容（AX 帧滞后于实际绘制），在执行期限内未收敛。
 

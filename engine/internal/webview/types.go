@@ -4,10 +4,9 @@
 package webview
 
 import (
-	"context"
 	"github.com/vilox-io/vilox/engine/contracts"
-	"encoding/json"
-	"errors"
+
+	dwebview "github.com/vilox-io/vilox-device/webview"
 )
 
 const MaxElements = 1000
@@ -22,7 +21,7 @@ type Scope struct {
 	DebugPort   int    `json:"-"` // Declared App debugger route; adapters verify its foreground App.
 }
 
-type Target = contracts.WebTarget
+type Target = dwebview.Target
 
 // NativeAnchor proves App/session/holder/input-generation facts for DOM work.
 // It contains no hierarchy, pixels or native target binding and cannot grant
@@ -45,19 +44,6 @@ type NativeAnchor struct {
 
 // Inventory carries the targets for this exact read and its private attachment
 // descriptors. An inventory is never retained across operations.
-type Inventory struct {
-	Targets []Target
-	browser Browser
-	attach  func(context.Context, string) (Page, error)
-}
-
-func (i Inventory) attachPage(ctx context.Context, browser Browser, id string) (Page, error) {
-	if i.browser != browser || i.attach == nil {
-		return nil, errors.New("WEBVIEW_TARGET_NOT_OWNED")
-	}
-	return i.attach(ctx, id)
-}
-
 type Root = contracts.WebRoot
 type Binding = contracts.WebBinding
 type BindRequest = contracts.WebBindRequest
@@ -69,52 +55,31 @@ type Inspection = contracts.WebInspection
 type InspectRequest = contracts.WebInspectRequest
 type Action = contracts.WebAction
 
-// Page.Call sends at most once. Implementations return a DispatchError whose
-// Sent bit is conservative at the actual wire-send boundary. There is no retry.
-// The returned raw value is the protocol method's result (without its envelope).
-type Page interface {
-	Call(context.Context, string, map[string]any, bool) (json.RawMessage, error)
-	FrameDocument(context.Context, string, string) (FrameDocument, error)
-	Close() error
-}
+// The wire/debugger layer lives in vilox-device; adapters and this manager share
+// the same types so an adapter-built browser attaches through these aliases.
+type Page = dwebview.Page
+type FrameDocument = dwebview.FrameDocument
+type Inventory = dwebview.Inventory
+type Browser = dwebview.Browser
+type Adapter = dwebview.Adapter
+type Options = dwebview.Options
+type CDPPage = dwebview.CDPPage
+type CDPBrowser = dwebview.CDPBrowser
+type WebKitBrowser = dwebview.WebKitBrowser
+type LinuxProcess = dwebview.LinuxProcess
+type UnixSocket = dwebview.UnixSocket
+type BrowserMember = dwebview.BrowserMember
+type DispatchError = dwebview.DispatchError
 
-// A frame is reached through its retained owner node in an already App-owned
-// page. Protocol frame/context identity selects its document, never its URL or
-// a new debugger inventory entry. Page may route to an attached iframe session.
-type FrameDocument struct {
-	Page     Page
-	ObjectID string
-}
-
-type Browser interface {
-	Targets(context.Context) (Inventory, error)
-	// Attach consumes this browser's inventory within the same synchronous
-	// read/bind while the caller holds the browser owner mutex. Never persist or
-	// reuse it across operations.
-	Attach(context.Context, Inventory, string) (Page, error)
-	Close() error
-}
-
-type Adapter interface {
-	Open(context.Context, contracts.Device, string, Options) (Browser, error)
-}
-
-type Options struct{ DebugPort int }
-
-// A complete platform inventory found no App-owned debugger yet. This is an
-// empty discovery result, never a transport/permission/owner-validation error.
-var ErrNoTargets = errors.New("WEBVIEW_NO_TARGETS")
-
-type DispatchError struct {
-	Sent  bool
-	Code  string
-	Cause error
-}
-
-func (e *DispatchError) Error() string { return e.Code }
-func (e *DispatchError) Unwrap() error { return e.Cause }
-
-func WasSent(err error) bool {
-	var dispatched *DispatchError
-	return errors.As(err, &dispatched) && dispatched.Sent
-}
+var ErrNoTargets = dwebview.ErrNoTargets
+var WasSent = dwebview.WasSent
+var ValidApp = dwebview.ValidApp
+var NewCDPPage = dwebview.NewCDPPage
+var NewCDPBrowser = dwebview.NewCDPBrowser
+var NewWebKitBrowser = dwebview.NewWebKitBrowser
+var NewBrowserSet = dwebview.NewBrowserSet
+var ProcessTable = dwebview.ProcessTable
+var ProcessUID = dwebview.ProcessUID
+var AndroidSockets = dwebview.AndroidSockets
+var OwnsSocket = dwebview.OwnsSocket
+var TCPListener = dwebview.TCPListener

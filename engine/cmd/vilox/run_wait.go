@@ -7,8 +7,8 @@ import (
 	"io"
 	"time"
 
+	"github.com/vilox-io/vilox-device/errs"
 	"github.com/vilox-io/vilox/engine/internal/client"
-	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 

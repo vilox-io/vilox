@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Inventory actual pinned Go/npm runtime dependencies and copy their observed license texts."""
 from pathlib import Path
-import hashlib,json,subprocess
+import hashlib,json,subprocess,sys
+ROOT=Path(__file__).resolve().parent.parent
+# device_source lives in scripts/; packaging resolves the device repo through
+# it so mobile_licenses never assumes an in-tree device/ directory.
+sys.path.insert(0,str(ROOT/'scripts'))
 from plugin_licenses import supplement_license
 from mobile_licenses import collect as collect_mobile
 from source_licenses import local_go_module
-ROOT=Path(__file__).resolve().parent.parent
 OUTPUT=ROOT/'dist/compliance';OUTPUT.mkdir(parents=True,exist_ok=True)
 components=[];missing=[]
 CACHE=ROOT/".checks/license-source-cache"

@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vilox-io/vilox-device/errs"
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/errs"
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 	"github.com/vilox-io/vilox/engine/internal/selfupdate"
 )

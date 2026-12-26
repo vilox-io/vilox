@@ -16,8 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
-import zipfile
+from device_runtime import integrate, device_root
 import uuid
 from plugin_licenses import supplement_license
 from local_signing import (cli_signing_subject, require_idle, require_local_update, require_signature_update,
@@ -40,83 +39,6 @@ if sys.platform == 'darwin':
                  'native/harmony/entry-default-unsigned.hap', 'native/harmony/entry-ohosTest-unsigned.hap')
 
 
-
-
-def numeric_version_parts(name):
-    parts = name.split('.')
-    if not parts or any(not part.isdigit() or str(int(part)) != part for part in parts):
-        return None
-    return tuple(int(part) for part in parts)
-
-
-def valid_harmony_sdk_root(root):
-    root = Path(root).expanduser()
-    return ((root / 'toolchains' / 'hdc').is_file()
-            and (root / 'native' / 'llvm').is_dir()
-            and (root / 'ets').is_dir()
-            and (root / 'js').is_dir())
-
-
-def normalize_harmony_sdk(candidate):
-    # hvigor expects OHOS_BASE_SDK_HOME to be the parent directory that holds
-    # per-API-version subdirectories such as "26.0.0". Operators commonly
-    # point it at the API directory itself; normalize that form by walking up
-    # one level so both spellings work. Returns (sdk_root, api_dir) or None.
-    candidate = Path(candidate).expanduser().resolve()
-    if not candidate.is_dir():
-        return None
-    if valid_harmony_sdk_root(candidate):
-        # candidate itself is an API directory; lift to the parent SDK root.
-        parent = candidate.parent
-        if numeric_version_parts(candidate.name) is not None or candidate.name == 'openharmony':
-            return parent, candidate
-        # The directory has the API layout but its name is not a version; treat
-        # it as a single-version SDK root containing only itself.
-        return candidate, candidate
-    # candidate may be a parent SDK root; pick the newest usable API directory.
-    children = []
-    try:
-        children = sorted((child for child in candidate.iterdir() if child.is_dir()),
-                          key=lambda child: numeric_version_parts(child.name) or (), reverse=True)
-    except OSError:
-        children = []
-    for child in children:
-        if numeric_version_parts(child.name) is not None and valid_harmony_sdk_root(child):
-            return candidate, child
-    default = candidate / 'default' / 'openharmony'
-    if valid_harmony_sdk_root(default):
-        return candidate, default
-    return None
-
-
-def resolve_harmony_sdk():
-    # Resolve to a (sdk_root, api_dir, source) triple. sdk_root is what hvigor
-    # consumes via OHOS_BASE_SDK_HOME; api_dir is where the native compiler and
-    # sysroot live. Explicit operator overrides always beat discovery and the
-    # repository-pinned copy.
-    explicit = os.environ.get('OHOS_BASE_SDK_HOME')
-    if explicit:
-        resolved = normalize_harmony_sdk(explicit)
-        if resolved:
-            sdk_root, api_dir = resolved
-            return sdk_root, api_dir, 'OHOS_BASE_SDK_HOME'
-        raise SystemExit('OHOS_BASE_SDK_HOME does not contain a usable OpenHarmony SDK: ' + str(explicit))
-    deveco = os.environ.get('DEVECO_SDK_HOME')
-    if not deveco and sys.platform == 'darwin':
-        deveco = '/Applications/DevEco-Studio.app/Contents/sdk'
-    for root in [deveco, Path.home() / 'Library/Huawei/Sdk/openharmony']:
-        if not root:
-            continue
-        resolved = normalize_harmony_sdk(root)
-        if resolved:
-            sdk_root, api_dir = resolved
-            return sdk_root, api_dir, 'local discovery'
-    pinned_root = ROOT / '.toolchains/ohos-sdk-26'
-    resolved = normalize_harmony_sdk(pinned_root)
-    if resolved:
-        sdk_root, api_dir = resolved
-        return sdk_root, api_dir, 'pinned .toolchains SDK'
-    raise SystemExit('OpenHarmony SDK is required to build current Harmony sources; set OHOS_BASE_SDK_HOME or prepare .toolchains/ohos-sdk-26')
 
 
 def digest(path):
@@ -218,30 +140,6 @@ def inventory(runtime, host_source, frontend, source_root):
     (compliance / 'NOTICE.txt').write_text((ROOT / 'NOTICE').read_text() + '\nSee sbom.json and licenses/ for the actual plugin runtime dependencies.\n')
 
 
-def copy_ios_products(derived, destination, descriptor_name):
-    """Copy one xcodebuild test-products layout into the payload.
-
-    The xctestrun file generated in the build root is renamed to the fixed
-    payload descriptor name; its internal paths are all __TESTROOT__-relative,
-    so the frozen preparation snapshot logic only depends on the directory
-    layout, not the file name. Only the xctestrun and the product directory it
-    names are payload material.
-    """
-    products = Path(derived) / 'Build/Products'
-    runs = sorted(products.glob('*.xctestrun'))
-    if len(runs) != 1:
-        raise SystemExit('iOS build produced an ambiguous xctestrun inventory: ' + str(products))
-    destination.mkdir(parents=True)
-    for entry in products.iterdir():
-        if entry.name.startswith('.'):
-            continue
-        target = destination / entry.name
-        if entry.suffix == '.xctestrun':
-            shutil.copy2(entry, destination / descriptor_name)
-        elif entry.is_dir():
-            shutil.copytree(entry, target, symlinks=True)
-
-
 def trash_replace(path):
     """Replace a stale build output directory by moving it to the Trash.
 
@@ -267,10 +165,6 @@ def build(output, sign_identity=None, unsigned=False, without_ios_physical=False
     try:
         build_id = uuid.uuid4().hex
         run(['python3', ROOT / 'contracts/generate.py', '--check'], cwd=ROOT)
-        # Templates include precompiled UiTest bridges. Copying their manifest
-        # identity alone cannot prove they were built from the current C++ source.
-        # Verify both ABIs without changing the frozen inputs or building a HAP.
-        run(['python3', ROOT / 'scripts/build-harmony.py', '--bridge-only', '--check-bridge'], cwd=ROOT)
         # Frozen compile inputs and intermediate outputs belong to this build only;
         # final payloads, logs and provenance stay in the caller's candidate root.
         with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
@@ -300,6 +194,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     shutil.copy2(ROOT / 'NOTICE', work / 'NOTICE')
     host = work / 'engine'
     shutil.copytree(ROOT / 'engine', host, ignore=IGNORED)
+    harmony_template = integrate(work, host, runtime, without_ios_physical)
     (runtime / 'bin').mkdir(parents=True)
     for name in ['vilox-engine', 'vilox'] + (['vilox-ios-webinspector'] if sys.platform == 'darwin' else []):
         command = ['go', 'build', '-trimpath']
@@ -342,117 +237,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
         shutil.copytree(worker / name, runtime / 'worker' / name, symlinks=False)
     for name in ['package.json', 'package-lock.json']:
         shutil.copy2(worker / name, runtime / 'worker' / name)
-    shutil.copytree(ROOT / 'device/ios', runtime / 'templates/ios', ignore=IGNORED)
-    native = runtime / 'native'
-    native.mkdir()
-    # Build the executor from this runtime's frozen source copy. Lab is a
-    # separately built test target, not a dependency of the generic runtime.
-    # Keep the production source graph: Android's JNI builder resolves its
-    # owned Go module at ../../engine, inside this same frozen build copy.
-    android = work / 'device/android'
-    shutil.copytree(ROOT / 'device/android', android, ignore=IGNORED)
-    gradle = ROOT / '.toolchains/gradle-8.13/bin/gradle'
-    if not gradle.is_file():
-        raise SystemExit('Pinned Gradle 8.13 is required to build current Android sources')
-    android_environment = dict(environment)
-    android_environment.setdefault('ANDROID_HOME', str(Path.home() / 'Android/sdk'))
-    android_command = [gradle, '-p', android, ':app:assembleRelease', '--no-daemon']
-    with (output / 'android-build.log').open('wb') as log:
-        run(android_command, env=android_environment, stdout=log, stderr=subprocess.STDOUT)
-    release_apk = android / 'app/build/outputs/apk/release/app-release-unsigned.apk'
-    if not release_apk.is_file():
-        raise SystemExit('Android release build did not produce app-release-unsigned.apk')
-    shutil.copy2(release_apk, native / 'vilox-device.apk')
-    expected_schema = digest(ROOT / 'contracts/generated/native-schema.json')
-    with zipfile.ZipFile(native / 'vilox-device.apk') as archive:
-        if hashlib.sha256(archive.read('assets/schema.json')).hexdigest() != expected_schema:
-            raise SystemExit('APK schema asset differs from the compiled protocol')
-    sdk = Path(os.environ.get('ANDROID_HOME') or Path.home() / 'Android/sdk')
-    build_tools = sorted((path for path in (sdk / 'build-tools').glob('*/aapt')
-                          if re.fullmatch(r'[0-9]+(\.[0-9]+)*', path.parent.name)),
-                         key=lambda path: tuple(int(part) for part in path.parent.name.split('.')))
-    if not build_tools:
-        raise SystemExit('Android aapt required to verify actual APK package identities')
-    executor_version = {}
-    for line in (android / 'app/executor-version.properties').read_text().splitlines():
-        key, separator, value = line.partition('=')
-        if separator:
-            executor_version[key.strip()] = value.strip()
-    for name, package in [('vilox-device.apk', 'dev.vilox.mobile')]:
-        badging = subprocess.check_output([str(build_tools[-1]), 'dump', 'badging', str(native / name)], text=True)
-        actual_package = re.match(r"package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']*)'", badging)
-        if not actual_package or actual_package[1] != package:
-            raise SystemExit('Actual APK package identity differs: ' + name)
-        if actual_package[2] != executor_version.get('versionCode'):
-            raise SystemExit('Actual APK versionCode differs from the generated executor version: ' + name)
-    signature = subprocess.run(
-        [build_tools[-1].with_name('apksigner'), 'verify', native / 'vilox-device.apk'],
-        capture_output=True, text=True,
-    )
-    if signature.returncode != 1 or 'Missing META-INF/MANIFEST.MF' not in signature.stderr:
-        raise SystemExit('The Android release payload must contain an unsigned APK: '
-                         + (signature.stdout + signature.stderr).strip())
-    # Harmony executor: both HAPs of one executor share a version code, built
-    # unsigned. Device preparation signs frozen copies with the operator's own
-    # DevEco debug material on the machine that runs the engine; no publisher
-    # key or build-machine identity ever enters the payload. DevEco is a macOS
-    # toolchain, so the HAP build joins the payload on the same platform
-    # condition as iOS.
-    if sys.platform == 'darwin':
-        harmony_native = native / 'harmony'
-        harmony_native.mkdir()
-        harmony_project = work / 'device/harmony'
-        shutil.copytree(ROOT / 'device/harmony', harmony_project, ignore=IGNORED)
-        # Export the unsigned source project before Hvigor writes local build state.
-        profile = json.loads((harmony_project / 'build-profile.json5').read_text())
-        if profile['app'].get('signingConfigs') or any(
-            path.suffix.lower() in {'.p12', '.p7b', '.cer', '.jks', '.keystore', '.pem', '.key'}
-            or path.name == 'material' for path in harmony_project.rglob('*')
-        ):
-            raise SystemExit('Use a clean HarmonyOS project without personal signing material')
-        shutil.make_archive(str(runtime / 'web/vilox-harmony'), 'zip', harmony_project.parent, 'harmony')
-        ios_source = work / 'device/ios'
-        shutil.copytree(ROOT / 'device/ios', ios_source, ignore=IGNORED)
-        shutil.copytree(ROOT / 'scripts', work / 'scripts', ignore=IGNORED)
-        harmony_sdk_root, harmony_api_dir, harmony_sdk_source = resolve_harmony_sdk()
-        print('Using HarmonyOS SDK from ' + harmony_sdk_source + ': root=' + str(harmony_sdk_root) + ' api=' + str(harmony_api_dir))
-        harmony_version_code = int(time.time())
-        for target in ['default', 'ohosTest']:
-            harmony_command = ['python3', work / 'scripts/build-harmony.py', '--target', target,
-                               '--version-code', str(harmony_version_code),
-                               '--sdk', harmony_sdk_root, '--api-dir', harmony_api_dir]
-            with (output / ('harmony-' + target + '-build.log')).open('wb') as log:
-                run(harmony_command, cwd=work, stdout=log, stderr=subprocess.STDOUT)
-            artifact = work / ('device/harmony/entry/build/default/outputs/' + target + '/entry-' + target + '-unsigned.hap')
-            shutil.copy2(artifact, harmony_native / ('entry-' + target + '-unsigned.hap'))
-    # iOS executors: simulator and physical products are separate builds. The
-    # simulator product uses the explicit local ad-hoc identity; the physical
-    # product ships unsigned by xcodebuild and is re-signed by brand-runner.py
-    # at preparation time with the device owner's own certificate and profile.
-    if sys.platform == 'darwin':
-        ios_sim_derived = work / 'ios-simulator-derived'
-        simulator_command = ['xcodebuild', '-project', ios_source / 'Vilox.xcodeproj', '-scheme', 'ViloxAutomation',
-                             '-sdk', 'iphonesimulator', '-destination', 'generic/platform=iOS Simulator',
-                             '-derivedDataPath', ios_sim_derived,
-                             'CODE_SIGNING_ALLOWED=YES', 'CODE_SIGNING_REQUIRED=YES', 'CODE_SIGN_STYLE=Manual',
-                             'CODE_SIGN_IDENTITY=-', 'DEVELOPMENT_TEAM=', 'build-for-testing']
-        with (output / 'ios-simulator-build.log').open('wb') as log:
-            run(simulator_command, stdout=log, stderr=subprocess.STDOUT)
-        copy_ios_products(ios_sim_derived, native / 'ios-simulator', 'vilox-simulator.xctestrun')
-        if not without_ios_physical:
-            ios_phys_derived = work / 'ios-physical-derived'
-            physical_command = ['xcodebuild', '-project', ios_source / 'Vilox.xcodeproj', '-scheme', 'ViloxAutomation',
-                                '-sdk', 'iphoneos', '-destination', 'generic/platform=iOS',
-                                '-derivedDataPath', ios_phys_derived,
-                                'CODE_SIGNING_ALLOWED=NO', 'build-for-testing']
-            with (output / 'ios-physical-build.log').open('wb') as log:
-                run(physical_command, stdout=log, stderr=subprocess.STDOUT)
-            copy_ios_products(ios_phys_derived, native / 'ios-physical', 'vilox-physical.xctestrun')
-    preview = ROOT / 'third_party/scrcpy/build/scrcpy-server'
-    provenance = json.loads((ROOT / 'third_party/scrcpy/artifact.json').read_text())
-    if digest(preview) != provenance['artifactSha256']:
-        raise SystemExit('Pinned scrcpy artifact hash differs')
-    shutil.copy2(preview, native / 'scrcpy-server')
+    shutil.copy2(harmony_template, runtime / 'web/vilox-harmony.zip')
     inventory(runtime, host, frontend, work)
     files = {p.relative_to(runtime).as_posix(): {'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file() and p.name != '.DS_Store'}
@@ -460,6 +245,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
                'development': True, 'nodeVersion': node_version,
                'missing': [], 'files': files})
     configure_entry(plugin, runtime)
+    executor_version = dict(line.split('=', 1) for line in (device_root() / 'device/android/app/executor-version.properties').read_text().splitlines())
     receipt = {'status': 'built', 'plugin': str(plugin), 'version': version, 'buildId': build_id,
                'nativeQualificationAccepted': False, 'productionSigned': False,
                'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing,

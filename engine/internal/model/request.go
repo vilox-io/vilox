@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/vilox-io/vilox-device/executiontrace"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
-	"github.com/vilox-io/vilox/engine/internal/executiontrace"
 )
 
 type requestCredential struct {

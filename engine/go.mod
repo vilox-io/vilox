@@ -5,14 +5,15 @@ go 1.26.0
 require (
 	github.com/andybalholm/brotli v1.2.0 // indirect
 	github.com/bufbuild/protocompile v0.14.1 // indirect
-	github.com/danielpaulus/go-ios v1.3.2
+	github.com/danielpaulus/go-ios v1.3.2 // indirect
 	github.com/evanphx/json-patch/v5 v5.9.11
 	github.com/gorilla/websocket v1.5.3
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.2
+	github.com/vilox-io/vilox-device v0.1.0
 	golang.org/x/net v0.59.0
 	golang.org/x/sys v0.48.0
 	google.golang.org/protobuf v1.36.8
-	howett.net/plist v1.0.1
+	howett.net/plist v1.0.1 // indirect
 	modernc.org/sqlite v1.60.1
 )
 

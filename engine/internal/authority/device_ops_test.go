@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 type actTestProvider struct {

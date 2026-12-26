@@ -13,7 +13,7 @@ are intentionally present; generated release payloads are built elsewhere.
 | `engine/` | Go Engine, CLI, MCP server, and shared contracts. |
 | `worker/` | `@vilox/test` TypeScript case runtime. |
 | `studio/` | Browser-based Studio frontend. |
-| `device/` | Android, iOS, and HarmonyOS executors. |
+| `github.com/vilox-io/vilox-device` | Separate Go module and matching native executor release. |
 | `packaging/` | Runtime build, signing, installation, and release tooling. |
 | `contracts/` | Source schema and checked-in generated protocol/API files. Edit the source schema, then run `python3 contracts/generate.py`. |
 | `scripts/` | Maintainer and build scripts invoked by the Makefile, CI, or packaging. |

@@ -16,14 +16,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vilox-io/vilox-device"
 	"github.com/vilox-io/vilox/engine/contracts"
 )
 
-type LogTools struct {
-	Android string
-	Harmony string
-	IOS     string
-}
+type LogTools = device.LogTools
 
 type Logs struct {
 	resolve func(context.Context, string) (contracts.Device, error)
@@ -178,39 +175,7 @@ func (l *Logs) stream(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *Logs) command(ctx context.Context, d contracts.Device, since string) (*exec.Cmd, error) {
-	target := d.DebugTarget
-	if target == "" {
-		return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
-	}
-	switch d.Platform {
-	case "android":
-		if l.tools.Android == "" {
-			return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
-		}
-		args := []string{"-s", target, "logcat", "-v", "threadtime"}
-		// Without -T logcat replays the whole ring buffer since boot first.
-		if since == "" {
-			since = "1"
-		}
-		args = append(args, "-T", since)
-		return exec.CommandContext(ctx, l.tools.Android, args...), nil
-	case "harmony":
-		if l.tools.Harmony == "" {
-			return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
-		}
-		return exec.CommandContext(ctx, l.tools.Harmony, "-t", target, "shell", "hilog"), nil
-	case "ios":
-		if d.Kind != "simulator" || l.tools.IOS == "" {
-			return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
-		}
-		args := []string{"simctl", "spawn", target, "log", "stream", "--style", "compact"}
-		if since != "" {
-			args = append(args, "--start", since)
-		}
-		return exec.CommandContext(ctx, l.tools.IOS, args...), nil
-	default:
-		return nil, errors.New("DEVICE_LOGS_UNSUPPORTED")
-	}
+	return l.tools.Command(ctx, d, since)
 }
 
 func (l *Logs) Close() {

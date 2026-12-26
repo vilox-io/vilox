@@ -16,9 +16,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
-	"github.com/vilox-io/vilox/engine/internal/providers"
 )
 
 // checkVisual compares the current frame with a baseline asset. Logical
