@@ -1,4 +1,4 @@
-import type { AttemptCheckBackendParams, CheckResult, LayoutRule as GeneratedLayoutRule, LayoutSnapshotNode as GeneratedLayoutSnapshotNode } from "./generated/protocol.js";
+import type { AttemptCheckBackendParams, CheckResult, LayoutRule as GeneratedLayoutRule, LayoutSnapshotNode as GeneratedLayoutSnapshotNode, VisualTarget as GeneratedVisualTarget } from "./generated/protocol.js";
 import {op,OpError,rejectedStepIndex} from "./operation.js";
 import {runtime} from "./runtime.js";
 import {Locator} from "./locator.js";
@@ -81,8 +81,7 @@ export interface VisualAssertionOptions {
   canonicalProfiles?: string[];
   allowProfileSkip?: boolean;
 }
-export interface VisualTarget {
-  selector: Selector;
+export interface VisualTarget extends GeneratedVisualTarget {
   expand?: [number, number, number, number];
 }
 export interface VisualComponentOptions extends Omit<VisualAssertionOptions, "target"> {

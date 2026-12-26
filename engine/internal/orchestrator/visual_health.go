@@ -113,24 +113,12 @@ func getVisualHealthOptions(params map[string]any) (visualHealthSettings, error)
 	}
 	settings.IgnoreRegions = parsed.IgnoreRegions
 	if parsed.Target != nil {
-		if len(parsed.Target.Selector) == 0 || string(parsed.Target.Selector) == "null" {
-			return settings, errors.New("VISUAL_HEALTH_TARGET_INVALID")
-		}
-		if len(parsed.Target.Expand) != 0 && (len(parsed.Target.Expand) != 4 || !validHealthExpand(parsed.Target.Expand)) {
-			return settings, errors.New("VISUAL_HEALTH_TARGET_EXPAND_INVALID")
+		if err := parsed.Target.validate("VISUAL_HEALTH_TARGET"); err != nil {
+			return settings, err
 		}
 		settings.Target = parsed.Target
 	}
 	return settings, nil
-}
-
-func validHealthExpand(expand []float64) bool {
-	for _, margin := range expand {
-		if !layoutFinite(margin) || margin < 0 || margin > 1 {
-			return false
-		}
-	}
-	return true
 }
 
 func mapVisualHealthTargetError(err error) error {

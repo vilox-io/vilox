@@ -44,8 +44,28 @@ type visualOptions struct {
 }
 
 type visualTarget struct {
-	Selector json.RawMessage `json:"selector"`
-	Expand   []float64       `json:"expand"`
+	Selector         json.RawMessage   `json:"selector"`
+	Include          []json.RawMessage `json:"include,omitempty"`
+	Enclosing        json.RawMessage   `json:"enclosing,omitempty"`
+	Expand           []float64         `json:"expand,omitempty"`
+	ExpandRelativeTo string            `json:"expandRelativeTo,omitempty"`
+}
+
+func (t *visualTarget) validate(prefix string) error {
+	if len(t.Selector) == 0 || string(t.Selector) == "null" ||
+		(t.Include != nil && (len(t.Include) == 0 || t.Enclosing != nil)) {
+		return errors.New(prefix + "_INVALID")
+	}
+	if (t.ExpandRelativeTo != "" && t.ExpandRelativeTo != "target" && t.ExpandRelativeTo != "viewport") ||
+		(len(t.Expand) != 0 && len(t.Expand) != 4) {
+		return errors.New(prefix + "_EXPAND_INVALID")
+	}
+	for _, margin := range t.Expand {
+		if !layoutFinite(margin) || margin < 0 || margin > 1 {
+			return errors.New(prefix + "_EXPAND_INVALID")
+		}
+	}
+	return nil
 }
 
 type visualIgnoreRegion struct {
@@ -136,18 +156,8 @@ func getVisualOptions(params map[string]any) (visualOptions, error) {
 	out.CanonicalProfiles = parsed.CanonicalProfiles
 	out.AllowProfileSkip = parsed.AllowProfileSkip
 	if parsed.Target != nil {
-		if len(parsed.Target.Selector) == 0 || string(parsed.Target.Selector) == "null" {
-			return out, errors.New("VISUAL_TARGET_INVALID")
-		}
-		if len(parsed.Target.Expand) != 0 {
-			if len(parsed.Target.Expand) != 4 {
-				return out, errors.New("VISUAL_TARGET_EXPAND_INVALID")
-			}
-			for _, margin := range parsed.Target.Expand {
-				if math.IsNaN(margin) || math.IsInf(margin, 0) || margin < 0 || margin > 1 {
-					return out, errors.New("VISUAL_TARGET_EXPAND_INVALID")
-				}
-			}
+		if err := parsed.Target.validate("VISUAL_TARGET"); err != nil {
+			return out, err
 		}
 		out.Target = parsed.Target
 	}
@@ -201,25 +211,93 @@ func visualComponentBaseline(baseline string) bool {
 		!strings.Contains(clean, "/../")
 }
 
-func cropVisualTarget(observation contracts.Observation, screenshot []byte, target *visualTarget) ([]byte, [4]int, error) {
-	var bounds [4]int
+func visualNodes(observation contracts.Observation, raw json.RawMessage, visibleOnly bool) ([]contracts.UINode, error) {
 	var selector any
-	if err := json.Unmarshal(target.Selector, &selector); err != nil || selector == nil {
-		return nil, bounds, errors.New("VISUAL_TARGET_SELECTOR_INVALID")
+	if err := json.Unmarshal(raw, &selector); err != nil || selector == nil {
+		return nil, errors.New("VISUAL_TARGET_SELECTOR_INVALID")
+	}
+	if visibleOnly {
+		selector = map[string]any{"kind": "and", "locators": []any{selector, map[string]any{"visible": true}}}
 	}
 	nodes, err := resolveCapturedSelector(observation, selector)
 	if err != nil {
-		return nil, bounds, fmt.Errorf("VISUAL_TARGET_UNRESOLVED: %w", err)
+		return nil, fmt.Errorf("VISUAL_TARGET_UNRESOLVED: %w", err)
 	}
 	if len(nodes) == 0 {
-		return nil, bounds, errors.New("VISUAL_TARGET_NOT_FOUND")
+		return nil, errors.New("VISUAL_TARGET_NOT_FOUND")
+	}
+	return nodes, nil
+}
+
+func visualBox(observation contracts.Observation, raw json.RawMessage, visibleOnly bool) (image.Rectangle, error) {
+	nodes, err := visualNodes(observation, raw, visibleOnly)
+	if err != nil {
+		return image.Rectangle{}, err
 	}
 	if len(nodes) != 1 {
-		return nil, bounds, errors.New("VISUAL_TARGET_AMBIGUOUS")
+		return image.Rectangle{}, errors.New("VISUAL_TARGET_AMBIGUOUS")
 	}
 	box := nodes[0].Bounds
 	if len(box) != 4 || box[2] <= box[0] || box[3] <= box[1] {
-		return nil, bounds, errors.New("VISUAL_TARGET_BOUNDS_INVALID")
+		return image.Rectangle{}, errors.New("VISUAL_TARGET_BOUNDS_INVALID")
+	}
+	return image.Rect(int(box[0]), int(box[1]), int(box[2]), int(box[3])), nil
+}
+
+func resolveVisualRegion(observation contracts.Observation, target *visualTarget) (image.Rectangle, error) {
+	composite := len(target.Include) > 0 || target.Enclosing != nil
+	box, err := visualBox(observation, target.Selector, composite)
+	if err != nil {
+		return image.Rectangle{}, err
+	}
+	for _, raw := range target.Include {
+		next, err := visualBox(observation, raw, true)
+		if err != nil {
+			return image.Rectangle{}, err
+		}
+		box = box.Union(next)
+	}
+	if target.Enclosing == nil {
+		return box, nil
+	}
+	// A virtualized cell can be a geometric container without being an AX ancestor.
+	nodes, err := visualNodes(observation, target.Enclosing, true)
+	if err != nil {
+		return image.Rectangle{}, err
+	}
+	cx, cy := box.Min.X+box.Max.X, box.Min.Y+box.Max.Y
+	var best image.Rectangle
+	var tied bool
+	for _, node := range nodes {
+		b := node.Bounds
+		if len(b) != 4 || b[2] <= b[0] || b[3] <= b[1] {
+			return image.Rectangle{}, errors.New("VISUAL_TARGET_BOUNDS_INVALID")
+		}
+		rect := image.Rect(int(b[0]), int(b[1]), int(b[2]), int(b[3]))
+		if cx < 2*rect.Min.X || cx > 2*rect.Max.X || cy < 2*rect.Min.Y || cy > 2*rect.Max.Y {
+			continue
+		}
+		area, current := rect.Dx()*rect.Dy(), best.Dx()*best.Dy()
+		if best.Empty() || area < current {
+			best, tied = rect, false
+		} else if area == current {
+			tied = true
+		}
+	}
+	if best.Empty() {
+		return image.Rectangle{}, errors.New("VISUAL_TARGET_NOT_FOUND")
+	}
+	if tied {
+		return image.Rectangle{}, errors.New("VISUAL_TARGET_AMBIGUOUS")
+	}
+	return best, nil
+}
+
+func cropVisualTarget(observation contracts.Observation, screenshot []byte, target *visualTarget) ([]byte, [4]int, error) {
+	var bounds [4]int
+	box, err := resolveVisualRegion(observation, target)
+	if err != nil {
+		return nil, bounds, err
 	}
 	full, _, err := image.Decode(bytes.NewReader(screenshot))
 	if err != nil {
@@ -231,11 +309,14 @@ func cropVisualTarget(observation contracts.Observation, screenshot []byte, targ
 	// display px). Map them onto the screenshot's own pixel grid so archived
 	// screenshots that were downscaled still crop the right region.
 	scaleX, scaleY := boundsScreenshotScale(observation.Viewport, frame.Dx(), frame.Dy())
-	left := float64(box[0]) * scaleX
-	top := float64(box[1]) * scaleY
-	right := float64(box[2]) * scaleX
-	bottom := float64(box[3]) * scaleY
+	left := float64(box.Min.X) * scaleX
+	top := float64(box.Min.Y) * scaleY
+	right := float64(box.Max.X) * scaleX
+	bottom := float64(box.Max.Y) * scaleY
 	width, height := right-left, bottom-top
+	if target.ExpandRelativeTo == "viewport" {
+		width, height = float64(frame.Dx()), float64(frame.Dy())
+	}
 	if len(target.Expand) == 4 {
 		left -= width * target.Expand[0]
 		right += width * target.Expand[1]
@@ -680,6 +761,9 @@ func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[s
 	profile := profileFromObservation(string(c.device.Platform), raw.Viewport, raw.Screenshot)
 	facts := map[string]any{}
 	mergeProfileFacts(facts, profile)
+	if options.Target != nil {
+		facts["visualTarget"] = options.Target
+	}
 	updateFacts := func() {
 		encoded, _ := json.Marshal(facts)
 		assertion.Actual = string(encoded)

@@ -4454,6 +4454,55 @@
    ],
    "additionalProperties": false
   },
+  "VisualTarget": {
+   "type": "object",
+   "properties": {
+    "selector": {
+     "$ref": "shared.schema.json#/$defs/Selector"
+    },
+    "include": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "shared.schema.json#/$defs/Selector"
+     },
+     "description": "Include these unique visible elements in the same-frame bounding rectangle."
+    },
+    "enclosing": {
+     "$ref": "shared.schema.json#/$defs/Selector"
+    },
+    "expand": {
+     "type": "array",
+     "minItems": 4,
+     "maxItems": 4,
+     "items": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+     },
+     "description": "Left, right, top and bottom expansion fractions."
+    },
+    "expandRelativeTo": {
+     "type": "string",
+     "enum": [
+      "target",
+      "viewport"
+     ],
+     "description": "Expansion uses target dimensions by default, or the full viewport dimensions."
+    }
+   },
+   "required": [
+    "selector"
+   ],
+   "additionalProperties": false,
+   "not": {
+    "required": [
+     "include",
+     "enclosing"
+    ]
+   },
+   "description": "Use one element, the union with all included elements, or the smallest visible matching rectangle containing the selected element's center."
+  },
   "VisualCompareOptions": {
    "type": "object",
    "properties": {
@@ -4530,28 +4579,7 @@
      "description": "Regions excluded from comparison as fractions of the cropped image dimensions."
     },
     "target": {
-     "type": "object",
-     "properties": {
-      "selector": {
-       "$ref": "shared.schema.json#/$defs/Selector"
-      },
-      "expand": {
-       "type": "array",
-       "minItems": 4,
-       "maxItems": 4,
-       "items": {
-        "type": "number",
-        "minimum": 0,
-        "maximum": 1
-       },
-       "description": "Expansion fractions of the resolved element width or height in order left, right, top, bottom."
-      }
-     },
-     "required": [
-      "selector"
-     ],
-     "additionalProperties": false,
-     "description": "Resolve one element from the same observation captured for comparison and crop the current screenshot to its bounds before comparing with a component baseline."
+     "$ref": "#/$defs/VisualTarget"
     },
     "canonicalProfiles": {
      "type": "array",
@@ -4613,28 +4641,7 @@
    "type": "object",
    "properties": {
     "target": {
-     "type": "object",
-     "properties": {
-      "selector": {
-       "$ref": "shared.schema.json#/$defs/Selector"
-      },
-      "expand": {
-       "type": "array",
-       "minItems": 4,
-       "maxItems": 4,
-       "items": {
-        "type": "number",
-        "minimum": 0,
-        "maximum": 1
-       },
-       "description": "Expansion fractions of the resolved element width or height in order left, right, top, bottom."
-      }
-     },
-     "required": [
-      "selector"
-     ],
-     "additionalProperties": false,
-     "description": "Resolve one element from the same observation and crop the screenshot to its bounds before measuring."
+     "$ref": "#/$defs/VisualTarget"
     },
     "minStdDev": {
      "type": "number",
@@ -17556,27 +17563,7 @@
       "type": "string"
      },
      "target": {
-      "type": "object",
-      "required": [
-       "selector"
-      ],
-      "additionalProperties": false,
-      "properties": {
-       "selector": {
-        "type": "object",
-        "minProperties": 1
-       },
-       "expand": {
-        "type": "array",
-        "minItems": 4,
-        "maxItems": 4,
-        "items": {
-         "type": "number",
-         "minimum": 0,
-         "maximum": 1
-        }
-       }
-      }
+      "$ref": "#/$defs/VisualTarget"
      }
     },
     "additionalProperties": false,

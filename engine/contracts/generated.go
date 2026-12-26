@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "c42112d24a7bf220c103d3a5fd0d2486c0d43e239fcd1e0c3d23956253fdc7ba"
+const SchemaHash = "250180c3d914b1bc836c18d1b97e5e66a71ff119210a980b1bfd595e6da331de"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2439,17 +2439,24 @@ type VisualCompareOptions struct {
 	MaxDiffRatio      float64          `json:"maxDiffRatio,omitempty,omitzero"`
 	CropMargins       []float64        `json:"cropMargins,omitempty,omitzero"`
 	IgnoreRegions     []map[string]any `json:"ignoreRegions,omitempty,omitzero"`
-	Target            map[string]any   `json:"target,omitempty,omitzero"`
+	Target            VisualTarget     `json:"target,omitempty,omitzero"`
 	CanonicalProfiles []string         `json:"canonicalProfiles,omitempty,omitzero"`
 	AllowProfileSkip  bool             `json:"allowProfileSkip,omitempty,omitzero"`
 }
 type VisualHealthOptions struct {
-	Target           map[string]any   `json:"target,omitempty,omitzero"`
+	Target           VisualTarget     `json:"target,omitempty,omitzero"`
 	MinStdDev        float64          `json:"minStdDev,omitempty,omitzero"`
 	MaxDominantRatio float64          `json:"maxDominantRatio,omitempty,omitzero"`
 	MinUniqueColors  int64            `json:"minUniqueColors,omitempty,omitzero"`
 	MinContrast      float64          `json:"minContrast,omitempty,omitzero"`
 	IgnoreRegions    []map[string]any `json:"ignoreRegions,omitempty,omitzero"`
+}
+type VisualTarget struct {
+	Selector         Selector   `json:"selector"`
+	Include          []Selector `json:"include,omitempty,omitzero"`
+	Enclosing        Selector   `json:"enclosing,omitempty,omitzero"`
+	Expand           []float64  `json:"expand,omitempty,omitzero"`
+	ExpandRelativeTo string     `json:"expandRelativeTo,omitempty,omitzero"`
 }
 type WebAction struct {
 	App       string      `json:"app"`

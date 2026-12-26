@@ -50,19 +50,12 @@ func (s *Server) caseBaselineOperation(ctx context.Context, r contracts.APIReque
 			opts.SecondAttempt = decoded
 		}
 		if target := object(x, "target"); len(target) != 0 {
-			if selector, ok := target["selector"]; ok {
-				raw, marshalErr := json.Marshal(selector)
-				if marshalErr != nil {
-					return nil, errors.New("VISUAL_TARGET_INVALID")
-				}
-				opts.Selector = raw
+			raw, err := json.Marshal(target)
+			if err != nil {
+				return nil, errors.New("VISUAL_TARGET_INVALID")
 			}
-			if expand, ok := target["expand"]; ok {
-				decoded, decodeErr := decodeParams[[]float64](expand)
-				if decodeErr != nil {
-					return nil, errors.New("VISUAL_TARGET_EXPAND_INVALID")
-				}
-				opts.Expand = decoded
+			if err := opts.SetTarget(raw); err != nil {
+				return nil, err
 			}
 		}
 		candidate, err := s.Orchestrator.CaptureCaseBaseline(
