@@ -167,16 +167,8 @@ func (a *Authority) nativeObserve(ctx context.Context, id string, projection con
 		return providers.RawObservation{}, contracts.Device{}, err
 	}
 	options := providers.CaptureOptions{Keyboard: true, FollowForeground: device.Platform == "ios", ExternalRecovery: true}
-	deadline := time.Now().Add(providers.ObserveSettleWindow)
-	for {
-		native, err := a.providers[device.Platform].Observe(ctx, device, projection, options)
-		if err == nil {
-			return native, device, nil
-		}
-		if err = providers.SettleObservationConflict(ctx, deadline, err); err != nil {
-			return providers.RawObservation{}, device, err
-		}
-	}
+	native, err := providers.ObserveStable(ctx, a.providers[device.Platform], device, projection, options)
+	return native, device, err
 }
 
 func liveObservation(native providers.RawObservation) Observation {
