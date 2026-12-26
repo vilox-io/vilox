@@ -37,7 +37,8 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git fetch --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-          if ! git diff FETCH_HEAD -- engine/go.mod | grep -q '^[+-][[:space:]]*github.com/vilox-io/vilox-device '; then
+          if git diff --quiet FETCH_HEAD -- packaging/device_runtime.py &&
+             ! git diff FETCH_HEAD -- engine/go.mod | grep -q '^[+-][[:space:]]*github.com/vilox-io/vilox-device '; then
             echo 'Selected device module unchanged; skipping release verification'
             exit 0
           fi

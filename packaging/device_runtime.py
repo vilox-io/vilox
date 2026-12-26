@@ -33,12 +33,17 @@ def download(source, work):
 
     archive = release.release_names(version, 'darwin-arm64')[1]
     base = 'https://github.com/vilox-io/vilox-device/releases/download/v' + version + '/'
-    cache = os.environ.get('VILOX_DEVICE_ASSETS')
+    # Select one source for the whole release. A partial or invalid local
+    # release fails the build before any payload is copied into the plugin.
+    configured = os.environ.get('VILOX_DEVICE_ASSETS')
+    pinned = ROOT / '.toolchains' / 'downloads' / 'vilox-device' / ('v' + version)
+    cache = Path(configured) if configured else pinned
+    use_cache = bool(configured) or cache.exists()
 
     def fetch(name):
         target = work / name
-        if cache:
-            shutil.copyfile(Path(cache) / name, target)
+        if use_cache:
+            shutil.copyfile(cache / name, target)
             return target
         subprocess.run(['curl', '--proto', '=https', '--proto-redir', '=https', '-fsSL',
                         base + name, '-o', target], check=True)
