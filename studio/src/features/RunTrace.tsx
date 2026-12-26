@@ -456,10 +456,9 @@ export function RunTrace({
         runStart >= 0 &&
         step.attempt === steps[runStart].attempt &&
         step.index === steps[position - 1].index + 1;
-      if (!contiguous) flush(position - 1);
-      if (isQuietObserveStep(step, related)) {
-        if (runStart < 0) runStart = position;
-      }
+      const quiet = isQuietObserveStep(step, related);
+      if (!quiet || !contiguous) flush(position - 1);
+      if (quiet && runStart < 0) runStart = position;
     }
     flush(stepRows.length - 1);
   }

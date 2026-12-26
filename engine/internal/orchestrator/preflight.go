@@ -9,6 +9,7 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
@@ -47,6 +48,16 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 		result.Checks = append(result.Checks, contracts.RunPreflightCheck{
 			Code: code, Level: level, Message: message, DeviceID: deviceID, CaseID: caseID,
 		})
+	}
+	// Build source resolution enumerates every enabled workspace plugin
+	// before dispatch. Verify the installed packages without running commands.
+	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
+	if _, err := manager.WorkspacePlugins(ctx, workspace); err != nil {
+		level := "warning"
+		if o.Protocol != nil && (request.App.Build != "" || request.App.Commit != "") {
+			level = "blocked"
+		}
+		add(blockedReason(err, "PLUGIN_CHECK_FAILED"), level, "请核对工作区已启用的插件版本和本机安装状态", "", "")
 	}
 	inputs, err := collectRunInputs(w.Root, entries, definition)
 	if err != nil {
