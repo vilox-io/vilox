@@ -2397,6 +2397,10 @@
     "AttemptNetMockParams": {
       "type": "object",
       "properties": {
+        "replace": {
+          "type": "boolean",
+          "description": "Replace all temporary registrations of this attempt after validating the new rules. An explicit empty rules array clears them. Declared case and scene rules are preserved."
+        },
         "rules": {
           "type": "array",
           "items": {

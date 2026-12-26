@@ -105,6 +105,11 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 }
 
 func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operation string, params map[string]any) stepOutcome {
+	switch operation {
+	case "net.mock", "net.unmock", "net.replay":
+		c.mockMu.Lock()
+		defer c.mockMu.Unlock()
+	}
 	if o.Net != nil {
 		if err := o.Net.CheckIOSSimulatorProxy(ctx, c.device); err != nil {
 			return stepOutcome{Err: err}

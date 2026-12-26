@@ -5,7 +5,7 @@ import "github.com/vilox-io/vilox/sdk/types"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "9881e587777fe911e1538a158754d5f20d6550434cb199cbe9336608d7d3935b"
+const SchemaHash = "c42112d24a7bf220c103d3a5fd0d2486c0d43e239fcd1e0c3d23956253fdc7ba"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -473,6 +473,7 @@ type AttemptNetMock struct {
 	Params    AttemptNetMockParams `json:"params"`
 }
 type AttemptNetMockParams struct {
+	Replace    bool            `json:"replace,omitempty,omitzero"`
 	Rules      []NetworkRule   `json:"rules,omitempty,omitzero"`
 	Selections []MockSelection `json:"selections,omitempty,omitzero"`
 }

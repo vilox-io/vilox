@@ -68,6 +68,7 @@ type cellRun struct {
 	traceClosed    bool
 	observations   map[string]contracts.Observation
 	rules          []netplane.Rule
+	mockMu         sync.Mutex
 	mocks          []mockRegistration
 	recordings     map[string]*networkRecordingState
 	evidence       []string

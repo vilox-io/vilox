@@ -558,8 +558,14 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 		}
 		rules = append(rules, named...)
 	}
+	replace, _ := params["replace"].(bool)
 	if len(rules) == 0 {
-		return stepOutcome{Err: errors.New("MOCK_RULES_REQUIRED")}
+		if !replace || params["rules"] == nil || params["selections"] != nil {
+			return stepOutcome{Err: errors.New("MOCK_RULES_REQUIRED")}
+		}
+		c.mocks = nil
+		c.applyMocks()
+		return stepOutcome{Value: map[string]any{"version": "1"}}
 	}
 	if err := netplane.ValidateRules(ctx, rules); err != nil {
 		return stepOutcome{Err: err}
@@ -568,6 +574,11 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 		return stepOutcome{Err: err}
 	}
 	registration := mockRegistration{id: store.ID("mock"), rules: rules}
+	// Publish exactly once. A validation or capture error leaves the current
+	// registration set and the device's active rule table intact.
+	if replace {
+		c.mocks = nil
+	}
 	c.mocks = append(c.mocks, registration)
 	total := c.applyMocks()
 	return stepOutcome{Value: map[string]any{
@@ -598,7 +609,7 @@ func (o *Orchestrator) networkUnmock(ctx context.Context, c *cellRun, params map
 	}
 	c.mocks = remaining
 	c.applyMocks()
-	return stepOutcome{Value: map[string]any{"mockId": id}}
+	return stepOutcome{Value: map[string]any{"mockId": id, "version": "1"}}
 }
 
 // applyMocks makes the case's declared rules plus every live registration the

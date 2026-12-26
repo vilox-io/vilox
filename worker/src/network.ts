@@ -88,11 +88,24 @@ export class NetworkRequestExpectation {
 }
 export function createNetworkScope() {
   const registrations = new Set<NetworkMockHandle>();
+  const retired = new WeakMap<NetworkMockHandle, NetworkMockMutation>();
+  // Start, replace, replay and stop share one ordered stream. A rejected
+  // request does not retire handles or prevent their later cleanup.
+  let tail = Promise.resolve();
+  function mutate<T>(action: () => Promise<T>): Promise<T> {
+    return ownOperation(() => {
+      const job = tail.then(action);
+      tail = job.then(() => undefined, () => undefined);
+      return job;
+    });
+  }
   const trackMock = (registration: NetworkMockRegistration): NetworkMockHandle => {
     let stopped: Promise<NetworkMockMutation> | undefined;
     const handle: NetworkMockHandle = { ...registration, stop: () => {
-      if (!stopped) stopped = ownOperation(async () => {
-        const value=await sendOperation<NetworkMockMutation>("net.unmock", { mockId: registration.mockId });
+      if (!stopped) stopped = mutate(async () => {
+        const replacement = retired.get(handle);
+        if (replacement) return replacement;
+        const value = await sendOperation<NetworkMockMutation>("net.unmock", { mockId: registration.mockId });
         registrations.delete(handle);
         return value;
       });
@@ -111,13 +124,20 @@ export function createNetworkScope() {
     options?: NetworkMockOptions,
   ): Promise<NetworkMockHandle | undefined> {
     const replace = (typeof responseNameOrOptions === "string" ? options : responseNameOrOptions)?.replace === true;
-    return ownOperation(async () => {
-      if (replace) await Promise.all([...registrations].map(handle => handle.stop()));
-      if (replace && Array.isArray(input) && input.length === 0) return;
+    return mutate(async () => {
       const params = typeof input === "string"
         ? { selections: [{ ruleName: input, responseName: responseNameOrOptions as string }] }
         : { rules: input };
-      return trackMock(await op<NetworkMockRegistration>("net.mock", params));
+      const result = await op<(NetworkMockRegistration & NetworkMockMutation) | NetworkMockMutation>(
+        "net.mock", replace ? { ...params, replace: true } : params,
+      );
+      if (replace) {
+        for (const handle of registrations) retired.set(handle, { version: result.version });
+        registrations.clear();
+      }
+      if ("mockId" in result) return trackMock(result);
+      if (replace && Array.isArray(input) && input.length === 0) return;
+      throw new OpError("MOCK_REGISTRATION_MISSING", {});
     });
   }
   return {
@@ -137,7 +157,7 @@ export function createNetworkScope() {
     decode: (flowId: string, decoder: Omit<AttemptNetDecodeParams, "flowId">, options: {signal?: AbortSignal} = {}): Promise<NetworkFlowDecodeResult> =>
       ownOperation(() => sendOperation<NetworkFlowDecodeResult>("net.decode", {flowId, ...decoder}, readSignal(options.signal))),
     mock,
-    replay: (assetPath: string): Promise<NetworkMockHandle> => ownOperation(async () => {
+    replay: (assetPath: string): Promise<NetworkMockHandle> => mutate(async () => {
       asset(assetPath);
       return trackMock(await op<NetworkMockRegistration>("net.replay", {assetPath}));
     }),
