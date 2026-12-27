@@ -2,12 +2,14 @@
 import argparse
 from collections import Counter
 from datetime import datetime
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 
@@ -473,7 +475,10 @@ def verify_lab_inputs(lab, run_dir, suite, run_id):
     revision = suite["labRevision"]
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise SystemExit("Invalid Lab revision")
-    if audit_json(run_dir / "run.json").get("runId") != run_id:
+    record = audit_json(run_dir / "run.json")
+    if record.get("snapshot", {}).get("runtime", {}).get("buildId") != suite["buildId"]:
+        raise SystemExit("Raw run and Lab inventory belong to different builds")
+    if record.get("runId") != run_id:
         raise SystemExit("The input archive belongs to another run")
     inputs = run_dir / "inputs"
     tests = audit_json(inputs / "snapshot.json")["manifest"]
@@ -595,9 +600,143 @@ def check(receipt, candidate):
             raise SystemExit(f"{role}: automation P95 {stats['p95Ms']} ms exceeds {limit} ms")
 
 
+def checked_summary(candidate, suite, report, lab, run_dir):
+    cases = suite["cases"]
+    if suite["buildId"] != candidate["buildId"] or not cases or len(cases) != len(set(cases)):
+        raise SystemExit("Expected a unique Lab case list from this candidate")
+    receipt = summarize(report, candidate, cases, suite.get("scope"))
+    verify_lab_inputs(lab, run_dir, suite, receipt["runId"])
+    receipt["inventorySha256"] = inventory_digest(cases)
+    receipt["labRevision"] = suite["labRevision"]
+    check(receipt, candidate)
+    return receipt
+
+
+def run_candidate(args, candidate, inventory, report):
+    """Check the actual running installation before asking Lab to execute once."""
+    if not (args.runtime and args.workspace and args.device and args.vilox):
+        raise SystemExit("Missing report. To start Lab supply --runtime, --vilox, --workspace and --device")
+    scope, roles = acceptance_scope(args.scope, candidate["version"])
+    runtime = args.runtime.resolve()
+    manifest = audit_json(runtime / "manifest.json")
+    cli = args.vilox.resolve()
+    version = json.loads(subprocess.check_output([cli, "version"]))
+    selected = version.get("runtime", {})
+    daemon = version.get("daemon", {})
+    for record in (manifest, selected, daemon):
+        if (record.get("buildId"), record.get("version")) != (candidate["buildId"], candidate["version"]):
+            raise SystemExit("Runtime, selected installation and running Engine must match the verified candidate")
+    if (daemon.get("phase") != "ready" or version.get("version") != candidate["version"]
+            or not manifest.get("installationId") or manifest["installationId"] != selected.get("installationId")
+            or version.get("schemaHash") != daemon.get("schemaHash")
+            or version.get("protocolVersion") != daemon.get("protocolVersion")):
+        raise SystemExit("Start the verified candidate with its own CLI and isolated Engine before acceptance")
+
+    workspaces = json.loads(subprocess.check_output([cli, "workspace", "list"]))
+    if not any(w["workspaceId"] == args.workspace and Path(w["root"]).resolve() == args.lab.resolve()
+               for w in workspaces):
+        raise SystemExit("--workspace must point to the supplied Lab checkout")
+    listing = json.loads(subprocess.check_output([cli, "device", "list"]))
+    devices = {d["deviceId"]: d for d in listing["devices"]}
+    targets = [devices.get(key, {}) for key in args.device]
+    if len(targets) != len(roles) or {f'{d.get("platform")}/{d.get("kind")}' for d in targets} != roles:
+        raise SystemExit("Select one device per required role: " + ", ".join(sorted(roles)))
+    if any(d.get("state") != "idle" or not d.get("ready") for d in targets):
+        raise SystemExit("Prepare the selected devices and wait for them to be idle before acceptance")
+
+    suite = collect(runtime, args.lab, scope)
+    if len(suite["cases"]) != BASELINE_CASE_COUNT or inventory_digest(suite["cases"]) != BASELINE_CASE_DIGEST:
+        raise SystemExit("Lab selection differs from the reviewed inventory")
+    files = sorted({case.rsplit("#", 1)[0] for case in suite["cases"]})
+    command = [sys.executable, "run.py", "--vilox", cli, "--workspace", args.workspace,
+               "--state", args.stage / "lab-backend", "--output", report]
+    for device in args.device:
+        command.extend(["--device", device])
+    for file in files:
+        command.extend(["--case", file])
+    if args.no_build:
+        command.append("--no-build")
+
+    # Leave the inventory in place after interruption to prevent resubmission.
+    with inventory.open("x") as stream:
+        json.dump(suite, stream, indent=2)
+    with (args.stage / "lab.log").open("x") as log:
+        result = subprocess.run(command, cwd=args.lab, stdout=log, stderr=subprocess.STDOUT)
+    if result.returncode and not report.is_file():
+        raise SystemExit(f"Lab exited with status {result.returncode}. Inspect {args.stage / 'lab.log'}")
+    return result.returncode
+
+
+def qualify(args):
+    """Produce the promotion receipt from one report, including offline rechecks."""
+    args.stage = args.stage.resolve()
+    candidate = audit_json(args.stage / "verify.json")
+    verified = subprocess.check_output([sys.executable, Path(__file__).with_name("release.py"),
+                                        "verify", "--assets", args.stage / "release"])
+    if json.loads(verified) != candidate:
+        raise SystemExit("Release assets differ from the pinned verification")
+    inventory = args.stage / "lab-cases.json"
+    saved = args.stage / "lab-report.json"
+    accepted = args.stage / "acceptance.json"
+    report = args.report or saved
+    runner_status = 0
+    if args.report is None and not report.exists():
+        if args.run_dir or inventory.exists() or accepted.exists() or (args.stage / "lab.log").exists():
+            raise SystemExit("Check the earlier run and supply its existing report with --report")
+        if args.scope == "simulators-v0.4.1":
+            raise SystemExit("The v0.4.1 preflight scope cannot be promoted")
+        runner_status = run_candidate(args, candidate, inventory, report)
+
+    suite = audit_json(inventory)
+    if suite.get("scope") == "simulators-v0.4.1":
+        raise SystemExit("The v0.4.1 preflight scope cannot be promoted")
+    if args.scope and args.scope != suite.get("scope"):
+        raise SystemExit("Requested scope differs from the recorded inventory")
+    data = audit_json(report)
+    run_id = (data.get("run") or {}).get("runId")
+    if not isinstance(run_id, str) or not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", run_id):
+        raise SystemExit("Invalid Lab run ID")
+    if args.report and saved.exists() and data != audit_json(saved):
+        raise SystemExit("This stage already contains a different Lab report")
+    previous = audit_json(accepted) if accepted.exists() else None
+    if previous is not None and previous.get("runId") != run_id:
+        raise SystemExit("This stage already accepted a different Lab run")
+    run_dir = args.run_dir or args.lab / "runs" / run_id
+    audit = audit_run(argparse.Namespace(report=report, run_dir=run_dir, baseline=None))
+    (args.stage / "quality.json").write_text(json.dumps(audit, indent=2) + "\n")
+    if runner_status:
+        raise SystemExit(f"Lab exited with status {runner_status}. Inspect {args.stage / 'quality.json'}")
+    receipt = checked_summary(candidate, suite, data, args.lab, run_dir)
+    if previous is not None and previous != receipt:
+        raise SystemExit("Rechecked receipt differs from the accepted result")
+    if not saved.exists():
+        save_json(saved, data)
+    if previous is None:
+        save_json(accepted, receipt)
+    print(f'Accepted {run_id} for build {receipt["buildId"]}: {receipt["passed"]} passed')
+
+
+def save_json(path, data):
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        json.dump(data, stream, separators=(",", ":"))
+        stream.write("\n")
+    os.replace(stream.name, path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    qualification = commands.add_parser("qualify", help="Check a release candidate once or reuse its existing report")
+    qualification.add_argument("--stage", type=Path, required=True, help="Directory containing release/ and verify.json")
+    qualification.add_argument("--lab", type=Path, required=True, help="Independent Lab checkout")
+    qualification.add_argument("--scope", choices=sorted(ACCEPTANCE_SCOPES))
+    qualification.add_argument("--runtime", type=Path, help="Installed candidate runtime")
+    qualification.add_argument("--vilox", type=Path, help="CLI launcher for the isolated Engine")
+    qualification.add_argument("--workspace", help="Lab workspace ID")
+    qualification.add_argument("--device", action="append", help="One prepared device ID per required role")
+    qualification.add_argument("--no-build", action="store_true", help="Use already verified Lab fixture builds")
+    qualification.add_argument("--report", type=Path, help="Check this existing report offline, without starting Lab")
+    qualification.add_argument("--run-dir", type=Path, help="Archived raw run directory for an existing report")
     inventory = commands.add_parser("collect")
     inventory.add_argument("--runtime", type=Path, required=True)
     inventory.add_argument("--lab", type=Path, required=True, help="Independent Lab checkout")
@@ -615,6 +754,14 @@ def main():
     for command in (summary, commands.add_parser("check")):
         command.add_argument("--verify", type=Path, required=True, help="release.py verify output")
     args = parser.parse_args()
+    if args.command == "qualify":
+        with (args.stage / "verify.json").open() as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise SystemExit("Qualification is already running in this stage")
+            qualify(args)
+        return
     if args.command == "collect":
         print(json.dumps(collect(args.runtime, args.lab, args.scope), indent=2))
         return
@@ -629,19 +776,11 @@ def main():
         if receipt.get("scope") == "simulators-v0.4.1":
             raise SystemExit("The v0.4.1 simulator summary is for preflight only. Supply the full Lab run for promotion.")
     else:
-        suite = json.loads(args.suite.read_text())
-        cases = suite["cases"]
-        if suite["buildId"] != candidate["buildId"] or not cases or len(cases) != len(set(cases)):
-            raise SystemExit("Expected a unique Lab case list from this candidate")
-        receipt = summarize(json.loads(args.report.read_text()), candidate, cases, suite.get("scope"))
-        verify_lab_inputs(args.lab, args.run_dir, suite, receipt["runId"])
-        receipt["inventorySha256"] = inventory_digest(cases)
-        receipt["labRevision"] = suite["labRevision"]
-    check(receipt, candidate)
-    if args.command == "check":
-        print(f'Lab `{receipt["labRevision"]}` · run `{receipt["runId"]}` · {receipt["passed"]} passed · build `{candidate["buildId"]}` · SHA-256 `{candidate["sha256"]}`')
-    else:
+        receipt = checked_summary(candidate, audit_json(args.suite), audit_json(args.report), args.lab, args.run_dir)
         print(json.dumps(receipt, separators=(",", ":")))
+        return
+    check(receipt, candidate)
+    print(f'Lab `{receipt["labRevision"]}` · run `{receipt["runId"]}` · {receipt["passed"]} passed · build `{candidate["buildId"]}` · SHA-256 `{candidate["sha256"]}`')
 
 
 if __name__ == "__main__":

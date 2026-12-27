@@ -206,48 +206,84 @@ RELEASE_TAG="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["
 ```
 
 Stop if verification fails. Do not substitute a locally rebuilt archive:
-BuildID and mobile artifact version codes are unique per build, so approval
-belongs to the downloaded bytes. For pre-release checks, install or update
+Each build has its own build ID. Approval belongs to the downloaded bytes. For pre-release checks, install or update
 from the verified archive payload only in isolated runtime and state
 directories, run device acceptance on that installation, and record the
 managed runtime's `active.json` `version`, `buildId`, and `installationId`.
 
-Run the full [Vilox Lab suite](https://github.com/vilox-io/vilox-lab#run-cases) on the verified installation.
-Set `LAB_ROOT` to the clean Lab checkout, `VILOX_RUNTIME` to the verified
-candidate runtime, and `LAB_REPORT` to the report from one concurrent run
-with one simulator and one physical device per platform. The inventory is
-collected at acceptance time. The summary records the Lab revision and the
-digest of the reviewed test identities alongside the product build and archive.
+### One full Lab run per release candidate
+
+During development, exercise affected cases and run the normal PR checks.
+Use the downloaded candidate for the full matrix. A performance investigation
+can add a separate previous-version baseline. A normal release only needs the
+candidate run.
+
+Set `LAB_ROOT` to a clean [Vilox Lab checkout](https://github.com/vilox-io/vilox-lab),
+`LAB_WORKSPACE` to its workspace ID, and `VILOX_RUNTIME` to the installed directory
+containing the verified manifest. Start and prepare the isolated candidate using
+the same launcher that Lab will call. For example, create this launcher in the
+private stage with the environment variables exported for the session.
 
 ```sh
-python3 packaging/acceptance.py collect --runtime "$VILOX_RUNTIME" --lab "$LAB_ROOT" > "$STAGE/lab-cases.json"
-python3 packaging/acceptance.py audit --report "$LAB_REPORT" \
-  --run-dir "$LAB_RUN_DIR" > "$STAGE/quality.json"
-python3 packaging/acceptance.py summary --verify "$STAGE/verify.json" \
-  --suite "$STAGE/lab-cases.json" --lab "$LAB_ROOT" --run-dir "$LAB_RUN_DIR" \
-  --report "$LAB_REPORT" > "$STAGE/acceptance.json"
+export VILOX_RUNTIME_ROOT VILOX_RUNTIME
+export CANDIDATE_STATE="$STAGE/state"
+cat > "$STAGE/candidate-cli" <<'SH'
+#!/bin/sh
+set -eu
+exec "${VILOX_RUNTIME:?}/bin/vilox" --state "${CANDIDATE_STATE:?}" "$@"
+SH
+chmod 700 "$STAGE/candidate-cli"
+"$STAGE/candidate-cli" version
 ```
 
-Set `LAB_RUN_DIR` to the raw directory for this run before running the commands.
-The summary compares archived test identities and input files with the independent Lab revision recorded during collection.
-For a per-case comparison, add `--baseline /path/to/previous/run` to the audit.
-Review slow cells, unexpected errors and missing logs in `quality.json` even
-when the aggregate P95 passes. Keep this diagnostic report local.
+Set `CANDIDATE_STATE` to the actual isolated state path if it differs. The
+launcher must select the same runtime installation and running Engine used for
+preparation. Coordinate access to shared simulators before starting the Engine.
 
 ### Version-scoped acceptance
 
-The default above is the strict matrix: one simulator and one physical device
-per platform. A release may instead use a scope named in
-`ACCEPTANCE_SCOPES` in `packaging/acceptance.py`, where each scope is bound to
-exactly one candidate version. For v0.5.1, use `simulators-v0.5.1` to promote
-a candidate after one complete run of the 65 reviewed cases on each of the
-Android, iOS and HarmonyOS simulators. All 195 cells must pass. Declare the
-scope when collecting the inventory from the verified candidate.
+The default scope requires a simulator and a physical device for each platform.
+A version-specific scope listed in `ACCEPTANCE_SCOPES` selects the approved
+matrix for that version. For example, Vilox 0.5.1 accepts one Android, one iOS
+and one HarmonyOS simulator. All 195 cells must pass together.
 
 ```sh
-python3 packaging/acceptance.py collect --runtime "$VILOX_RUNTIME" --lab "$LAB_ROOT" \
-  --scope simulators-v0.5.1 > "$STAGE/lab-cases.json"
+python3 packaging/acceptance.py qualify --stage "$STAGE" --lab "$LAB_ROOT" \
+  --runtime "$VILOX_RUNTIME" --vilox "$STAGE/candidate-cli" \
+  --workspace "$LAB_WORKSPACE" --scope simulators-v0.5.1 \
+  --device "$ANDROID_ID" --device "$IOS_ID" --device "$HARMONY_ID"
 ```
+
+Use the scope declared for the release. For the default matrix omit `--scope`
+and supply six `--device` arguments. Lab builds its fixture apps by default.
+Use `--no-build` only when the fixture artifacts have already been verified
+against the same revision.
+
+The command verifies the archive against the signed checksums and compares the result
+with `verify.json`, checks the
+selected build, ready Engine, device roles and reviewed case inventory, then
+invokes Lab's own `run.py`. It saves `lab-cases.json`, `lab-report.json`,
+`quality.json` and, on success, `acceptance.json`. Review the local quality
+report for slow cells, unexpected errors and missing logs. Keep the raw run
+under `$LAB_ROOT/runs/` for review. The acceptance receipt is the only Lab
+file supplied to promotion.
+
+Recheck the same report without the CLI, Engine or devices:
+
+```sh
+python3 packaging/acceptance.py qualify --stage "$STAGE" --lab "$LAB_ROOT"
+```
+
+If the command was interrupted after submission, check the original run before
+taking any further action. Supply its saved report with `--report PATH` and, if
+the raw directory moved, `--run-dir PATH`. An existing inventory without a
+report prevents another submission. A failed run remains available for
+diagnosis. Use a fresh stage for a new candidate or a deliberate new attempt
+after resolving a failure.
+
+The individual `collect`, `audit`, `summary` and `check` commands remain available.
+For per-case comparisons, pass `--baseline /path/to/previous/run` to `audit` with
+the existing report and raw run directory.
 
 The v0.4.0, v0.4.2 and v0.5.0 scopes use the same three roles with their corresponding version names.
 For the 0.4.1 simulator preflight, collect with `--scope simulators-v0.4.1`
