@@ -244,13 +244,13 @@ preparation. Coordinate access to shared simulators before starting the Engine.
 
 The default scope requires a simulator and a physical device for each platform.
 A version-specific scope listed in `ACCEPTANCE_SCOPES` selects the approved
-matrix for that version. For example, Vilox 0.5.1 accepts one Android, one iOS
+matrix for that version. For example, Vilox 0.6.0 accepts one Android, one iOS
 and one HarmonyOS simulator. All 195 cells must pass together.
 
 ```sh
 python3 packaging/acceptance.py qualify --stage "$STAGE" --lab "$LAB_ROOT" \
   --runtime "$VILOX_RUNTIME" --vilox "$STAGE/candidate-cli" \
-  --workspace "$LAB_WORKSPACE" --scope simulators-v0.5.1 \
+  --workspace "$LAB_WORKSPACE" --scope simulators-v0.6.0 \
   --device "$ANDROID_ID" --device "$IOS_ID" --device "$HARMONY_ID"
 ```
 
@@ -285,7 +285,7 @@ The individual `collect`, `audit`, `summary` and `check` commands remain availab
 For per-case comparisons, pass `--baseline /path/to/previous/run` to `audit` with
 the existing report and raw run directory.
 
-The v0.4.0, v0.4.2 and v0.5.0 scopes use the same three roles with their corresponding version names.
+The v0.4.0, v0.4.2, v0.5.0 and v0.5.1 scopes use the same three roles with their corresponding version names.
 For the 0.4.1 simulator preflight, collect with `--scope simulators-v0.4.1`
 and save the inventory and summary separately. The promotion command rejects
 this preflight summary. Collect without a scope for the full six-device run.

@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "8becbdf073f44645e6116a9607cf5fa3592465d7ffbd720a84393669249a07af"
+const SchemaHash = "b34385fbc5629ea0affdcb18ee3c7e7005086c6796b7b2a57be87cc009294c9a"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1192,6 +1192,17 @@ type DeviceTiming struct {
 	Phase        string         `json:"phase"`
 	DurationMs   int64          `json:"durationMs"`
 }
+type DiagnosisGroup struct {
+	Category      string          `json:"category"`
+	Code          string          `json:"code"`
+	Action        string          `json:"action"`
+	AssertionKind string          `json:"assertionKind"`
+	Step          int64           `json:"step"`
+	Gaps          []string        `json:"gaps"`
+	Members       []RunCell       `json:"members"`
+	NextCheck     string          `json:"nextCheck"`
+	Comparison    TraceDifference `json:"comparison"`
+}
 type DiscoveryFailure struct {
 	Platform    string `json:"platform"`
 	DebugTarget string `json:"debugTarget,omitempty,omitzero"`
@@ -1437,6 +1448,12 @@ type HostRouteFlowSource struct {
 	AttachmentID   string `json:"attachmentId"`
 	ConnectionID   string `json:"connectionId"`
 	SourceStrength string `json:"sourceStrength"`
+}
+type InputComparison struct {
+	Source       string   `json:"source"`
+	Dependencies string   `json:"dependencies"`
+	ChangedPaths []string `json:"changedPaths"`
+	UnknownPaths []string `json:"unknownPaths"`
 }
 type InstalledApp = device.InstalledApp
 type InstalledPlugin struct {
@@ -2286,6 +2303,14 @@ type RunDeviceSnapshot struct {
 	Connection string         `json:"connection,omitempty,omitzero"`
 	App        map[string]any `json:"app,omitempty,omitzero"`
 }
+type RunDiagnosis struct {
+	RunID     string                     `json:"runId"`
+	Groups    []DiagnosisGroup           `json:"groups"`
+	Inputs    map[string]InputComparison `json:"inputs"`
+	Devices   []RunDeviceSnapshot        `json:"devices"`
+	AppBuild  string                     `json:"appBuild"`
+	AppCommit string                     `json:"appCommit"`
+}
 type RunFlowCell struct {
 	RunID    string `json:"runId"`
 	CaseID   string `json:"caseId"`
@@ -2793,4 +2818,5 @@ var Methods = map[string]MethodInfo{
 	"run.manage":             {"run", true, false, "required", "run manage", "vilox_run", "run", "Inspect run storage, pin runs against cleanup, unpin or remove finished runs.", "rpc", true},
 	"workspace.setDataScope": {"control.manual", true, true, "required", "workspace set-data-scope", "", "", "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.", "rpc", false},
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
+	"run.diagnose":           {"view", false, false, "optional", "run diagnose", "vilox_run", "view", "Compare frozen case inputs with the workspace and group unresolved matrix cells by observed failure signals. The first member is representative. Use run.triage for its evidence. Groups do not establish common causes.", "rpc", false},
 }
