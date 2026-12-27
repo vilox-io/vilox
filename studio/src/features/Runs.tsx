@@ -15,6 +15,7 @@ import {
   RotateCcw,
   Search,
   SquareCode,
+  Target,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -91,6 +92,7 @@ import { RunManagement } from "./RunManagement";
 import { RunTrends } from "./RunTrends";
 import { RunComparison } from "./RunComparison";
 import { RunLauncher } from "./RunLauncher";
+import { RunImpactDialog } from "./RunImpact";
 import { PluginActions } from "./plugins/PluginActions";
 import { FlowInspector } from "./mock/FlowInspector";
 import type { CaptureFlowSummary } from "./mock/rpc";
@@ -1682,6 +1684,7 @@ export default function RunsPage() {
   const [deviceMapOpen, setDeviceMapOpen] = useState(false);
   const [deviceMapMode, setDeviceMapMode] = useState<"current" | "reproduce">("reproduce");
   const [deviceMapDraft, setDeviceMapDraft] = useState<Record<string, string>>({});
+  const [impactOpen, setImpactOpen] = useState(false);
   const bundleInput = useRef<HTMLInputElement>(null);
   const [sourcePath, setSourcePath] = useState("");
   const [sourceRunId, setSourceRunId] = useState("");
@@ -1722,6 +1725,7 @@ export default function RunsPage() {
     setCancelOpen(false);
     setDeviceMapOpen(false);
     setDeviceMapDraft({});
+    setImpactOpen(false);
   }, [workspace]);
 
   useEffect(() => {
@@ -2470,6 +2474,16 @@ export default function RunsPage() {
                 {rerunBusy ? "提交中…" : "按原输入复跑"}
               </Button>
             )}
+            {selectedRun && !active && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Target size={15} strokeWidth={1.75} />}
+                onClick={() => setImpactOpen(true)}
+              >
+                精准回归
+              </Button>
+            )}
             <Button
               variant="primary"
               size="sm"
@@ -2909,6 +2923,19 @@ export default function RunsPage() {
           <EmptyState title="没有源码" description="这个用例文件没有可显示的源码。" />
         )}
       </Drawer>
+      {selectedRun && impactOpen && (
+        <RunImpactDialog
+          key={runScopeKey(detailWorkspace || workspace, selectedRun.runId)}
+          workspaceId={detailWorkspace || workspace}
+          runId={selectedRun.runId}
+          devices={deviceList}
+          onClose={() => setImpactOpen(false)}
+          onStarted={(workspaceId, runId) => {
+            focusRun(workspaceId, runId);
+            if (workspaceId === workspace) bump();
+          }}
+        />
+      )}
       <Dialog
         open={deviceMapOpen}
         onClose={() => {

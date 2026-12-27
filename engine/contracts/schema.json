@@ -9291,6 +9291,54 @@
       ],
       "additionalProperties": false
     },
+    "ImpactItem": {
+      "type": "object",
+      "properties": {
+        "caseId": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "selected": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "source",
+              "dependency",
+              "unverified",
+              "previousFailure",
+              "added",
+              "removed",
+              "notApplicable",
+              "unchanged"
+            ]
+          }
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "caseId",
+        "deviceId",
+        "title",
+        "selected",
+        "reasons",
+        "paths"
+      ],
+      "additionalProperties": false
+    },
     "InputComparison": {
       "type": "object",
       "properties": {
@@ -18083,6 +18131,58 @@
       ],
       "additionalProperties": false
     },
+    "RunImpact": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImpactItem"
+          }
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deviceIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunCellRef"
+          }
+        },
+        "appId": {
+          "type": "string"
+        },
+        "app": {
+          "$ref": "#/$defs/RunApp"
+        },
+        "scene": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "items",
+        "cases",
+        "deviceIds",
+        "cells",
+        "appId",
+        "app",
+        "scene"
+      ],
+      "additionalProperties": false
+    },
     "RunPlan": {
       "type": "object",
       "properties": {
@@ -22150,7 +22250,7 @@
           },
           "deviceIds": {
             "type": "array",
-            "description": "Device IDs; each case runs once per device.",
+            "description": "Selected device IDs. By default each case runs once per applicable device.",
             "items": {
               "type": "string"
             }
@@ -22188,6 +22288,14 @@
                 "type": "string"
               }
             }
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RunCellRef"
+            },
+            "minItems": 1,
+            "description": "Exact caseId and deviceId pairs. Must cover the selected cases and devices. Omit for the full matrix."
           }
         },
         "required": [
@@ -22226,7 +22334,7 @@
           },
           "deviceIds": {
             "type": "array",
-            "description": "Device IDs; each case runs once per device.",
+            "description": "Selected device IDs. By default each case runs once per applicable device.",
             "items": {
               "type": "string"
             }
@@ -22285,6 +22393,14 @@
                 "type": "string"
               }
             }
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RunCellRef"
+            },
+            "minItems": 1,
+            "description": "Exact caseId and deviceId pairs. Must cover the selected cases and devices. Omit for the full matrix."
           }
         },
         "required": [
@@ -25647,6 +25763,37 @@
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/RunDiagnosis"
+      }
+    },
+    "run.impact": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Completed reference run ID."
+          },
+          "includeWorkspace": {
+            "type": "boolean",
+            "description": "Also collect new files for the same application in this workspace."
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "run impact",
+      "mcp": "vilox_run",
+      "description": "Evaluate current TypeScript tests against the frozen run and preview affected cells on its devices. Pass nonempty cases, deviceIds and cells with the app settings to run.preflight before run.start. This preview never dispatches a run.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/RunImpact"
       }
     }
   },

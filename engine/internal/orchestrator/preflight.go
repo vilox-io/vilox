@@ -40,6 +40,9 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 	if err != nil {
 		return result, err
 	}
+	if err := validateRunCells(request, cases); err != nil {
+		return result, err
+	}
 
 	tests := make(map[string]workersup.ManifestTest, len(definition.Manifest))
 	for _, test := range definition.Manifest {
@@ -115,6 +118,9 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 		checkedApps := map[string]bool{}
 		for _, item := range cases {
 			pair := rundir.CellRef{CaseID: item.CaseID, DeviceID: id}
+			if !cellInSet(request.Cells, item.CaseID, id) {
+				continue
+			}
 			test, ok := tests[item.TestID]
 			if !ok {
 				add("RUN_CASE_NOT_COLLECTED", "blocked", "用例未注册，请检查用例选择", id, item.CaseID)

@@ -10,6 +10,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 	"github.com/vilox-io/vilox/engine/internal/recording"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
 func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
@@ -24,6 +25,8 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		attempt = n
 	}
 	switch r.Method {
+	case "run.impact":
+		return s.Orchestrator.ImpactFileRun(ctx, ws, str(x, "runId"), boolean(x, "includeWorkspace"))
 	case "run.diagnose":
 		return s.Orchestrator.DiagnoseFileRun(ctx, ws, str(x, "runId"))
 	case "run.triage":
@@ -113,6 +116,18 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			Cases: stringsParam(x, "cases"), Devices: stringsParam(x, "deviceIds"), Kind: str(x, "kind"),
 			AppID: str(x, "appId"), Repeat: repeat, Order: str(x, "order"), Seed: seed, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
 			RequireDevicesIdle: boolean(x, "requireDevicesIdle"),
+		}
+		if value, exists := x["cells"]; exists {
+			decoded, err := decodeRunCells(value)
+			if err != nil {
+				return nil, err
+			}
+			if len(decoded) == 0 {
+				return nil, errors.New("RUN_CELLS_EMPTY")
+			}
+			for _, cell := range decoded {
+				request.Cells = append(request.Cells, rundir.CellRef(cell))
+			}
 		}
 		if r.Method == "run.preflight" {
 			return s.Orchestrator.PreflightFiles(ctx, ws, request)

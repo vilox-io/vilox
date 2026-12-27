@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- Preview affected tests on a completed run's devices in Studio, CLI and MCP. Review changed inputs, previously unresolved cells, new tests, removals and platform exclusions before starting a regression run.
+- Send the exact same nonempty cell selection to `run preflight` and `run start`. Existing callers can continue to omit cells for the full matrix.
+
 ## 0.6.0
 
 - Compare archived inputs with current workspace files and inspect recorded app and device versions in Studio, CLI and MCP.

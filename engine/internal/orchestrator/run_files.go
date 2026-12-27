@@ -386,6 +386,9 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if err != nil {
 		return "", err
 	}
+	if err := validateRunCells(request, cases); err != nil {
+		return "", err
+	}
 	devices := []contracts.Device{}
 	app := rundir.App{
 		Platform: request.App.Platform, Source: request.App.Source,
@@ -677,7 +680,10 @@ func (o *Orchestrator) finishUnstartedCells(run *rundir.Run, reason string) {
 }
 
 func cellSelected(run *rundir.Run, caseID, deviceID string) bool {
-	cells := run.Plan().Cells
+	return cellInSet(run.Plan().Cells, caseID, deviceID)
+}
+
+func cellInSet(cells []rundir.CellRef, caseID, deviceID string) bool {
 	if len(cells) == 0 {
 		return true
 	}
@@ -687,6 +693,49 @@ func cellSelected(run *rundir.Run, caseID, deviceID string) bool {
 		}
 	}
 	return false
+}
+
+func validateRunCells(request RunRequest, cases []rundir.Case) error {
+	if len(request.Cells) == 0 {
+		return nil
+	}
+	if request.Kind == "qualify" && request.RerunOf == "" {
+		return errors.New("QUALIFICATION_FULL_FILE_REQUIRED")
+	}
+	caseIDs := make(map[string]bool, len(cases))
+	for _, item := range cases {
+		caseIDs[item.CaseID] = false
+	}
+	deviceIDs := make(map[string]bool, len(request.Devices))
+	for _, id := range request.Devices {
+		deviceIDs[id] = false
+	}
+	seen := make(map[rundir.CellRef]bool, len(request.Cells))
+	for _, cell := range request.Cells {
+		if _, ok := caseIDs[cell.CaseID]; !ok {
+			return errors.New("RUN_CELL_NOT_FOUND: " + cell.CaseID)
+		}
+		if _, ok := deviceIDs[cell.DeviceID]; !ok {
+			return errors.New("RUN_CELL_NOT_FOUND: " + cell.DeviceID)
+		}
+		if seen[cell] {
+			return errors.New("RUN_CELL_DUPLICATE")
+		}
+		seen[cell] = true
+		caseIDs[cell.CaseID] = true
+		deviceIDs[cell.DeviceID] = true
+	}
+	for caseID, covered := range caseIDs {
+		if !covered {
+			return errors.New("RUN_CELLS_INCOMPLETE: " + caseID)
+		}
+	}
+	for deviceID, covered := range deviceIDs {
+		if !covered {
+			return errors.New("RUN_CELLS_INCOMPLETE: " + deviceID)
+		}
+	}
+	return nil
 }
 
 type runCaseSelection struct {
