@@ -1,6 +1,6 @@
 # Extension model
 
-Vilox 0.6.0 uses one extension model for plugins, cases, and resources. Users
+Vilox 0.6.1 uses one extension model for plugins, cases, and resources. Users
 add a Git source, inspect its entries, preview workspace changes, and apply an
 explicit plan. Authors declare dependencies in a case manifest and build
 plugins against the public Go SDK. Each run records the plugin versions,
@@ -513,10 +513,10 @@ Three version lines stay distinct.
 | --- | --- | --- |
 | Engine plugin protocol | `2.0.0` | Communication contract between the host and a plugin command |
 | Plugin manifest format | `schemaVersion: 2` | Structure of `plugin.json` |
-| Product and SDK release | `v0.6.0` for Vilox 0.6.0 | Author build dependency and versioned public SDK |
+| Product and SDK release | `v0.6.1` for Vilox 0.6.1 | Author build dependency and versioned public SDK |
 
 The root Go module is `github.com/vilox-io/vilox`. Authors targeting Vilox
-0.6.0 use the release tag `v0.6.0` and declare Go 1.26 or newer. The author
+0.6.1 use the release tag `v0.6.1` and declare Go 1.26 or newer. The author
 template uses this module definition.
 
 ```go
@@ -524,7 +524,7 @@ module example.com/my-plugin
 
 go 1.26.0
 
-require github.com/vilox-io/vilox v0.6.0
+require github.com/vilox-io/vilox v0.6.1
 ```
 
 Public SDK packages live under the root module.
@@ -549,7 +549,7 @@ returns `PLUGIN_PROTOCOL_INCOMPATIBLE` when that check fails.
 
 ### Author workflow
 
-Create a plugin from the 0.6.0 template, vendor its dependencies, validate the
+Create a plugin from the 0.6.1 template, vendor its dependencies, validate the
 manifest, and build an installable package.
 
 ```sh
@@ -562,7 +562,7 @@ vilox plugin build .
 ```
 
 `vilox plugin create` writes `plugin.json`, `go.mod`, and `main.go` using the
-`v0.6.0` root SDK; the generated `go.mod` already requires
+`v0.6.1` root SDK; the generated `go.mod` already requires
 `github.com/vilox-io/vilox`, so no `go get` step is needed for a fresh
 scaffold. For an existing module, use `GOWORK=off go get
 github.com/vilox-io/vilox@<release-tag>` at the target release tag before

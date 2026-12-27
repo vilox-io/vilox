@@ -102,6 +102,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entri
 | `run.diagnose` | `vilox run diagnose` | `vilox_run` | view | optional | `view` |
 | `run.export` | `vilox run export` | `vilox_run` | view | optional | `view` |
 | `run.get` | `vilox run get` | `vilox_run` | view | optional | `view` |
+| `run.impact` | `vilox run impact` | `vilox_run` | view | required | `view` |
 | `run.import` | `vilox run import` | `vilox_run` | run | required | `run` |
 | `run.list` | `vilox run list` | `vilox_run` | view | optional | `view` |
 | `run.manage` | `vilox run manage` | `vilox_run` | run | required | `run` |

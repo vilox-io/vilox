@@ -91,6 +91,16 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 
 返回 `cells`（格数）和 `checks[]`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检会枚举可归档的基线文件，动态依赖与实际设备的渲染配置仍需在运行时核实。
 
+### 精准回归
+
+在原工作区执行 `vilox --workspace WORKSPACE_ID run impact --run-id RUN_ID`，或调用 MCP 的 `vilox_run`，action 为 `impact`。预览会收集当前 TypeScript 用例。默认只检查原文件，添加 `--include-workspace true` 可查找同一应用的新文件。
+
+逐格查看 `items` 的选择原因和变更路径。正文或依赖变化、上次待排查、未核实及新增的适用格会入选。移除和平台不适用的格只列出说明。参照运行只包含部分用例时，已知的未选同文件用例仍在原范围之外。
+
+当 `cells` 非空时，将返回的 `cases`、`deviceIds`、`cells` 和非空的 `appId`、`app`、`scene` 交给 `run preflight`，核对后用相同参数 `run start`。省略 `cells` 会展开整个矩阵，显式空列表会报错。实际执行使用当前工作区内容，输入有改动时应重新预览。
+
+### 运行诊断
+
 `vilox run diagnose --run-id RUN_ID`（MCP 的 `vilox_run`，action 为 `diagnose`）读取已结束运行的归档，比较当前工作区和冻结输入。正文与依赖分别返回 `changed`、`unchanged` 或 `unknown`。设备和应用信息取自运行时快照。旧归档缺少版本时无法确认当前环境是否一致。
 
 `groups` 按受影响格数降序排列，每组第一格为代表。用它的 `caseId/deviceId` 和 `attempt` 查看证据。相同现象可以有不同原因，先检查 `gaps`，再核实 `comparison` 指向的差异。检查历史运行不会执行用例或更新原结论。
