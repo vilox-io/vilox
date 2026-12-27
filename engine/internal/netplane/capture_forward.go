@@ -438,6 +438,7 @@ func mockHostsForDevices(capture *capturePlane, workspace string, deviceIDs []st
 	for _, deviceID := range deviceIDs {
 		if attempt := capture.deviceAttempts[deviceID]; attempt != nil {
 			collect(attempt.rules.items)
+			collect(attempt.sceneRules.items)
 		}
 	}
 	if state := capture.workspaces[workspace]; state != nil {
@@ -524,6 +525,7 @@ func (n *Netplane) captureRequest(ep *captureEndpoint, request *http.Request) bo
 	for deviceID := range ep.devices {
 		if attempt := n.capture.deviceAttempts[deviceID]; attempt != nil {
 			sets = append(sets, attempt.rules)
+			sets = append(sets, attempt.sceneRules)
 		}
 	}
 	n.capture.mu.Unlock()
