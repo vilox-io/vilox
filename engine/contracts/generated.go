@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "557cb8c1c1dc6573d2dee3856174bc8fee05e12e5dd6ed86bcce245be615240f"
+const SchemaHash = "724c32c4a145db51f73d514cc458582c66f3e9e01a3f688ad1489f00214d9799"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2142,6 +2142,32 @@ type PublishResult struct {
 	MergeRequest string `json:"mergeRequest,omitempty,omitzero"`
 	Status       string `json:"status"`
 }
+type QualityAsset struct {
+	Path     string `json:"path"`
+	AppID    string `json:"appId"`
+	State    string `json:"state"`
+	RunID    string `json:"runId"`
+	Status   string `json:"status"`
+	Verified bool   `json:"verified"`
+	Cases    int64  `json:"cases"`
+}
+type QualityVersion struct {
+	AppID      string `json:"appId"`
+	Platform   string `json:"platform"`
+	Build      string `json:"build"`
+	Commit     string `json:"commit"`
+	LatestAt   string `json:"latestAt"`
+	RunID      string `json:"runId"`
+	Runs       int64  `json:"runs"`
+	Total      int64  `json:"total"`
+	Passed     int64  `json:"passed"`
+	Failed     int64  `json:"failed"`
+	Unstable   int64  `json:"unstable"`
+	Unverified int64  `json:"unverified"`
+	Blocked    int64  `json:"blocked"`
+	Skipped    int64  `json:"skipped"`
+	Incomplete int64  `json:"incomplete"`
+}
 type Readiness = device.Readiness
 type Receipt struct {
 	InputID       string `json:"inputId"`
@@ -2363,6 +2389,12 @@ type RunPreflightCheck struct {
 	AvailableBytes *int64 `json:"availableBytes,omitempty,omitzero"`
 	ReferenceBytes int64  `json:"referenceBytes,omitempty,omitzero"`
 	ReferenceRunID string `json:"referenceRunId,omitempty,omitzero"`
+}
+type RunQuality struct {
+	Runs        int64            `json:"runs"`
+	Versions    []QualityVersion `json:"versions"`
+	Assets      []QualityAsset   `json:"assets"`
+	Unavailable []string         `json:"unavailable"`
 }
 type RunRerunResolution struct {
 	OriginalFailures     int64  `json:"originalFailures"`
@@ -2838,4 +2870,5 @@ var Methods = map[string]MethodInfo{
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 	"run.diagnose":           {"view", false, false, "optional", "run diagnose", "vilox_run", "view", "Compare frozen case inputs with the workspace and group unresolved matrix cells by observed failure signals. The first member is representative. Use run.triage for its evidence. Groups do not establish common causes.", "rpc", false},
 	"run.impact":             {"view", false, false, "required", "run impact", "vilox_run", "view", "Evaluate current TypeScript tests against the frozen run and preview affected cells on its devices. Pass nonempty cases, deviceIds and cells with the app settings to run.preflight before run.start. This preview never dispatches a run.", "rpc", false},
+	"run.quality":            {"view", false, false, "required", "run quality", "vilox_run", "view", "Review recent version trends and case assets in a workspace. Build and commit are declared values. Unknown versions stay separate. Incomplete evidence is a separate count. Use run.get or run.impact on a representative run.", "rpc", false},
 }
