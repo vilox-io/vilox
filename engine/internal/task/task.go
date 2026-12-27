@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vilox-io/vilox-device/errs"
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/redact"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
@@ -116,7 +117,7 @@ type rawPlanCheck struct {
 
 type pointConfirmation struct {
 	PointID        string        `json:"pointId"`
-	Expected       string        `json:"expected"`
+	Expected       *string       `json:"expected"`
 	AcceptedChecks []string      `json:"acceptedChecks"`
 	RejectedChecks []string      `json:"rejectedChecks"`
 	CheckReviews   []checkReview `json:"checkReviews"`
@@ -411,13 +412,16 @@ func (s *Service) normalizePlan(root string, planned planModel, input Input, app
 		if len(point.Cases) == 0 {
 			point.Cases = append(point.Cases, generatedCasePath(id, point.ID))
 		}
-		point.New = false
+		reused := 0
 		for _, path := range point.Cases {
-			if !existingCases[path] {
-				point.New = true
-				break
+			if existingCases[path] {
+				reused++
 			}
 		}
+		if reused > 0 && reused < len(point.Cases) {
+			return Task{}, fmt.Errorf("TASK_PLAN_MIXED_CASES: %s 同时包含新建和复用用例，请拆成两个测试点", point.ID)
+		}
+		point.New = reused == 0
 		if point.New && !source.New {
 			task.Warnings = append(task.Warnings, fmt.Sprintf("%s 声明的用例不存在，按新用例处理", point.ID))
 		}
@@ -537,17 +541,15 @@ func validateBasis(source *Basis, input Input, evidenceRefs map[string]bool, ses
 }
 
 // validatePersistedBasis re-checks a basis already persisted in the task
-// document without rebuilding it. Plan time never keeps model-claimed
-// excerpt or commit values: they are Engine-bound from the retrieved hit or
-// absent. Persisted content is therefore authoritative and must survive the
-// task rewrite that Start performs; only the user-type excerpt rule still
-// needs re-validation against live input text.
-func validatePersistedBasis(source *Basis, input Input, sessionUserMessages []string) *Basis {
+// document. Older plans stored only a reference. It still identifies an
+// existing case's basis, but cannot supply a new assertion for generation.
+func validatePersistedBasis(point Point, input Input, sessionUserMessages []string) *Basis {
+	source := point.Basis
 	if source == nil {
 		return nil
 	}
 	if source.Type == "requirement" || source.Type == "knowledge" {
-		if strings.TrimSpace(source.Ref) == "" {
+		if strings.TrimSpace(source.Ref) == "" || (point.New && strings.TrimSpace(source.Excerpt) == "") {
 			return nil
 		}
 		return source
@@ -781,14 +783,17 @@ func resolvePlanChecks(point *Point, confirmation pointConfirmation) error {
 		if checkID == "" {
 			return fmt.Errorf("TASK_CHECK_CONFIRMATION_INVALID: %s.checks[%d]", point.ID, index)
 		}
-		// Only suggested candidates await a decision. Candidates already
-		// accepted or rejected keep their persisted adjudication; repeated
-		// decisions for them are idempotent retries, not new instructions.
-		if check.Status == "accepted" || check.Status == "rejected" {
-			continue
-		}
 		isAccepted := accepted[checkID]
 		isRejected := rejected[checkID]
+		if check.Status == "accepted" || check.Status == "rejected" {
+			if isAccepted && check.Status != "accepted" || isRejected && check.Status != "rejected" {
+				return fmt.Errorf("TASK_CHECK_CONFIRMATION_CONFLICT: %s 已裁定，请重新读取计划", checkID)
+			}
+			if reviewed, exists := reviews[checkID]; exists && (validateReviewedCheckExpected(check.Condition, reviewed) != nil || reviewed != check.Expected) {
+				return fmt.Errorf("TASK_CHECK_REVIEW_CONFLICT: %s 的预期已确认，请重新读取计划", checkID)
+			}
+			continue
+		}
 		if isAccepted == isRejected {
 			return fmt.Errorf("TASK_CHECK_CONFIRMATION_REQUIRED: %s:%s", point.ID, checkID)
 		}
@@ -956,30 +961,26 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 			return nil, fmt.Errorf("TASK_CHECK_CONFIRMATION_INVALID: %s", point.ID)
 		}
 		if point.Basis != nil && point.Basis.Type == "author" {
-			if hasConfirmation && strings.TrimSpace(confirmation.Expected) == strings.TrimSpace(point.Expected) {
-				consumeConfirmation = true
-			}
+			consumeConfirmation = hasConfirmation
 			if point.Expected == "" || point.Basis.Ref == "" {
 				return nil, fmt.Errorf("TASK_EXPECTATION_REQUIRED: %s", point.ID)
 			}
 		} else {
-			point.Basis = validatePersistedBasis(point.Basis, task.Input, task.SessionUserMessages)
+			point.Basis = validatePersistedBasis(*point, task.Input, task.SessionUserMessages)
 		}
 		// Expected confirmation applies only to new points whose expected
 		// outcome is not already backed by requirement or knowledge evidence.
 		if point.New && (point.Basis == nil || point.Basis.Type == "user") {
-			if !hasConfirmation {
-				return nil, fmt.Errorf("TASK_EXPECTATION_REQUIRED: %s", point.ID)
-			}
-			expected := strings.TrimSpace(confirmation.Expected)
-			if expected == "" {
-				return nil, fmt.Errorf("TASK_EXPECTATION_REQUIRED: %s", point.ID)
+			if confirmation.Expected == nil || strings.TrimSpace(*confirmation.Expected) == "" {
+				return nil, fmt.Errorf("TASK_EXPECTATION_REQUIRED: %s 请核对并确认新用例的预期结果，只有引用而缺少原文摘录时也需要确认", point.ID)
 			}
 			consumeConfirmation = true
 			removeTaskWarning(&task, missingBasisWarning(*point))
-			point.Expected = expected
+			point.Expected = strings.TrimSpace(*confirmation.Expected)
 			point.Basis = &Basis{Type: "author", Ref: "task.start.params.confirmations"}
 			taskChanged = true
+		} else if confirmation.Expected != nil && strings.TrimSpace(*confirmation.Expected) != strings.TrimSpace(point.Expected) {
+			return nil, fmt.Errorf("TASK_CONFIRMATIONS_INVALID: %s 与计划中的预期不一致，请重新读取计划", point.ID)
 		}
 		if len(point.Checks) > 0 {
 			pendingReview := false
@@ -1080,18 +1081,16 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 			return nil, err
 		}
 	}
-	// Artifacts created by this start are tracked here and removed again when
-	// the start fails, so a failed generation, check or publish leaves the
-	// project exactly as it was and the task can be started again.
+	// Record only artifacts actually committed by this start.
 	published := map[string]string{}
-	savedMockIDs := []string{}
+	savedMocks := []contracts.MockSaveResult{}
 	started := []string{}
 	failed := true
 	defer func() {
 		if !failed {
 			return
 		}
-		issues := rollbackTaskStart(s, ctx, workspace, root, published, savedMockIDs, started)
+		issues := rollbackTaskStart(s, ctx, workspace, published, savedMocks, started)
 		if len(issues) > 0 {
 			err = fmt.Errorf("%w: cleanup incomplete: %s", err, strings.Join(issues, "; "))
 		}
@@ -1118,39 +1117,38 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 		}
 		for _, path := range newPaths {
 			prompt := casePrompt(generationTask, path, newCases[path], mocks, code.Hits)
-			source, err := s.authorCase(ctx, workspace, root, task.ID, path, prompt)
+			source, err := s.authorCase(ctx, workspace, task.ID, path, prompt, newCases[path])
 			if err != nil {
 				return nil, err
 			}
 			generated[path] = source
 		}
 	}
-	// New mocks enter the library only after every generated case passed its
-	// staged check. mock.save creates rules with fresh ids and rejects
-	// duplicate names and matches, so an existing rule is never overwritten.
+	// A reload failure can accompany a committed rule. Keep its receipt
+	// before handling the error, so rollback includes the last write too.
 	for _, mock := range mocks {
-		saved, err := s.Call(ctx, workspace, "mock.save", map[string]any{"rule": mock.Rule})
-		if err != nil {
-			return nil, err
+		saved, saveErr := s.Call(ctx, workspace, "mock.save", map[string]any{"rule": mock.Rule})
+		var receipt contracts.MockSaveResult
+		if convert(saved, &receipt) == nil && receipt.Rule.RuleID != "" && receipt.Hash != "" {
+			savedMocks = append(savedMocks, receipt)
+		} else if saveErr == nil {
+			return nil, errors.New("MOCK_SAVE_RESULT_INVALID")
 		}
-		ruleID, err := mockRuleIDOf(saved)
-		if err != nil {
-			return nil, err
+		if saveErr != nil {
+			return nil, saveErr
 		}
-		savedMockIDs = append(savedMockIDs, ruleID)
 	}
 	for _, path := range newPaths {
-		if _, saveErr := s.Call(ctx, workspace, "case.save", map[string]any{"path": path, "source": generated[path], "createOnly": true}); saveErr != nil {
-			var committed *errs.CaseCreatedError
-			if errors.As(saveErr, &committed) {
-				published[path] = generated[path]
-			}
+		file, saveErr := s.createCase(ctx, workspace, path, generated[path])
+		if file.Version != "" {
+			published[path] = file.Version
+		}
+		if saveErr != nil {
 			if errs.HasCode(saveErr, "CASE_ALREADY_EXISTS") {
 				return nil, fmt.Errorf("TASK_CASE_ALREADY_EXISTS: %s", path)
 			}
 			return nil, saveErr
 		}
-		published[path] = generated[path]
 	}
 	allPaths := make([]string, 0, len(existing)+len(newPaths))
 	for path := range existing {
@@ -1182,10 +1180,9 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	return map[string]any{"runIds": started}, nil
 }
 
-// rollbackTaskStart undoes everything a failed start created. A generated
-// case file is only removed while its bytes still match what this start
-// published; a file that someone else replaced is left untouched.
-func rollbackTaskStart(s *Service, ctx context.Context, workspace, root string, published map[string]string, mockRuleIDs, runIDs []string) []string {
+// Compare each write receipt under the corresponding file lock. A later
+// independent edit must survive even when the start has been cancelled.
+func rollbackTaskStart(s *Service, ctx context.Context, workspace string, published map[string]string, mocks []contracts.MockSaveResult, runIDs []string) []string {
 	cleanup := context.WithoutCancel(ctx)
 	issues := []string{}
 	for _, runID := range runIDs {
@@ -1199,41 +1196,38 @@ func rollbackTaskStart(s *Service, ctx context.Context, workspace, root string, 
 	}
 	sort.Strings(paths)
 	for _, path := range paths {
-		full := filepath.Join(root, filepath.FromSlash(path))
-		body, err := os.ReadFile(full)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			issues = append(issues, fmt.Sprintf("case %s: %s", path, err))
-			continue
-		}
-		if string(body) != published[path] {
-			issues = append(issues, fmt.Sprintf("case %s: content changed since publish, left in place", path))
-			continue
-		}
-		if _, err := s.Call(cleanup, workspace, "case.delete", map[string]any{"path": path}); err != nil {
+		if err := s.removeCreatedCase(cleanup, workspace, path, published[path]); err != nil {
 			issues = append(issues, fmt.Sprintf("case %s: %s", path, err))
 		}
 	}
-	for _, ruleID := range mockRuleIDs {
-		if _, err := s.Call(cleanup, workspace, "mock.delete", map[string]any{"ruleId": ruleID}); err != nil {
+	for _, mock := range mocks {
+		ruleID := mock.Rule.RuleID
+		if _, err := s.Call(cleanup, workspace, "mock.delete", map[string]any{"ruleId": ruleID, "expectedHash": mock.Hash}); err != nil {
 			issues = append(issues, fmt.Sprintf("mock %s: %s", ruleID, err))
 		}
 	}
 	return issues
 }
 
-func mockRuleIDOf(value any) (string, error) {
-	var result struct {
-		Rule struct {
-			RuleID string `json:"ruleId"`
-		} `json:"rule"`
+func (s *Service) createCase(ctx context.Context, workspace, path, source string) (contracts.CaseFile, error) {
+	saved, err := s.Call(ctx, workspace, "case.save", map[string]any{"path": path, "source": source, "createOnly": true})
+	var committed *errs.CaseCreatedError
+	if err != nil && !errors.As(err, &committed) {
+		return contracts.CaseFile{}, err
 	}
-	if err := convert(value, &result); err != nil || result.Rule.RuleID == "" {
-		return "", errors.New("MOCK_RULE_ID_MISSING")
+	var file contracts.CaseFile
+	if convert(saved, &file) != nil || file.Version == "" {
+		return contracts.CaseFile{}, errors.Join(err, errors.New("CASE_SAVE_RESULT_INVALID"))
 	}
-	return result.Rule.RuleID, nil
+	return file, err
+}
+
+func (s *Service) removeCreatedCase(ctx context.Context, workspace, path, version string) error {
+	_, err := s.Call(context.WithoutCancel(ctx), workspace, "case.delete", map[string]any{"path": path, "expectedVersion": version})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func caseStagingPath(taskID, path string) string {
@@ -1245,7 +1239,7 @@ func caseStagingPath(taskID, path string) string {
 // checked there before anything is published, so a malformed generation never
 // lands in the project's case tree. The returned source is what Start later
 // publishes with createOnly.
-func (s *Service) authorCase(ctx context.Context, workspace, root, taskID, path, prompt string) (string, error) {
+func (s *Service) authorCase(ctx context.Context, workspace, taskID, path, prompt string, points []Point) (string, error) {
 	staging := caseStagingPath(taskID, path)
 	output, err := s.Model(ctx, workspace, caseSystemPrompt, prompt)
 	if err != nil {
@@ -1255,10 +1249,12 @@ func (s *Service) authorCase(ctx context.Context, workspace, root, taskID, path,
 	if err := decodeModelJSON(output, &authored); err != nil || strings.TrimSpace(authored.Source) == "" {
 		return "", errors.New("TASK_CASE_MODEL_OUTPUT_INVALID")
 	}
-	_, err = s.Call(ctx, workspace, "case.save", map[string]any{"path": staging, "source": authored.Source, "createOnly": true})
-	var committed *errs.CaseCreatedError
-	if err != nil && !errors.As(err, &committed) {
+	file, err := s.createCase(ctx, workspace, staging, authored.Source)
+	if file.Version == "" {
 		return "", err
+	}
+	if err == nil {
+		err = validateAuthoredChecks(path, points, file.Steps)
 	}
 	if err == nil {
 		diagnostics, checkErr := s.checkAuthoredCase(ctx, workspace, staging)
@@ -1267,29 +1263,53 @@ func (s *Service) authorCase(ctx context.Context, workspace, root, taskID, path,
 			err = fmt.Errorf("%w: %s: %s", errTaskCaseCheckFailed, path, diagnostics)
 		}
 	}
-	cleanupErr := removeStagedCase(s, ctx, workspace, root, staging, authored.Source)
-	if err != nil || cleanupErr != nil {
-		return "", errors.Join(err, cleanupErr)
+	if cleanupErr := s.removeCreatedCase(ctx, workspace, staging, file.Version); cleanupErr != nil {
+		return "", errors.Join(err, fmt.Errorf("TASK_CASE_STAGING_CLEANUP_FAILED: %s: %w", staging, cleanupErr))
 	}
-	return authored.Source, nil
+	return authored.Source, err
 }
 
-// removeStagedCase deletes the staging copy only while its bytes still match
-// what this generation wrote there, never someone else's file. Deletion runs
-// even after cancellation: whoever created the file removes it.
-func removeStagedCase(s *Service, ctx context.Context, workspace, root, staging, source string) error {
-	body, readErr := os.ReadFile(filepath.Join(root, filepath.FromSlash(staging)))
-	if errors.Is(readErr, os.ErrNotExist) {
-		return nil
+// case.save returns the Worker's AST steps for the exact proposed source.
+// Only direct assertions in the linear test body can discharge a check.
+func validateAuthoredChecks(path string, points []Point, steps []contracts.CaseStep) error {
+	accepted := map[string]PlanCheck{}
+	pointIDs := map[string]bool{}
+	for _, point := range points {
+		pointIDs[point.ID] = true
+		for _, check := range point.Checks {
+			if check.Status == "accepted" {
+				accepted[check.CheckID] = check
+			}
+		}
 	}
-	if readErr != nil {
-		return fmt.Errorf("TASK_CASE_STAGING_CLEANUP_FAILED: %s: %w", staging, readErr)
+	for _, step := range steps {
+		id, _ := step.Params["obligationId"].(string)
+		condition, _ := step.Params["condition"].(string)
+		expected := step.Params["expected"]
+		switch step.Operation {
+		case "agent.check":
+			condition, expected = "visual", step.Params["expectation"]
+		case "assert":
+			if pointIDs[id] {
+				continue
+			}
+		default:
+			continue
+		}
+		check, ok := accepted[id]
+		if !ok || check.Condition != condition || (check.Condition == "visual") != (step.Operation == "agent.check") ||
+			validateReviewedCheckExpected(condition, expected) != nil || check.Expected != expected {
+			return fmt.Errorf("TASK_CASE_CHECK_MISMATCH: %s 第 %d 步的 %s 与确认的检查不符", path, step.Index+1, id)
+		}
+		delete(accepted, id)
 	}
-	if string(body) != source {
-		return nil
-	}
-	if _, err := s.Call(context.WithoutCancel(ctx), workspace, "case.delete", map[string]any{"path": staging}); err != nil {
-		return fmt.Errorf("TASK_CASE_STAGING_CLEANUP_FAILED: %s: %w", staging, err)
+	if len(accepted) != 0 {
+		ids := make([]string, 0, len(accepted))
+		for id := range accepted {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		return fmt.Errorf("TASK_CASE_CHECK_MISSING: %s 缺少已确认的检查 %s", path, strings.Join(ids, ", "))
 	}
 	return nil
 }

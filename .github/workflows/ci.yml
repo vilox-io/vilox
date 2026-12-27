@@ -12,6 +12,8 @@ jobs:
   check:
     # Exercise the Darwin sources on Intel. Release builds also gate on Apple Silicon.
     runs-on: macos-15-intel
+    env:
+      GOWORK: 'off'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -30,9 +32,8 @@ jobs:
           cache-dependency-path: |
             worker/package-lock.json
             studio/package-lock.json
-      - name: Resolve pinned device module
-        working-directory: engine
-        run: go mod download github.com/vilox-io/vilox-device
+      - name: Check pinned Device source before contract generation
+        run: python3 packaging/device_runtime.py --check-source
       - name: Verify device Runtime release
         if: github.event_name == 'pull_request'
         run: |
@@ -48,16 +49,12 @@ jobs:
       - run: python3 scripts/check-layout.py
       - run: python3 contracts/generate.py --check
       - name: Check SDK module
-        env:
-          GOWORK: off
         run: |
           go mod tidy -diff
           go mod verify
           go build ./...
           go vet ./...
       - name: Check Engine module
-        env:
-          GOWORK: off
         working-directory: engine
         run: |
           go mod tidy -diff

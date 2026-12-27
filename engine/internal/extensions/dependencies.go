@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -99,12 +100,16 @@ func (m Manager) ResolveDependencies(ctx context.Context, workspaceID string, re
 	if err := resolver.resolveBindings(); err != nil {
 		return WorkspaceCatalogInput{}, err
 	}
+	mounts, err := resolver.previewBindings(ctx)
+	if err != nil {
+		return WorkspaceCatalogInput{}, err
+	}
 	packages, err := prepareWorkspacePackages(ctx, m, resolver.packages)
 	if err != nil {
 		return WorkspaceCatalogInput{}, err
 	}
 	workspace.AppID = resolver.workspace.AppID
-	return WorkspaceCatalogInput{workspace: workspace, revision: revision, selection: selection, Packages: packages}, nil
+	return WorkspaceCatalogInput{workspace: workspace, revision: revision, selection: selection, Packages: packages, mounts: mounts}, nil
 }
 
 type dependencyResolver struct {
@@ -175,11 +180,9 @@ func (r *dependencyResolver) resolve(ref contracts.CatalogEntryRef) (contracts.C
 	pkg := WorkspaceCatalogPackage{Entry: ref, Version: entry.Version, Digest: entry.Revision}
 	if entry.Kind == "plugin" {
 		pkg.PluginID = entry.EntryID
-		for _, variant := range entry.Variants {
-			if variant.Host == CatalogHostVilox && variant.Digest != "" {
-				pkg.Digest = variant.Digest
-				break
-			}
+		pkg.Digest = entry.PluginDigest()
+		if pkg.Digest == "" {
+			return ref, errors.New("CATALOG_PACKAGE_DIGEST_MISMATCH")
 		}
 	}
 	if entry.Kind != "resource" {
@@ -200,21 +203,8 @@ func (r *dependencyResolver) resolve(ref contracts.CatalogEntryRef) (contracts.C
 func (r *dependencyResolver) require(d casepkg.Dependency, parent string) (contracts.CatalogEntryRef, error) {
 	ref := d.Reference(parent)
 	key := workspaceEntryKey(ref)
-	if d.Kind == "resource" {
-		if d.As == "" {
-			d.As = d.ID
-		}
-		if d.Policy == "" {
-			entry, _, err := r.lookup(ref)
-			if err != nil {
-				return ref, err
-			}
-			asset, err := resources.DecodeReference(entry.Asset)
-			if err != nil {
-				return ref, fmt.Errorf("CATALOG_RESOURCE_UNAVAILABLE: %s: %w", d.ID, err)
-			}
-			d.Policy = asset.DefaultVersionPolicy
-		}
+	if d.Kind == "resource" && d.As == "" {
+		d.As = d.ID
 	}
 	target, planned := r.targets[key]
 	current, installed := r.installed[key]
@@ -233,7 +223,7 @@ func (r *dependencyResolver) require(d casepkg.Dependency, parent string) (contr
 			}
 		case "resource":
 			for _, binding := range r.bindings {
-				if binding.Input == d.As && binding.VersionPolicy == d.Policy && workspaceCatalogPackageKey(binding.EntryRef) == workspaceCatalogPackageKey(current.Entry) {
+				if binding.Input == d.As && (d.Policy == "" || binding.VersionPolicy == d.Policy) && workspaceCatalogPackageKey(binding.EntryRef) == workspaceCatalogPackageKey(current.Entry) {
 					return current.Entry, nil
 				}
 			}
@@ -318,19 +308,113 @@ func (r *dependencyResolver) resolveBindings() error {
 }
 
 func (r *dependencyResolver) bind(d casepkg.Dependency, ref contracts.CatalogEntryRef) error {
-	for _, binding := range r.request.Bindings {
+	for i, binding := range r.request.Bindings {
 		if binding.Input != d.As {
 			continue
 		}
-		if workspaceCatalogPackageKey(binding.EntryRef) != workspaceCatalogPackageKey(ref) || binding.VersionPolicy != d.Policy {
+		if workspaceCatalogPackageKey(binding.EntryRef) != workspaceCatalogPackageKey(ref) {
 			return fmt.Errorf("CATALOG_BINDING_CONFLICT: %s", d.As)
+		}
+		if binding.VersionPolicy == "" {
+			r.request.Bindings[i].VersionPolicy = d.Policy
 		}
 		return nil
 	}
 	if r.applying {
 		return fmt.Errorf("CATALOG_BINDING_MISSING: %s", d.As)
 	}
-	r.request.Bindings = append(r.request.Bindings, contracts.ResourceBinding{Input: d.As, EntryRef: ref, VersionPolicy: d.Policy})
+	binding := contracts.ResourceBinding{Input: d.As, EntryRef: ref, VersionPolicy: d.Policy}
+	for _, old := range r.bindings {
+		if old.Input == d.As && workspaceEntryKey(old.EntryRef) == workspaceEntryKey(ref) &&
+			(d.Policy == "" || d.Policy == old.VersionPolicy) {
+			binding.VersionPolicy = old.VersionPolicy
+			binding.ResolvedRevision = old.ResolvedRevision
+			break
+		}
+	}
+	r.request.Bindings = append(r.request.Bindings, binding)
+	return nil
+}
+
+// Policy applies to an input, not to a catalog revision. Check the effective
+// policy (including inline fixed content) before any Git resolution or writes.
+func (r *dependencyResolver) previewBindings(ctx context.Context) (map[string]resources.Mount, error) {
+	if len(r.request.Bindings) == 0 {
+		return nil, nil
+	}
+	if r.manager.Resources == nil {
+		return nil, errors.New("RESOURCE_MANAGER_UNAVAILABLE")
+	}
+	mounts := make(map[string]resources.Mount, len(r.request.Bindings))
+	for i, binding := range r.request.Bindings {
+		mount, err := r.manager.Resources.PreviewMount(ctx, r.workspace.WorkspaceID, binding)
+		if err != nil {
+			return nil, err
+		}
+		mounts[binding.Input] = mount
+		r.request.Bindings[i] = mount.Binding
+	}
+	for _, pkg := range r.packages {
+		if pkg.Entry.Kind == "case" {
+			entry := r.catalog[pkg.Entry.SourceID][workspaceEntryKey(pkg.Entry)]
+			if err := checkResourcePolicies(pkg.Entry, entry.Requirements, mounts); err != nil {
+				return nil, err
+			}
+		}
+	}
+	changed := make(map[string]bool)
+	for _, old := range r.bindings {
+		if next, ok := mounts[old.Input]; ok && old.VersionPolicy != next.Binding.VersionPolicy {
+			changed[workspaceEntryKey(old.EntryRef)] = true
+		}
+	}
+	for key, current := range r.installed {
+		if current.Entry.Kind != "case" || !slices.ContainsFunc(current.Dependencies, func(dep contracts.CatalogEntryRef) bool {
+			return changed[workspaceEntryKey(dep)]
+		}) {
+			continue
+		}
+		if target, planned := r.targets[key]; planned && (target.Action == "remove" || target.Entry.Revision != current.Entry.Revision) {
+			continue
+		}
+		// Unchanged cases run their installed manifest, even after source removal.
+		id := current.Entry.EntryID
+		if !filepath.IsLocal(id) || filepath.Base(id) != id || id == "." {
+			return nil, errors.New("CASE_ID_INVALID")
+		}
+		manifest, err := casepkg.LoadManifest(filepath.Join(r.workspace.Root, "cases", id))
+		if err != nil {
+			return nil, err
+		}
+		if manifest.ID != id {
+			return nil, fmt.Errorf("CATALOG_CASE_ID_MISMATCH: %s", id)
+		}
+		if err := checkResourcePolicies(current.Entry, manifest.Dependencies, mounts); err != nil {
+			return nil, err
+		}
+	}
+	return mounts, nil
+}
+
+func checkResourcePolicies(entry contracts.CatalogEntryRef, requirements []casepkg.Dependency, mounts map[string]resources.Mount) error {
+	for _, d := range requirements {
+		if d.Kind != "resource" {
+			continue
+		}
+		alias := d.As
+		if alias == "" {
+			alias = d.ID
+		}
+		mount, changed := mounts[alias]
+		if !changed {
+			continue
+		}
+		binding := mount.Binding
+		if workspaceEntryKey(binding.EntryRef) != workspaceEntryKey(d.Reference(entry.SourceID)) ||
+			d.Policy != "" && d.Policy != binding.VersionPolicy {
+			return fmt.Errorf("CATALOG_BINDING_CONFLICT: %s requires %s (%s)", entry.EntryID, alias, d.Policy)
+		}
+	}
 	return nil
 }
 

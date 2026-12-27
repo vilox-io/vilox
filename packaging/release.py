@@ -8,41 +8,22 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 import subprocess
 import tarfile
 import tempfile
 import urllib.parse
 
+from device_runtime import openssl3, verify_release_inputs
+from sbom import check_package_locks, decode_json, read_json, verify_inventory
+
 ROOT = Path(__file__).resolve().parent.parent
 SIGNER = ROOT / "packaging" / "release_sign.go"
-
-
-def read_json(path):
-    return json.loads(path.read_text())
 
 
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def openssl3():
-    # Ed25519 verification needs OpenSSL 3: the system openssl on macOS is
-    # LibreSSL, whose pkeyutl has no -rawin. Prefer OpenSSL on PATH, then the
-    # Homebrew openssl@3 installation that brew intentionally keeps off PATH.
-    candidates = [shutil.which("openssl"), "/opt/homebrew/opt/openssl@3/bin/openssl",
-                  "/usr/local/opt/openssl@3/bin/openssl"]
-    for candidate in candidates:
-        if not candidate or not os.access(candidate, os.X_OK):
-            continue
-        result = subprocess.run([candidate, "pkeyutl", "-help"],
-                                capture_output=True, text=True)
-        if "-rawin" in (result.stdout + result.stderr):
-            return candidate
-    raise SystemExit(
-        "Ed25519 verification requires OpenSSL 3: install it with 'brew install openssl@3' or put OpenSSL 3 on PATH")
 
 
 def release_key(path):
@@ -111,20 +92,12 @@ def require_release_executors(sizes):
         raise SystemExit("Missing or empty release executor files: " + ", ".join(missing))
 
 
-def validate_runtime(runtime, manifest):
+def validate_files(manifest, observed):
     files = manifest.get("files")
     if not isinstance(files, dict) or not files:
         raise SystemExit("Runtime manifest has no file inventory")
     if manifest.get("missing"):
         raise SystemExit("Runtime manifest reports missing files")
-    observed = {}
-    for path in runtime.rglob("*"):
-        if path.is_symlink():
-            raise SystemExit("Runtime payload contains a symlink: " + str(path))
-        if path.is_file() and path.name != ".DS_Store":
-            relative = path.relative_to(runtime).as_posix()
-            if relative != "manifest.json":
-                observed[relative] = path.stat().st_size
     expected = {}
     for name, entry in files.items():
         if not isinstance(name, str) or not isinstance(entry, dict) or not isinstance(entry.get("size"), int):
@@ -136,6 +109,21 @@ def validate_runtime(runtime, manifest):
     if observed != expected:
         raise SystemExit("Runtime file inventory differs from its manifest")
     require_release_executors(observed)
+
+
+def validate_runtime(runtime, manifest):
+    observed = {}
+    for path in runtime.rglob("*"):
+        if path.is_symlink():
+            raise SystemExit("Runtime payload contains a symlink: " + str(path))
+        if path.is_file() and path.name != ".DS_Store":
+            relative = path.relative_to(runtime).as_posix()
+            if relative != "manifest.json":
+                observed[relative] = path.stat().st_size
+    validate_files(manifest, observed)
+    report = verify_inventory(lambda name: (runtime / name).read_bytes(), ROOT)
+    check_package_locks(report, runtime)
+    verify_release_inputs(runtime, report)
 
 
 def sign(key, message, signature):
@@ -172,12 +160,12 @@ def signature_message(version, sums):
 def sign_release(args):
     runtime = args.runtime.resolve(strict=True)
     manifest = read_json(runtime / "manifest.json")
-    validate_runtime(runtime, manifest)
     if manifest.get("version") != args.version:
         raise SystemExit("Runtime manifest version differs from the release tag")
     if manifest.get("installationId"):
         raise SystemExit("A release payload must not carry an installation identity")
     name, url = release_asset(args.version, args.tag, args.platform, args.repository)
+    validate_runtime(runtime, manifest)
     key = release_key(args.signing_key)
     identity = public_key(key)
     output = args.output.resolve()
@@ -275,12 +263,19 @@ def verify_release(args):
     if digest(archive) != sha256:
         raise SystemExit("Release archive SHA-256 verification failed")
     with tarfile.open(archive, mode="r:gz") as bundle:
-        require_release_executors({entry.name: entry.size for entry in bundle if entry.isfile()})
-        member = bundle.getmember("manifest.json")
-        if not member.isfile():
-            raise SystemExit("Release archive has no ordinary runtime manifest")
-        with bundle.extractfile(member) as stream:
-            manifest = json.load(stream)
+        files, materials = {}, {}
+        for entry in bundle:
+            if not entry.isfile() or entry.name in files:
+                raise SystemExit("Release archive requires unique regular files")
+            files[entry.name] = entry.size
+            if (entry.name in ("manifest.json", "device-runtime.json")
+                    or entry.name.startswith(("compliance/", "native/compliance/"))):
+                with bundle.extractfile(entry) as stream:
+                    materials[entry.name] = stream.read()
+        manifest = decode_json(materials["manifest.json"])
+        del files["manifest.json"]
+        validate_files(manifest, files)
+        verify_inventory(materials.__getitem__)
     if manifest.get("version") != version or not manifest.get("buildId") or manifest.get("installationId"):
         raise SystemExit("Release archive manifest differs from the verified release")
     print(json.dumps({"version": version, "tag": tag, "archive": name, "sha256": sha256,

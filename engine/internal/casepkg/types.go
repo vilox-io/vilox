@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 const ManifestName = "case.json"
@@ -74,12 +76,14 @@ type Collection struct {
 }
 
 type CollectRequest struct {
-	Root         string
-	Entries      []string
-	InputRefs    []string
-	ID           string
-	App          App
-	Dependencies []Dependency
+	Root          string
+	Entries       []string
+	InputRefs     []string
+	ReplayInputs  map[string]contracts.ReplayInputs
+	InspectReplay func(string, []byte) (contracts.ReplayInputs, error)
+	ID            string
+	App           App
+	Dependencies  []Dependency
 }
 
 type InstallFile struct {
@@ -92,13 +96,6 @@ type InstallRecord struct {
 	Files          []InstallFile `json:"files"`
 	ManifestTarget string        `json:"manifestTarget"`
 	ManifestDigest string        `json:"manifestDigest"`
-}
-
-type InstallResult struct {
-	CaseID    string     `json:"caseId"`
-	Installed []string   `json:"installed"`
-	Reused    []string   `json:"reused"`
-	Conflicts []Conflict `json:"conflicts"`
 }
 
 type Conflict struct {
@@ -123,28 +120,6 @@ func (e *ConflictError) Error() string {
 		parts = append(parts, detail)
 	}
 	return "CASE_INSTALL_CONFLICT: " + strings.Join(parts, ", ")
-}
-
-type RemoveResult struct {
-	CaseID  string   `json:"caseId"`
-	Removed []string `json:"removed"`
-	Kept    []string `json:"kept"`
-}
-
-type FileDiff struct {
-	Path           string `json:"path"`
-	BaselineDigest string `json:"baselineDigest,omitempty"`
-	LocalDigest    string `json:"localDigest,omitempty"`
-	UpstreamDigest string `json:"upstreamDigest,omitempty"`
-	LocalChange    string `json:"localChange,omitempty"`
-	UpstreamChange string `json:"upstreamChange,omitempty"`
-	SameResult     bool   `json:"sameResult,omitempty"`
-}
-
-type DiffResult struct {
-	Local     []FileDiff `json:"local"`
-	Upstream  []FileDiff `json:"upstream"`
-	Conflicts []FileDiff `json:"conflicts"`
 }
 
 func (c Collection) Manifest() Manifest {

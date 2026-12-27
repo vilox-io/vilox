@@ -55,6 +55,10 @@ func interruptRun(root, id string) error {
 		return err
 	}
 	plan := run.Plan()
+	running := map[CellRef]CellResult{}
+	for _, row := range run.observedRunning {
+		running[CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}] = row
+	}
 	completed := map[CellRef]CellResult{}
 	for _, row := range run.cells {
 		completed[CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}] = row
@@ -65,15 +69,20 @@ func interruptRun(root, id string) error {
 			if !plan.HasCell(item.CaseID, device) {
 				continue
 			}
-			last := completed[CellRef{CaseID: item.CaseID, DeviceID: device}]
+			ref := CellRef{CaseID: item.CaseID, DeviceID: device}
+			last := completed[ref]
 			if last.Attempt >= max(1, plan.Repeat) || last.Status == StatusSkipped || last.Status == StatusBlocked || last.Status == StatusCancelled {
 				continue
 			}
 			// Only the next unfinished attempt can have a partial trace.
-			run.cells = append(run.cells, CellResult{
+			interrupted := CellResult{
 				CaseID: item.CaseID, CasePath: item.Path, Title: item.Title, TestID: item.TestID,
 				DeviceID: device, Attempt: last.Attempt + 1, Status: StatusInterrupted, Reason: "ENGINE_INTERRUPTED",
-			})
+			}
+			if active := running[ref]; active.Attempt == interrupted.Attempt {
+				interrupted.App = active.App
+			}
+			run.cells = append(run.cells, interrupted)
 		}
 	}
 	return run.Finish(StatusInterrupted)

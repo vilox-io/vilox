@@ -665,10 +665,6 @@
   box-shadow: var(--device-drop-shadow);
 }
 
-.case-device-frame.is-tappable {
-  cursor: crosshair;
-}
-
 .case-record-controls,
 .case-record-text {
   display: flex;

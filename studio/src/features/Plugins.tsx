@@ -4,7 +4,6 @@ import { useStudio } from "../StudioContext";
 import type {
   CatalogEntryRef,
   EnvVarStatus,
-  InstalledPlugin,
   PluginSettingValue,
 } from "../generated/protocol";
 import {
@@ -23,6 +22,7 @@ import {
   type MarketCheckResult,
   type MarketSourceProblem,
 } from "./plugins/api";
+import { usePluginInventory } from "./plugins/PluginActions";
 import { PluginBrowser } from "./plugins/PluginBrowser";
 import { PluginDetail } from "./plugins/PluginDetail";
 import {
@@ -38,11 +38,8 @@ import {
   installedPackageView,
   installedPluginPackage,
   marketPackageKey,
-  pluginConfigStatus,
-  workspacePluginSelections,
   type MarketData,
   type MarketPackageView,
-  type PluginConfigStatus,
 } from "./plugins/market";
 import {
   emptyMarketData,
@@ -53,18 +50,11 @@ import {
 import "../styles/catalog.css";
 import "./plugins/plugins-market.css";
 
-function checkPriority(status: MarketCheckResult["status"]) {
-  if (status === "update") return 3;
-  if (status === "unreadable" || status === "removed") return 2;
-  return 1;
-}
-
 export function PluginCenter() {
   const {
     online,
     workspace,
     workspaceInfo,
-    refreshWorkspaces,
     reconnect,
     navigate,
   } = useStudio();
@@ -73,7 +63,8 @@ export function PluginCenter() {
   const workspaceName = workspaceInfo?.name?.trim() || "";
 
   const [data, setData] = useState<MarketData>(emptyMarketData);
-  const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
+  const inventory = usePluginInventory();
+  const plugins = inventory?.plugins ?? [];
   const [checks, setChecks] = useState<MarketCheckResult[]>([]);
   const [sourceProblems, setSourceProblems] = useState<MarketSourceProblem[]>([]);
   const [checkError, setCheckError] = useState("");
@@ -104,7 +95,7 @@ export function PluginCenter() {
     setLoading(true);
     setError("");
     try {
-      const result = await loadMarket(targetWorkspace);
+      const result = await loadMarket(targetWorkspace, plugins);
       if (
         request !== loadSeq.current
         || workspaceRef.current !== targetWorkspace
@@ -112,7 +103,6 @@ export function PluginCenter() {
         return;
       }
       setData(result.data);
-      setPlugins(result.plugins);
       setChecks(result.checks);
       setSourceProblems(result.problems);
       setCheckError(result.checkError ?? "");
@@ -141,7 +131,6 @@ export function PluginCenter() {
     uninstallSeq.current++;
     toggleSeq.current++;
     setData(emptyMarketData());
-    setPlugins([]);
     setChecks([]);
     setSourceProblems([]);
     setCheckError("");
@@ -156,7 +145,6 @@ export function PluginCenter() {
       setLoading(false);
       return;
     }
-    void load();
     return () => {
       loadSeq.current++;
       planSeq.current++;
@@ -165,88 +153,30 @@ export function PluginCenter() {
     };
   }, [online, workspace]);
 
-  const configByPlugin = useMemo(() => {
-    const result = new Map<string, PluginConfigStatus>();
-    for (const plugin of plugins) {
-      result.set(
-        plugin.id,
-        pluginConfigStatus(plugin, envStatus, settingsStatus[plugin.id]),
-      );
-    }
-    return result;
-  }, [plugins, envStatus, settingsStatus]);
+  useEffect(() => {
+    if (inventory) void load();
+  }, [inventory]);
 
-  const checksByPlugin = useMemo(() => {
-    const result = new Map<string, MarketCheckResult>();
-    for (const check of checks) {
-      const current = result.get(check.pluginId);
-      if (!current || checkPriority(check.status) > checkPriority(current.status)) {
-        result.set(check.pluginId, check);
-      }
-    }
-    return result;
-  }, [checks]);
-
-  const selections = useMemo(
-    () => workspacePluginSelections(workspaceInfo, plugins),
-    [workspaceInfo, plugins],
-  );
+  const checksByPlugin = useMemo(() => new Map(checks.map(check => [
+    marketPackageKey(check.entry.sourceId, check.entry.entryId), check,
+  ])), [checks]);
 
   const packages = useMemo(
-    () => data.packages.map((pkg) =>
-      installedPackageView(
-        pkg,
-        plugins,
-        workspaceInfo,
-        envStatus,
-        settingsStatus,
-      )
+    () => data.packages.map(pkg =>
+      installedPackageView(pkg, plugins, envStatus, settingsStatus)
     ),
-    [data.packages, plugins, workspaceInfo, envStatus, settingsStatus],
+    [data.packages, plugins, envStatus, settingsStatus],
   );
 
-  const installed = useMemo(() => {
-    const byId = new Map<string, MarketPackageView[]>();
-    for (const pkg of packages) {
-      if (!pkg.installedPlugin) continue;
-      const rows = byId.get(pkg.installedPlugin.id) ?? [];
-      rows.push(pkg);
-      byId.set(pkg.installedPlugin.id, rows);
-    }
-    return plugins.map((plugin) => {
-      const check = checksByPlugin.get(plugin.id);
-      const rows = byId.get(plugin.id) ?? [];
-      const existing =
-        (check
-          ? rows.find((pkg) => pkg.sourceId === check.entry.sourceId)
-          : undefined)
-        ?? rows[0];
-      if (existing) return existing;
-      return installedPluginPackage(
-        plugin,
-        workspaceInfo,
-        envStatus,
-        settingsStatus,
-        check?.entry ?? selections.get(plugin.id)?.entry,
-      );
-    });
-  }, [
-    packages,
-    plugins,
-    checksByPlugin,
-    workspaceInfo,
-    envStatus,
-    settingsStatus,
-    selections,
-  ]);
+  const installed = useMemo(() => plugins.map(plugin =>
+    packages.find(pkg => pkg.installedPlugin === plugin)
+      ?? installedPluginPackage(plugin, envStatus, settingsStatus)
+  ), [packages, plugins, envStatus, settingsStatus]);
 
   const detail = [...packages, ...installed].find(
     (pkg) => marketPackageKey(pkg.sourceId, pkg.id) === detailKey,
   );
   const detailCheck = pluginCheck(detail?.installedPlugin, checksByPlugin);
-  const detailConfig = detail?.installedPlugin
-    ? configByPlugin.get(detail.installedPlugin.id)
-    : undefined;
 
   async function requestPlan(
     pkg: MarketPackageView,
@@ -300,7 +230,7 @@ export function PluginCenter() {
       return;
     }
     const entry = action === "remove"
-      ? pkg.workspaceSelection?.entry
+      ? pkg.installedPlugin?.entryRef
       : entryForPackage(pkg);
     if (!entry) {
       setError(
@@ -365,17 +295,6 @@ export function PluginCenter() {
             : "插件已安装到当前工作区",
       "ok",
     );
-    let refreshError = "";
-    try {
-      await refreshWorkspaces();
-    } catch (reason) {
-      refreshError = messageOf(reason);
-    }
-    if (workspaceRef.current !== targetWorkspace) return;
-    await load();
-    if (refreshError) {
-      setError((current) => current || refreshError);
-    }
   }
 
   async function togglePlugin(pkg: MarketPackageView) {
@@ -389,7 +308,7 @@ export function PluginCenter() {
       await setPluginEnabled(
         targetWorkspace,
         plugin.id,
-        !pkg.workspaceEnabled,
+        !plugin.enabled,
       );
       if (
         seq !== toggleSeq.current
@@ -398,27 +317,11 @@ export function PluginCenter() {
         return;
       }
       toast(
-        pkg.workspaceEnabled
+        plugin.enabled
           ? "已在当前工作区停用插件"
           : "已在当前工作区启用插件",
         "ok",
       );
-      let refreshError = "";
-      try {
-        await refreshWorkspaces();
-      } catch (reason) {
-        refreshError = messageOf(reason);
-      }
-      if (
-        seq !== toggleSeq.current
-        || workspaceRef.current !== targetWorkspace
-      ) {
-        return;
-      }
-      await load();
-      if (refreshError) {
-        setError((current) => current || refreshError);
-      }
     } catch (reason) {
       if (
         seq === toggleSeq.current
@@ -439,7 +342,7 @@ export function PluginCenter() {
   }
 
   function openRemove(pkg: MarketPackageView) {
-    const selection = pkg.workspaceSelection?.entry;
+    const selection = pkg.installedPlugin?.entryRef;
     if (selection && selection.sourceId !== "local") {
       openPlan(pkg, "remove");
       return;
@@ -487,25 +390,14 @@ export function PluginCenter() {
     uninstallSeq.current++;
     setUninstallDraft(null);
     toast("已从当前工作区移除插件", "ok");
-    let refreshError = "";
-    try {
-      await refreshWorkspaces();
-    } catch (reason) {
-      refreshError = messageOf(reason);
-    }
-    if (workspaceRef.current !== targetWorkspace) return;
-    await load();
-    if (refreshError) {
-      setError((current) => current || refreshError);
-    }
   }
 
   const notices = (
     <>
-      {error && (
+      {(error || inventory?.error) && (
         <div className="catalog-notice" role="alert">
           <CircleX size={15} strokeWidth={1.75} aria-hidden="true" />
-          <span>{error}</span>
+          <span>{error || inventory?.error}</span>
         </div>
       )}
       {checkError && (
@@ -563,7 +455,7 @@ export function PluginCenter() {
             sources={data.sources}
             checksByPlugin={checksByPlugin}
             workspaceName={workspaceName}
-            loading={loading}
+            loading={loading || !inventory}
             notices={notices}
             onDetail={(pkg) =>
               setDetailKey(marketPackageKey(pkg.sourceId, pkg.id))
@@ -573,7 +465,7 @@ export function PluginCenter() {
             onOpenSources={() =>
               navigate("extensions", { extensionTab: "sources" })
             }
-            onRefresh={() => void load()}
+            onRefresh={() => void inventory?.refresh()}
           />
         )}
       </div>
@@ -582,7 +474,7 @@ export function PluginCenter() {
         pkg={detail}
         sources={data.sources}
         check={detailCheck}
-        config={detailConfig}
+        config={detail?.config}
         workspace={workspace}
         workspaceName={workspaceName}
         refreshing={loading}
@@ -600,7 +492,7 @@ export function PluginCenter() {
         onToggle={() => {
           if (detail) void togglePlugin(detail);
         }}
-        onRefresh={() => void load()}
+        onRefresh={() => void inventory?.refresh()}
         onOpenSources={() =>
           navigate("extensions", { extensionTab: "sources" })
         }

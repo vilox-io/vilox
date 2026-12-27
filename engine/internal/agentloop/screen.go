@@ -40,6 +40,7 @@ type screenNode struct {
 }
 
 type liveScreen struct {
+	Platform          string                                    `json:"platform,omitempty"`
 	ObservationID     string                                    `json:"observationId"`
 	DeviceID          string                                    `json:"deviceId"`
 	AppID             string                                    `json:"appId"`
@@ -106,6 +107,7 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 	}
 	rawRoots, _ := object["tree"].([]any)
 	screen := &liveScreen{
+		Platform:      stringValue(object["platform"]),
 		ObservationID: call.ID,
 		DeviceID:      stringValue(decode(call.Params)["deviceId"]),
 		AppID:         stringValue(object["appId"]),
@@ -729,22 +731,55 @@ func (n screenNode) modelProtected() bool {
 	return n.InputProtection == "" && n.Editable
 }
 
-// Keep repeated input compact in the tool trace. Both execution and draft
-// generation expand it once, using the native action's character limit.
-func expandRepeatedInput(params map[string]any) error {
-	raw, present := params["repeatCount"]
-	if !present {
+// Freeze defaults before approval. Keep the unit and count in the session so
+// long repetitions survive the bounded tool history and replay as one input.
+func normalizeNativeAction(params map[string]any, platform string) error {
+	action := stringValue(params["action"])
+	if raw, supplied := params["durationMs"]; supplied {
+		duration, ok := contracts.JSONInteger(raw)
+		if action != "longPress" || !ok || duration < 1 {
+			return invalidActionStage("long_press_duration")
+		}
+		if platform == "harmony" && duration < 1500 {
+			return invalidActionStage("harmony_long_press_duration")
+		}
+		params["durationMs"] = duration
+	} else if action == "longPress" {
+		params["durationMs"] = int64(1500)
+	}
+	raw, repeated := params["repeatCount"]
+	replace, supplied := params["replace"]
+	if action != "type" {
+		if repeated || supplied {
+			return invalidActionStage("type_options")
+		}
 		return nil
 	}
-	unit, _ := params["text"].(string)
-	var count int
-	if params["action"] != "type" || unit == "" || len(unit) > stringBudget ||
-		json.Unmarshal(encode(raw), &count) != nil || count < 1 || count > 16384/utf8.RuneCountInString(unit) {
-		return errors.New("AGENT_TEXT_REPEAT_INVALID")
+	if _, valid := replace.(bool); supplied && !valid {
+		return invalidActionStage("type_options")
 	}
-	params["text"] = strings.Repeat(unit, count)
-	delete(params, "repeatCount")
+	params["replace"] = replace == true
+	unit, valid := params["text"].(string)
+	length := utf8.RuneCountInString(unit)
+	if !valid || length > 16384 {
+		return invalidActionStage("type_text")
+	}
+	if repeated {
+		count, ok := contracts.JSONInteger(raw)
+		if !ok || length == 0 || len(unit) > stringBudget || count < 1 || count > int64(16384/length) {
+			return invalidActionStage("type_repeat")
+		}
+		params["repeatCount"] = count
+	}
 	return nil
+}
+
+func nativeInputText(params map[string]any) string {
+	text := stringValue(params["text"])
+	if count := intParam(params["repeatCount"]); count > 1 {
+		return strings.Repeat(text, count)
+	}
+	return text
 }
 
 func (session Session) resolveAction(params map[string]any) error {
@@ -765,7 +800,9 @@ func (session Session) resolveAction(params map[string]any) error {
 	}
 	switch action {
 	case "key", "back", "home":
-		return nil
+		if action == "key" && stringValue(params["key"]) == "" {
+			return invalidActionStage("native_key")
+		}
 	case "swipe":
 		return errors.New("AGENT_SCROLL_CONTAINER_REQUIRED")
 	case "tap", "type", "longPress", "scroll":
@@ -776,6 +813,13 @@ func (session Session) resolveAction(params map[string]any) error {
 		node := screen.Nodes[int(ref)-1]
 		if (action == "tap" || action == "longPress") && node.CoveredByKeyboard {
 			return errors.New("AGENT_NODE_COVERED_BY_KEYBOARD")
+		}
+		if action == "scroll" {
+			switch params["direction"] {
+			case "up", "down", "left", "right":
+			default:
+				return invalidActionStage("scroll_direction")
+			}
 		}
 		if action == "scroll" && !node.Scrollable {
 			return errors.New("AGENT_SCROLL_CONTAINER_REQUIRED")
@@ -799,7 +843,7 @@ func (session Session) resolveAction(params map[string]any) error {
 	default:
 		return invalidActionStage("native_action")
 	}
-	return nil
+	return normalizeNativeAction(params, screen.Platform)
 }
 
 func recoverableActionSelectionError(err error) bool {

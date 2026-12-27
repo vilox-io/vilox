@@ -20,7 +20,7 @@
 安装器需要 **OpenSSL 3** 或更新版本，先在 `PATH` 中查找，再探测 Homebrew 的 `openssl@3` 安装位置。
 两者都没有时，先从 [brew.sh](https://brew.sh) 安装 Homebrew，再执行下面第一条命令。已有 OpenSSL 3 时从 `curl` 开始。
 
-本文适用于 Vilox 0.6.5。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
+本文适用于 Vilox 0.6.6。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
 
 
 ```sh
@@ -220,7 +220,7 @@ vilox update
 vilox version
 ```
 
-需要控制切换时机时，先等待现有任务结束并停止 Engine，再更新和启动。
+需要控制切换时机时，先在 Studio 或用 `vilox run get --run-id RUN_ID` 确认各次运行已到终态，再停机更新。主动停机会取消仍在排队或执行的运行。`--drain` 等待在途请求结束，`--wait` 确认 Engine 进程退出及其最终状态。
 
 ```sh
 vilox engine stop --drain --wait
@@ -252,7 +252,7 @@ python3 scripts/prepare-node.py
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
 ```
 
-验证候选包。如果 Engine 正在运行，安装前先用 `vilox engine stop --drain --wait` 等待当前任务结束并停止引擎。
+验证候选包。如果 Engine 正在运行，安装前先等各次运行结束，再用 `vilox engine stop --drain --wait` 停止引擎。
 
 ```sh
 python3 packaging/plugin.py verify --plugin .checks/plugin-candidate/plugin

@@ -5,8 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
@@ -14,7 +15,6 @@ import (
 	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/hoststorage"
-	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
@@ -23,7 +23,6 @@ import (
 // fileRun coordinates one run across all device queues. A batch settles its
 // cells together after returning the device and releasing its capture.
 type fileRun struct {
-	sceneRules []netplane.Rule
 	o          *Orchestrator
 	run        *rundir.Run
 	ctx        context.Context
@@ -67,6 +66,10 @@ func (r *fileRun) finish(status string) error {
 		r.run.MarkArchiveFailure(errs.CodeOf(cause))
 		slog.Error("host storage exhausted", "runId", r.run.ID(), "error", cause)
 	}
+	cleanupErr := os.RemoveAll(rundir.InputsWorkspaceRoot(r.run.Dir()))
+	if cleanupErr != nil {
+		slog.Warn("remove run input workspace", "runId", r.run.ID(), "error", cleanupErr)
+	}
 	err := r.run.Finish(status)
 	r.o.fileRuns.Delete(r.run.ID())
 	r.cancel(nil)
@@ -78,10 +81,11 @@ func (r *fileRun) finish(status string) error {
 		return err
 	}
 	r.o.publishRunRecord(r.workspace, r.run.Record())
-	return nil
+	return cleanupErr
 }
 
 type queuedCell struct {
+	capture       cellCapture
 	state         *fileRun
 	caseItem      rundir.Case
 	test          workersup.ManifestTest
@@ -331,6 +335,10 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 				o.finishQueuedCell(item, rundir.StatusBlocked, appErr.Error())
 				continue
 			}
+			if item.capture.err != nil {
+				o.finishQueuedCell(item, rundir.StatusBlocked, blockedReason(item.capture.err, "NETWORK_CAPTURE_INVALID"))
+				continue
+			}
 			item.appID = appID
 			runnable = append(runnable, item)
 		}
@@ -382,16 +390,20 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 	}()
 	started := false
+	cleanupApps := make(map[string]providers.Provider)
 	defer func() {
 		_ = advance(rundir.PhaseFinishing)
 		if started {
 			defer o.clearRunObservation(deviceID)
 			defer o.appCommits.Delete(deviceID)
+			if len(cleanupApps) == 0 {
+				return
+			}
 			cleanupCtx := context.WithoutCancel(ctx)
 			device, err := o.Authority.LiveDevice(cleanupCtx, deviceID)
 			if err == nil {
 				cleanupStarted := time.Now()
-				err = terminateBatchApps(cleanupCtx, batch, device)
+				err = terminateBatchApps(cleanupCtx, cleanupApps, device)
 				state.run.RecordTiming(deviceID, rundir.TimingCleanup, time.Since(cleanupStarted).Milliseconds())
 			}
 			if err != nil {
@@ -457,25 +469,12 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		// uses only the UI must not take over the device proxy or the Mac
 		// system proxy. Switching the Mac proxy for a batch that never decrypts
 		// TLS is what routed the operator's own browser traffic through Vilox
-		// and broke their networking. The workspace state is still refreshed so
-		// attempts can register their flow cursor; refreshing compiles only the
-		// configuration cache and does not open the proxy.
-		needCapture, captureErr := batchCaptureInUse(ctx, o.Net, deviceID, batch)
-		if captureErr != nil {
-			o.failBatchBlocked(ctx, batch, operationFailure(captureErr))
-			return
-		}
-		if !needCapture {
-			if err := o.Net.RefreshWorkspace(ctx, batch[0].state.workspace); err != nil {
-				o.failBatchBlocked(ctx, batch, operationFailure(err))
-				return
-			}
-		}
+		// and broke their networking.
 		// iOS simulators share the Mac system proxy. capture.ensure owns that
 		// gate for the whole lifecycle and capture.close releases it only after
 		// StopRunDevice has closed this batch's endpoint and drained its open
 		// connections. Other platforms never wait on the shared Mac proxy gate.
-		if needCapture {
+		if batchCaptureInUse(o.Net, deviceID, batch) {
 			if _, gateErr := capture.ensure(ctx); gateErr != nil {
 				if ctx.Err() == nil {
 					slog.Warn("start device capture", "runId", batch[0].state.run.ID(), "deviceId", deviceID, "error", gateErr)
@@ -517,7 +516,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			return
 		}
 		item.batchLogs = logs
-		o.executeQueuedCell(ctx, item)
+		o.executeQueuedCell(ctx, item, cleanupApps)
 	}
 }
 
@@ -546,25 +545,10 @@ func terminateBatchApp(ctx context.Context, item *queuedCell, device contracts.D
 	return terminateManagedApp(ctx, item.provider, device, appID)
 }
 
-func terminateBatchApps(ctx context.Context, batch []*queuedCell, device contracts.Device) error {
-	apps := map[string]bool{}
-	for _, item := range batch {
-		appID := item.appID
-		if appID == "" {
-			appID, _ = resolveRunApp(item.definition, device, item.caseItem.AppID)
-		}
-		if appID != "" {
-			apps[appID] = true
-		}
-	}
-	ids := make([]string, 0, len(apps))
-	for appID := range apps {
-		ids = append(ids, appID)
-	}
-	sort.Strings(ids)
+func terminateBatchApps(ctx context.Context, apps map[string]providers.Provider, device contracts.Device) error {
 	var result error
-	for _, appID := range ids {
-		if err := terminateManagedApp(ctx, batch[0].provider, device, appID); err != nil && result == nil {
+	for _, appID := range slices.Sorted(maps.Keys(apps)) {
+		if err := terminateManagedApp(ctx, apps[appID], device, appID); err != nil && result == nil {
 			result = err
 		}
 	}
@@ -754,7 +738,7 @@ func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID, runID 
 
 // executeQueuedCell runs every scheduled attempt for one cell. Every exit path
 // leaves exactly one result row, so the batch settles the cell afterwards.
-func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) {
+func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell, cleanupApps map[string]providers.Provider) {
 	run := item.state.run
 	cell := run.Cell(item.caseItem.CaseID, item.deviceID)
 	for attempt := 0; attempt < run.Plan().Repeat; attempt++ {
@@ -781,7 +765,8 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell) 
 			err = o.ExecuteCell(ctx, CellJob{
 				Run: run, Cell: cell, Definition: item.definition, Test: item.test,
 				CaseAppID: item.caseItem.AppID, CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
-				EnsureCapture: item.ensureCapture, SceneRules: item.state.sceneRules, BatchLogs: item.batchLogs,
+				EnsureCapture: item.ensureCapture, Capture: item.capture, BatchLogs: item.batchLogs,
+				cleanupApps: cleanupApps,
 			})
 		}
 		// The cell has ended and this batch still holds the device write

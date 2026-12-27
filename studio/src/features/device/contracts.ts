@@ -52,6 +52,8 @@ export async function observeDevice(
     screenshot: string;
     appId?: unknown;
     tree?: unknown;
+    treeComplete?: unknown;
+    physicalSize?: unknown;
     source?: unknown;
     stale?: unknown;
     capturedAt?: unknown;
@@ -64,6 +66,11 @@ export async function observeDevice(
     screenshot: observation.screenshot,
     appId: typeof observation.appId === "string" ? observation.appId : "",
     tree: Array.isArray(observation.tree) ? observation.tree as UINode[] : undefined,
+    treeComplete: Array.isArray(observation.tree) && typeof observation.treeComplete === "boolean"
+      ? observation.treeComplete : undefined,
+    physicalSize: Array.isArray(observation.physicalSize) && observation.physicalSize.length === 2 &&
+      observation.physicalSize.every(value => Number.isSafeInteger(value) && value > 0)
+      ? observation.physicalSize : undefined,
     source: observation.source === "run-evidence" ? "run-evidence" : "live",
     stale: observation.stale === true,
     capturedAt: typeof observation.capturedAt === "string" ? observation.capturedAt : "",

@@ -15,7 +15,9 @@ Vilox 的核心是单进程的 Engine。CLI（`vilox`）和 MCP 共用 Engine �
 
 ## CLI 用法
 
-参数写成 `--key value`（驼峰参数名转短横线，如 `deviceId` 是 `--device-id`，`deviceId`/`appId` 也可简写 `--device`/`--app`）；数组和对象用 JSON 字面量；任何方法也可以在最后用 `--json '{...}'` 传完整参数对象（`@path` 从文件读）：
+内建方法可逐字段传 `--key value`，也可用 `--json` 或 `--params` 传完整对象，两种方式互斥。数组和对象用 JSON 字面量，完整对象也可用 `@path` 从文件读取。`--workspace` 和 `--application` 等全局选择器可与两种方式搭配。插件投影命令的 `--confirm`、`--expected-version` 等控制参数与 `--json` 业务输入分层传递。
+
+参数名从驼峰转为短横线，如 `deviceId` 对应 `--device-id`，也可简写 `--device`。`appId` 对应 `--app-id`，方法另有 `app` 构建描述时，`--app` 专用于该描述，其他方法可用 `--app` 简写应用 ID。`workspace set-data-scope` 使用 `--scope-application` 传单个应用的声明。
 
 ```sh
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
@@ -45,13 +47,17 @@ vilox help run start      # 单个方法的参数、必填性与说明
 
 升级 Vilox 用 `vilox update`。CLI 会下载当前平台的签名发布包、校验发布者签名后原地替换已安装的 Runtime；`vilox update --runtime DIR` 把本地构建的 payload 发布为已安装 Runtime。完整升级模型见 [packaging/upgrade.md](../packaging/upgrade.md)。
 
-macOS 的登录服务使用 `vilox service install`、`vilox service status` 和 `vilox service uninstall` 管理。`service status` 查看 launchd 注册和运行状态，`vilox engine status` 查看 Engine 实例状态。
+`--state` 指定本次命令使用的状态目录，`--socket` 指定连接的实例。只传 socket 时按该端点连接。显式指定 state 后，已运行实例的目录必须相符，否则返回 `RUNTIME_STATE_MISMATCH`。CLI 与 MCP 共用这套选择规则。
+
+macOS 的登录服务使用 `vilox service install`、`vilox service status` 和 `vilox service uninstall` 管理。`service status` 查看 launchd 注册和运行状态，`vilox engine status` 查看 Engine 实例状态。安装登录服务前先等运行结束并停机。使用自定义目录时，安装时传入 `VILOX_RUNTIME_ROOT`、`--state` 和所需的 `--socket`。登录项保留这些路径，每次启动按当前选中的 Runtime 发布固定路径的 Engine，并使用同一构建的 Worker 和 Studio。此前安装的旧登录项请重新执行一次 `vilox service install`。
+
+主动执行 `vilox engine stop` 会取消活跃运行。要让运行自然结束，先用 `vilox run get --run-id RUN_ID` 或 Studio 确认终态。`--drain` 等待在途请求，`--wait` 等待进程退出并核对停机回执。
 
 已选择工作区时，Studio 的「设置 → 环境变量」可增删工作区变量。CLI 使用 `vilox env vars get` 查看变量名和设置状态，使用 `vilox env vars set` 写入。Engine 使用的本机 SDK 路径由启动环境提供，详见[设备文档](devices.md)。
 
 ## 运行矩阵与历史
 
-`run start` 返回 `runId`。加 `--wait` 时，CLI 轮询 `run.get` 直到运行进入终态，但不会自动复跑失败格。
+`run start` 返回 `runId`。加 `--wait` 时，CLI 轮询 `run.get` 直到运行进入终态，但不会自动复跑失败格。等待被取消或连接中断时，错误回执保留启动时的 `runId`，`lastObservedRun` 是最近一次成功查询的详情，首次查询成功前为启动回执。用 `run get` 可继续查询。
 
 ```sh
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
@@ -64,7 +70,8 @@ vilox run get --run-id RUN_ID
 
 - `run` 是运行计划与来源快照，包含用例、设备、App、环境、场景、提交和运行时快照。重新打开历史运行读取归档时，不依赖当前工作区里的同名文件。
 - `result.status` 是整个运行的状态。`result.cells` 是原始 attempt 行，同一格执行多次就有多行，`attempt` 从 1 开始。磁盘上的 `result.json` 用 `running` 记录正在执行的尝试，结束时将结果移入 `cells`。`run.get` 合并两者。若返回 `externalExecution: true`，运行由另一个 Engine 执行，需在发起端取消。
-- 原运行有复跑结论时，`run.get` 和 `run.list` 都返回 `rerunResolution`。`result.status` 保留原始结论；叠加复跑后的 `status` 独立为 `passed`、`failed` 或 `unverified`。`originalFailures` / `recoveredFailures` 区分原始真实失败与复跑后已验证，`originalUnverified`、`recoveredUnverified`、`unresolvedUnverified` 和 `remainingUnverified` 分别记录原始无法判定、复跑后已验证、复跑仍无法判定和最终仍无法判定的格数。
+- `result.cells[].app` 给出该次尝试的逻辑应用、解析出的 `packageId` 和匹配的声明制品文件名。旧档无法核实时省略。矩阵和诊断分组成员使用代表尝试的绑定。
+- 原运行有复跑结论时，`run.get` 和 `run.list` 都返回 `rerunResolution`。`result.status` 保留原始结论。叠加复跑后的 `status` 独立为 `passed`、`failed` 或 `unverified`。`originalFailures` / `recoveredFailures` 区分原始真实失败与复跑后已验证，`originalUnverified`、`recoveredUnverified`、`unresolvedUnverified` 和 `remainingUnverified` 分别记录原始无法判定、复跑后已验证、复跑仍无法判定和最终仍无法判定的格数。`recoveredCells` 列出已恢复格对应的 `caseId`、`deviceId`、复跑 `runId` 和代表 `attempt`。
 - `matrix` 是每个 `caseId` 与 `deviceId` 组合的一行聚合。`attempts` 和 `passedAttempts` 给出尝试总数与通过数，其他字段来自矩阵选中的代表 attempt。同格既有通过又有失败时，聚合状态为 `unstable`；真实失败优先于 `unverified`，`unverified` 优先于通过。`deviceStats[]` 的 `unverified` 是独立计数，同时计入 `finished` 和 `total`。
 - `result.attachments` 按 `<caseId>/<deviceId>/attempts/<三位 attempt>` 分组。`stepsBytes`、`flowsBytes` 和 `evidenceIncomplete` 描述选中 attempt 或整格的实时证据状态。
 
@@ -103,7 +110,7 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 
 逐格查看 `items` 的选择原因和变更路径。正文、依赖或生效配置变化、上次待排查、未核实及新增的适用格会入选。移除和平台不适用的格只列出说明。参照运行只包含部分用例时，已知的未选同文件用例仍在原范围之外。
 
-`options` 表示生效配置有变化，例如所选项目的默认超时、断言预算、测试引用的网络规则或当前设备的应用包。活动场景与显式指定的场景均按实际启用的响应比较。按名称调用 `net.mock` 时，单独检查用例选择的响应。
+`options` 表示生效配置有变化，例如所选项目的默认超时、断言预算、测试引用的网络规则、抓包目标、实际生效的网络环境或当前设备的应用包。旧记录缺少冻结的抓包目标时，预览把对应格标为 `unverified` 并选入，首次使用新版本运行后即可按实测配置比较。活动场景与显式指定的场景均按实际启用的响应比较。按名称调用 `net.mock` 时，单独检查用例选择的响应。
 
 当 `cells` 非空时，将返回的 `cases`、`deviceIds`、`cells` 和非空的 `appId`、`app`、`scene`、`project` 交给 `run preflight`，核对后用相同参数 `run start`。省略 `cells` 会展开整个矩阵，显式空列表会报错。项目来自原始收集快照。原项目被删除或注册清单不可读时，修正输入或显式新建运行。实际执行使用当前工作区内容，输入有改动时应重新预览。
 
@@ -182,10 +189,13 @@ vilox run rerun --run-id RUN_ID --cells '[{"caseId":"cases/example.vilox.ts#TEST
 
 `--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、baseline、Mock、场景和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数和执行顺序，应用和环境按当前工作区解析，场景使用当前工作区的活动场景。省略 `cells` 时，复跑所有聚合为 `failed`、`unstable`、`unverified`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。`run.rerun` 接受可选的 `deviceMap`，将原设备 ID 显式映射为同平台、同设备类型的本机设备 ID，`cells` 中的 `deviceId` 按原运行设备 ID 选择。
 
-`run export` 返回 `.vilox.zip` 的本地 `path`，其中包含复现所需的运行计划、冻结输入、绑定、内联资源内容和结果证据。省略 `cells` 时导出所有结果格。各次执行的步骤、截图、界面树与附件随包导出。设备日志和流量摘要仅随未通过或缺证的执行导出，流量正文保留在本机。
+整次运行结束后才能导出复现包。排队、执行或收尾期间请求导出会收到 `RUN_NOT_FINISHED`。整包保留原运行结论，指定 `cells` 时按所选格的全部尝试重新汇总结论，并保留涉及设备的清理错误。
+
+`run export` 返回 `.vilox.zip` 的本地 `path`，其中包含复现所需的运行计划、冻结输入、绑定、内联资源内容和结果证据。省略 `cells` 时导出所有结果格。指定时传至少一组 `{caseId, deviceId}` 对象，字符串或混合数组会被拒绝。各次执行的步骤、截图、界面树与附件随包导出。设备日志和流量摘要仅随未通过或缺证的执行导出，流量正文保留在本机。
 
 ```sh
 vilox run export --run-id RUN_ID
+vilox run export --run-id RUN_ID --cells '[{"caseId":"cases/example.vilox.ts#TEST_ID","deviceId":"DEVICE_ID"}]'
 vilox run import --file path/to/run.vilox.zip
 ```
 
@@ -252,7 +262,9 @@ export async function apply(context: TestContext) {
 
 `task.plan` 的 `text`、`issue` 和 `mr` 当前都只是文本输入，会作为检索查询和模型提示文本使用。Vilox 不会读取需求单、拉取 MR、读取变更文件或绑定提交；传入编号或链接字符串也不代表已读取对应来源。需要让计划参考需求或 MR 内容时，请粘贴相关原文。Studio 的「AI 修改」当前只通过 `text` 提交输入。
 
-计划引入新用例或 Mock 规则时，核对计划后向 `task.start` 提交 `confirm: true`。在 `confirmations` 中按 `pointId` 为缺少依据或依据为 `user` 的新测试点提供 `expected`。每个仍为 `suggested` 的检查必须恰好出现在 `acceptedChecks` 或 `rejectedChecks` 之一。修改接受项的期望值时用 `checkReviews`，保留原观察、节点与条件。
+把新建和复用用例分成不同的测试点。计划引入新用例或 Mock 规则时，核对计划后向 `task.start` 提交 `confirm: true`。在 `confirmations` 中按 `pointId` 为缺少依据、依据为 `user` 或仅有需求或知识引用而缺少摘录的新测试点提供 `expected`。复用用例可以只带引用。每个仍为 `suggested` 的检查必须恰好出现在 `acceptedChecks` 或 `rejectedChecks` 之一。首次接受时可用 `checkReviews` 修改预期。
+
+启动失败后用 `task.get` 回读。已确认的预期和检查决定可省略或原值重提，需要改判时请重新规划。每份新用例在发布前按 `checkId` 核对实际断言的类型和预期。启动失败时，任务按 `case.save` 返回的 `version` 和 `mock.save` 返回的 `hash` 分别执行带 `expectedVersion` 的 `case.delete` 和带 `expectedHash` 的 `mock.delete`，保留并报告期间被编辑的内容。
 
 ## MCP
 

@@ -10,10 +10,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"syscall"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/resources"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
@@ -23,6 +25,7 @@ type Manager struct {
 	Root                  string
 	Kind                  string
 	WorkspaceStore        *store.Store
+	Resources             *resources.Manager
 	Env                   func(ctx context.Context) (map[string]string, error)
 	CompileProgress       func(entryID, phase, detail string)
 }
@@ -166,6 +169,23 @@ func (m Manager) List() ([]Installed, error) {
 	return result, nil
 }
 
+func readInstallManifest(dir string, reserved []string) (Manifest, error) {
+	p, err := ReadManifest(dir)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if p.Runtime == "" && !executableRegular(filepath.Join(dir, p.Entrypoint)) {
+		return Manifest{}, errors.New("PLUGIN_ENTRYPOINT_NOT_EXECUTABLE")
+	}
+	if !ProtocolCompatible(contracts.ProtocolVersion, p.MinProtocol) {
+		return Manifest{}, errors.New("PLUGIN_PROTOCOL_INCOMPATIBLE")
+	}
+	if p.Kind == "cli" && slices.Contains(reserved, p.Command) {
+		return Manifest{}, errors.New("PLUGIN_COMMAND_RESERVED")
+	}
+	return p, nil
+}
+
 // Install accepts an unpacked local package or a ZIP with its manifest at root.
 // Versions are immutable; replacing the active version never rewrites old assets.
 func (m Manager) Install(ctx context.Context, source string, reserved []string) (Installed, error) {
@@ -193,20 +213,12 @@ func (m Manager) install(ctx context.Context, source string, reserved []string, 
 	if err != nil {
 		return Installed{}, err
 	}
-	p, err := ReadManifest(temp)
+	p, err := readInstallManifest(temp, reserved)
 	if err != nil {
 		return Installed{}, err
 	}
-	if !ProtocolCompatible(contracts.ProtocolVersion, p.MinProtocol) {
-		return Installed{}, errors.New("PLUGIN_PROTOCOL_INCOMPATIBLE")
-	}
 	if m.Kind != "" && p.Kind != m.Kind {
 		return Installed{}, errors.New("PLUGIN_KIND_NOT_ALLOWED")
-	}
-	for _, name := range reserved {
-		if p.Command == name && p.Kind == "cli" {
-			return Installed{}, errors.New("PLUGIN_COMMAND_RESERVED")
-		}
 	}
 	packageDigest, err := packageHash(temp)
 	if err != nil {
@@ -365,9 +377,10 @@ func (m Manager) Versions(id string) ([]Installed, error) {
 	return result, nil
 }
 
-// A pinned version belongs to the calling workspace or archived run.
+// VerifiedVersion checks the package selected by a workspace or archived run
+// before its declarations are used and again at the process boundary.
 // Only unversioned commands use the registry's active selection.
-func (m Manager) verifiedVersion(id, selected string) (Installed, error) {
+func (m Manager) VerifiedVersion(id, selected string) (Installed, error) {
 	lock, err := m.lock()
 	if err != nil {
 		return Installed{}, err

@@ -3,28 +3,26 @@ import { attempt } from "./runner-attempt.js";
 import { AuthorRuntimeError, authorErrorEnvelope } from "./author-error.js";
 import {isDevicePlatform,isDeviceRuntimeKind} from "./runtime.js";
 
-interface ActiveAttempt {
-  attemptId: string;
-  abort: AbortController;
-  done: Promise<void>;
-}
-
+// One process accepts a single attempt and its cancellation frames. The
+// supervisor closes the control pipe and joins us before releasing the device.
 export async function runLane(): Promise<void> {
-  let active: ActiveAttempt | undefined;
+  const abort = new AbortController();
+  let attemptId: string | undefined;
+  let running: Promise<void> | undefined;
   const stop = () => {
-    if (!active) return process.exit(0);
-    active.abort.abort();
-    void active.done.then(() => process.exit(0));
+    if (!running) return process.exit(0);
+    abort.abort();
+    void running.then(() => process.exit(0));
   };
   process.on("SIGTERM", stop);
   process.on("SIGINT", stop);
   for await (const frame of readFrames()) {
     if (frame.type === "cancel") {
-      if (!active || frame.attemptId !== active.attemptId) throw new Error("WORKER_INVALID_REQUEST");
-      active.abort.abort();
+      if (!running || frame.attemptId !== attemptId) throw new Error("WORKER_INVALID_REQUEST");
+      abort.abort();
       continue;
     }
-    if (frame.type !== "attempt" || active || typeof frame.attemptId !== "string" ||
+    if (frame.type !== "attempt" || attemptId !== undefined || typeof frame.attemptId !== "string" ||
         typeof frame.snapshotPath !== "string" || typeof frame.workspaceRoot !== "string" ||
         typeof frame.testId !== "string" ||
         typeof frame.deviceId !== "string" || !isDevicePlatform(frame.platform) ||
@@ -33,13 +31,7 @@ export async function runLane(): Promise<void> {
         typeof frame.socket !== "string" ||
         !Number.isSafeInteger(frame.deadlineEpochMs) || (frame.deadlineEpochMs as number) < 1)
       throw new Error("WORKER_INVALID_REQUEST");
-    const abort = new AbortController();
-    const current: ActiveAttempt = {
-      attemptId: frame.attemptId,
-      abort,
-      done: Promise.resolve(),
-    };
-    active = current;
+    attemptId = frame.attemptId;
     Object.assign(process.env, {
       VILOX_SOCKET: frame.socket,
       VILOX_ATTEMPT_ID: frame.attemptId,
@@ -50,7 +42,7 @@ export async function runLane(): Promise<void> {
       VILOX_APP_ID: frame.appId,
       VILOX_ATTEMPT_DEADLINE_MS: String(frame.deadlineEpochMs),
     });
-    current.done = (async () => {
+    running = (async () => {
       try {
         const result = await attempt(frame.snapshotPath as string, frame.workspaceRoot as string, frame.testId as string, abort.signal);
         writeFrame({type: "attemptResult", attemptId: frame.attemptId, result});
@@ -60,12 +52,12 @@ export async function runLane(): Promise<void> {
             ? authorErrorEnvelope(error)
             : {error: publicWorkerError(error)})});
       } finally {
-        active = undefined;
+        running = undefined;
       }
     })();
   }
-  if (active) {
-    active.abort.abort();
-    await active.done;
+  if (running) {
+    abort.abort();
+    await running;
   }
 }

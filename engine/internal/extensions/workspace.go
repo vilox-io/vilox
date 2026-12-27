@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
+	"github.com/vilox-io/vilox/engine/internal/resources"
 	corestore "github.com/vilox-io/vilox/engine/internal/store"
 )
 
@@ -45,6 +47,7 @@ type WorkspaceCatalogInput struct {
 	workspace contracts.Workspace
 	revision  int64
 	selection WorkspaceSelection
+	mounts    map[string]resources.Mount
 }
 
 func (m Manager) loadWorkspace(ctx context.Context, workspaceID string) (contracts.Workspace, int64, WorkspaceSelection, error) {
@@ -79,10 +82,18 @@ func (m Manager) loadWorkspace(ctx context.Context, workspaceID string) (contrac
 	if err = validateWorkspaceSelection(selection); err != nil {
 		return contracts.Workspace{}, 0, WorkspaceSelection{}, err
 	}
+	for i := range selection.Bindings {
+		ref := &selection.Bindings[i].EntryRef
+		if ref.Version == "" {
+			if selected, ok := workspaceEntryByRef(selection, *ref); ok && selected.Entry.Revision == ref.Revision {
+				ref.Version = selected.Entry.Version
+			}
+		}
+	}
 	return workspace, revision, selection, nil
 }
 
-func (m Manager) saveWorkspaceSelection(ctx context.Context, workspace contracts.Workspace, revision int64, selection WorkspaceSelection) error {
+func (m Manager) saveWorkspaceSelection(ctx context.Context, workspace contracts.Workspace, revision int64, selection WorkspaceSelection, mounts []resources.Mount) error {
 	if err := validateWorkspaceSelection(selection); err != nil {
 		return err
 	}
@@ -100,17 +111,26 @@ func (m Manager) saveWorkspaceSelection(ctx context.Context, workspace contracts
 	}
 	policy[workspaceSelectionPolicyKey] = value
 	workspace.Policy = policy
-	err = m.WorkspaceStore.Batch(ctx, []corestore.Doc{{
-		Kind:      "workspace",
-		ID:        workspace.WorkspaceID,
-		Workspace: workspace.WorkspaceID,
-		Value:     workspace,
-		Expected:  &revision,
-	}}, "workspace.extensions.updated", workspace.WorkspaceID, nil)
-	if errors.Is(err, corestore.ErrConflict) {
-		return errors.New("WORKSPACE_SELECTION_CONFLICT")
+	if m.Resources == nil {
+		return errors.New("RESOURCE_MANAGER_UNAVAILABLE")
 	}
-	return err
+	inputs := make(map[string]bool, len(selection.Bindings))
+	for _, binding := range selection.Bindings {
+		inputs[binding.Input] = true
+	}
+	return m.Resources.ApplyBindings(workspace.WorkspaceID, mounts, inputs, func() error {
+		err := m.WorkspaceStore.Batch(ctx, []corestore.Doc{{
+			Kind:      "workspace",
+			ID:        workspace.WorkspaceID,
+			Workspace: workspace.WorkspaceID,
+			Value:     workspace,
+			Expected:  &revision,
+		}}, "workspace.extensions.updated", workspace.WorkspaceID, nil)
+		if errors.Is(err, corestore.ErrConflict) {
+			return errors.New("WORKSPACE_SELECTION_CONFLICT")
+		}
+		return err
+	})
 }
 
 func validateWorkspaceSelection(selection WorkspaceSelection) error {
@@ -261,7 +281,7 @@ func (m Manager) ResolveWorkspace(ctx context.Context, workspaceID, entryID stri
 		if matched.Entry.Version == "" {
 			return WorkspaceEntry{}, errors.New("PLUGIN_VERSION_NOT_SELECTED")
 		}
-		if _, found, err := m.installedCatalogPackage(pluginID, matched.Entry.Version); err != nil {
+		if _, found, err := m.selectedInstalled(pluginID, matched.Entry.Version); err != nil {
 			return WorkspaceEntry{}, err
 		} else if !found {
 			return WorkspaceEntry{}, errors.New("PLUGIN_NOT_INSTALLED")
@@ -427,8 +447,8 @@ func (m Manager) catalogPlan(ctx context.Context, requested contracts.CatalogPla
 			continue
 		}
 		workspacePackage, hasPackage := packages[workspaceCatalogPackageKey(requestedItem.Entry)]
+		item.Entry.PackageDigest = ""
 		if hasPackage {
-			item.Entry.PackageDigest = ""
 			if workspacePackage.Version != "" {
 				item.Entry.Version = workspacePackage.Version
 			}
@@ -464,12 +484,20 @@ func (m Manager) catalogPlan(ctx context.Context, requested contracts.CatalogPla
 				pluginEntries[pluginID] = map[string]bool{}
 			}
 			pluginEntries[pluginID][workspaceCatalogPackageKey(requestedItem.Entry)] = true
-			installed, installedFound, installedErr := m.installedCatalogPackage(pluginID, targetVersion(workspacePackage, requestedItem.Entry))
+			installed, installedFound, installedErr := m.selectedInstalled(pluginID, targetVersion(workspacePackage, requestedItem.Entry))
 			if installedErr != nil {
 				return contracts.CatalogPlan{}, installedErr
 			}
-			if installedFound && workspacePackage.Digest != "" && installed.InstallBaseline != workspacePackage.Digest {
-				item.Conflicts = append(item.Conflicts, planConflict("plugin-version-content-conflict", "该版本已安装且内容与发布源不同，请使用新版本号", []contracts.CatalogEntryRef{requestedItem.Entry}))
+			if installedFound {
+				matches, err := m.matchesInstalledPlugin(ctx, installed, workspacePackage)
+				if err != nil {
+					return contracts.CatalogPlan{}, err
+				}
+				if matches {
+					item.Entry.PackageDigest = installed.PackageDigest
+				} else {
+					item.Conflicts = append(item.Conflicts, planConflict("plugin-version-content-conflict", "该版本已安装且成品与发布源不同，请使用新版本号", []contracts.CatalogEntryRef{requestedItem.Entry}))
+				}
 			}
 			if exists {
 				if catalogPackageMatches(current, workspacePackage) {
@@ -524,7 +552,9 @@ func (m Manager) catalogPlan(ctx context.Context, requested contracts.CatalogPla
 			result.Items[i].Conflicts = append(result.Items[i].Conflicts, planConflict("duplicate-plugin-selection", "同一插件在一次计划中对应多个目录条目", refs))
 		}
 	}
-	applyBindingAvailability(selection, &result)
+	if err := applyBindingAvailability(selection, &result); err != nil {
+		return contracts.CatalogPlan{}, err
+	}
 	for i := range result.Items {
 		result.Items[i].Conflicts = uniqueConflicts(result.Items[i].Conflicts)
 		result.Items[i].MissingPermissions = uniqueStrings(result.Items[i].MissingPermissions)
@@ -594,26 +624,18 @@ func prepareWorkspacePackages(ctx context.Context, m Manager, values []Workspace
 		if value.Version == "" {
 			value.Version = value.Entry.Version
 		}
-		var manifest Manifest
-		if value.Source != "" && value.Entry.Kind == "plugin" {
-			inspection, digest, err := inspectWorkspaceCatalogPackage(ctx, value, true)
+		if value.Entry.Kind == "plugin" {
+			manifest, err := inspectWorkspaceCatalogPackage(ctx, value)
 			if err != nil {
 				return nil, err
 			}
-			manifest = inspection
-			value.Digest = digest
-			if value.PluginID == "" {
-				value.PluginID = manifest.ID
-			}
-			if value.Entry.Kind == "plugin" && manifest.ID != value.PluginID {
+			if manifest.ID != value.PluginID {
 				return nil, errors.New("CATALOG_PACKAGE_ID_MISMATCH")
 			}
 			if value.Version != "" && manifest.Version != value.Version {
 				return nil, errors.New("CATALOG_PACKAGE_VERSION_MISMATCH")
 			}
-			if value.Version == "" {
-				value.Version = manifest.Version
-			}
+			value.Version = manifest.Version
 			if m.Env != nil {
 				if envValues == nil {
 					envValues, err = m.Env(ctx)
@@ -625,30 +647,6 @@ func prepareWorkspacePackages(ctx context.Context, m Manager, values []Workspace
 					value.MissingPermissions = append(value.MissingPermissions, "env:"+name)
 				}
 			}
-		} else if value.Entry.Kind == "plugin" {
-			installed, found, err := m.selectedInstalled(value.PluginID, value.Version)
-			if err != nil {
-				return nil, err
-			}
-			if found {
-				manifest = installed.Manifest
-				value.Version = installed.Version
-				value.Digest, err = packageHash(installed.Directory)
-				if err != nil {
-					return nil, err
-				}
-				if m.Env != nil {
-					if envValues == nil {
-						envValues, err = m.Env(ctx)
-						if err != nil {
-							return nil, err
-						}
-					}
-					for _, name := range MissingRequiredEnv(installed, envValues) {
-						value.MissingPermissions = append(value.MissingPermissions, "env:"+name)
-					}
-				}
-			}
 		}
 		value.MissingPermissions = uniqueStrings(value.MissingPermissions)
 		packages[key] = value
@@ -656,28 +654,58 @@ func prepareWorkspacePackages(ctx context.Context, m Manager, values []Workspace
 	return packages, nil
 }
 
-func inspectWorkspaceCatalogPackage(ctx context.Context, value WorkspaceCatalogPackage, verifyDigest bool) (Manifest, string, error) {
-	if err := ctx.Err(); err != nil {
-		return Manifest{}, "", err
-	}
-	manifest, err := ReadManifest(value.Source)
-	if err != nil && goSourcePackage(value.Source) {
-		manifest, err = readGoBuildManifest(value.Source)
-	}
+func inspectWorkspaceCatalogPackage(ctx context.Context, value WorkspaceCatalogPackage) (Manifest, error) {
+	digest, err := catalogTrackedDirectoryDigest(ctx, value.Source)
 	if err != nil {
-		return Manifest{}, "", fmt.Errorf("CATALOG_PACKAGE_INVALID: %s: %w", value.Entry.EntryID, err)
+		return Manifest{}, err
 	}
-	var digest string
-	if verifyDigest {
-		digest, err = catalogTrackedDirectoryDigest(ctx, value.Source)
-		if err != nil {
-			return Manifest{}, "", err
-		}
-		if value.Digest != "" && digest != value.Digest {
-			return Manifest{}, "", errors.New("CATALOG_PACKAGE_DIGEST_MISMATCH")
-		}
+	if digest != value.Digest {
+		return Manifest{}, errors.New("CATALOG_PACKAGE_DIGEST_MISMATCH")
 	}
-	return manifest, digest, nil
+	manifest, err := ReadSourceManifest(value.Source)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("CATALOG_PACKAGE_INVALID: %s: %w", value.Entry.EntryID, err)
+	}
+	return manifest, nil
+}
+
+func (m Manager) prepareCatalogPlugin(ctx context.Context, value WorkspaceCatalogPackage, snapshot string) (string, error) {
+	var progress func(string, string)
+	if m.CompileProgress != nil {
+		progress = func(phase, detail string) { m.CompileProgress(value.Entry.EntryID, phase, detail) }
+	}
+	pkg, err := m.PreparePlugin(ctx, value.Source, snapshot, value.Digest, progress)
+	if err != nil {
+		return "", err
+	}
+	manifest, err := ReadManifest(pkg)
+	if err != nil {
+		return "", err
+	}
+	if manifest.ID != value.PluginID || manifest.Version != value.Version {
+		return "", errors.New("CATALOG_PACKAGE_MANIFEST_MISMATCH")
+	}
+	return pkg, nil
+}
+
+func (m Manager) matchesInstalledPlugin(ctx context.Context, installed Installed, value WorkspaceCatalogPackage) (bool, error) {
+	if err := verifyPackageIntegrity(installed.Directory, installed.PackageDigest); err != nil {
+		return false, err
+	}
+	// Older catalog builds could compile untracked files even when the
+	// recorded source digest matched. Compare the actual packages in both
+	// directions, reusing the Go build cache for unchanged inputs.
+	snapshot, err := os.MkdirTemp("", "vilox-compare-plugin-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(snapshot)
+	pkg, err := m.prepareCatalogPlugin(ctx, value, snapshot)
+	if err != nil {
+		return false, err
+	}
+	digest, err := packageHash(pkg)
+	return digest == installed.PackageDigest, err
 }
 
 func entryPluginID(value WorkspaceCatalogPackage, current WorkspaceEntry, ref contracts.CatalogEntryRef) string {
@@ -722,45 +750,6 @@ func workspaceEntryByPluginID(selection WorkspaceSelection, pluginID string) (Wo
 	return WorkspaceEntry{}, false
 }
 
-func catalogInstalled(installed Installed) (WorkspaceEntry, error) {
-	digest := installed.SourceDigest
-	if digest == "" {
-		var err error
-		digest, err = catalogPackageDigest(installed.Directory)
-		if err != nil {
-			return WorkspaceEntry{}, err
-		}
-	}
-	return WorkspaceEntry{
-		Entry: contracts.CatalogEntryRef{
-			EntryID:       installed.ID,
-			Kind:          "plugin",
-			Revision:      installed.Version,
-			PackageDigest: installed.PackageDigest,
-			DisplayName:   installed.Name,
-			Version:       installed.Version,
-		},
-		PluginID:        installed.ID,
-		Enabled:         installed.Enabled,
-		InstallBaseline: digest,
-	}, nil
-}
-
-func (m Manager) installedCatalogPackage(pluginID, version string) (WorkspaceEntry, bool, error) {
-	installed, found, err := m.selectedInstalled(pluginID, version)
-	if err != nil {
-		return WorkspaceEntry{}, false, err
-	}
-	if found {
-		value, err := catalogInstalled(installed)
-		if err != nil {
-			return WorkspaceEntry{}, false, err
-		}
-		return value, true, nil
-	}
-	return WorkspaceEntry{}, false, nil
-}
-
 func (m Manager) selectedInstalled(pluginID, version string) (Installed, bool, error) {
 	if pluginID == "" || version == "" {
 		return Installed{}, false, nil
@@ -800,7 +789,7 @@ func pluginTargetEntries(items []contracts.CatalogPlanItem, pluginID string, pac
 	return result
 }
 
-func applyBindingAvailability(selection WorkspaceSelection, plan *contracts.CatalogPlan) {
+func applyBindingAvailability(selection WorkspaceSelection, plan *contracts.CatalogPlan) error {
 	available := map[string]bool{}
 	resourceEntries := []contracts.CatalogEntryRef{}
 	for _, entry := range selection.Entries {
@@ -833,11 +822,14 @@ func applyBindingAvailability(selection WorkspaceSelection, plan *contracts.Cata
 			continue
 		}
 		if !available[workspaceCatalogPackageKey(binding.EntryRef)] {
+			if len(plan.Items) == 0 {
+				return fmt.Errorf("CATALOG_BINDING_CONFLICT: %s", binding.Input)
+			}
 			conflict := planConflict("missing-compatible-resource", "绑定资源没有安装或没有出现在本次计划中", resourceEntries)
 			addBindingConflict(plan, *binding, conflict)
 		}
-
 	}
+	return nil
 }
 
 func addBindingConflict(plan *contracts.CatalogPlan, binding contracts.ResourceBinding, conflict map[string]any) {
@@ -863,7 +855,7 @@ func addBindingConflict(plan *contracts.CatalogPlan, binding contracts.ResourceB
 	}
 }
 
-func (m Manager) CatalogApply(ctx context.Context, requested contracts.CatalogPlan, input WorkspaceCatalogInput, applyResources func(func() error) error) (contracts.CatalogPlan, error) {
+func (m Manager) CatalogApply(ctx context.Context, requested contracts.CatalogPlan, input WorkspaceCatalogInput) (contracts.CatalogPlan, error) {
 	if err := ctx.Err(); err != nil {
 		return contracts.CatalogPlan{}, err
 	}
@@ -891,70 +883,30 @@ func (m Manager) CatalogApply(ctx context.Context, requested contracts.CatalogPl
 	packageMap := input.Packages
 	toInstall := []WorkspaceCatalogPackage{}
 	for _, item := range plan.Items {
-		if item.Entry.Kind != "plugin" || item.Action != "install" && item.Action != "upgrade" {
+		// catalogPlan sets PackageDigest only after checking an existing
+		// version. A concurrent first install must still pass m.install's lock.
+		if item.Entry.Kind != "plugin" || item.Action == "remove" || item.Action == "publish" || item.Entry.PackageDigest != "" {
 			continue
 		}
 		value := packageMap[workspaceCatalogPackageKey(item.Entry)]
-		current, _ := workspaceEntryByRef(selection, item.Entry)
-		if current.PluginID == "" {
-			fallbackID := entryPluginID(value, WorkspaceEntry{}, item.Entry)
-			current, _ = workspaceEntryByPluginID(selection, fallbackID)
-		}
-		pluginID := entryPluginID(value, current, item.Entry)
-		version := targetVersion(value, item.Entry)
-		_, installed, err := m.installedCatalogPackage(pluginID, version)
-		if err != nil {
-			return contracts.CatalogPlan{}, err
-		}
-		if installed {
-			continue
-		}
 		if value.Source == "" {
 			return contracts.CatalogPlan{}, errors.New("CATALOG_PACKAGE_SOURCE_REQUIRED")
 		}
+		snapshot, err := os.MkdirTemp("", "vilox-install-plugin-")
+		if err != nil {
+			return contracts.CatalogPlan{}, err
+		}
+		defer os.RemoveAll(snapshot)
+		value.Source, err = m.prepareCatalogPlugin(ctx, value, snapshot)
+		if err != nil {
+			return contracts.CatalogPlan{}, err
+		}
 		toInstall = append(toInstall, value)
 	}
-	for index, value := range toInstall {
-		if !goSourcePackage(value.Source) {
-			continue
-		}
-		if value.Digest != "" {
-			sourceDigest, err := catalogTrackedDirectoryDigest(ctx, value.Source)
-			if err != nil {
-				return contracts.CatalogPlan{}, err
-			}
-			if sourceDigest != value.Digest {
-				return contracts.CatalogPlan{}, errors.New("CATALOG_PACKAGE_DIGEST_MISMATCH")
-			}
-		}
-		entryID := value.Entry.EntryID
-		var progress func(phase, detail string)
-		if m.CompileProgress != nil {
-			report := m.CompileProgress
-			progress = func(phase, detail string) { report(entryID, phase, detail) }
-		}
-		built, err := BuildGoPlugin(ctx, m, value.Source, progress)
-		if err != nil {
-			return contracts.CatalogPlan{}, err
-		}
-		if m.CompileProgress != nil {
-			m.CompileProgress(entryID, "install", "handing to install")
-		}
-		toInstall[index].Source = built
-	}
 	for _, value := range toInstall {
-		manifest, _, err := inspectWorkspaceCatalogPackage(ctx, value, false)
-		if err != nil {
-			return contracts.CatalogPlan{}, err
+		if m.CompileProgress != nil {
+			m.CompileProgress(value.Entry.EntryID, "install", "handing to install")
 		}
-		if manifest.ID != value.PluginID || manifest.Version != value.Version {
-			return contracts.CatalogPlan{}, errors.New("CATALOG_PACKAGE_MANIFEST_MISMATCH")
-		}
-		if !ProtocolCompatible(contracts.ProtocolVersion, manifest.MinProtocol) {
-			return contracts.CatalogPlan{}, errors.New("PLUGIN_PROTOCOL_INCOMPATIBLE")
-		}
-	}
-	for _, value := range toInstall {
 		if _, err = m.install(ctx, value.Source, contracts.CommandNamespaces(), value.Digest, false); err != nil {
 			return contracts.CatalogPlan{}, err
 		}
@@ -963,11 +915,7 @@ func (m Manager) CatalogApply(ctx context.Context, requested contracts.CatalogPl
 	if err != nil {
 		return contracts.CatalogPlan{}, err
 	}
-	updated := WorkspaceSelection{
-		WorkspaceID: workspace.WorkspaceID,
-		Entries:     append([]WorkspaceEntry(nil), selection.Entries...),
-		Bindings:    append([]contracts.ResourceBinding(nil), selection.Bindings...),
-	}
+	updated := copyWorkspaceSelection(selection)
 	// Resource inputs are unique within the workspace.
 	for _, binding := range plan.Bindings {
 		replaced := false
@@ -1014,18 +962,11 @@ func (m Manager) CatalogApply(ctx context.Context, requested contracts.CatalogPl
 				if installed, ok, err := m.selectedInstalled(entry.PluginID, entry.Entry.Version); err != nil {
 					return contracts.CatalogPlan{}, err
 				} else if ok {
-					installedEntry, err := catalogInstalled(installed)
-					if err != nil {
-						return contracts.CatalogPlan{}, err
-					}
-					entry.InstallBaseline = installedEntry.InstallBaseline
-					entry.Entry.PackageDigest = installedEntry.Entry.PackageDigest
+					entry.Entry.PackageDigest = installed.PackageDigest
+					entry.InstallBaseline = value.Digest
 					updated.Bindings = pruneUndeclaredPluginResourceBindings(updated.Bindings, entry.PluginID, installed.Manifest)
 				} else {
 					return contracts.CatalogPlan{}, errors.New("PLUGIN_VERSION_NOT_INSTALLED")
-				}
-				if value.Digest != "" {
-					entry.InstallBaseline = value.Digest
 				}
 				for i := 0; i < len(updated.Entries); {
 					if updated.Entries[i].Entry.Kind == "plugin" && updated.Entries[i].PluginID == entry.PluginID && workspaceEntryKey(updated.Entries[i].Entry) != key {
@@ -1066,12 +1007,26 @@ func (m Manager) CatalogApply(ctx context.Context, requested contracts.CatalogPl
 			entry.Dependencies[i].PackageDigest = selected.Entry.PackageDigest
 		}
 	}
-	sortWorkspaceSelection(&updated)
-	save := func() error {
-		return m.saveWorkspaceSelection(ctx, workspace, revision, updated)
+	// Plugin upgrades and removals can drop even an explicitly requested
+	// input. Only resolve and return mounts that survived those changes.
+	mounts := make([]resources.Mount, 0, len(input.mounts))
+	plan.Bindings = plan.Bindings[:0]
+	for index, binding := range updated.Bindings {
+		preview, keep := input.mounts[binding.Input]
+		if !keep {
+			continue
+		}
+		mount, err := m.Resources.PrepareMount(ctx, preview)
+		if err != nil {
+			return contracts.CatalogPlan{}, err
+		}
+		updated.Bindings[index] = mount.Binding
+		mounts = append(mounts, mount)
+		plan.Bindings = append(plan.Bindings, mount.Binding)
 	}
+	sortWorkspaceSelection(&updated)
 	if err = casepkg.ApplyBatch(workspace.Root, installCases, removeCases, func() error {
-		return applyResources(save)
+		return m.saveWorkspaceSelection(ctx, workspace, revision, updated, mounts)
 	}); err != nil {
 		return contracts.CatalogPlan{}, err
 	}

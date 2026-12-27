@@ -10,15 +10,18 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 )
 
-func (s *Server) pluginRPC(ctx context.Context, r contracts.APIRequest) (any, error) {
-	m := extensions.Manager{WorkspaceID: r.WorkspaceID, Root: s.Store.Root, WorkspaceStore: s.Store}
-	if r.WorkspaceID != "" {
-		service := &envvars.Service{Store: s.Store}
-		workspace := r.WorkspaceID
-		m.Env = func(ctx context.Context) (map[string]string, error) {
-			return service.Resolve(ctx, workspace)
+func (s *Server) workspaceExtensions(workspace string) extensions.Manager {
+	manager := extensions.Manager{WorkspaceID: workspace, Root: s.Store.Root, WorkspaceStore: s.Store, Resources: s.Resources}
+	if workspace != "" {
+		manager.Env = func(ctx context.Context) (map[string]string, error) {
+			return (&envvars.Service{Store: s.Store}).Resolve(ctx, workspace)
 		}
 	}
+	return manager
+}
+
+func (s *Server) pluginRPC(ctx context.Context, r contracts.APIRequest) (any, error) {
+	m := s.workspaceExtensions(r.WorkspaceID)
 	x := r.Params
 	switch r.Method {
 	case "plugin.list":
@@ -114,7 +117,7 @@ func (s *Server) invokeAction(ctx context.Context, m extensions.Manager, workspa
 		}
 		app = decoded
 	}
-	declaresDevice := orchestrator.ActionDeclaresDevice(action.Input)
+	declaresDevice := action.DeclaresDevice()
 	hasEndpoints := len(action.DeviceEndpoints) > 0
 	appID := str(params, "appId")
 	var device contracts.Device

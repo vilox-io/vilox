@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Sparkles } from "lucide-react";
 import { Badge, Button, Drawer, Field, Input, Skeleton } from "../../ui";
 import { call } from "../../bridge";
-import { buildTaskConfirmations, caseApi, taskPointChecks, taskPointNeedsConfirmation, taskPlanPoints } from "./api";
+import { buildTaskConfirmations, caseApi, taskPointChecks, taskPointNeedsConfirmation, taskPlanPoints, type TaskCheckDecision } from "./api";
 import { TaskExpectation, TaskPlanChecksReview } from "./TaskExpectations";
 import { CodeView } from "./CodeView";
 import {
@@ -855,7 +855,7 @@ export function AiTaskDrawer({
   const [instruction, setInstruction] = useState("");
   const [plan, setPlan] = useState<Record<string, unknown>>();
   const [expectations, setExpectations] = useState<Record<string, { value: string; confirmed: boolean }>>({});
-  const [checkDecisions, setCheckDecisions] = useState<Record<string, { accepted?: boolean }>>({});
+  const [checkDecisions, setCheckDecisions] = useState<Record<string, TaskCheckDecision>>({});
   const taskVisit = useRef(0);
   const [loading, setLoading] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -1030,6 +1030,7 @@ export function AiTaskDrawer({
   }
 
   const taskId = taskIdOf(plan);
+  const alreadyStarted = plan?.status === "running" || plan?.status === "done";
   const points = taskPlanPoints(plan);
   const confirmationBuild = buildTaskConfirmations(points, expectations, checkDecisions);
   const confirmations = confirmationBuild.confirmations;
@@ -1062,7 +1063,7 @@ export function AiTaskDrawer({
               : undefined;
 
   async function startTask() {
-    if (!taskId || starting || pending || !online) return;
+    if (!taskId || alreadyStarted || starting || pending || !online) return;
     const visit = ++taskVisit.current;
     setStarting(true);
     setError("");
@@ -1072,7 +1073,18 @@ export function AiTaskDrawer({
       onStarted();
       onClose();
     } catch (cause) {
-      if (visit === taskVisit.current) setError(cause instanceof Error ? cause.message : "启动任务失败");
+      if (visit !== taskVisit.current) return;
+      const message = cause instanceof Error ? cause.message : "启动任务失败";
+      try {
+        const current = await caseApi.taskGet(workspace, taskId);
+        if (visit !== taskVisit.current) return;
+        setPlan(current);
+        setError(message);
+      } catch (readError) {
+        if (visit !== taskVisit.current) return;
+        setPlan(undefined);
+        setError(`${message}。回读任务失败，请重新生成计划。${readError instanceof Error ? readError.message : ""}`);
+      }
     } finally {
       if (visit === taskVisit.current) setStarting(false);
     }
@@ -1091,7 +1103,7 @@ export function AiTaskDrawer({
           {plan ? (
             <Button
               variant="primary"
-              disabled={!online || !taskId || starting || pending > 0}
+              disabled={!online || !taskId || alreadyStarted || starting || pending > 0}
               disabledReason={!online
                 ? "引擎未连接"
                 : !taskId
@@ -1180,6 +1192,7 @@ export function AiTaskDrawer({
                 const cases = Array.isArray(point.cases) ? point.cases.map(String) : [];
                 const checks = taskPointChecks(point);
                 const missingBasis = !basis || !basis.type;
+                const needsExpectation = taskPointNeedsConfirmation(point);
                 return (
                   <li key={String(point.id ?? index)}>
                     <div className="case-plan-point-head">
@@ -1214,8 +1227,13 @@ export function AiTaskDrawer({
                         依据是你的输入原文；新用例运行前仍需你核对并确认预期结果。
                       </small>
                     )}
-                    {taskPointNeedsConfirmation(point) && (
+                    {needsExpectation && (basis?.type === "knowledge" || basis?.type === "requirement") && (
+                      <small className="case-warning-text">该计划缺少依据原文摘录，请重新确认预期结果。</small>
+                    )}
+                    {basis?.type === "author" && <small className="case-muted-line">已确认预期：{point.expected}</small>}
+                    {needsExpectation && (
                       <TaskExpectation
+                        disabled={starting || alreadyStarted}
                         value={draft?.value ?? point.expected ?? ""}
                         confirmed={draft?.confirmed ?? false}
                         onChange={(value, confirmed) => setExpectations(previous => ({
@@ -1227,6 +1245,7 @@ export function AiTaskDrawer({
                       <TaskPlanChecksReview
                         checks={checks}
                         decisions={checkDecisions}
+                        disabled={starting || alreadyStarted}
                         onDecision={(checkId, accepted) => setCheckDecisions(previous => ({
                           ...previous,
                           [checkId]: { ...previous[checkId], accepted },

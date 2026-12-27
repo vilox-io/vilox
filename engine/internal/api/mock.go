@@ -32,7 +32,7 @@ func (s *Server) mockOperation(ctx context.Context, workspace string, method str
 		}
 		return s.Net.SaveMockRule(ctx, workspace, mockOptionalString(params, "expectedHash"), rule)
 	case "mock.delete":
-		return s.Net.DeleteMockRule(ctx, workspace, str(params, "ruleId"))
+		return s.Net.DeleteMockRule(ctx, workspace, str(params, "ruleId"), mockOptionalString(params, "expectedHash"))
 	case "mock.select":
 		var responseID *string
 		if raw, present := params["responseId"]; present && raw != nil {

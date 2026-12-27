@@ -23,7 +23,7 @@ import (
 // CellJob is one case × device unit handed to the step executor. The run
 // scheduler owns device queues and passes a device that is ready for input.
 type CellJob struct {
-	SceneRules    []netplane.Rule
+	Capture       cellCapture
 	Run           *rundir.Run
 	Cell          *rundir.Cell
 	Definition    workersup.Definition
@@ -35,6 +35,7 @@ type CellJob struct {
 	Provider      providers.Provider
 	EnsureCapture func(context.Context) (string, error)
 	BatchLogs     BatchLogSession
+	cleanupApps   map[string]providers.Provider
 }
 
 // cellRun is the in-memory attempt behind one attemptId. It is the only state
@@ -59,6 +60,7 @@ type cellRun struct {
 	execution           context.Context
 	operations          sync.RWMutex
 	unsettledInput      atomic.Bool
+	abandonedNative     atomic.Bool
 	mu                  sync.Mutex
 	nextStep            int
 	failures            map[int]attemptFailure
@@ -73,6 +75,7 @@ type cellRun struct {
 	mocks               []mockRegistration
 	recordings          map[string]*networkRecordingState
 	evidence            []string
+	caMu                sync.Mutex
 	caChecked           bool
 }
 
@@ -120,7 +123,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		attemptID:     attemptID, observations: map[string]contracts.Observation{}, failures: map[int]attemptFailure{},
 		recordings: map[string]*networkRecordingState{},
 	}
-	if err := job.Cell.BeginExecution(); err != nil {
+	if err := job.Cell.BeginExecution(cellApp(job.Definition, job.Device, job.CaseAppID, appID)); err != nil {
 		return err
 	}
 	o.Authority.DescribeDeviceRun(c.device.DeviceID, c.runID, c.casePath, job.Cell.CaseID())
@@ -182,27 +185,21 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		}
 		return nil
 	}
-	rules, err := networkRules(ctx, c.definition, c.test)
-	if err != nil {
-		reason = operationFailure(err)
-		return nil
-	}
 	if o.Net != nil {
 		if o.Net.DeviceProxy(c.device.DeviceID) != "" {
-			if caReason := caNotInstalled(ctx, o.Net, c.device); caReason != "" {
+			if caReason := c.checkCaptureCA(ctx); caReason != "" {
 				reason = caReason
 				return nil
 			}
-			c.caChecked = true
 		}
-		c.rules = rules
-		c.flowStartSeq = o.Net.BeginCaptureAttempt(c.workspaceID, c.device.DeviceID, c.attemptID, rules, c.archiveFlow, job.SceneRules)
-		if err := o.Net.PrepareIOSCaptureRules(ctx, c.workspaceID, c.device, job.SceneRules); err != nil {
+		c.rules = job.Capture.rules
+		c.flowStartSeq, err = o.Net.BeginCaptureAttempt(ctx, c.workspaceID, c.device, c.attemptID, job.Capture.route, c.archiveFlow)
+		if err != nil {
 			reason = operationFailure(err)
 			return nil
 		}
 	}
-	if err := c.prepare(ctx); err != nil {
+	if err := c.prepare(ctx, job.cleanupApps); err != nil {
 		reason = operationFailure(err)
 		return nil
 	}
@@ -218,7 +215,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	cancel()
 	c.operations.Lock()
 	c.operations.Unlock()
-	if errors.Is(executeErr, workersup.ErrWorkerTimedOut) || c.unsettledInput.Load() {
+	if errors.Is(executeErr, workersup.ErrWorkerTimedOut) || c.abandonedNative.Load() {
 		// The worker abandoned its transport wait, but the runner's SDK work
 		// still owns the single execution slot. Recover the device at the same
 		// boundary that abandoned it: stop that session, open its replacement,
@@ -270,14 +267,25 @@ func (o *Orchestrator) attemptFor(attemptID string) (*cellRun, error) {
 	return value.(*cellRun), nil
 }
 
-func (c *cellRun) prepare(ctx context.Context) error {
+func (c *cellRun) prepare(ctx context.Context, cleanupApps map[string]providers.Provider) error {
 	mode := c.test.Options.Reset[c.device.Platform]
-	if mode == "" {
-		return nil
+	var artifact string
+	if mode != "" {
+		artifact = resetArtifact(c.definition, c.device, c.workspace.Root, c.appPath, c.appID)
 	}
-	artifact := resetArtifact(c.definition, c.device, c.workspace.Root, c.appPath, c.appID)
 	if mode == "reinstall" && artifact == "" {
 		return errors.New("REINSTALL_ARTIFACT_REQUIRED")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Reset can change the app even on failure. With no reset the worker
+	// takes it over here. Recording prefixes have no batch cleanup.
+	if cleanupApps != nil {
+		cleanupApps[c.appID] = c.provider
+	}
+	if mode == "" {
+		return nil
 	}
 	started := time.Now()
 	err := c.provider.Reset(ctx, c.device, providers.ResetRequest{Mode: mode, App: c.appID, Artifact: artifact})
@@ -443,13 +451,18 @@ func operationFailure(err error) string {
 	return code
 }
 
-// caNotInstalled reports why capture cannot start, or "" when the device is
-// known to trust the Vilox CA or its trust store cannot be read.
-func caNotInstalled(ctx context.Context, n *netplane.Netplane, device contracts.Device) string {
-	ca := n.CAReadiness(ctx, device)
+// Concurrent lazy network operations share the same per-attempt CA check.
+func (c *cellRun) checkCaptureCA(ctx context.Context) string {
+	c.caMu.Lock()
+	defer c.caMu.Unlock()
+	if c.caChecked {
+		return ""
+	}
+	ca := c.o.Net.CAReadiness(ctx, c.device)
 	if ca.Status != "needs_setup" {
+		c.caChecked = true
 		return ""
 	}
 	detail := strings.TrimPrefix(ca.Basis, "CA_NOT_INSTALLED: ")
-	return "CA_NOT_INSTALLED: 设备未安装 Vilox 抓包证书（" + detail + "）。先执行：vilox capture ca --device-id " + device.DeviceID
+	return "CA_NOT_INSTALLED: 设备未安装 Vilox 抓包证书（" + detail + "）。先执行：vilox capture ca --device-id " + c.device.DeviceID
 }

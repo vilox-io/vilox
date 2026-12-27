@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 )
 
 type webRequestKey struct{}
@@ -86,8 +87,8 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer finish()
-		if s.AdmissionFrozen() && blocksHandover(request.Method) {
-			s.write(w, nil, errors.New("ENGINE_UPDATE_HANDOVER"), 409)
+		if s.blocksHandover(request.Method) {
+			s.write(w, nil, orchestrator.ErrHandover, 409)
 			return
 		}
 	}

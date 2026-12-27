@@ -93,23 +93,48 @@ func networkEnvironmentEffective(environment *contracts.NetworkEnvironment) bool
 		(len(environment.HostsOverrides) != 0 || len(environment.RequestHeaderOverrides) != 0 || len(environment.UpstreamCAs) != 0)
 }
 
-// Decide once per device, before any app can send its first request. An
-// optional test may share a proxy with other tests, but never requires one
-// solely because its workspace has capture URLs or environment overrides.
-func batchCaptureInUse(ctx context.Context, n *netplane.Netplane, deviceID string, batch []*queuedCell) (bool, error) {
+type cellCapture struct {
+	route    netplane.CaptureRoute
+	rules    []netplane.Rule
+	required bool
+	err      error
+}
+
+func (w WorkspaceSnapshot) networkFor(test workersup.ManifestTest) *contracts.NetworkEnvironment {
+	if override := test.Options.Network.Environment; override != nil {
+		return override
+	}
+	return w.NetworkEnvironment
+}
+
+func planCellCapture(ctx context.Context, definition workersup.Definition, test workersup.ManifestTest, scene []netplane.Rule) cellCapture {
+	rules, err := networkRules(ctx, definition, test)
+	if err != nil {
+		return cellCapture{err: err}
+	}
+	frozen := definitionWorkspaceSnapshot(definition)
+	environment := frozen.networkFor(test)
+	route, err := netplane.CompileCaptureRoute(frozen.CaptureHosts, environment, rules, scene)
+	if err != nil {
+		return cellCapture{err: err}
+	}
+	defaults := len(frozen.CaptureHosts) != 0 || networkEnvironmentEffective(environment)
+	required := len(scene) != 0 || testCaptureDeclared(test) || (!test.Options.Network.ProxyOptional && defaults)
+	return cellCapture{route: route, rules: rules, required: required}
+}
+
+// Optional cells can share the batch proxy. No workspace lookup here:
+// the effective inputs for every applicable cell have already been frozen.
+func batchCaptureInUse(n *netplane.Netplane, deviceID string, batch []*queuedCell) bool {
 	if n.DeviceProxy(deviceID) != "" {
-		return true, nil
+		return true
 	}
-	inheritWorkspace := false
 	for _, item := range batch {
-		if len(item.state.sceneRules) != 0 || testCaptureDeclared(item.test) {
-			return true, nil
-		}
-		if !item.test.Options.Network.ProxyOptional {
-			inheritWorkspace = true
+		if item.capture.required {
+			return true
 		}
 	}
-	return n.RunCaptureConfigured(ctx, batch[0].state.workspace, inheritWorkspace)
+	return false
 }
 
 func substitute(v any, vars map[string]any) (any, error) {

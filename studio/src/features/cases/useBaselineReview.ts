@@ -53,7 +53,7 @@ export interface BaselineReview {
   busy: "" | "capture" | "approve" | "reject";
   error: string;
   profileText: string;
-  deviceText: string;
+  sourceText: string;
   previewPath: string;
   previewCaption: string;
   cropNote: boolean;
@@ -124,7 +124,7 @@ export function useBaselineReview({
       setCandidates(items);
       setSelectedId(current => {
         if (preferId && items.some(item => baselineCandidateId(item) === preferId)) return preferId;
-        if (current && items.some(item => baselineCandidateId(item) === current)) return current;
+        if (current) return items.some(item => baselineCandidateId(item) === current) ? current : "";
         return baselineCandidateId(items[0]) || "";
       });
     } catch (cause) {
@@ -137,6 +137,7 @@ export function useBaselineReview({
   useEffect(() => {
     if (!open) return;
     let active = true;
+    const close = () => { active = false; listTicket.current++; };
     setRun(undefined);
     setCellId("");
     setStep("1");
@@ -152,12 +153,12 @@ export function useBaselineReview({
     if (!online) {
       setLoading(false);
       setError("引擎未连接");
-      return () => { active = false; };
+      return close;
     }
     void loadCandidates();
     if (!runId) {
       setLoading(false);
-      return () => { active = false; };
+      return close;
     }
     setLoading(true);
     void getRun(workspace, runId)
@@ -176,15 +177,15 @@ export function useBaselineReview({
       .finally(() => {
         if (active) setLoading(false);
       });
-    return () => { active = false; };
+    return close;
   }, [loadCandidates, online, open, path, runId, workspace]);
 
   const cells = useMemo(() => cellsOf(run?.result?.cells, path), [path, run]);
   const selectedCell = cells.find(cell => cell.id === cellId);
-  const selected = candidates.find(item => baselineCandidateId(item) === selectedId);
+  const selected = candidates.find(item => item.casePath === path && baselineCandidateId(item) === selectedId);
 
   useEffect(() => {
-    if (!open || !runId || !selectedCell) {
+    if (!open || selected || !runId || !selectedCell) {
       setSteps([]);
       return;
     }
@@ -204,13 +205,20 @@ export function useBaselineReview({
         if (active) setSteps([]);
       });
     return () => { active = false; };
-  }, [open, runId, selectedCell, workspace]);
+  }, [open, runId, selected, selectedCell, workspace]);
 
   const stepNumber = Number(step);
   const stepShot = steps.find(item => item.index === stepNumber)?.screenshot;
-  const previewPath = selectedCell && stepShot && runId ? runFilePath(runId, selectedCell, stepShot) : "";
+  const stepPath = selectedCell && stepShot && runId ? runFilePath(runId, selectedCell, stepShot) : "";
+  const source = selected?.source;
+  const sourceText = selected
+    ? `运行 ${source?.runId || "—"} · 步骤 ${source?.step ?? "—"} · 设备 ${source?.deviceId || "—"} · 第 ${source?.attempt ?? "—"} 次`
+      + (source?.appId ? ` · 应用 ${source.appId}` : "")
+    : `运行 ${runId || "无"} · 步骤 ${step || "—"} · 设备 ${selectedCell?.deviceId || "—"}`;
 
   function chooseCell(id: string) {
+    selectCandidate("");
+    setSteps([]);
     setCellId(id);
     const cell = cells.find(item => item.id === id);
     setStep(String(cell?.failedStep || 1));
@@ -236,6 +244,7 @@ export function useBaselineReview({
       setError(selectorError);
       return;
     }
+    const ticket = listTicket.current;
     setBusy("capture");
     setError("");
     try {
@@ -248,8 +257,8 @@ export function useBaselineReview({
         baseline: baselineKey,
         selector: baselineSelector(selectorKind, selectorValue),
       });
-      setPublishTarget("");
-      setReplace(false);
+      if (ticket !== listTicket.current) return;
+      selectCandidate(result.candidateId);
       await loadCandidates(result.candidateId);
     } catch (cause) {
       setError(baselineActionError(cause, "采集候选失败"));
@@ -266,11 +275,13 @@ export function useBaselineReview({
       setError(targetError);
       return;
     }
+    const ticket = listTicket.current;
     setBusy("approve");
     setError("");
     try {
       const override = publishTarget.trim() !== (selected.baselineRef ?? "").trim() ? publishTarget : undefined;
       const result = await caseApi.approveBaselineCandidate(workspace, path, candidateId, replace, override);
+      if (ticket !== listTicket.current) return;
       const file = result.file || result.manifestPath || result.manifest || "";
       if (file) onSaved(file);
       await loadCandidates(candidateId);
@@ -284,10 +295,12 @@ export function useBaselineReview({
   async function reject() {
     const candidateId = baselineCandidateId(selected);
     if (!online || !candidateId || busy) return;
+    const ticket = listTicket.current;
     setBusy("reject");
     setError("");
     try {
       await caseApi.rejectBaselineCandidate(workspace, candidateId, path, reason);
+      if (ticket !== listTicket.current) return;
       setReason("");
       await loadCandidates(candidateId);
     } catch (cause) {
@@ -319,12 +332,17 @@ export function useBaselineReview({
     busy,
     error,
     profileText: baselineProfileText(selected?.profile, selected?.profileKey),
-    deviceText: selectedCell?.deviceId || "—",
-    previewPath,
-    previewCaption: `步骤 ${Number.isInteger(stepNumber) && stepNumber > 0 ? stepNumber : "—"}`,
+    sourceText,
+    previewPath: selected ? selected.imagePath : stepPath,
+    previewCaption: selected
+      ? `步骤 ${source?.step ?? "—"} · ${selected.width} × ${selected.height} px`
+      : `步骤 ${Number.isInteger(stepNumber) && stepNumber > 0 ? stepNumber : "—"}`,
     cropNote: Boolean(selected?.target?.selector),
     chooseCell,
-    setStep,
+    setStep: value => {
+      selectCandidate("");
+      setStep(value);
+    },
     setBaselineKey,
     setSelectorKind,
     setSelectorValue,

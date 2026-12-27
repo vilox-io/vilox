@@ -309,14 +309,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const refreshRuns = useCallback(async (): Promise<RunSummary[] | undefined> => {
     if (!online || !workspace) return undefined;
     const sourceWorkspace = workspace;
-    const workspaceName = workspaceInfo?.name ?? "";
     const request = ++runRequest.current;
     const promise = (async () => {
       try {
         const rows = await call("run.list", sourceWorkspace, {}) as RunSummary[];
         if (request === runRequest.current) {
           setAllRuns(rows.map(row => ({
-            ...row, workspaceId: sourceWorkspace, appName: row.appName || workspaceName,
+            ...row, workspaceId: sourceWorkspace, appName: row.appName || "",
           })));
           return rows;
         }
@@ -337,7 +336,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     })();
     runLatest.current = { request, workspace: sourceWorkspace, promise };
     return await promise;
-  }, [online, workspace, workspaceInfo, setError]);
+  }, [online, workspace, setError]);
 
   useEffect(() => {
     if (!online) {
@@ -373,12 +372,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       // flush, and a later event must not erase an earlier event's scope.
       if (!kind || kind.includes("device") || kind.includes("app")) pending.device = true;
       if (!kind || (kind.includes("run") && !runCell)) pending.run = true;
-      // The store emits workspace.updated for every workspace write, including
-      // package mappings, application lists and data scope declarations made
-      // through the CLI or another surface. Refreshing the workspace list here
-      // keeps application rows and automation scope badges in step without
-      // polling; unrelated event kinds never trigger it.
-      if (!kind || kind === "workspace.updated") pendingWorkspace = true;
+      if (!kind || kind === "workspace.updated" || kind === "workspace.extensions.updated") {
+        pendingWorkspace = true;
+      }
       if (!pending.device && !pending.run && !pendingWorkspace) return;
       if (timer) return;
       timer = window.setTimeout(() => {

@@ -1,5 +1,5 @@
 import type { UINode } from "./generated/protocol";
-import { nativeNodes, uniqueNativeTarget, type PortableSelector } from "./native-selection.ts";
+import { nativeNodes, nativeMatches, type PortableSelector } from "./native-selection.ts";
 
 type InspectionTree = { tree?: UINode[]; treeComplete?: boolean };
 
@@ -12,15 +12,7 @@ export function selectorSuggestions(observation: InspectionTree, node: UINode) {
   }
   const nodes = nativeNodes(observation.tree ?? []);
   return selectors.map(selector => {
-    let count = 0, unknown = 0;
-    for (const candidate of nodes) {
-      const entries = Object.entries(selector) as ["id" | "text", string][];
-      if (entries.some(([key, value]) => !candidate.unavailableFields?.includes(key) && candidate[key] !== value)) continue;
-      if (entries.some(([key]) => candidate.unavailableFields?.includes(key))) unknown++;
-      else count++;
-    }
-    return { selector, count, unknown,
-      unique: observation.treeComplete === true && uniqueNativeTarget(nodes, selector) === node,
+    return { selector, ...nativeMatches(nodes, selector, node, observation.treeComplete),
       source: `context.ui.locator(${JSON.stringify(selector)})` };
   });
 }

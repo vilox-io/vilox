@@ -10,6 +10,26 @@ import (
 const ShutdownTimeout = 12 * time.Minute
 
 var ErrStopping = errors.New("ENGINE_STOPPING")
+var ErrHandover = errors.New("ENGINE_UPDATE_HANDOVER")
+
+// A handover can be abandoned. Only StopAdmission cancels existing runs.
+func (o *Orchestrator) SetHandover(frozen bool) {
+	o.runMu.Lock()
+	defer o.runMu.Unlock()
+	o.handover = frozen
+}
+
+func (o *Orchestrator) AdmissionFrozen() bool {
+	o.runMu.Lock()
+	defer o.runMu.Unlock()
+	return o.handover
+}
+
+func (o *Orchestrator) RunsIdle() bool {
+	o.runMu.Lock()
+	defer o.runMu.Unlock()
+	return !o.closing && !o.runsBusyLocked("")
+}
 
 func (o *Orchestrator) StopAdmission() {
 	o.runMu.Lock()
@@ -20,12 +40,14 @@ func (o *Orchestrator) StopAdmission() {
 	o.closing = true
 	runs := []*fileRun{}
 	o.fileRuns.Range(func(_, value any) bool {
-		runs = append(runs, value.(*fileRun))
+		run := value.(*fileRun)
+		run.cancel(ErrStopping)
+		runs = append(runs, run)
 		return true
 	})
 	o.runMu.Unlock()
 	for _, run := range runs {
-		_ = o.CancelFileRun(context.Background(), run.workspace, run.run.ID())
+		o.cancelQueuedCells(run)
 	}
 }
 

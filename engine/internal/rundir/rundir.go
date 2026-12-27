@@ -67,6 +67,14 @@ type Case struct {
 	TestID  string `json:"testId,omitempty"`
 }
 
+func (plan Plan) CaseAppIDs() map[string]string {
+	ids := make(map[string]string, len(plan.Cases))
+	for _, item := range plan.Cases {
+		ids[item.CaseID] = item.AppID
+	}
+	return ids
+}
+
 type CellRef struct {
 	CaseID   string `json:"caseId"`
 	DeviceID string `json:"deviceId"`
@@ -116,6 +124,7 @@ type Result struct {
 // CellResult is one row of the case × device matrix. A repeated run of the
 // same cell appends another row and keeps the earlier one.
 type CellResult struct {
+	App          *contracts.RunCellApp   `json:"app,omitempty"`
 	AITiming     *contracts.ReviewTiming `json:"aiTiming,omitempty"`
 	AutomationMs *int64                  `json:"automationMs,omitempty"`
 	// Only aggregate matrix rows include attempt counts. Attempt selects the trace.
@@ -183,6 +192,8 @@ type Step struct {
 	Network           *contracts.NetworkTrace         `json:"network,omitempty"`
 	NativeTiming      *contracts.NativeActTiming      `json:"nativeTiming,omitempty"`
 	NativeEffect      string                          `json:"nativeEffect,omitempty"`
+	InputSent         *bool                           `json:"inputSent,omitempty"`
+	InputPartial      bool                            `json:"inputPartial,omitempty"`
 	NativeDiagnostics *contracts.NativeActDiagnostics `json:"nativeDiagnostics,omitempty"`
 	Transfers         []ObservationTransfer           `json:"transfers,omitempty"`
 	EvidenceTiming    *StepEvidenceTiming             `json:"evidenceTiming,omitempty"`
@@ -209,15 +220,16 @@ type Step struct {
 }
 
 type Assertion struct {
-	ObservationSteps []int64 `json:"observationSteps,omitempty"`
-	Matcher          string  `json:"matcher,omitempty"`
-	Negated          bool    `json:"negated,omitempty"`
-	ID               string  `json:"id"`
-	Kind             string  `json:"kind"`
-	RejectedStep     int     `json:"rejectedStep,omitempty"`
-	Expected         string  `json:"expected"`
-	Actual           string  `json:"actual"`
-	ModelJudged      bool    `json:"modelJudged"`
+	AfterUnknownInput bool    `json:"afterUnknownInput,omitempty"`
+	ObservationSteps  []int64 `json:"observationSteps,omitempty"`
+	Matcher           string  `json:"matcher,omitempty"`
+	Negated           bool    `json:"negated,omitempty"`
+	ID                string  `json:"id"`
+	Kind              string  `json:"kind"`
+	RejectedStep      int     `json:"rejectedStep,omitempty"`
+	Expected          string  `json:"expected"`
+	Actual            string  `json:"actual"`
+	ModelJudged       bool    `json:"modelJudged"`
 }
 
 type Run struct {
@@ -418,13 +430,19 @@ func List(workspaceRoot string) ([]Summary, error) {
 		cases := make([]string, 0, len(record.Cases))
 		titles := make([]string, 0, len(record.Cases))
 		var appIDs, names []string
+		var legacyNames []string
 		for _, item := range record.Cases {
 			if item.AppID != "" && !slices.Contains(appIDs, item.AppID) {
 				appIDs = append(appIDs, item.AppID)
 				names = append(names, item.AppName)
+			} else if item.AppID == "" && item.AppName != "" && !slices.Contains(legacyNames, item.AppName) {
+				legacyNames = append(legacyNames, item.AppName)
 			}
 			cases = append(cases, item.Path)
 			titles = append(titles, item.Title)
+		}
+		if len(appIDs) == 0 {
+			names = legacyNames
 		}
 		out = append(out, Summary{
 			AppIDs: appIDs, AppName: strings.Join(names, " · "),
@@ -481,6 +499,19 @@ func (r *Run) Results() []CellResult {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]CellResult{}, r.cells...)
+}
+
+// Attempt reads the original row, including only that attempt's evidence gaps.
+// A matrix row may combine a failed trace with gaps from another repetition.
+func (r *Run) Attempt(caseID, deviceID string, attempt int) (CellResult, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, row := range r.cells {
+		if row.CaseID == caseID && row.DeviceID == deviceID && row.Attempt == attempt {
+			return row, nil
+		}
+	}
+	return CellResult{}, errors.New("RUN_ATTEMPT_NOT_FOUND")
 }
 
 // Snapshot includes live attempts without counting them as completed results.
@@ -624,10 +655,7 @@ func (r *Run) Finish(status string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if status == "" {
-		status = MatrixStatus(AggregateCells(r.cells))
-		if r.record.ArchiveError != "" && (status == StatusPassed || status == StatusSkipped) {
-			status = StatusBlocked
-		}
+		status = r.record.Verdict(AggregateCells(r.cells))
 	}
 	if !Terminal(status) {
 		return errors.New("RUN_STATUS_INVALID")
@@ -691,6 +719,7 @@ type Cell struct {
 	testID             string
 	title              string
 	deviceID           string
+	app                *contracts.RunCellApp
 	dir                string
 	err                error
 	started            time.Time
@@ -711,7 +740,7 @@ func AttemptPath(caseID, deviceID string, attempt int) string {
 }
 
 // The caller records a blocked attempt when its directory cannot be created.
-func (c *Cell) BeginExecution() error {
+func (c *Cell) BeginExecution(app *contracts.RunCellApp) error {
 	c.run.mu.Lock()
 	defer c.run.mu.Unlock()
 	if c.err != nil {
@@ -723,6 +752,7 @@ func (c *Cell) BeginExecution() error {
 		return fmt.Errorf("RUN_TRACE_CREATE_FAILED: %w", err)
 	}
 	c.dir = dir
+	c.app = app
 	c.started = time.Now()
 	c.reviews = nil
 	c.attempt++
@@ -815,6 +845,7 @@ func (c *Cell) result(status string, started time.Time) CellResult {
 	timing := reviewStats(c.reviews)
 	timing.InFlight = c.reviewing
 	return CellResult{
+		App:      c.app,
 		AITiming: timing,
 		CaseID:   c.caseID, CasePath: c.casePath, TestID: c.testID, Title: c.title,
 		DeviceID: c.deviceID, Attempt: c.attempt, Status: status, EvidenceIncomplete: c.evidenceIncomplete,
@@ -849,6 +880,7 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 	row.Reason = reason
 	row.FinishedAt = finished.UTC().Format(time.RFC3339Nano)
 	c.run.cells = append(c.run.cells, row)
+	c.app = nil
 	c.started = time.Time{}
 	c.executing = false
 	return c.run.writeResult()
@@ -987,6 +1019,15 @@ func NeedsRerun(status string) bool {
 		return true
 	}
 	return false
+}
+
+// Verdict applies archive failures to an aggregated run or exported subset.
+func (r Record) Verdict(matrix []CellResult) string {
+	status := MatrixStatus(matrix)
+	if r.ArchiveError != "" && (status == StatusPassed || status == StatusSkipped) {
+		return StatusBlocked
+	}
+	return status
 }
 
 // MatrixStatus returns the run verdict for already aggregated matrix rows.

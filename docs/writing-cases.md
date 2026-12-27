@@ -125,6 +125,16 @@ await locator.waitFor({ state: 'visible', timeoutMs: 5000 });
 
 规则：不写 `sleep`。所有等待都落在 UI 状态、网络状态或后端状态上。
 
+本机识图需要把识别结果映射回原设备帧时，可以从同一个全屏 PNG 获取观察 ID 和原生像素大小。读取帧信息和传入该截图做模板匹配都复用本次截图。
+
+```ts
+const image = await ctx.ui.screenshot();
+const frame = ctx.ui.screenshotFrame(image);
+const match = await ctx.ui.locateImage(template, { screenshot: image });
+```
+
+`frame` 包含 `observationId`、`evidenceId`、`width` 和 `height`。复制后的 Buffer、编辑过的字节、控件裁图和原生尺寸不符的图像会收到 `SCREENSHOT_FRAME_REQUIRED`。使用原始 Buffer 保留帧关联。
+
 ## 断言 `expect`
 
 `expect` 按被断言对象分派：
@@ -200,6 +210,10 @@ const batch = await ctx.net.observe({ match: { host: 'api.example.com', path: '/
 
 `ctx.net.observe({ match, afterSeq?, timeoutMs? })` 返回一个 `NetworkRequestObservation`。设置 `timeoutMs` 可以等待匹配的请求。`requests` 包含此次读取匹配到的已结束请求，`complete` 标明此次读取的捕获完整性。返回的 `step` 是这次观察在本次执行中的归档步骤号，后续自定义断言可以引用它。
 
+连续观察时传入上一批的 `afterSeq`，把 `pendingFlowIds` 加入待决集合，再移除 `resolvedFlowIds`。精确计数需要各批次均完整且待决集合为空。录制按请求首次发布时刻确定成员，`stop()` 固定当时的待决状态。匹配候选仍在途、正文无法判定或详情缺失时，精确次数断言（含零次）返回 `unverified`。
+
+通过 `match.query` 或 `match.headers` 限定本次请求，再读取 `requests[i].flow.flowId` 和 `flow.error`。只有 `upstream_tls_certificate_rejected` 表示上游证书校验失败。`upstream_tls_handshake_failed` 表示其他握手失败，`upstream_tls_config_error` 表示信任配置失败，`upstream_error` 表示一般回源错误。设备侧 CA 的准备状态由 `device.list` 的 `ca` 字段提供。
+
 用任意值断言时，把依赖的观察批次显式传给 `toEqual` 的第三个参数，`observations` 最多 256 个，引用本次执行中已成功归档的 `net.observe` 步骤：
 
 ```ts
@@ -264,7 +278,7 @@ const acct = await ctx.use(account);
 
 ### 引用同仓库的共享数据
 
-社区的数据集登录用例在 `case.json` 中声明资源和输入别名。
+社区的数据集登录用例在 `case.json` 中声明资源。省略 `as` 时按资源 ID 读取，显式填写同一个 ID 结果相同。也可另取 `sampleUsers` 这类标识符，并同步修改读取处。
 
 ```json
 {

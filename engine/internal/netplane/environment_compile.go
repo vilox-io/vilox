@@ -1,6 +1,7 @@
 package netplane
 
 import (
+	"crypto/tls"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -13,6 +14,7 @@ type networkEnvironment struct {
 	hosts       map[string]netip.Addr
 	headers     http.Header
 	upstreamCAs []string
+	trust       *tls.Config
 }
 
 func compileNetworkEnvironment(value contracts.NetworkEnvironment) (*networkEnvironment, error) {

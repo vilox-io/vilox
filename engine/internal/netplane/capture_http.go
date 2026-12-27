@@ -31,7 +31,7 @@ type requestMatch struct {
 	query           url.Values
 	patterns        map[string]*regexp.Regexp
 	sha256          string
-	body            requestBodyMatcher
+	body            func() ([]byte, error)
 	bodyUnavailable bool
 }
 
@@ -90,39 +90,10 @@ func ruleMatch(rule Rule, match *requestMatch) (bool, int) {
 	return true, score
 }
 
-type requestBodyMatcher struct {
-	request  *http.Request
-	wire     []byte
-	decoded  []byte
-	decoded2 bool
-}
-
-func (match *requestBodyMatcher) body() ([]byte, error) {
-	if match.decoded2 {
-		return match.decoded, nil
-	}
-	body, err := DecodeRequestPayload(match.wire, match.request.Header.Get("Content-Encoding"), match.request.Header.Get("Content-Type"), match.request.Header.Get("Grpc-Encoding"))
-	if err != nil {
-		return nil, err
-	}
-	match.decoded = body
-	match.decoded2 = true
-	return body, nil
-}
-
-// DecodeRequestPayload reduces one captured request body to its unary proto or
-// HTTP payload: content-encoding first, then the gRPC frame envelope. Mock
-// selection, request matching and field reads all query this same shape.
-func DecodeRequestPayload(wire []byte, contentEncoding, contentType, grpcEncoding string) ([]byte, error) {
-	body, err := DecodeHTTPContent(wire, contentEncoding)
-	if err != nil {
-		return nil, err
-	}
-	if grpcMediaType(contentType) {
-		body, err = DecodeUnary(body, grpcEncoding)
-		if err != nil {
-			return nil, err
-		}
+// ContentPayload accepts HTTP-decoded content. Only a gRPC envelope remains.
+func ContentPayload(body []byte, headers map[string]string) ([]byte, error) {
+	if grpcMediaType(headers["Content-Type"]) {
+		return DecodeUnary(body, headers["Grpc-Encoding"])
 	}
 	if len(body) > maxCapturedBody {
 		return nil, errRewriteSize
@@ -155,7 +126,7 @@ func selectRule(ctx context.Context, rules []Rule, match *requestMatch) (*Rule, 
 			score += 2
 		}
 		if rules[index].RequestBody != nil {
-			body, err := match.body.body()
+			body, err := match.body()
 			if err != nil {
 				return nil, err
 			}

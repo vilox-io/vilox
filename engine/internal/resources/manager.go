@@ -40,7 +40,11 @@ func New(root string, catalog CatalogReader, builds BuildResolver) *Manager {
 }
 
 func (manager *Manager) Mount(ctx context.Context, workspace string, binding contracts.ResourceBinding) (Mount, error) {
-	mount, err := manager.PrepareMount(ctx, workspace, binding)
+	preview, err := manager.PreviewMount(ctx, workspace, binding)
+	if err != nil {
+		return Mount{}, err
+	}
+	mount, err := manager.PrepareMount(ctx, preview)
 	if err != nil {
 		return Mount{}, err
 	}
@@ -91,6 +95,10 @@ func (manager *Manager) PreviewMount(ctx context.Context, workspace string, bind
 	} else if binding.EntryRef.Revision != catalogRevision {
 		return Mount{}, errors.New("RESOURCE_CATALOG_REVISION_MISMATCH")
 	}
+	if binding.EntryRef.Version != "" && binding.EntryRef.Version != reference.Version {
+		return Mount{}, errors.New("RESOURCE_CATALOG_VERSION_MISMATCH")
+	}
+	binding.EntryRef.Version = reference.Version
 	if reference.hasInlineContent() {
 		reference.DefaultVersionPolicy = VersionFixed
 		binding.VersionPolicy = VersionFixed
@@ -120,11 +128,7 @@ func (manager *Manager) PreviewMount(ctx context.Context, workspace string, bind
 	return Mount{Binding: binding, Reference: reference}, nil
 }
 
-func (manager *Manager) PrepareMount(ctx context.Context, workspace string, binding contracts.ResourceBinding) (Mount, error) {
-	mount, err := manager.PreviewMount(ctx, workspace, binding)
-	if err != nil {
-		return Mount{}, err
-	}
+func (manager *Manager) PrepareMount(ctx context.Context, mount Mount) (Mount, error) {
 	if mount.Reference.hasInlineContent() {
 		return mount, nil
 	}
@@ -149,7 +153,9 @@ func (manager *Manager) PrepareMount(ctx context.Context, workspace string, bind
 	return mount, nil
 }
 
-func (manager *Manager) ApplyBindings(workspace string, mounts []Mount, removed []contracts.CatalogEntryRef, commit func() error) error {
+// The final workspace inputs include aliases retained across upgrades and
+// exclude inputs pruned by a plugin manifest. Mount alone is incremental.
+func (manager *Manager) ApplyBindings(workspace string, mounts []Mount, selected map[string]bool, commit func() error) error {
 	if err := manager.validate(workspace); err != nil {
 		return err
 	}
@@ -164,9 +170,12 @@ func (manager *Manager) ApplyBindings(workspace string, mounts []Mount, removed 
 	}
 	next := make([]Mount, 0, len(previous)+len(mounts))
 	for _, mount := range previous {
-		if !mountRemoved(mount, removed) {
+		if selected == nil || selected[mount.Binding.Input] {
 			next = append(next, mount)
 		}
+	}
+	if len(mounts) == 0 && len(next) == len(previous) && commit != nil {
+		return commit()
 	}
 	for _, mount := range mounts {
 		replaced := false
@@ -281,17 +290,6 @@ func validateMountEntryIDs(mounts []Mount) error {
 		sources[id] = sourceID
 	}
 	return nil
-}
-
-func mountRemoved(mount Mount, removed []contracts.CatalogEntryRef) bool {
-	for _, entry := range removed {
-		if mount.Binding.EntryRef.SourceID == entry.SourceID &&
-			mount.Binding.EntryRef.Kind == entry.Kind &&
-			mount.Binding.EntryRef.EntryID == entry.EntryID {
-			return true
-		}
-	}
-	return false
 }
 
 func (manager *Manager) Bindings(workspace string) ([]contracts.ResourceBinding, error) {
@@ -629,6 +627,13 @@ func (manager *Manager) withReadMounts(workspace string, read func([]Mount) erro
 	}
 	if err := validateMountEntryIDs(mounts); err != nil {
 		return err
+	}
+	// Older clients could omit the display version in entryRef.
+	for i := range mounts {
+		mount := &mounts[i]
+		if mount.Binding.EntryRef.Version == "" {
+			mount.Binding.EntryRef.Version = mount.Reference.Version
+		}
 	}
 	return read(mounts)
 }

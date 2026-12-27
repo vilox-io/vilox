@@ -173,11 +173,6 @@ func liveObservationRequired(ctx context.Context) bool {
 }
 
 func (s *Service) callTool(ctx context.Context, session Session, method string, params map[string]any) (any, error) {
-	if method == "device.act" {
-		if err := expandRepeatedInput(params); err != nil {
-			return nil, err
-		}
-	}
 	wait := method == "device.observe" && params["waitForChange"] == true && session.Screen != nil
 	var afterAction bool
 	var launchedApp string
@@ -222,6 +217,9 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 	}
 	for {
 		result, err := s.Call(ctx, session.WorkspaceID, method, params)
+		if err != nil && method == "device.act" {
+			return result, err
+		}
 		if err != nil {
 			// A read that the budget interrupts mid-flight carries no new
 			// frame, so the verdict still belongs to the last evaluated one.

@@ -1,6 +1,7 @@
 package workersup
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,26 +40,35 @@ type ManifestTest struct {
 	} `json:"options"`
 }
 type Snapshot struct {
-	Manifest  []ManifestTest `json:"manifest"`
-	Config    map[string]any `json:"config"`
-	InputRefs []string       `json:"inputRefs,omitempty"`
+	Manifest     []ManifestTest                    `json:"manifest"`
+	Config       map[string]any                    `json:"config"`
+	InputRefs    []string                          `json:"inputRefs,omitempty"`
+	ReplayInputs map[string]contracts.ReplayInputs `json:"replayInputs,omitempty"`
 }
 type Definition struct {
 	SnapshotPath string
 	Manifest     []ManifestTest
 	Config       map[string]any
 	InputRefs    []string
+	ReplayInputs map[string]contracts.ReplayInputs
 	Env          map[string]string
 	EnvHash      string
 }
+
+func (snap Snapshot) definition(path string, env map[string]string) Definition {
+	return Definition{
+		SnapshotPath: path, Manifest: snap.Manifest, Config: snap.Config,
+		InputRefs: snap.InputRefs, ReplayInputs: snap.ReplayInputs,
+		Env: copyEnvironment(env), EnvHash: HashEnvironment(env),
+	}
+}
+
 type Supervisor struct {
 	Store      *store.Store
 	Node       string
 	Bootstrap  string
 	Socket     string
-	poolMu     sync.Mutex
-	lanes      map[string]*laneSlot
-	poolClosed bool
+	closed     bool
 	deviceMu   sync.Mutex
 	deviceLane map[string]chan struct{}
 }
@@ -128,6 +138,24 @@ func (s *Supervisor) Collect(ctx context.Context, root string, entries []string,
 		request["config"] = config
 	}
 	return s.collect(ctx, root, request, env)
+}
+
+// InspectReplay reads a publication source without executing the case.
+func (s *Supervisor) InspectReplay(ctx context.Context, file string, source []byte) (contracts.ReplayInputs, error) {
+	node, bootstrap, err := s.runtimePaths()
+	if err != nil {
+		return contracts.ReplayInputs{}, err
+	}
+	command := exec.CommandContext(ctx, node, filepath.Join(filepath.Dir(bootstrap), "replay-inputs.js"), file)
+	command.Stdin = bytes.NewReader(source)
+	command.Env = workerEnvironmentWithValues(nil, nil)
+	output, err := command.Output()
+	if err != nil {
+		return contracts.ReplayInputs{}, err
+	}
+	var inputs contracts.ReplayInputs
+	err = json.Unmarshal(output, &inputs)
+	return inputs, err
 }
 
 // ProjectWebviewPort evaluates only the workspace configuration and returns
@@ -204,7 +232,7 @@ func (s *Supervisor) collect(ctx context.Context, root string, request map[strin
 	if e = json.Unmarshal(raw, &snap); e != nil {
 		return Definition{}, e
 	}
-	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config, InputRefs: snap.InputRefs, Env: copyEnvironment(env), EnvHash: HashEnvironment(env)}, nil
+	return snap.definition(snapshot, env), nil
 }
 
 // AdoptSnapshot copies an archived snapshot into supervisor ownership and
@@ -234,7 +262,7 @@ func (s *Supervisor) AdoptSnapshot(snapshotPath string, env map[string]string) (
 		_ = os.RemoveAll(dir)
 		return Definition{}, err
 	}
-	return Definition{SnapshotPath: snapshot, Manifest: snap.Manifest, Config: snap.Config, InputRefs: snap.InputRefs, Env: copyEnvironment(env), EnvHash: HashEnvironment(env)}, nil
+	return snap.definition(snapshot, env), nil
 }
 
 // ReleaseDefinition removes the collection snapshot behind d. The caller that

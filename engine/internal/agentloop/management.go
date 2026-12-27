@@ -72,6 +72,12 @@ func (session *Session) interruptCalls(reason string) {
 	for i := range session.Calls {
 		call := &session.Calls[i]
 		if call.Status == "running" {
+			// Cancellation and a cold start can both find a dispatch without a receipt.
+			// A missing settlement is never permission to replay a mutation.
+			if mutatingInterruptedCall(*call) {
+				call.Outcome = OutcomeUnknown
+				session.OutcomeBlocked = true
+			}
 			call.Status = "failed"
 			call.Error = reason
 			call.EndedAt = store.Now()
@@ -94,16 +100,6 @@ func InterruptAbandoned(ctx context.Context, db *store.Store) error {
 		session, _, err := service.get(ctx, entry.WorkspaceID, entry.ID)
 		if err != nil {
 			return err
-		}
-		// A mutating in-app action still marked running at cold start has no
-		// settlement fact: the input may or may not have reached the device.
-		// Block the session from ever continuing instead of guessing either
-		// way. Read-only interruption keeps the ordinary interrupted state.
-		for _, call := range session.Calls {
-			if call.Status == "running" && mutatingInterruptedCall(call) {
-				session.OutcomeBlocked = true
-				break
-			}
 		}
 		session.Status = StatusFailed
 		session.Error = "AGENT_ENGINE_INTERRUPTED"

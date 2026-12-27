@@ -201,6 +201,10 @@ func qualificationRunComplete(run *rundir.Run, summary rundir.Summary) bool {
 	return true
 }
 
+func modelOperation(operation string) bool {
+	return operation == "agent.check" || operation == "vision.ground"
+}
+
 func qualificationAttemptComplete(runRoot *os.Root, caseID, deviceID string, attempt int) bool {
 	attemptPrefix := filepath.ToSlash(rundir.AttemptPath(caseID, deviceID, attempt))
 	steps, ok := readQualificationSteps(runRoot, path.Join(attemptPrefix, "steps.jsonl"))
@@ -212,7 +216,7 @@ func qualificationAttemptComplete(runRoot *os.Root, caseID, deviceID string, att
 	failures := make(map[int]bool)
 	hasCheck := false
 	for _, step := range steps {
-		if step.Attempt != attempt || step.Index < 1 || step.Action == "" || step.Action == "agent.check" || step.EvidenceError != "" {
+		if step.Attempt != attempt || step.Index < 1 || step.Action == "" || modelOperation(step.Action) || step.EvidenceError != "" {
 			return false
 		}
 		switch step.Status {

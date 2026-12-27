@@ -5,12 +5,10 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/md5"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -192,16 +190,4 @@ func runTool(ctx context.Context, name string, args ...string) error {
 		return fmt.Errorf("%s %s: %s: %w", name, strings.Join(args, " "), strings.TrimSpace(string(output)), err)
 	}
 	return nil
-}
-
-// adbOutput reads a command's stdout for the CA readiness probe, which inspects
-// the trust store directly on rooted Android devices.
-func adbOutput(ctx context.Context, target string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "adb", append([]string{"-s", target}, args...)...)
-	return cmd.Output()
-}
-
-func androidCAName(cert *x509.Certificate) string {
-	sum := md5.Sum(cert.RawSubject)
-	return fmt.Sprintf("%08x.0", binary.LittleEndian.Uint32(sum[:4]))
 }

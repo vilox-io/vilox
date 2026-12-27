@@ -73,11 +73,7 @@ export class Locator {
     });
   }
   async screenshot(): Promise<Buffer> {
-    const result = await op<{ base64: string; evidenceId: string; bounds: number[] }>("artifact.screenshot", { selector: this.selector });
-    if (typeof result.base64 !== "string" || !result.evidenceId || !validBounds(result.bounds)) throw new SelectorError("SCREENSHOT_EVIDENCE_REQUIRED");
-    const bytes = Buffer.from(result.base64, "base64");
-    screenshotEvidence.set(bytes, { evidenceId: result.evidenceId, bounds: result.bounds });
-    return bytes;
+    return captureScreenshot(this.selector);
   }
   async boundingBox(options: NativeReadOptions = {}): Promise<{ x: number; y: number; width: number; height: number }> {
     return ownOperation(async () => { const bounds = await this.readProperty("bounds",options); if (!validBounds(bounds)) throw new SelectorError("NATIVE_READ_RESULT_INVALID");
@@ -138,7 +134,35 @@ export class Locator {
   }
 }
 
-export const screenshotEvidence = new WeakMap<Uint8Array, { evidenceId: string; bounds: number[] }>();
+export interface ScreenshotEvidence {
+  evidenceId: string;
+  bounds: number[];
+  base64: string;
+  observationId?: string;
+  physicalSize?: [number, number] | null;
+}
+
+const screenshots = new WeakMap<Uint8Array, ScreenshotEvidence>();
+
+export async function captureScreenshot(selector?: Selector): Promise<Buffer> {
+  const result = await op<ScreenshotEvidence>("artifact.screenshot", selector ? { selector } : {});
+  if (typeof result.base64 !== "string" || !result.evidenceId || !validBounds(result.bounds)) {
+    throw new SelectorError("SCREENSHOT_EVIDENCE_REQUIRED");
+  }
+  const bytes = Buffer.from(result.base64, "base64");
+  // A locator crop uses local coordinates, even if it spans the whole screen.
+  const { evidenceId, bounds, base64 } = result;
+  screenshots.set(bytes, selector ? { evidenceId, bounds, base64 } : result);
+  return bytes;
+}
+
+export function screenshotEvidence(bytes: Uint8Array): ScreenshotEvidence | undefined {
+  const recorded = screenshots.get(bytes);
+  // A Buffer can be edited in place after capture. A modified image no
+  // longer represents the Engine's evidence for matching or attachment.
+  return recorded && Buffer.isBuffer(bytes) && bytes.toString("base64") === recorded.base64 ? recorded : undefined;
+}
+
 function validBounds(value: unknown): value is number[] {
   return Array.isArray(value) && value.length === 4 && value.every(n => typeof n === "number" && Number.isFinite(n)) && value[2] > value[0] && value[3] > value[1];
 }

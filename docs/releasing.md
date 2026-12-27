@@ -77,9 +77,12 @@ an isolated module cache, and builds an author sample from `vendor` with
 `GOPROXY=off`.
 
 The candidate source manifest includes the root `go.mod`, `go.sum`, `sdk/`,
-Engine, and the remaining product sources. The runtime SBOM and license
-inventory include the repository-owned root module alongside third-party
-dependencies.
+Engine, and the remaining product sources. `packaging/sbom.py` collects the
+same Go, npm, Node and Device inputs for CI and the plugin. The release tar
+contains `compliance/LICENSE`, `compliance/NOTICE.txt`, `compliance/sbom.json`
+and the referenced license and provenance files. The Device inventory also
+travels intact under `native/compliance/`. Missing declarations, unresolved
+sources and missing documents block signing.
 
 ## Verify the published Go SDK
 
@@ -125,10 +128,10 @@ The release workflow runs on a self-hosted Apple silicon Mac with labels
 PRs that change the selected Device dependency or Runtime integration also
 verify the signed Device release.
 
-The release runner checks Xcode, Java, `gh`, Go, Python and OpenSSL 3.
-Install JDK 17 and Python 3.12+ and use the Go version in `go.mod`. The
-workflow prepares pinned Node and Gradle under `.toolchains/` and preserves
-this directory across checkouts. The product build consumes the signed
+The release runner checks Xcode, `gh`, Go, Python and OpenSSL 3.
+Install Python 3.12+ and use the Go version in `go.mod`. The workflow runs
+the build job with `GOWORK=off`, prepares pinned Node under `.toolchains/`
+and preserves this directory across checkouts. The product build consumes the signed
 executor Runtime selected by `engine/go.mod`. The Device release owns the
 mobile SDKs, native compilers and scrcpy build. For a pre-staged release,
 see [Device integration](device-integration.md).

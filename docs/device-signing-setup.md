@@ -168,11 +168,19 @@ is deleted once the file is downloaded, so the profile will not appear in
 AppGallery Connect afterwards. Vilox signs with the downloaded `.p7b`, which
 is unaffected.
 
-The result is merged into `~/.vilox/device-signing.json` under `harmony`,
-including the keystore password it generated — the file stays `0600`, and the
-merge preserves entries this command does not own, such as the `ios` section
-or profiles for other bundles. Vilox then signs and installs the executor on
-the next `vilox device prepare` with no further interaction.
+Concurrent setup commands on this Mac run in sequence. Before requesting a
+certificate, Vilox saves the keystore and its password together in a private
+account directory under `~/.vilox/harmony-signing/` (directories `0700`, files
+`0600`). An interrupted setup can reuse this pair. Existing keystores keep
+their paths. Vilox adopts a password from the previous shared selection only
+when the path matches and the password opens that keystore.
+
+After verifying the downloaded certificate and profile, Vilox updates
+`harmony` in `~/.vilox/device-signing.json` (`0600`). The active store's
+profiles are in `harmony.profiles`. Switching accounts saves the outgoing
+map in `harmony.profilesByStore` for use when that store is selected again.
+Other sections such as `ios` are preserved. Dedicated executor and application
+imports still take precedence over this shared selection.
 
 Useful variations:
 

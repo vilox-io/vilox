@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { deviceApplications } from "./run-applications";
 import { ChevronRight, FileCode, ListChecks } from "lucide-react";
 import type {
   DiagnosisGroup,
@@ -93,10 +94,11 @@ function inputLine(path: string, input: InputComparison | undefined, prefix: boo
     + (unknown.length ? ` · ${unknown.length} 项无法核实` : "");
 }
 
-function deviceArchiveLine(device: RunDeviceSnapshot) {
+function deviceArchiveLine(device: RunDeviceSnapshot, cells: RunCell[]) {
+  const applications = deviceApplications(cells, device.deviceId);
   return `${device.deviceId} · ${device.platform || "平台未知"} · ${device.kind || "类型未知"}`
     + ` · ${device.model || "型号未知"} · ${device.osVersion || "系统版本未知"}`
-    + ` · 应用 ${device.app?.id || "未知"} · 产物 ${device.app?.declaredArtifact || "未知"}`;
+    + ` · 应用 ${applications.join("、") || "未知"}`;
 }
 
 function DiagnosisGroupRow({ group, inputs, devices, onSelect }: {
@@ -117,6 +119,7 @@ function DiagnosisGroupRow({ group, inputs, devices, onSelect }: {
           {group.step > 0 && ` · 步骤 ${group.step}`}
           {group.action && ` · ${group.action}`}
           {group.assertionKind && ` · ${group.assertionKind}`}
+          {group.authorFailure && ` · ${authorStage[group.authorFailure.stage]}阶段`}
         </small>
         {groupInputs(group, inputs)}
         {group.gaps.length > 0 && (
@@ -138,7 +141,7 @@ function DiagnosisGroupRow({ group, inputs, devices, onSelect }: {
       </div>
       <div className="s4-issue-devices">
         {group.members.map((cell, index) => (
-          <button key={`${cell.caseId}/${cell.deviceId}/${cell.attempt ?? 0}`} type="button" onClick={() => onSelect(cell)}>
+          <button key={`${cell.caseId}/${cell.deviceId}/${cell.attempt ?? 0}`} type="button" title={cell.app?.packageId} onClick={() => onSelect(cell)}>
             {index === 0 && <span className="s4-issue-lead">代表</span>}
             {memberTitle(cell)} · {deviceName(cell.deviceId, devices)}<ChevronRight size={13} />
           </button>
@@ -212,7 +215,7 @@ export function RunIssues({ workspace, runId, active, cells, devices, onSelect }
               <small key={path}>{inputLine(path, diagnosis.inputs[path], true)}</small>
             ))}
             {archivedDevices.map(device => (
-              <small key={device.deviceId}>{deviceArchiveLine(device)}</small>
+              <small key={device.deviceId}>{deviceArchiveLine(device, cells)}</small>
             ))}
           </div>
         </details>
@@ -333,7 +336,7 @@ export function FailureSummary({ workspace, runId, cell, onStep, onFlow, onSourc
         {network.candidates.slice(0, 3).map((item, i) => (
           <button key={item.flowId + i} type="button" title={item.flowId} onClick={() => onFlow(item.flowId)}>
             {item.outcome === "matched" ? "匹配" : item.outcome === "uncertain" ? "待核实" : "排除"}
-            {item.dimension && " · " + item.dimension} #{item.flowId.slice(-6)}
+            {item.dimension && " · " + item.dimension}{item.error && " · " + item.error} #{item.flowId.slice(-6)}
           </button>
         ))}
       </div>}

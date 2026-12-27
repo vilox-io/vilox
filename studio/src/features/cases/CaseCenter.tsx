@@ -18,10 +18,10 @@ import { useStudio } from "../../StudioContext";
 import type {
   CatalogEntryRef,
   CatalogPlan,
-  CatalogPlanItem,
   ResourceBinding,
 } from "../../generated/protocol";
 import { Badge, Button, Drawer, EmptyState, Input, Select, Skeleton, toast } from "../../ui";
+import { planActionLabel, planActionTone } from "../catalog-plan";
 import {
   applyMarketPlan,
   checkCasePackages,
@@ -69,16 +69,6 @@ type WorkspaceApplicationsView = {
 
 const ALL_APPS = "__all_apps__";
 const ALL_PLATFORMS = "__all_platforms__";
-
-const planActionLabel: Record<CatalogPlanItem["action"], string> = {
-  install: "安装",
-  mount: "挂载",
-  upgrade: "更新",
-  remove: "移除",
-  publish: "发布",
-  keep: "保留",
-  reuse: "复用",
-};
 
 const checkStatusLabel: Record<MarketCheckResult["status"], string> = {
   current: "已是最新",
@@ -321,12 +311,6 @@ function rowsByApplication(rows: CaseRow[], apps: CaseAppOption[]) {
         })),
     }))
     .sort((left, right) => left.appLabel.localeCompare(right.appLabel, "zh-CN"));
-}
-
-function planActionTone(action: CatalogPlanItem["action"]) {
-  if (action === "remove") return "err" as const;
-  if (action === "keep" || action === "reuse") return "muted" as const;
-  return "info" as const;
 }
 
 function BindingList({ bindings }: { bindings: ResourceBinding[] }) {

@@ -2,7 +2,7 @@ import {errorDiagnostics} from "./author-error.js";
 import {AsyncLocalStorage} from "node:async_hooks";
 import {runtime,type Registration} from "./runtime.js";
 import {op,opInput,opWithSignal,ownOperation,OpError} from "./operation.js";
-import {Locator,screenshotEvidence,type TextLocatorOptions,type RoleLocatorOptions} from "./locator.js";
+import {Locator,captureScreenshot,screenshotEvidence,type ScreenshotEvidence,type TextLocatorOptions,type RoleLocatorOptions} from "./locator.js";
 import {textMatch,SelectorError,type Selector} from "./selector.js";
 import {buildLayoutSnapshot,type LayoutSnapshotDocument,type LayoutSnapshotOptions} from "./layout-snapshot.js";
 import {createWebViews,type WebViews} from "./webview.js";
@@ -36,7 +36,15 @@ export interface ImageLocateOptions extends Omit<TemplateMatchOptions, "region">
 }
 export interface ImageLocateResult extends TemplateMatchResult {
   evidenceId?: string;
+  /** The original full-screen capture, when its pixels match the input viewport. */
+  observationId?: string;
   screenshotSize: { width: number; height: number };
+}
+export interface ScreenshotFrame {
+  observationId: string;
+  evidenceId: string;
+  width: number;
+  height: number;
 }
 export interface GroundingBox { x1: number; y1: number; x2: number; y2: number }
 export interface GroundingRequest {
@@ -81,6 +89,8 @@ export interface TestContext {
     observe: (options?: { projection?: Observation["projection"]; signal?: AbortSignal }) => Promise<Observation>;
     layoutSnapshot: (options?: LayoutSnapshotOptions) => Promise<LayoutSnapshotDocument>;
     screenshot: () => Promise<Buffer>;
+    /** Resolve the device frame of an unmodified full-screen capture, without taking another screenshot. */
+    screenshotFrame: (image: Buffer) => ScreenshotFrame;
     locateImage: (
       template: Uint8Array,
       options?: ImageLocateOptions,
@@ -216,12 +226,13 @@ export async function makeContext(
         const observation = await opWithSignal<Observation>("observe", { projection: "tree" });
         return buildLayoutSnapshot(observation, options);
       },
-      screenshot: async () => {
-        const result = await op<{ base64: string; evidenceId: string; bounds: number[] }>("artifact.screenshot", {});
-        if (typeof result.base64 !== "string" || !result.evidenceId || !Array.isArray(result.bounds)) throw new SelectorError("SCREENSHOT_EVIDENCE_REQUIRED");
-        const bytes = Buffer.from(result.base64, "base64");
-        screenshotEvidence.set(bytes, { evidenceId: result.evidenceId, bounds: result.bounds });
-        return bytes;
+      screenshot: () => captureScreenshot(),
+      screenshotFrame: image => {
+        const evidence = screenshotEvidence(image);
+        if (!evidence) throw new SelectorError("SCREENSHOT_FRAME_REQUIRED");
+        const frame = deviceFrame(evidence, readPngSize(image));
+        if (!frame) throw new SelectorError("SCREENSHOT_FRAME_REQUIRED");
+        return frame;
       },
       locateImage: async (template, options = {}) => {
         const source = options.screenshot ?? await context.ui.screenshot();
@@ -235,12 +246,18 @@ export async function makeContext(
           ...(options.maxMatches === undefined ? {} : { maxMatches: options.maxMatches }),
         };
         const matched = matchTemplate(screenshot, Buffer.from(template), matchOptions);
-        const evidenceId = screenshotEvidence.get(source)?.evidenceId;
+        const frame = screenshotEvidence(source);
         const size = readPngSize(screenshot);
-        return { ...matched, ...(evidenceId === undefined ? {} : { evidenceId }), screenshotSize: size };
+        const result: ImageLocateResult = { ...matched, screenshotSize: size };
+        if (frame) {
+          result.evidenceId = frame.evidenceId;
+          const capture = deviceFrame(frame, size);
+          if (capture) result.observationId = capture.observationId;
+        }
+        return result;
       },
       ground: async (screenshot, request) => {
-        const evidence = screenshotEvidence.get(screenshot);
+        const evidence = screenshotEvidence(screenshot);
         if (!evidence) throw new SelectorError("GROUNDING_SCREENSHOT_REQUIRED");
         const query = request.query.trim();
         if (!query || query.length > 2000) throw new SelectorError("GROUNDING_PARAMETERS_INVALID");
@@ -296,7 +313,7 @@ export async function makeContext(
         if (!name || !attachment.contentType) throw new Error("ATTACHMENT_IDENTITY_REQUIRED");
         if (typeof attachment.body === "string")
           return op("artifact.attach", { name, contentType: attachment.contentType, text: attachment.body });
-        const evidence = screenshotEvidence.get(attachment.body);
+        const evidence = screenshotEvidence(attachment.body);
         if (!evidence || attachment.contentType !== "image/png")
           throw new Error("ATTACHMENT_REQUIRES_ORIGINAL_SCREENSHOT_EVIDENCE");
         return op("artifact.attach", { name, contentType: attachment.contentType, evidenceId: evidence.evidenceId, bounds: evidence.bounds });
@@ -411,6 +428,18 @@ export async function makeContext(
         throw new OpError("FIXTURE_CLEANUP_UNRESOLVED",{});
     },
   };
+}
+
+function deviceFrame(
+  frame: ScreenshotEvidence,
+  size: { width: number; height: number },
+): ScreenshotFrame | undefined {
+  if (typeof frame.observationId !== "string" || !frame.observationId ||
+      !Array.isArray(frame.physicalSize) || frame.physicalSize.length !== 2 ||
+      frame.physicalSize[0] !== size.width || frame.physicalSize[1] !== size.height ||
+      frame.bounds[0] !== 0 || frame.bounds[1] !== 0 ||
+      frame.bounds[2] !== size.width || frame.bounds[3] !== size.height) return undefined;
+  return { observationId: frame.observationId, evidenceId: frame.evidenceId, ...size };
 }
 
 function readPngSize(bytes: Buffer): { width: number; height: number } {

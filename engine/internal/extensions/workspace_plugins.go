@@ -38,7 +38,7 @@ func (m Manager) listWorkspacePlugins(ctx context.Context, workspaceID string, i
 		if entry.Entry.Version == "" {
 			return nil, errors.New("PLUGIN_VERSION_NOT_SELECTED")
 		}
-		plugin, err := m.verifiedVersion(pluginID, entry.Entry.Version)
+		plugin, err := m.VerifiedVersion(pluginID, entry.Entry.Version)
 		if err != nil {
 			if err.Error() == "PLUGIN_PACKAGE_UNAVAILABLE" {
 				return nil, errors.New("PLUGIN_NOT_INSTALLED")
@@ -48,6 +48,7 @@ func (m Manager) listWorkspacePlugins(ctx context.Context, workspaceID string, i
 		if entry.Entry.PackageDigest != "" && entry.Entry.PackageDigest != plugin.PackageDigest {
 			return nil, errors.New("PLUGIN_PACKAGE_DIGEST_MISMATCH")
 		}
+		plugin.EntryRef = entry.Entry
 		plugin.Enabled = entry.Enabled
 		plugins = append(plugins, plugin)
 	}
@@ -71,12 +72,19 @@ func (m Manager) InstallForWorkspace(ctx context.Context, source string, reserve
 	if err != nil {
 		return Installed{}, err
 	}
-	entry, err := catalogInstalled(installed)
-	if err != nil {
-		return Installed{}, err
+	entry := WorkspaceEntry{
+		Entry: contracts.CatalogEntryRef{
+			SourceID:      "local",
+			Kind:          "plugin",
+			EntryID:       installed.ID,
+			Version:       installed.Version,
+			Revision:      installed.Version,
+			PackageDigest: installed.PackageDigest,
+			DisplayName:   installed.Name,
+		},
+		PluginID: installed.ID,
+		Enabled:  true,
 	}
-	entry.Entry.SourceID = "local"
-	entry.Enabled = true
 	existing, exists := workspaceEntryByPluginID(selection, installed.ID)
 	if exists && !sameWorkspacePluginEntry(existing, entry) {
 		if err := workspacePluginDependencyError(selection, installed.ID, existing); err != nil {
@@ -90,9 +98,10 @@ func (m Manager) InstallForWorkspace(ctx context.Context, source string, reserve
 	updated.Entries = append(updated.Entries, entry)
 	updated.Bindings = pruneUndeclaredPluginResourceBindings(updated.Bindings, installed.ID, installed.Manifest)
 	sortWorkspaceSelection(&updated)
-	if err = m.saveWorkspaceSelection(ctx, workspace, revision, updated); err != nil {
+	if err = m.saveWorkspaceSelection(ctx, workspace, revision, updated, nil); err != nil {
 		return Installed{}, err
 	}
+	installed.EntryRef = entry.Entry
 	installed.Enabled = true
 	return installed, nil
 }
@@ -114,7 +123,7 @@ func (m Manager) EnableForWorkspace(ctx context.Context, id string, enabled bool
 	if entry.Entry.Version == "" {
 		return Installed{}, errors.New("PLUGIN_VERSION_NOT_SELECTED")
 	}
-	installed, err := m.verifiedVersion(id, entry.Entry.Version)
+	installed, err := m.VerifiedVersion(id, entry.Entry.Version)
 	if err != nil {
 		if err.Error() == "PLUGIN_PACKAGE_UNAVAILABLE" {
 			return Installed{}, errors.New("PLUGIN_NOT_INSTALLED")
@@ -129,6 +138,7 @@ func (m Manager) EnableForWorkspace(ctx context.Context, id string, enabled bool
 			return Installed{}, err
 		}
 	}
+	installed.EntryRef = entry.Entry
 	if entry.Enabled == enabled {
 		installed.Enabled = enabled
 		return installed, nil
@@ -137,7 +147,7 @@ func (m Manager) EnableForWorkspace(ctx context.Context, id string, enabled bool
 	entry.Enabled = enabled
 	updated.Entries[index] = entry
 	sortWorkspaceSelection(&updated)
-	if err = m.saveWorkspaceSelection(ctx, workspace, revision, updated); err != nil {
+	if err = m.saveWorkspaceSelection(ctx, workspace, revision, updated, nil); err != nil {
 		return Installed{}, err
 	}
 	installed.Enabled = enabled
@@ -165,7 +175,7 @@ func (m Manager) RemoveForWorkspace(ctx context.Context, id string) error {
 	updated.Entries = slices.Delete(updated.Entries, index, index+1)
 	updated.Bindings = removePluginResourceBindings(updated.Bindings, workspacePluginIDOf(entry))
 	sortWorkspaceSelection(&updated)
-	return m.saveWorkspaceSelection(ctx, workspace, revision, updated)
+	return m.saveWorkspaceSelection(ctx, workspace, revision, updated, nil)
 }
 
 func workspacePluginIDOf(entry WorkspaceEntry) string {

@@ -59,7 +59,7 @@ func (t *networkTracer) decide(flow netplane.FlowSummary, outcome, dimension str
 	// Candidates stay in decision order bounded by the cap: insertion after
 	// all same-rank entries keeps scan order inside each rank, and the
 	// truncation drops the worst-ranked newest entry when the cap is full.
-	candidate := contracts.NetworkTraceCandidate{FlowID: flow.FlowID, Outcome: outcome, Dimension: dimension}
+	candidate := contracts.NetworkTraceCandidate{FlowID: flow.FlowID, Outcome: outcome, Dimension: dimension, Error: flow.Error}
 	t.retain(candidate)
 }
 

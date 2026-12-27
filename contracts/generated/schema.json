@@ -6471,6 +6471,16 @@
       ],
       "additionalProperties": false
     },
+    "CatalogPlanAction": {
+      "type": "string",
+      "enum": [
+        "install",
+        "mount",
+        "upgrade",
+        "remove",
+        "publish"
+      ]
+    },
     "CatalogPlanItem": {
       "type": "object",
       "properties": {
@@ -6486,16 +6496,7 @@
           "minLength": 1
         },
         "action": {
-          "type": "string",
-          "enum": [
-            "install",
-            "mount",
-            "upgrade",
-            "remove",
-            "publish",
-            "keep",
-            "reuse"
-          ]
+          "$ref": "#/$defs/CatalogPlanAction"
         },
         "conflicts": {
           "type": "array",
@@ -7129,6 +7130,20 @@
             "$ref": "#/$defs/UINode"
           }
         },
+        "treeComplete": {
+          "type": "boolean",
+          "description": "True only for an explicitly complete native tree. Missing means unknown."
+        },
+        "physicalSize": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "description": "Width and height in the physical pixel coordinates of this observation's tree."
+        },
         "appId": {
           "type": "string"
         },
@@ -7506,6 +7521,14 @@
           "items": {
             "type": "string"
           }
+        },
+        "authorFailure": {
+          "$ref": "#/$defs/TraceAuthorFailure",
+          "x-preserve-presence": true
+        },
+        "evidence": {
+          "$ref": "#/$defs/FailureTriageEvidence",
+          "description": "Evidence paths for the first member and its representative attempt."
         },
         "members": {
           "type": "array",
@@ -8714,6 +8737,11 @@
           "minimum": 0,
           "maximum": 9007199254740991
         },
+        "firstSeq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "First publication of this HTTP request. Absent in older archives."
+        },
         "deviceId": {
           "type": "string",
           "minLength": 1
@@ -8762,7 +8790,13 @@
           }
         },
         "requestBody": {
-          "type": "string"
+          "type": "string",
+          "description": "HTTP content-decoded body, or a gRPC presentation when requestDecoded. A failed content decode retains the captured bytes and marks the flow incomplete."
+        },
+        "requestBodySHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Digest of complete original request bytes before content decoding or rewriting."
         },
         "requestBodyBase64": {
           "type": "boolean"
@@ -9588,6 +9622,9 @@
         "requires": {
           "$ref": "#/$defs/PluginRequirements"
         },
+        "entryRef": {
+          "$ref": "#/$defs/CatalogEntryRef"
+        },
         "enabled": {
           "type": "boolean"
         },
@@ -9605,6 +9642,7 @@
         "version",
         "kind",
         "description",
+        "entryRef",
         "enabled",
         "directory"
       ],
@@ -14088,6 +14126,11 @@
         "bodyBase64": {
           "type": "string"
         },
+        "requestBodySHA256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Digest of the original request bytes, before HTTP content decoding."
+        },
         "decoded": {},
         "evidenceRefs": {
           "type": "array",
@@ -14306,6 +14349,30 @@
       ],
       "additionalProperties": false
     },
+    "NetworkFlowError": {
+      "type": "string",
+      "description": "Per-request failure reported by the capture plane. upstream_tls_certificate_rejected requires a verified TLS peer certificate validation error. Other handshake, configuration and transport failures do not establish certificate rejection or device CA readiness.",
+      "enum": [
+        "upstream_tls_certificate_rejected",
+        "upstream_tls_handshake_failed",
+        "upstream_tls_config_error",
+        "upstream_error",
+        "REQUEST_BODY_UNAVAILABLE",
+        "request_match_unavailable",
+        "mock_sequence_exhausted",
+        "mock_attempt_ended",
+        "injected_error",
+        "injected_disconnect",
+        "request_cancelled",
+        "mock_body_unavailable",
+        "request_rewrite_not_applied",
+        "response_rewrite_not_applied",
+        "response_incomplete",
+        "capture_endpoint_closed",
+        "websocket_hijack_unavailable",
+        "websocket_hijack_failed"
+      ]
+    },
     "NetworkFlowFact": {
       "type": "object",
       "properties": {
@@ -14334,7 +14401,7 @@
           "type": "boolean"
         },
         "error": {
-          "type": "string"
+          "$ref": "#/$defs/NetworkFlowError"
         },
         "ruleSnapshotId": {
           "type": "string",
@@ -14406,6 +14473,11 @@
           "minimum": 0,
           "maximum": 9007199254740991,
           "description": "Capture ordering sequence for the existing Studio capture list."
+        },
+        "firstSeq": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "First request publication, independent of the terminal event cursor."
         },
         "deviceId": {
           "type": "string",
@@ -16102,6 +16174,9 @@
         "flowId": {
           "type": "string",
           "pattern": "^flow_[0-9a-f]{32}$"
+        },
+        "error": {
+          "$ref": "#/$defs/NetworkFlowError"
         },
         "outcome": {
           "type": "string",
@@ -18098,6 +18173,10 @@
           "x-preserve-presence": true,
           "description": "Attempt wall time excluding the concurrent union of model waits in that attempt. Equals durationMs - aiTiming.durationMs; aiTiming.cumulativeMs is not subtracted."
         },
+        "app": {
+          "$ref": "#/$defs/RunCellApp",
+          "x-preserve-presence": true
+        },
         "caseId": {
           "type": "string"
         },
@@ -18181,6 +18260,25 @@
       ],
       "additionalProperties": false,
       "description": "One raw attempt in result.cells, or one aggregate for a case and device in matrix."
+    },
+    "RunCellApp": {
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string"
+        },
+        "packageId": {
+          "type": "string"
+        },
+        "declaredArtifact": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "packageId"
+      ],
+      "additionalProperties": false,
+      "description": "Resolved package for this attempt and its logical application when known. The artifact is the matching declaration basename."
     },
     "RunCellRef": {
       "type": "object",
@@ -18394,19 +18492,6 @@
         },
         "connection": {
           "type": "string"
-        },
-        "app": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "declaredArtifact": {
-              "type": "string"
-            }
-          },
-          "required": [],
-          "additionalProperties": false
         }
       },
       "required": [
@@ -18714,6 +18799,32 @@
       ],
       "additionalProperties": false
     },
+    "RunRecoveredCell": {
+      "type": "object",
+      "properties": {
+        "caseId": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "caseId",
+        "deviceId",
+        "runId",
+        "attempt"
+      ],
+      "additionalProperties": false,
+      "description": "Effective trusted passing rerun and representative attempt for an initially failing or unverified cell."
+    },
     "RunRerunResolution": {
       "type": "object",
       "properties": {
@@ -18746,6 +18857,12 @@
           "type": "integer",
           "minimum": 0,
           "description": "All cells still unverified in the effective overlaid matrix, including unresolved originals and regressions from other verdicts."
+        },
+        "recoveredCells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunRecoveredCell"
+          }
         },
         "status": {
           "type": "string",
@@ -18869,7 +18986,7 @@
         "devices"
       ],
       "additionalProperties": false,
-      "description": "Runtime identity and device facts observed at run admission. Declared App artifacts describe requested inputs, not device readbacks."
+      "description": "Runtime identity and device facts observed at run admission. Application packages are recorded on individual attempts."
     },
     "RunStorageUsage": {
       "type": "object",
@@ -19753,7 +19870,7 @@
         "checkId": {
           "type": "string",
           "minLength": 1,
-          "description": "Stable Engine-assigned candidate id. Authors accept candidates by id; they cannot fabricate observation or node bindings."
+          "description": "Stable Engine-assigned candidate id. Each generated file must use this exact obligation id once for the accepted check with its reviewed condition and expected value."
         },
         "observationId": {
           "type": "string",
@@ -19800,7 +19917,7 @@
             "rejected"
           ],
           "default": "suggested",
-          "description": "Adjudication state. suggested awaits the author's decision; accepted may inform generated assertions; rejected is retained but never influences generated assertions."
+          "description": "Adjudication state. suggested awaits the author's decision. accepted requires a matching assertion. rejected is retained and excluded from generation."
         }
       },
       "required": [
@@ -21768,6 +21885,11 @@
             "type": "string",
             "description": "One of tap, scroll, swipe, type, key, longPress, back or home."
           },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Long press duration in milliseconds. Defaults to 1500. Harmony requires at least 1500."
+          },
           "direction": {
             "type": "string",
             "enum": [
@@ -21892,7 +22014,7 @@
       "workspace": "required",
       "cli": "device screen",
       "mcp": "vilox_device",
-      "description": "Return the live MJPEG URL for a device.",
+      "description": "Return the live H.264 or JPEG WebSocket URL for a device.",
       "mcpPolicy": "device",
       "result": {
         "$ref": "#/$defs/ScreenTicket"
@@ -22249,6 +22371,11 @@
           "path": {
             "type": "string",
             "description": "Workspace-relative case file path."
+          },
+          "expectedVersion": {
+            "type": "string",
+            "minLength": 1,
+            "description": "When supplied, delete only the version returned by case.read or case.save. Changed content returns CASE_VERSION_CONFLICT."
           }
         },
         "required": [
@@ -23105,28 +23232,9 @@
           "cells": {
             "type": "array",
             "description": "Test-level cells to export as {caseId, deviceId}, where caseId is the run case path#testId shown in result.json. Omitted exports all evidence.",
+            "minItems": 1,
             "items": {
-              "oneOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "caseId": {
-                      "type": "string"
-                    },
-                    "deviceId": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "caseId",
-                    "deviceId"
-                  ],
-                  "additionalProperties": true
-                }
-              ]
+              "$ref": "#/$defs/RunCellRef"
             }
           }
         },
@@ -23138,7 +23246,7 @@
       "workspace": "optional",
       "cli": "run export",
       "mcp": "vilox_run",
-      "description": "Export a reproduction zip for a run.",
+      "description": "Export a reproduction zip after the run finishes. A cell selection includes all attempts for the selected cells and reports their combined verdict.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/ReproExportResult"
@@ -23439,6 +23547,11 @@
           "ruleId": {
             "type": "string",
             "description": "Mock rule ID."
+          },
+          "expectedHash": {
+            "type": "string",
+            "minLength": 1,
+            "description": "When supplied, delete only the rule version read or saved. Changed content returns MOCK_FILE_CHANGED."
           }
         },
         "required": [
@@ -24274,16 +24387,7 @@
                   "$ref": "#/$defs/CatalogEntryRef"
                 },
                 "action": {
-                  "type": "string",
-                  "enum": [
-                    "install",
-                    "mount",
-                    "upgrade",
-                    "remove",
-                    "publish",
-                    "keep",
-                    "reuse"
-                  ]
+                  "$ref": "#/$defs/CatalogPlanAction"
                 }
               },
               "required": [
@@ -24857,7 +24961,7 @@
           },
           "confirmations": {
             "type": "array",
-            "description": "Author confirmation entries keyed by pointId from task.plan. An entry carries the reviewed expected text where the point requires one, plus adjudication for the point's suggested checks.",
+            "description": "Author confirmation entries keyed by pointId from task.plan. After a failed start read task.get. Persisted decisions and author expectations may be omitted or repeated identically. A conflicting decision or changed expectation fails before generation.",
             "items": {
               "type": "object",
               "properties": {
@@ -24868,7 +24972,7 @@
                 "expected": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "Reviewed expected outcome text. Required only for new test points whose basis is missing or user; author-backed points must repeat their persisted expected text when expected is given. Requirement or knowledge backed points never require it."
+                  "description": "Reviewed expected outcome text. Required for new points with missing or user basis and legacy requirement or knowledge references without an excerpt. Author-backed points must repeat their persisted expected text when expected is given. Reused cases need only a valid reference."
                 },
                 "acceptedChecks": {
                   "type": "array",
@@ -25825,7 +25929,7 @@
       "workspace": "optional",
       "cli": "engine stop",
       "mcp": "vilox_engine",
-      "description": "Stop the Engine.",
+      "description": "Stop the Engine and cancel active runs. To let them finish, wait for a terminal run.get status first. The drain option waits for in-flight requests.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/EngineStatus"
@@ -26185,6 +26289,7 @@
         "properties": {
           "application": {
             "type": "object",
+            "x-cli-flag": "scope-application",
             "description": "Change one application without renewing or removing other declarations.",
             "properties": {
               "appId": {

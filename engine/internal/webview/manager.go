@@ -455,49 +455,48 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	return inspection, nil
 }
 
-// Execute neither admits nor settles device state. It returns only the
-// matching verified-tool receipt after an admitted single-send protocol call.
-func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand, anchor NativeAnchor) (contracts.Receipt, error) {
+// Execute reports whether a mutating protocol call was sent independently
+// of its outcome. A renderer can reject a sent call before its first effect.
+func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contracts.NativeCommand, anchor NativeAnchor) (contracts.Receipt, bool, error) {
 	payload, err := json.Marshal(command.Params)
 	if err != nil {
-		return contracts.Receipt{}, err
+		return contracts.Receipt{}, false, err
 	}
 	receipt := contracts.Receipt{InputID: command.RequestID, PayloadHash: digest.Hash(payload), Epoch: d.Epoch, SessionID: d.SessionID, Source: "verified_tool_receipt", At: store.Now()}
-	reject := func(reason string) (contracts.Receipt, error) {
+	sent := false
+	reject := func(reason string) (contracts.Receipt, bool, error) {
 		receipt.Outcome = "rejected_before_effect"
 		receipt.TerminalBasis = reason
-		return receipt, nil
+		return receipt, sent, nil
 	}
 	if command.Operation != "web.click" && command.Operation != "web.fill" && command.Operation != "web.scroll" {
 		return reject("unsupported web input")
 	}
-	bytes, err := json.Marshal(command.Params)
-	if err != nil {
-		return reject("invalid web action")
-	}
 	var action Action
-	if json.Unmarshal(bytes, &action) != nil || validateSelector(action.Selector) != nil || action.App == "" || action.CaptureID == "" || command.Operation == "web.fill" && (action.Text == nil || len(*action.Text) > 10000) {
+	if json.Unmarshal(payload, &action) != nil || validateSelector(action.Selector) != nil || action.App == "" || action.CaptureID == "" || command.Operation == "web.fill" && (action.Text == nil || len(*action.Text) > 10000) {
 		return reject("invalid web action")
 	}
 	m.mu.Lock()
 	entry := m.bindings[action.ContextID]
-	closing := m.shuttingDown
-	if entry != nil {
-		closing = m.scopeClosed(entry.scope, d.DeviceID)
-	}
 	m.mu.Unlock()
-	if entry == nil || closing {
+	if entry == nil {
 		return reject("web context missing")
 	}
 
-	if action.App != entry.scope.App {
+	entry.owner.mu.Lock()
+	defer entry.owner.mu.Unlock()
+	// A top-level bind may have replaced this page while we waited.
+	current, err := m.entry(entry.scope, d, action.ContextID)
+	if err != nil || current != entry || entry.owner.closed {
+		return reject("web context missing")
+	}
+	if action.App != entry.scope.App || entry.binding.Epoch != d.Epoch || entry.binding.SessionID != d.SessionID ||
+		anchor.Epoch != d.Epoch || anchor.SessionID != d.SessionID || command.SessionID != d.SessionID {
 		return reject("web context identity differs")
 	}
 	if err := m.validate(entry.scope, d, anchor); err != nil {
 		return reject(err.Error())
 	}
-	entry.owner.mu.Lock()
-	defer entry.owner.mu.Unlock()
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	capture, ok := entry.captures[action.CaptureID]
@@ -507,78 +506,76 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if !capture.inspection.Complete || len(capture.inspection.Elements) != 1 || capture.inspection.Total != 1 || !capture.inspection.Elements[0].Enabled || command.Operation != "web.scroll" && !capture.inspection.Elements[0].Visible {
 		return reject("captured DOM element is not actionable")
 	}
-	if entry.owner.closed {
-		return reject("App owner changed before DOM input")
-	}
-	if err := m.validate(entry.scope, d, anchor); err != nil {
-		return reject(err.Error())
-	}
-	m.mu.Lock()
-	closing = m.scopeClosed(entry.scope, d.DeviceID)
-	m.mu.Unlock()
-	if closing {
-		return reject("WebView owner is closing")
-	}
-	if command.Operation != "web.scroll" {
-		visible, uncovered, err := projectFramePoint(ctx, entry.frames, capture.inspection.Elements[0].Bounds)
-		if err != nil {
-			return reject(err.Error())
-		}
-		if !visible || !uncovered {
-			return reject("frame target covered or outside viewport")
-		}
-	}
 	config := map[string]any{"url": entry.documentURL, "rootPath": entry.localRoots, "selector": action.Selector, "operation": map[string]string{"web.click": "click", "web.fill": "fill", "web.scroll": "scroll"}[command.Operation]}
 
 	if action.Text != nil {
 		config["text"] = *action.Text
 	}
 
-	// Correctness depends on the live owner, input generation and renderer
-	// state, not the duration of debugger reads. This single renderer call
-	// compares the retained document/root/node and its full captured state
-	// before applying the action. An equal-looking replacement is rejected.
-	scrolled := false
-	if command.Operation == "web.scroll" && len(entry.frames) > 0 {
-		var scrollErr error
-		scrolled, scrollErr = scrollFrameChain(ctx, entry.frames)
-		if scrollErr != nil {
-			if scrolled || WasSent(scrollErr) {
-				return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_FRAME_SCROLL_RESULT_UNAVAILABLE", Cause: scrollErr}
+	args := []any{objectArg(entry.rootObject), objectArg(capture.objectID), valueArg(config)}
+	// Frames need a live point in their parent documents, or a target check
+	// before scrolling any host. The final renderer call checks identity again.
+	if len(entry.frames) > 0 {
+		raw, err := entry.page.Call(ctx, "Runtime.callFunctionOn", callParams(entry, frameTargetFunction, args, true), false)
+		var box Box
+		if err != nil || remoteValue(raw, &box) != nil {
+			return reject("web capture stale or selector changed")
+		}
+		if command.Operation == "web.scroll" {
+			receipt.Partial, sent, err = scrollFrameChain(ctx, entry.frames)
+			if err != nil {
+				if receipt.Partial || WasSent(err) {
+					receipt.Outcome = "unknown"
+					return receipt, sent, &DispatchError{Sent: true, Code: "WEBVIEW_FRAME_SCROLL_RESULT_UNAVAILABLE", Cause: err}
+				}
+				return reject(err.Error())
 			}
-			return reject(scrollErr.Error())
+		} else {
+			visible, uncovered, err := projectFramePoint(ctx, entry.frames, box)
+			if err != nil {
+				return reject(err.Error())
+			}
+			if !visible || !uncovered {
+				return reject("frame target covered or outside viewport")
+			}
 		}
 	}
-	raw, err := entry.page.Call(ctx, "Runtime.callFunctionOn", callParams(entry, actionFunction, []any{objectArg(entry.rootObject), objectArg(capture.objectID), valueArg(config)}, true), true)
+	receipt.Outcome = "unknown"
+	raw, err := entry.page.Call(ctx, "Runtime.callFunctionOn", callParams(entry, actionFunction, args, true), true)
 	if err != nil {
-		if !WasSent(err) && !scrolled {
-			return reject("web protocol rejected before send")
+		if WasSent(err) {
+			return receipt, true, err
 		}
-		if scrolled && !WasSent(err) {
-			return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_SCROLL_PARTIALLY_COMPLETED", Cause: err}
+		if receipt.Partial {
+			return receipt, true, &DispatchError{Sent: true, Code: "WEBVIEW_SCROLL_PARTIALLY_COMPLETED", Cause: err}
 		}
-		return receipt, err
+		return reject("web protocol rejected before send")
 	}
+	sent = true
 	var result struct{ Phase, Reason string }
 	if remoteValue(raw, &result) != nil {
-		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_ACTION_RESULT_UNAVAILABLE"}
+		return receipt, true, &DispatchError{Sent: true, Code: "WEBVIEW_ACTION_RESULT_UNAVAILABLE"}
 	}
 	if result.Phase == "rejected" {
-		if scrolled {
-			return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_SCROLL_PARTIALLY_COMPLETED"}
+		if receipt.Partial {
+			return receipt, true, &DispatchError{Sent: true, Code: "WEBVIEW_SCROLL_PARTIALLY_COMPLETED"}
 		}
 		return reject("DOM precondition rejected: " + result.Reason)
 	}
+	if result.Phase == "unknown" {
+		return receipt, true, &DispatchError{Sent: true, Code: "WEB_INPUT_OUTCOME_UNKNOWN"}
+	}
 	if result.Phase != "completed" {
-		return receipt, &DispatchError{Sent: true, Code: "WEBVIEW_ACTION_RESULT_INVALID"}
+		return receipt, true, &DispatchError{Sent: true, Code: "WEBVIEW_ACTION_RESULT_INVALID"}
 	}
 	// A complete protocol reply proves this synchronous DOM call ended. It does
 	// not assert navigation, network completion, foreground state, or business
 	// correctness. Those are subsequent observations.
 	receipt.Outcome = "native_settled_ok"
+	receipt.Partial = false
 	receipt.At = store.Now()
 	receipt.TerminalBasis = "dom-protocol-reply"
-	return receipt, nil
+	return receipt, true, nil
 }
 
 func (m *Manager) CloseDeviceOwner(ctx context.Context, workspace, owner, device string) error {

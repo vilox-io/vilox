@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, CircleDot, Home, Keyboard, Square } from "lucide-react";
 import { Button, Drawer, Field, toast } from "../../ui";
 import {
@@ -12,8 +12,7 @@ import {
 import { actOnDevice } from "../device/contracts";
 import { deviceName } from "../../device-display";
 import type { CaseStep, DeviceLite } from "./api";
-import { Preview } from "../../Preview";
-import { canvasPoint } from "../../geometry";
+import { Preview, type PreviewSize } from "../../Preview";
 
 export function RecordingDrawer({
   onClose,
@@ -41,7 +40,7 @@ export function RecordingDrawer({
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [screenSize, setScreenSize] = useState<[number, number]>([0, 0]);
+  const [preview, setPreview] = useState<PreviewSize>();
   const recordings = useCaseRecordings();
   const pathRecordings = recordings.filter(item =>
     item.workspaceId === workspace
@@ -61,18 +60,11 @@ export function RecordingDrawer({
       : fromStep === undefined
         ? "用例没有可补录的线性操作"
         : undefined;
-  const stage = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const actionsEnabled = useRef(false);
   const ownedRecording = useRef("");
-  const gesture = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    startedAt: number;
-    point: { x: number; y: number };
-  } | undefined>(undefined);
-  actionsEnabled.current = Boolean(recordingId && !busy && !stopping && state === "recording");
+  const canAct = !!recordingId && online && !busy && !stopping && state === "recording" && preview?.ready === true;
+  actionsEnabled.current = canAct;
 
   function close() {
     if (recording) void stop("discard");
@@ -127,7 +119,6 @@ export function RecordingDrawer({
   async function stop(action: "save" | "discard") {
     if (!recording || busy || recording.stopping) return;
     actionsEnabled.current = false;
-    gesture.current = undefined;
     setBusy(true);
     setError("");
     try {
@@ -155,57 +146,6 @@ export function RecordingDrawer({
       setError(cause instanceof Error ? cause.message : "设备操作失败");
     } finally {
       setBusy(false);
-    }
-  }
-
-  function pointFromEvent(clientX: number, clientY: number) {
-    const canvas = stage.current?.querySelector<HTMLCanvasElement>("canvas.preview-media");
-    if (!canvas || !screenSize[0] || !screenSize[1]) return null;
-    const rect = canvas.getBoundingClientRect();
-    return canvasPoint(clientX, clientY, rect, screenSize);
-  }
-
-  function pointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || !actionsEnabled.current) return;
-    const point = pointFromEvent(event.clientX, event.clientY);
-    if (!point) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    gesture.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      startedAt: performance.now(),
-      point,
-    };
-  }
-
-  function pointerUp(event: ReactPointerEvent<HTMLDivElement>) {
-    const active = gesture.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    gesture.current = undefined;
-    event.preventDefault();
-    try {
-      if (event.currentTarget.hasPointerCapture(event.pointerId))
-        event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // Capture may already be released when the pointer leaves mid-gesture.
-    }
-    const end = pointFromEvent(event.clientX, event.clientY);
-    if (!end) return;
-    const distance = Math.hypot(event.clientX - active.startX, event.clientY - active.startY);
-    const elapsed = performance.now() - active.startedAt;
-    if (distance < 8) {
-      void act(elapsed >= 550
-        ? { action: "longPress", x: active.point.x, y: active.point.y }
-        : { action: "tap", x: active.point.x, y: active.point.y });
-    } else {
-      void act({
-        action: "swipe",
-        x: active.point.x,
-        y: active.point.y,
-        to: `${end.x},${end.y}`,
-      });
     }
   }
 
@@ -252,34 +192,32 @@ export function RecordingDrawer({
         )}
         {recordingId && (
           <>
-            <div className="case-record-live" ref={stage}>
+            <div className="case-record-live">
               <div
-                className="case-device-frame is-tappable"
+                className="case-device-frame"
                 style={{
-                  aspectRatio: screenSize[0] ? `${screenSize[0]} / ${screenSize[1]}` : "9 / 19.5",
-                  width: screenSize[0] ? `min(100%, calc(54vh * ${screenSize[0] / screenSize[1]}))` : "min(100%, 240px)",
+                  aspectRatio: preview ? `${preview.width} / ${preview.height}` : "9 / 19.5",
+                  width: preview ? `min(100%, calc(54vh * ${preview.width / preview.height}))` : "min(100%, 240px)",
                 }}
-                onPointerDown={pointerDown}
-                onPointerUp={pointerUp}
-                onPointerCancel={() => { gesture.current = undefined; }}
               >
                 <Preview
                   key={`${workspace}:${activeDeviceId}:${recordingId}`}
                   workspace={workspace}
                   deviceId={activeDeviceId}
-                  onGeometry={(width, height) => setScreenSize([width, height])}
+                  onGeometry={setPreview}
+                  onAction={canAct ? act : undefined}
                 />
               </div>
             </div>
             <div className="case-record-controls">
-              <Button size="sm" variant="secondary" icon={<ArrowLeft size={16} strokeWidth={1.75} />} disabled={busy || stopping || state !== "recording"} onClick={() => void act({ action: "back" })}>返回</Button>
-              <Button size="sm" variant="secondary" icon={<Home size={16} strokeWidth={1.75} />} disabled={busy || stopping || state !== "recording"} onClick={() => void act({ action: "home" })}>主屏</Button>
+              <Button size="sm" variant="secondary" icon={<ArrowLeft size={16} strokeWidth={1.75} />} disabled={!canAct} onClick={() => void act({ action: "back" })}>返回</Button>
+              <Button size="sm" variant="secondary" icon={<Home size={16} strokeWidth={1.75} />} disabled={!canAct} onClick={() => void act({ action: "home" })}>主屏</Button>
             </div>
             <div className="case-record-text">
               <input
                 value={text}
                 placeholder="输入文本"
-                disabled={busy || stopping || state !== "recording"}
+                disabled={!canAct}
                 onChange={event => setText(event.target.value)}
                 onKeyDown={event => {
                   if (event.key !== "Enter" || !text.trim()) return;
@@ -292,7 +230,7 @@ export function RecordingDrawer({
                 size="sm"
                 variant="secondary"
                 icon={<Keyboard size={16} strokeWidth={1.75} />}
-                disabled={busy || stopping || state !== "recording" || !text.trim()}
+                disabled={!canAct || !text.trim()}
                 onClick={() => {
                   void act({ action: "type", text });
                   setText("");

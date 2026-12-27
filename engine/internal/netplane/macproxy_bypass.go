@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 // A proxy slot can point at Vilox while CFNetwork still routes a declared
@@ -49,6 +47,14 @@ func writeBypassDomains(ctx context.Context, service string, domains []string) e
 	return err
 }
 
+// Simulator URLSession treats a bare DNS parent as an exception for its
+// subdomains, even when CFNetwork's proxy lookup says otherwise.
+func simulatorParentMatches(host, exception string) bool {
+	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(exception)), ".")
+	return strings.Contains(domain, ".") && strings.HasSuffix(host, "."+domain) &&
+		validSystemProxyExceptionSuffix(domain) && net.ParseIP(domain) == nil
+}
+
 func captureBypassDomains(current, targets []string) []string {
 	var hosts []string
 	for _, target := range targets {
@@ -67,9 +73,13 @@ func captureBypassDomains(current, targets []string) []string {
 		}
 	}
 	return slices.DeleteFunc(slices.Clone(current), func(exception string) bool {
+		domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(exception)), ".")
+		if net.ParseIP(domain) != nil {
+			return false
+		}
 		for _, host := range hosts {
-			if systemProxyExceptionMatches(host, nil, exception) ||
-				(strings.HasPrefix(host, "*.") && systemProxyExceptionMatches(strings.ToLower(exception), nil, host)) {
+			if systemProxyExceptionMatches(host, nil, domain) || simulatorParentMatches(host, domain) ||
+				(strings.HasPrefix(host, "*.") && systemProxyExceptionMatches(domain, nil, host)) {
 				return true
 			}
 		}
@@ -77,16 +87,9 @@ func captureBypassDomains(current, targets []string) []string {
 	})
 }
 
-// PrepareIOSCaptureRules runs before publishing a dynamic registration. Only
-// the active simulator can change the list, under the same lock as stop.
-func (n *Netplane) PrepareIOSCaptureRules(ctx context.Context, workspace string, device contracts.Device, rules []Rule) error {
-	if device.Platform != "ios" || device.Kind != "simulator" || n.capture == nil {
-		return nil
-	}
-	return n.prepareMacBypass(ctx, device.DeviceID, workspace, rules)
-}
-
-func (n *Netplane) prepareMacBypass(ctx context.Context, deviceID, workspace string, rules []Rule) error {
+// The empty device ID denotes a manual workspace edit. It must not
+// change the exceptions while a run is using this simulator.
+func (n *Netplane) prepareMacBypass(ctx context.Context, deviceID, workspace string, replacement *captureRules) error {
 	n.capture.proxyMu.RLock()
 	defer n.capture.proxyMu.RUnlock()
 	n.capture.macProxyMu.Lock()
@@ -94,11 +97,15 @@ func (n *Netplane) prepareMacBypass(ctx context.Context, deviceID, workspace str
 	n.capture.mu.Lock()
 	owner := n.capture.macProxyOwner
 	active := owner != nil && owner.Active && (deviceID == "" || owner.Device.DeviceID == deviceID) &&
-		owner.Workspace == workspace
+		owner.Workspace == workspace && (deviceID != "" || owner.RunID == "")
 	n.capture.mu.Unlock()
 	if !active {
 		return nil
 	}
+	return n.syncMacBypassLocked(ctx, owner, deviceID, replacement)
+}
+
+func (n *Netplane) syncMacBypassLocked(ctx context.Context, owner *captureDevice, deviceID string, replacement *captureRules) error {
 	owned, err := macProxyPointsAtVilox(ctx, owner.Port)
 	if err != nil {
 		return err
@@ -106,10 +113,10 @@ func (n *Netplane) prepareMacBypass(ctx context.Context, deviceID, workspace str
 	if !owned {
 		return errors.New("MAC_PROXY_TAKEN_OVER")
 	}
-	return n.prepareMacBypassLocked(ctx, owner, rules)
+	return n.prepareMacBypassLocked(ctx, owner, deviceID, replacement)
 }
 
-func (n *Netplane) prepareMacBypassLocked(ctx context.Context, owner *captureDevice, rules []Rule) error {
+func (n *Netplane) prepareMacBypassLocked(ctx context.Context, owner *captureDevice, deviceID string, replacement *captureRules) error {
 	macProxyOwned.Lock()
 	snapshot := macProxyOwned.snapshot
 	macProxyOwned.Unlock()
@@ -117,21 +124,22 @@ func (n *Netplane) prepareMacBypassLocked(ctx context.Context, owner *captureDev
 		return nil
 	}
 	n.capture.mu.Lock()
-	hosts := mockHostsForDevices(n.capture, owner.Workspace, []string{owner.Device.DeviceID})
-	if state := n.capture.workspaces[owner.Workspace]; state != nil {
-		hosts = append(hosts, state.hosts...)
-	}
+	route := n.capture.routeLocked(owner.Workspace, owner.Device.DeviceID)
 	n.capture.mu.Unlock()
-	for _, rule := range rules {
-		_, _, host := ruleHost(rule)
-		hosts = append(hosts, host)
+	if replacement != nil {
+		if deviceID == "" {
+			route.sceneRules = *replacement
+		} else {
+			route.rules = *replacement
+		}
 	}
+	hosts := slices.Concat(route.hosts, route.rules.targets, route.sceneRules.targets)
 	current := snapshot.Exceptions
 	if snapshot.Bypass != nil {
 		current = snapshot.Bypass.Applied
 	}
-	next := captureBypassDomains(current, hosts)
-	if len(next) == len(current) {
+	next := captureBypassDomains(snapshot.Exceptions, hosts)
+	if slices.Equal(next, current) {
 		return nil
 	}
 	live, err := readBypassDomains(ctx, snapshot.Service)

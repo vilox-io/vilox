@@ -13,7 +13,10 @@ on:
       - worker/package-lock.json
       - studio/package.json
       - studio/package-lock.json
-      - device/**
+      - LICENSE
+      - NOTICE
+      - scripts/device_source.py
+      - .github/workflows/supply-chain.yml
       - packaging/**
       - third_party/**
 
@@ -22,25 +25,27 @@ permissions:
 
 jobs:
   inventory:
-    runs-on: ubuntu-latest
+    # Resolve the same platform-specific npm packages and Go sources as Release.
+    runs-on: macos-15
+    env:
+      GOWORK: 'off'
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
             engine/go.sum
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            worker/package-lock.json
-            studio/package-lock.json
-      - run: npm ci --ignore-scripts
+      - run: |
+          python3 scripts/prepare-node.py
+          echo "$GITHUB_WORKSPACE/.toolchains/node/bin" >> "$GITHUB_PATH"
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
         working-directory: worker
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: studio
       - run: python3 packaging/sbom.py
       - uses: actions/upload-artifact@v6

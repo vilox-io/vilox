@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -78,7 +79,7 @@ func (e *outputInvalidError) Unwrap() error { return errModelOutputInvalid }
 // RejectedActionProperties reports which schema-declared properties caused a
 // wire rejection. The names come from the schema's own vocabulary and the
 // validator's structure, never from the model output, so the agent loop may
-// feed them back as repair feedback without leaking user screen content.
+// identify them on manual continuation without leaking user screen content.
 func RejectedActionProperties(err error) []string {
 	var invalid *outputInvalidError
 	if errors.As(err, &invalid) {
@@ -103,7 +104,7 @@ func RejectedAction(err error) bool {
 
 // NewOutputInvalidError builds a wire-level rejection as the strict decode
 // would produce it. The engine's internal packages use it to exercise the
-// agent loop's repair path in tests, where no real provider output exists.
+// agent loop's rejection path in tests, where no real provider output exists.
 func NewOutputInvalidError(stage string) error {
 	return &outputInvalidError{stage: stage}
 }
@@ -120,22 +121,45 @@ func InvalidActionField(err error) string {
 
 // Responses requires closed objects. Only open-ended fields need JSON text.
 const actionEncodingInstruction = `
-Always include params and result. For this protocol, each is a string containing one serialized JSON object. Escape inner quotes and use the string "{}" for an unused object. Complete example of the required output shape:
-{"type":"tool","method":"device.act","params":"{\"action\":\"tap\",\"nodeRef\":3}","text":"short public note","result":"{}","reason":""}
-For done, put the explanation in text and keep result to the requested facts. Use short keys and simple values. The serialized result must decode to one object, for example "{\"count\":2,\"visible\":true}". Put lists inside a named field. Never emit an empty string, array or prose as the entire result. Use "{}" for params.`
-
-const liveActionEncodingInstruction = `
-Always include all six fields. Write params and result as JSON objects, never strings. The host supplies the device, app and observation IDs.
-A tool, wait or fail action uses result {}.
-done uses an empty method and empty params. Its result is a JSON object of the requested facts, or {} when the task asks for none. Example: {"phase":"ready","targetHits":1}.
-ask uses an empty method and empty params. Its result is {} unless it requests local input, then exactly {"localInputNodeRef":7} or {"localInputLabel":"Username"}.
-{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":3},"text":"","result":{},"reason":""}
-{"type":"done","method":"","params":{},"text":"ready","result":{"phase":"ready"},"reason":""}`
+Always include params and result. For this protocol, each is a string containing one serialized JSON object. Escape inner quotes and use the string "{}" for an unused object. For example, a result with two matches is encoded as "{\"count\":2}". Keep explanations in text.`
 
 const actionNativeEncodingInstruction = `
-Always include params and result. For this protocol, both are JSON objects, never strings. Use {} for an unused object. Complete example of the required output shape:
-{"type":"tool","method":"device.act","params":{"action":"tap","nodeRef":3},"text":"short public note","result":{},"reason":""}
-When a terminal action such as done is available, it uses the same encoding: params and result remain plain JSON objects.`
+Always include params and result. For this protocol, both are JSON objects, never strings. Use {} for an unused object.`
+
+func actionTypes(properties map[string]any) []string {
+	field, _ := properties["type"].(map[string]any)
+	if name, ok := field["const"].(string); ok {
+		return []string{name}
+	}
+	names, _ := field["enum"].([]string)
+	return names
+}
+
+// Read the actual closed branches after strictActionWireSchema has rewritten
+// open fields. A live tool has no dynamic result, while done carries facts.
+func actionWireInstruction(schema map[string]any) string {
+	branches, branched := schema["anyOf"].([]any)
+	if !branched {
+		return actionEncodingInstruction
+	}
+	var serialized []string
+	for _, branch := range branches {
+		object, _ := branch.(map[string]any)
+		properties, _ := object["properties"].(map[string]any)
+		for _, name := range []string{"params", "result"} {
+			field, _ := properties[name].(map[string]any)
+			if field["type"] == "string" {
+				for _, action := range actionTypes(properties) {
+					serialized = append(serialized, action+"."+name)
+				}
+			}
+		}
+	}
+	if len(serialized) == 0 {
+		return actionNativeEncodingInstruction
+	}
+	return "\nOnly " + strings.Join(serialized, ", ") + ` uses a string containing one serialized JSON object, for example "{\"count\":2}" or "{}" when empty. All other params and result fields are native JSON objects. Use {} when empty.`
+}
 
 const strictDynamicObjectHint = `JSON object serialized once as a string. Example field value: "{\"key\":\"value\"}". Use "{}" when unused.`
 
@@ -229,12 +253,31 @@ func dynamicObjectNode(node any) bool {
 	return object["additionalProperties"] == true && len(properties) == 0
 }
 
-// decodeActionWire returns the strict Responses output in the internal Action
-// contract. The provider output must satisfy the wire schema exactly; dynamic
-// object strings are then parsed back into objects, so a wire encoding error
-// never reaches the agent loop as a native-object contract violation.
+// Live actions have disjoint type discriminators. Match the same branch for
+// validation and conversion so that a missing tool field cannot produce a
+// complaint about the encoding of a different action's result.
+func actionBranch(schema map[string]any, envelope map[string]any) map[string]any {
+	branches, branched := schema["anyOf"].([]any)
+	if !branched || len(schema) != 1 {
+		return schema
+	}
+	name, _ := envelope["type"].(string)
+	for _, branch := range branches {
+		object, _ := branch.(map[string]any)
+		properties, _ := object["properties"].(map[string]any)
+		if slices.Contains(actionTypes(properties), name) {
+			return object
+		}
+	}
+	return schema
+}
+
 func validateActionWireSchema(format responseFormat, envelope map[string]any) error {
-	validation := contracts.ValidateJSONSchema(format.wireSchema, envelope)
+	wire := format.wireSchema
+	if format.actionEncoding {
+		wire = actionBranch(wire, envelope)
+	}
+	validation := contracts.ValidateJSONSchema(wire, envelope)
 	if validation == nil {
 		return nil
 	}
@@ -243,7 +286,7 @@ func validateActionWireSchema(format responseFormat, envelope map[string]any) er
 	if !encodeNativeDynamicObjects(format.schema, envelope) {
 		return validation
 	}
-	return contracts.ValidateJSONSchema(format.wireSchema, envelope)
+	return contracts.ValidateJSONSchema(wire, envelope)
 }
 
 func decodeActionWire(output []byte, format responseFormat) ([]byte, error) {
@@ -323,6 +366,10 @@ func schemaRejectionProperties(err error) []string {
 					involved["unexpected:"+name] = true
 				}
 			}
+		case *schemaKind.Enum:
+			if len(node.InstanceLocation) == 1 && allowed[node.InstanceLocation[0]] {
+				involved["invalid:"+node.InstanceLocation[0]] = true
+			}
 		case *schemaKind.Type:
 			if len(node.InstanceLocation) == 1 && allowed[node.InstanceLocation[0]] {
 				involved["mistyped:"+node.InstanceLocation[0]] = true
@@ -373,17 +420,7 @@ func outerJSONCause(err error) string {
 // string form decodes back to. Other types stay untouched so a bad string,
 // array or syntax error still fails closed.
 func encodeNativeDynamicObjects(schema map[string]any, envelope map[string]any) bool {
-	if branches, ok := schema["anyOf"].([]any); ok {
-		changed := false
-		for _, branch := range branches {
-			object, ok := branch.(map[string]any)
-			if ok && encodeNativeDynamicObjects(object, envelope) {
-				changed = true
-			}
-		}
-		return changed
-	}
-	properties, _ := schema["properties"].(map[string]any)
+	properties, _ := actionBranch(schema, envelope)["properties"].(map[string]any)
 	changed := false
 	for name, property := range properties {
 		if !dynamicObjectNode(property) {
@@ -409,19 +446,7 @@ func encodeNativeDynamicObjects(schema map[string]any, envelope map[string]any) 
 // envelope shape, so failures here mean the string content is not one
 // serialized object.
 func decodeDynamicFields(schema map[string]any, envelope map[string]any) (string, bool) {
-	if branches, ok := schema["anyOf"].([]any); ok {
-		for _, branch := range branches {
-			object, ok := branch.(map[string]any)
-			if !ok {
-				continue
-			}
-			if field, ok := decodeDynamicFields(object, envelope); !ok {
-				return field, false
-			}
-		}
-		return "", true
-	}
-	properties, _ := schema["properties"].(map[string]any)
+	properties, _ := actionBranch(schema, envelope)["properties"].(map[string]any)
 	for name, property := range properties {
 		if !dynamicObjectNode(property) {
 			continue
@@ -466,11 +491,7 @@ func (format responseFormat) openAIResponses() map[string]any {
 // It shares the caller's session and transport with the other protocols.
 func openAIResponsesBody(model, system, prompt string, images []string, format responseFormat) map[string]any {
 	if format.kind == "json_schema" && format.actionEncoding {
-		if liveActionWire(format.wireSchema) {
-			system += liveActionEncodingInstruction
-		} else {
-			system += actionEncodingInstruction
-		}
+		system += actionWireInstruction(format.wireSchema)
 	}
 	parts := []any{map[string]any{"type": "input_text", "text": prompt}}
 	for _, image := range images {
@@ -488,22 +509,6 @@ func openAIResponsesBody(model, system, prompt string, images []string, format r
 		"tool_choice": "none",
 		"text":        map[string]any{"format": format.openAIResponses()},
 	}
-}
-
-func liveActionWire(schema map[string]any) bool {
-	properties, _ := schema["properties"].(map[string]any)
-	params, _ := properties["params"].(map[string]any)
-	if params["anyOf"] != nil {
-		return true
-	}
-	branches, _ := schema["anyOf"].([]any)
-	for _, branch := range branches {
-		object, ok := branch.(map[string]any)
-		if ok && liveActionWire(object) {
-			return true
-		}
-	}
-	return false
 }
 
 func openAIResponsesTokenUsage(raw json.RawMessage) tokenUsage {
