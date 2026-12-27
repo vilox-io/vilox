@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, FileCode2, GitBranch, Package, Upload } from "lucide-react";
-import type { CatalogEntryRef, CatalogPlan, CatalogSource, CatalogSourceInfo, PublishPreview } from "../../generated/protocol";
-import { Badge, Button, Dialog, Field, Skeleton, toast } from "../../ui";
+import type { CatalogEntryRef, CatalogPlan, CatalogSourceInfo, PublishPreview, PublishResult } from "../../generated/protocol";
+import { Badge, Button, Dialog, Field, Skeleton } from "../../ui";
 import {
-  appendPublishRecord,
   applyMarketPlan,
   entryKey,
   getBoundCaseSourceId,
@@ -12,9 +11,7 @@ import {
   listWorkspaceCasePackages,
   planPublish,
   publishSourcesForKind,
-  publishTargetSource,
   type MarketEntryDetail,
-  type MarketKind,
   type WorkspaceCasePackage,
 } from "../cases/market-data";
 
@@ -60,7 +57,6 @@ function missingPermissions(plan?: CatalogPlan) {
   return plan?.items.flatMap(item => item.missingPermissions) ?? [];
 }
 
-
 function PublishPreviewPanel({ preview }: { preview: PublishPreview }) {
   return (
     <div className="market-publish-preview">
@@ -68,11 +64,22 @@ function PublishPreviewPanel({ preview }: { preview: PublishPreview }) {
         <h3>目标源</h3>
         <dl className="market-definition-list">
           <div><dt>来源</dt><dd>{preview.targetSource.sourceId}</dd></div>
-          <div><dt>仓库</dt><dd><code>{preview.targetSource.repository}</code></dd></div>
+          <div><dt>仓库</dt><dd><code>{preview.targetSource.repository}</code>（#{preview.projectId}）</dd></div>
           <div><dt>分支</dt><dd>{preview.targetSource.branch}</dd></div>
+          <div><dt>写入方式</dt><dd>{preview.writeMode === "direct" ? "直推" : "合并请求 · " + preview.commitBranch}</dd></div>
+          <div><dt>发布者</dt><dd>{preview.writer.name}（#{preview.writer.id}）{preview.writer.email}</dd></div>
+          <div><dt>分支基线</dt><dd><code>{preview.baseCommit}</code></dd></div>
           <div><dt>清单</dt><dd><code>{preview.targetSource.manifestPath}</code></dd></div>
         </dl>
       </section>
+      {Boolean(preview.authorConfirmations?.length) && (
+        <section className="market-publish-preview-section" role="alert">
+          <h3>请作者处理后重新预览</h3>
+          {preview.authorConfirmations?.map((issue, index) => (
+            <p key={index}><code>{issue.file}:{issue.line}</code> · {issue.reason}</p>
+          ))}
+        </section>
+      )}
       <section className="market-publish-preview-section">
         <h3>文件清单</h3>
         <ul className="market-file-list">
@@ -81,7 +88,11 @@ function PublishPreviewPanel({ preview }: { preview: PublishPreview }) {
               <Badge tone={file.change === "add" ? "ok" : file.change === "delete" ? "err" : "warn"}>
                 {file.change === "add" ? "新增" : file.change === "delete" ? "删除" : "修改"}
               </Badge>
-              <code>{file.path}</code>
+              <details>
+                <summary><code>{file.path}</code></summary>
+                {file.lastCommitId && <p>原文件提交 <code>{file.lastCommitId}</code></p>}
+                {file.contentDigest && <p>待发内容 <code>{file.contentDigest}</code></p>}
+              </details>
             </li>
           ))}
         </ul>
@@ -97,17 +108,15 @@ function PublishPreviewPanel({ preview }: { preview: PublishPreview }) {
 }
 
 export function PublishWizard({
-  open,
   workspace,
   online,
   onClose,
   onPublished,
 }: {
-  open: boolean;
   workspace: string;
   online: boolean;
   onClose: () => void;
-  onPublished: () => void;
+  onPublished: (result: PublishResult) => void;
 }) {
   const [step, setStep] = useState(1);
   const [kind, setKind] = useState<PublishType>("case");
@@ -119,7 +128,9 @@ export function PublishWizard({
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [entriesError, setEntriesError] = useState("");
   const [plan, setPlan] = useState<CatalogPlan>();
-  const [preview, setPreview] = useState<PublishPreview>();
+  const preview = plan?.publishPreview;
+  const [partial, setPartial] = useState<PublishResult>();
+  const pending = useRef<Promise<unknown> | null>(null);
   const [boundCaseSourceId, setBoundCaseSourceId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -135,72 +146,72 @@ export function PublishWizard({
         displayName: workspaceCase.title,
       }
     : catalogEntry;
-  const publishSources = publishSourcesForKind(sources, kind as MarketKind);
-  const selectedInfo = publishSources.find(source => source.sourceId === sourceId)
+  const publishSources = publishSourcesForKind(sources, kind);
+  const selectedSource = publishSources.find(source => source.sourceId === sourceId)
     ?? publishSources.find(source => source.sourceId === catalogEntry?.sourceId)
     ?? publishSources.find(source => kind === "case" && source.sourceId === boundCaseSourceId)
     ?? (publishSources.length === 1 ? publishSources[0] : undefined);
-  const selectedSource: CatalogSource | undefined =
-    selectedInfo && selectedEntry
-      ? publishTargetSource(selectedInfo, selectedEntry.kind, selectedEntry.entryId)
-      : undefined;
   const missingPluginVendor = Boolean(
     kind === "plugin"
     && preview
     && !preview.files.some(file => file.path === preview.targetSource.manifestPath.replace(/plugin\.json$/, "vendor/modules.txt")),
   );
   const blockers = conflictCount(plan) + missingPermissions(plan).length;
-  const apiAvailable = online;
-  const canPreview = Boolean(selectedEntry && selectedSource && workspace && apiAvailable);
+  const canPreview = Boolean(selectedEntry && selectedSource && workspace && online);
+  const submitting = busy && step === 3;
+  const submitBlocker = !online ? "引擎未连接"
+    : preview?.authorConfirmations?.length ? "需要作者处理确认项"
+    : missingPluginVendor ? "缺少 vendor/，请先运行 go mod vendor"
+    : blockers ? "发布计划存在阻断项"
+    : undefined;
 
   useEffect(() => {
-    if (!open) return;
+    let active = true;
     setEntriesLoading(true);
     setEntriesError("");
     setEntries([]);
     setWorkspaceCases([]);
-    setSelection("");
-    setSourceId("");
+    setSources([]);
     setBoundCaseSourceId("");
-    setPlan(undefined);
-    setPreview(undefined);
-    const loadEntries = kind === "case"
-      ? listWorkspaceCasePackages(workspace).then(setWorkspaceCases)
-      : listMarketEntries(kind as MarketKind, "", workspace).then(setEntries);
-    const loadCaseSource = kind === "case" && workspace
-      ? getBoundCaseSourceId(workspace).then(setBoundCaseSourceId)
-      : Promise.resolve();
     void Promise.all([
-      loadEntries,
-      listCatalogSources(workspace).then(setSources),
-      loadCaseSource,
-    ])
-      .catch(cause => setEntriesError(cause instanceof Error ? cause.message : "读取发布内容失败"))
-      .finally(() => setEntriesLoading(false));
-  }, [kind, open, workspace]);
+      kind === "case" ? listWorkspaceCasePackages(workspace) : [],
+      kind === "case" ? [] : listMarketEntries(kind, "", workspace),
+      listCatalogSources(workspace),
+      kind === "case" ? getBoundCaseSourceId(workspace) : "",
+    ]).then(([cases, catalog, targets, boundSource]) => {
+      if (!active) return;
+      setWorkspaceCases(cases);
+      setEntries(catalog);
+      setSources(targets);
+      setBoundCaseSourceId(boundSource);
+    }).catch(cause => {
+      if (active) setEntriesError(cause instanceof Error ? cause.message : "读取发布内容失败");
+    }).finally(() => {
+      if (active) setEntriesLoading(false);
+    });
+    return () => {
+      active = false;
+      pending.current = null;
+    };
+  }, [kind, workspace]);
 
-  function reset() {
-    setStep(1);
-    setKind("case");
-    setSelection("");
-    setSourceId("");
-    setPlan(undefined);
-    setPreview(undefined);
+  function invalidatePreview() {
+    pending.current = null;
     setBusy(false);
+    setPlan(undefined);
     setError("");
   }
 
   function chooseKind(next: PublishType) {
+    invalidatePreview();
     setKind(next);
     setSelection("");
     setSourceId("");
-    setPlan(undefined);
-    setPreview(undefined);
-    setError("");
   }
 
   function close() {
-    reset();
+    if (step === 3 && pending.current) return;
+    pending.current = null;
     onClose();
   }
 
@@ -216,87 +227,71 @@ export function PublishWizard({
   }
 
   async function loadPreview() {
-    if (!selectedEntry) {
-      setError("先选择要发布的内容。");
-      return;
-    }
-    if (!workspace) {
-      setError("先选择目标应用。");
-      return;
-    }
-    if (!apiAvailable) {
-      setError("引擎未连接，无法读取真实市场目录。");
-      return;
-    }
-    if (!selectedSource) {
-      setError("没有可写入的发布目标源。检查 catalog 源配置与可达性。");
-      return;
-    }
+    if (pending.current || !canPreview || !selectedEntry || !selectedSource) return;
     setBusy(true);
     setError("");
+    const request = planPublish(workspace, selectedEntry, selectedSource.sourceId);
+    pending.current = request;
     try {
-      const nextPlan = await planPublish(workspace, selectedEntry, selectedSource);
+      const nextPlan = await request;
+      if (pending.current !== request) return;
       if (!nextPlan.publishPreview) throw new Error("Engine 未返回发布预览");
-      setPreview(nextPlan.publishPreview);
       setPlan(nextPlan);
       setStep(3);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "读取发布预览失败");
+      if (pending.current === request) setError(cause instanceof Error ? cause.message : "读取发布预览失败");
     } finally {
-      setBusy(false);
+      if (pending.current === request) {
+        pending.current = null;
+        setBusy(false);
+      }
     }
   }
 
   async function submit() {
-    if (!plan || !preview || !selectedEntry) return;
-    if (missingPluginVendor) {
-      setError("缺少 vendor/，请先运行 go mod vendor");
-      return;
-    }
-    if (blockers) {
-      setError("发布计划仍有冲突或缺失权限，处理后重新预览。");
-      return;
-    }
+    if (pending.current || !plan || !preview || submitBlocker || partial) return;
     setBusy(true);
     setError("");
+    const request = applyMarketPlan(workspace, plan);
+    pending.current = request;
+    let receipt: PublishResult;
     try {
-      const result = await applyMarketPlan(workspace, plan);
+      const result = await request;
+      if (pending.current !== request) return;
       if (!result.publishResult) throw new Error("Engine 未返回发布结果");
-      const publishResult = result.publishResult;
-      appendPublishRecord({
-        id: `publish-${Date.now()}`,
-        title: selectedEntry.displayName ?? selectedEntry.entryId,
-        kind: selectedEntry.kind,
-        entry: selectedEntry,
-        targetSource: preview.targetSource,
-        createdAt: new Date().toISOString(),
-        ...publishResult,
-      });
-      toast("发布已提交", "ok");
-      reset();
-      onPublished();
+      receipt = result.publishResult;
     } catch (cause) {
+      if (pending.current !== request) return;
+      invalidatePreview();
+      setStep(2);
       setError(cause instanceof Error ? cause.message : "提交发布失败");
-    } finally {
-      setBusy(false);
+      return;
     }
+    if (receipt.status === "partial") {
+      pending.current = null;
+      setBusy(false);
+      setPartial(receipt);
+      return;
+    }
+    onPublished(receipt);
   }
 
   return (
     <Dialog
-      open={open}
+      open
+      closeDisabledReason={submitting ? "正在提交发布" : undefined}
       onClose={close}
       title="发布到市场"
       footer={
         <>
-          <Button variant="ghost" onClick={close}>取消</Button>
-          {step > 1 && (
+          <Button variant="ghost" disabled={submitting} onClick={close}>{partial ? "关闭" : "取消"}</Button>
+          {step > 1 && !partial && (
             <Button
               variant="secondary"
               icon={<ArrowLeft size={15} strokeWidth={1.75} />}
               disabled={busy}
               onClick={() => {
-                setError("");
+                invalidatePreview();
                 setStep(current => current - 1);
               }}
             >
@@ -317,22 +312,18 @@ export function PublishWizard({
               variant="primary"
               icon={<ArrowRight size={15} strokeWidth={1.75} />}
               disabled={busy || !canPreview}
-              disabledReason={!workspace ? "未选择应用" : !apiAvailable ? "引擎未连接" : undefined}
+              disabledReason={!workspace ? "未选择应用" : !online ? "引擎未连接" : undefined}
               onClick={() => void loadPreview()}
             >
               {busy ? "生成预览…" : "生成预览"}
             </Button>
           )}
-          {step === 3 && (
+          {step === 3 && !partial && (
             <Button
               variant="primary"
               icon={<Upload size={15} strokeWidth={1.75} />}
-              disabled={busy || blockers > 0 || missingPluginVendor}
-              disabledReason={missingPluginVendor
-                ? "缺少 vendor/，请先运行 go mod vendor"
-                : blockers
-                  ? "发布计划存在阻断项"
-                  : undefined}
+              disabled={busy || !preview || Boolean(submitBlocker)}
+              disabledReason={submitBlocker}
               onClick={() => void submit()}
             >
               {busy ? "提交中…" : "提交发布"}
@@ -449,10 +440,13 @@ export function PublishWizard({
             <Field label="目标源">
               <select
                 className="market-select"
-                value={selectedInfo?.sourceId ?? ""}
-                onChange={event => setSourceId(event.target.value)}
+                value={selectedSource?.sourceId ?? ""}
+                onChange={event => {
+                  invalidatePreview();
+                  setSourceId(event.target.value);
+                }}
               >
-                {!selectedInfo && <option value="">选择发布目标</option>}
+                {!selectedSource && <option value="">选择发布目标</option>}
                 {publishSources.map(source => (
                   <option key={source.sourceId} value={source.sourceId}>
                     {source.name} · {source.repository}
@@ -469,7 +463,7 @@ export function PublishWizard({
               <div className="market-source-note">
                 <GitBranch size={16} strokeWidth={1.75} />
                 <span>
-                  目标分支为 <strong>{selectedSource.branch}</strong>。
+                  目标分支为 <strong>{selectedSource.ref}</strong>。
                 </span>
               </div>
             )}
@@ -483,7 +477,15 @@ export function PublishWizard({
 
         {step === 3 && (
           <div className="market-publish-step">
-            {busy && !preview && <Skeleton lines={8} />}
+            {partial && (
+              <section className="market-publish-preview-section" role="alert">
+                <h3>{partial.failedAction === "mergeRequest" ? "已提交，未确认创建合并请求" : "已建分支，未确认提交"}</h3>
+                <p>分支 <code>{partial.branch}</code></p>
+                {partial.commit && <p>提交 <code>{partial.commit}</code></p>}
+                <p>{partial.error}</p>
+                <p>请在仓库中核对并继续处理该分支。</p>
+              </section>
+            )}
             {preview && <PublishPreviewPanel preview={preview} />}
             {plan && (
               <section className="market-plan-summary">

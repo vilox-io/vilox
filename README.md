@@ -27,7 +27,7 @@ Homebrew `openssl@3` location. If neither exists, install Homebrew from
 [brew.sh](https://brew.sh), then run the first command below. If OpenSSL 3 is
 already available, start at `curl`.
 
-This guide covers Vilox 0.6.4. The installer downloads the latest published release. Run
+This guide covers Vilox 0.6.5. The installer downloads the latest published release. Run
 `vilox version` after installing. If your version differs, use the README at
 the matching release tag or [build from source](#build-from-source) to try
 this revision.
@@ -240,14 +240,14 @@ artifact from its workspace-relative path. If preparation fails, check `reason`
 and the [troubleshooting guide](docs/troubleshooting.md). For physical devices,
 follow the matching [signing setup](docs/device-signing-setup.md).
 
-To add another logical application without creating a workspace, replace the
-sample ID, name, and package ID below and pass the full `applications` list.
-`workspace update` replaces the list, so include any other additional
-applications you want to keep.
+Add one logical application to the current workspace with `applicationChange.after`.
+For an edit, also supply the original entry from `workspace list` as `before`.
+To remove it, supply only `before`. The Engine checks the reviewed ID, name
+and platform mappings before saving.
 
 ```sh
 vilox --workspace WORKSPACE_ID workspace update \
-  --applications '[{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}]'
+  --application-change '{"after":{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}}'
 ```
 
 Save this as `$HOME/vilox-demo/cases/example.vilox.ts`. Replace `Home` with

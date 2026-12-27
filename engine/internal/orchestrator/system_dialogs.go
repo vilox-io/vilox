@@ -16,20 +16,6 @@ func systemDialogPackage(platform, pkg string) bool {
 	return slices.Contains(providers.SystemDialogApps(platform), pkg)
 }
 
-// SystemDialogOwnerCandidate reports whether a foreground owner is a declared
-// system package on any platform. It is the cheap gate ahead of device
-// resolution: business frames — the overwhelming majority — are rejected by
-// string comparison alone, and only a genuine system surface pays the live
-// device lookup the exact platform check requires.
-func SystemDialogOwnerCandidate(pkg string) bool {
-	for _, platform := range []string{"android", "ios", "harmony"} {
-		if systemDialogPackage(platform, pkg) {
-			return true
-		}
-	}
-	return false
-}
-
 func systemDialogsAccepted(workspace contracts.Workspace) bool {
 	value, ok := workspace.Policy["systemDialogs"].(string)
 	return !ok || value != "manual"
@@ -193,7 +179,7 @@ func answerDeclaredDialogsInFrame(ctx context.Context, provider providers.Provid
 	dismissed := false
 	for _, dialog := range providers.SystemDialogs(device.Platform) {
 		bounds := dialogButtonBounds(frame, dialog)
-		if bounds == nil {
+		if bounds == nil || ctx.Err() != nil {
 			continue
 		}
 		x := (bounds[0] + bounds[2]) / 2
@@ -301,11 +287,26 @@ type systemDialogAnswerer interface {
 	AnswerDeclaredSystemDialogs(context.Context, contracts.Device, time.Time) (bool, error)
 }
 
-func answerDeclaredSystemDialogs(ctx context.Context, provider providers.Provider, device contracts.Device, onLaunch bool, logArgs ...any) {
-	shell, shellCapable := provider.(systemDialogAnswerer)
-	if !shellCapable {
-		return
+// A shell scan can already be inside the provider when the action returns.
+// Drain it before the caller releases the device or advances to another step.
+func watchSystemDialogs(ctx context.Context, provider providers.Provider, device contracts.Device, onLaunch bool, logArgs ...any) func() {
+	shell, ok := provider.(systemDialogAnswerer)
+	if !ok {
+		return func() {}
 	}
+	watchCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		answerDeclaredSystemDialogs(watchCtx, shell, device, onLaunch, logArgs...)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
+func answerDeclaredSystemDialogs(ctx context.Context, shell systemDialogAnswerer, device contracts.Device, onLaunch bool, logArgs ...any) {
 	// Inspect immediately at launch. For actions use the existing scan
 	// cadence so quick inputs can finish without a competing shell dump.
 	for first := true; ctx.Err() == nil; first = false {
@@ -329,17 +330,13 @@ func answerDeclaredSystemDialogs(ctx context.Context, provider providers.Provide
 	}
 }
 
-func (c *cellRun) answerSystemDialogsDuring(ctx context.Context, onLaunch bool) {
-	answerDeclaredSystemDialogs(ctx, c.provider, c.device, onLaunch, "runId", c.runID)
-}
-
-func (o *Orchestrator) WatchLaunchDialogs(ctx context.Context, workspaceID string, device contracts.Device, provider providers.Provider) {
+func (o *Orchestrator) WatchLaunchDialogs(ctx context.Context, workspaceID string, device contracts.Device, provider providers.Provider) func() {
 	if _, ok := provider.(systemDialogAnswerer); !ok {
-		return
+		return nil
 	}
 	workspace, err := o.Workspace(ctx, workspaceID)
 	if err != nil || !acceptsDeclaredDialogs(workspace, device.Platform) {
-		return
+		return nil
 	}
-	go answerDeclaredSystemDialogs(ctx, provider, device, true, "workspaceId", workspaceID, "deviceId", device.DeviceID)
+	return watchSystemDialogs(ctx, provider, device, true, "workspaceId", workspaceID, "deviceId", device.DeviceID)
 }

@@ -97,7 +97,9 @@ func (s *Store) Put(ctx context.Context, workspace, kind string, body []byte) (c
 	}
 	id := store.ID("ev")
 	item := evidenceItem(id, workspace, kind, body, store.Now())
-	if err := os.WriteFile(filepath.Join(s.root, id+".bin"), body, 0600); err != nil {
+	path := filepath.Join(s.root, id+".bin")
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		_ = os.Remove(path)
 		return contracts.EvidenceItem{}, err
 	}
 	s.mu.Lock()
@@ -219,9 +221,12 @@ func (s *Store) ReadModelOwned(ctx context.Context, id, workspace string) ([]byt
 // that are the reason they exist. Workspace removal deletes the whole set.
 func (s *Store) Delete(id string) {
 	s.mu.Lock()
+	_, live := s.items[id]
 	delete(s.items, id)
 	s.mu.Unlock()
-	_ = os.Remove(filepath.Join(s.root, id+".bin"))
+	if live {
+		_ = os.Remove(filepath.Join(s.root, id+".bin"))
+	}
 }
 
 // SanitizeModelPayload enforces the evidence kinds and redaction boundary used

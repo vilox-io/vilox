@@ -17,23 +17,36 @@ type Model func(ctx context.Context, workspace, owner, system, prompt string, sc
 
 type toolSessionKey struct{}
 
-func withToolSession(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, toolSessionKey{}, id)
+type toolSession struct {
+	id            string
+	fixedDeviceID string
+}
+
+func withToolSession(ctx context.Context, session *Session) context.Context {
+	return context.WithValue(ctx, toolSessionKey{}, toolSession{
+		id: session.ID, fixedDeviceID: session.Target.DeviceID,
+	})
 }
 
 // ToolSessionID returns the agent session currently dispatching a tool call.
 // Workspace mutation checks use it to exclude the caller itself while still
 // refusing concurrent sessions, captures and runs.
 func ToolSessionID(ctx context.Context) string {
-	id, _ := ctx.Value(toolSessionKey{}).(string)
-	return id
+	session, _ := ctx.Value(toolSessionKey{}).(toolSession)
+	return session.id
+}
+
+// ToolSessionDeviceID returns the fixed session target, independent of tool parameters.
+func ToolSessionDeviceID(ctx context.Context) string {
+	session, _ := ctx.Value(toolSessionKey{}).(toolSession)
+	return session.fixedDeviceID
 }
 
 // EvidenceSink is the persistence boundary for observations a session records
 // references to. PutDurable stores the de-valued bytes owned by the session
 // workspace until the workspace is removed. ReadOwned reads a transient or
-// durable item inside the same workspace, and DeleteTransient destroys a
-// transient original after its de-valued archive exists. Only compliant
+// durable item inside the same workspace, and Delete releases the transient
+// original once a read or input recheck has consumed it. Only compliant
 // content may enter this sink: protected screens never reach it, editable
 // input values are cleared before preservation, and raw DOM captures are
 // projected before they are stored rather than copied.

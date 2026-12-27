@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "b56bce89c7e6d529f179e1dbaf7ee631e69d2344bc627fd1806ddee2f553ac5d"
+const SchemaHash = "a02d18a8f20190b732864bf4f37de3db20f5af413b219bf7624b3ec43869f62e"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -951,8 +951,9 @@ type AuthorTestOptions struct {
 	Retry        int64             `json:"retry,omitempty,omitzero"`
 }
 type AutomationScope struct {
-	AppID  string `json:"appId"`
-	Status string `json:"status"`
+	AppID       string `json:"appId"`
+	Status      string `json:"status,omitempty,omitzero"`
+	Fingerprint string `json:"fingerprint"`
 }
 type AutomationStats struct {
 	Count         int64  `json:"count"`
@@ -963,6 +964,14 @@ type AutomationStats struct {
 }
 type Capability = device.Capability
 type CaptureFlowEvent = NetworkFlowSummary
+type CaptureOwner struct {
+	WorkspaceID string `json:"workspaceId"`
+	Kind        string `json:"kind"`
+	Proxy       string `json:"proxy,omitempty,omitzero"`
+	Borrowed    bool   `json:"borrowed"`
+	Pending     bool   `json:"pending"`
+	CanStop     bool   `json:"canStop"`
+}
 type CaseCheck struct {
 	Ok     bool        `json:"ok"`
 	Errors []CaseError `json:"errors"`
@@ -997,6 +1006,7 @@ type CaseFile struct {
 	DraftOrigin CaseDraftOrigin `json:"draftOrigin,omitempty,omitzero"`
 	Path        string          `json:"path"`
 	Source      string          `json:"source"`
+	Version     string          `json:"version"`
 	Steps       []CaseStep      `json:"steps,omitempty,omitzero"`
 	Editable    bool            `json:"editable"`
 }
@@ -1064,6 +1074,7 @@ type CatalogSource struct {
 	Branch       string `json:"branch"`
 	ManifestPath string `json:"manifestPath"`
 	Enabled      bool   `json:"enabled"`
+	Publish      string `json:"publish"`
 }
 type CatalogSourceInfo struct {
 	SourceID   string                 `json:"sourceId"`
@@ -1236,18 +1247,20 @@ type EngineStatus struct {
 	Selected        RuntimeSelection `json:"selected,omitempty,omitzero"`
 }
 type EnvVarEntry struct {
-	Value     string `json:"value"`
-	Secret    bool   `json:"secret"`
-	UpdatedAt string `json:"updatedAt"`
+	Value         string `json:"value"`
+	Secret        bool   `json:"secret"`
+	UpdatedAt     string `json:"updatedAt"`
+	PublishOrigin string `json:"publishOrigin,omitempty,omitzero"`
 }
 type EnvVarResolved struct {
 	Values map[string]string `json:"values"`
 }
 type EnvVarStatus struct {
-	Set       bool   `json:"set"`
-	Secret    bool   `json:"secret"`
-	Length    int64  `json:"length,omitempty,omitzero"`
-	UpdatedAt string `json:"updatedAt,omitempty,omitzero"`
+	Set           bool   `json:"set"`
+	Secret        bool   `json:"secret"`
+	Length        int64  `json:"length,omitempty,omitzero"`
+	UpdatedAt     string `json:"updatedAt,omitempty,omitzero"`
+	PublishOrigin string `json:"publishOrigin,omitempty,omitzero"`
 }
 type EnvVarValues struct {
 	Values map[string]EnvVarStatus `json:"values"`
@@ -2137,17 +2150,32 @@ type PluginUIField struct {
 type PreparationRecord = device.PreparationRecord
 type PreparationStep = device.PreparationStep
 type ProtoPatch = types.ProtoPatch
+type PublishFile struct {
+	Path          string `json:"path"`
+	Change        string `json:"change"`
+	LastCommitID  string `json:"lastCommitId,omitempty,omitzero"`
+	ContentDigest string `json:"contentDigest,omitempty,omitzero"`
+}
 type PublishPreview struct {
 	TargetSource        CatalogSource    `json:"targetSource"`
-	Files               []map[string]any `json:"files"`
+	Files               []PublishFile    `json:"files"`
 	BranchRules         []string         `json:"branchRules"`
 	AuthorConfirmations []map[string]any `json:"authorConfirmations,omitempty,omitzero"`
 	Writer              map[string]any   `json:"writer"`
+	LocalPath           string           `json:"localPath,omitempty,omitzero"`
+	WorkspaceID         string           `json:"workspaceId"`
+	ProjectID           string           `json:"projectId"`
+	WriteMode           string           `json:"writeMode"`
+	BaseCommit          string           `json:"baseCommit"`
+	CommitBranch        string           `json:"commitBranch"`
 }
 type PublishResult struct {
 	Commit       string `json:"commit,omitempty,omitzero"`
 	MergeRequest string `json:"mergeRequest,omitempty,omitzero"`
 	Status       string `json:"status"`
+	Branch       string `json:"branch,omitempty,omitzero"`
+	FailedAction string `json:"failedAction,omitempty,omitzero"`
+	Error        string `json:"error,omitempty,omitzero"`
 }
 type QualityAsset struct {
 	Path     string `json:"path"`
@@ -2541,10 +2569,12 @@ type TaskBasis struct {
 	Commit  string `json:"commit,omitempty,omitzero"`
 }
 type TaskInput struct {
-	Text      string `json:"text,omitempty,omitzero"`
-	Issue     string `json:"issue,omitempty,omitzero"`
-	Mr        string `json:"mr,omitempty,omitzero"`
-	SessionID string `json:"sessionId,omitempty,omitzero"`
+	Text       string `json:"text,omitempty,omitzero"`
+	CasePath   string `json:"casePath,omitempty,omitzero"`
+	CaseSource string `json:"caseSource,omitempty,omitzero"`
+	Issue      string `json:"issue,omitempty,omitzero"`
+	Mr         string `json:"mr,omitempty,omitzero"`
+	SessionID  string `json:"sessionId,omitempty,omitzero"`
 }
 type TaskPlanCheck struct {
 	CheckID       string `json:"checkId"`
@@ -2727,6 +2757,7 @@ type Workspace struct {
 	NetworkEnvironmentSelection NetworkEnvironmentSelection `json:"networkEnvironmentSelection,omitempty,omitzero"`
 	CaptureHosts                []string                    `json:"captureHosts,omitempty,omitzero"`
 	Managed                     bool                        `json:"managed,omitempty,omitzero"`
+	MissingCaseBindings         []string                    `json:"missingCaseBindings,omitempty,omitzero"`
 }
 type WorkspacePreview struct {
 	WorkspaceID string `json:"workspaceId"`
@@ -2758,7 +2789,7 @@ type MethodInfo struct {
 var Methods = map[string]MethodInfo{
 	"workspace.list":         {"view", false, false, "optional", "workspace list", "vilox_workspace", "view", "List workspaces.", "rpc", false},
 	"workspace.create":       {"view", true, false, "optional", "workspace create", "vilox_workspace", "view", "Create a managed workspace by name, or register an existing project by providing its root.", "rpc", false},
-	"workspace.update":       {"view", true, false, "optional", "workspace update", "vilox_workspace", "view", "Update workspace name, applications or environment.", "rpc", false},
+	"workspace.update":       {"view", true, false, "optional", "workspace update", "vilox_workspace", "view", "Update the primary application, one additional application, workspace name or environment.", "rpc", false},
 	"workspace.remove":       {"view", true, false, "optional", "workspace remove", "vilox_workspace", "view", "Remove workspace configuration and live capture. Preserve project files unless deleteFiles is requested for a managed workspace.", "rpc", true},
 	"lab.install":            {"view", true, false, "optional", "lab install", "vilox_workspace", "view", "Install selected Android, iOS and HarmonyOS simulator apps into the managed Lab example workspace, keeping one Lab release version.", "rpc", false},
 	"device.list":            {"device.manage", false, false, "optional", "device list", "vilox_device", "device", "List currently connected devices from adb, hdc, simctl and devicectl.", "rpc", false},
@@ -2772,19 +2803,19 @@ var Methods = map[string]MethodInfo{
 	"device.logs":            {"control.manual", false, false, "required", "device logs", "vilox_device", "device", "Return the device log SSE URL.", "rpc", false},
 	"app.list":               {"device.manage", false, false, "required", "app list", "vilox_app", "device", "List installed apps on a device.", "rpc", false},
 	"app.install":            {"device.manage", true, false, "required", "app install", "vilox_app", "device", "Install an app package on a device.", "rpc", false},
-	"app.uninstall":          {"device.manage", true, false, "required", "app uninstall", "vilox_app", "device", "Uninstall an app from a device.", "rpc", false},
+	"app.uninstall":          {"device.manage", true, false, "required", "app uninstall", "vilox_app", "device", "Uninstall an app from a device.", "rpc", true},
 	"app.launch":             {"device.manage", true, false, "required", "app launch", "vilox_app", "device", "Launch an app on a device.", "rpc", false},
 	"app.stop":               {"device.manage", true, false, "required", "app stop", "vilox_app", "device", "Stop an app on a device.", "rpc", false},
 	"case.list":              {"view", false, false, "optional", "case list", "vilox_case", "view", "List cases for one application or across all accessible applications.", "rpc", false},
 	"case.read":              {"view", false, false, "required", "case read", "vilox_case", "view", "Read a case source and, for linear cases, its steps.", "rpc", false},
 	"case.history":           {"view", false, false, "required", "case history", "vilox_case", "view", "List a case file's git history or read the file at a commit.", "rpc", false},
-	"case.save":              {"run", true, false, "required", "case save", "vilox_case", "run", "Save a case source or generated steps.", "rpc", false},
-	"case.delete":            {"run", true, false, "required", "case delete", "vilox_case", "run", "Delete a case file.", "rpc", false},
+	"case.save":              {"run", true, false, "required", "case save", "vilox_case", "run", "Save source or steps. Set createOnly for a new case or expectedVersion from case.read for an edit.", "rpc", false},
+	"case.delete":            {"run", true, false, "required", "case delete", "vilox_case", "run", "Delete a case file.", "rpc", true},
 	"case.check":             {"view", false, false, "required", "case check", "vilox_case", "view", "Type-check and collect a case file.", "rpc", false},
 	"case.qualify":           {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run a case twice without a model to verify it.", "rpc", false},
 	"case.baseline":          {"run", true, false, "required", "case baseline", "vilox_case", "run", "Capture a baseline candidate, list candidates, approve or reject a candidate.", "rpc", false},
 	"case.record.start":      {"control.manual", true, false, "required", "case record start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
-	"case.record.stop":       {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording and save the case file.", "rpc", false},
+	"case.record.stop":       {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording. Save only new actions from a ready recording unless discard is set.", "rpc", false},
 	"run.preflight":          {"view", false, false, "required", "run preflight", "vilox_run", "view", "Check the selected tests, live devices, dependencies and host disk space without preparing devices or starting a run. Checks reflect the current state and do not reserve devices.", "rpc", false},
 	"run.start":              {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices. With requireDevicesIdle, occupied, offline, or unprepared devices reject the request before a run is created or queued.", "rpc", false},
 	"run.list":               {"view", false, false, "optional", "run list", "vilox_run", "view", "List runs for one application or across all accessible applications.", "rpc", false},
@@ -2797,12 +2828,12 @@ var Methods = map[string]MethodInfo{
 	"capture.start":          {"network.manual", true, false, "required", "capture start", "vilox_capture", "network", "Start capture on a device and return its proxy address.", "rpc", false},
 	"capture.stop":           {"network.manual", true, false, "required", "capture stop", "vilox_capture", "network", "Stop capture on a device.", "rpc", false},
 	"capture.flows":          {"network.manual", false, false, "required", "capture flows", "vilox_capture", "network", "List captured flows.", "rpc", false},
-	"capture.clear":          {"network.manual", true, false, "required", "capture clear", "vilox_capture", "network", "Clear live capture flows for one device or the workspace. Requests that were in flight before the clear are discarded when they finish. Run archives are immutable evidence and are not removed. Clearing a device whose traffic is in use by an active run fails.", "rpc", false},
+	"capture.clear":          {"network.manual", true, false, "required", "capture clear", "vilox_capture", "network", "Clear live capture flows for one device or the workspace. Requests that were in flight before the clear are discarded when they finish. Run archives are immutable evidence and are not removed. Clearing a device whose traffic is in use by an active run fails.", "rpc", true},
 	"capture.flow":           {"network.manual", false, false, "required", "capture flow", "vilox_capture", "network", "Read one captured flow with decoded bodies from current capture or a run cell.", "rpc", false},
 	"capture.ca":             {"network.manual", false, false, "required", "capture ca", "vilox_capture", "network", "Read or install the capture CA certificate.", "rpc", false},
 	"mock.list":              {"network.manual", false, false, "required", "mock list", "vilox_mock", "network", "List mock rules, scenes and the current scene.", "rpc", false},
 	"mock.save":              {"network.manual", true, false, "required", "mock save", "vilox_mock", "network", "Save a mock rule.", "rpc", false},
-	"mock.delete":            {"network.manual", true, false, "required", "mock delete", "vilox_mock", "network", "Delete a mock rule.", "rpc", false},
+	"mock.delete":            {"network.manual", true, false, "required", "mock delete", "vilox_mock", "network", "Delete a mock rule.", "rpc", true},
 	"mock.select":            {"network.manual", true, false, "required", "mock select", "vilox_mock", "network", "Select a response for a rule in the current scene.", "rpc", false},
 	"mock.scene":             {"network.manual", true, false, "required", "mock scene", "vilox_mock", "network", "Save, activate or delete a mock scene.", "rpc", false},
 	"mock.fromFlow":          {"network.manual", true, false, "required", "mock from-flow", "vilox_mock", "network", "Create a mock rule from a captured flow.", "rpc", false},
@@ -2823,8 +2854,8 @@ var Methods = map[string]MethodInfo{
 	"catalog.caseSource.get": {"view", false, false, "required", "catalog case-source get", "vilox_catalog", "view", "Read the default case publishing destination for this application.", "rpc", false},
 	"catalog.caseSource.set": {"view", true, false, "required", "catalog case-source set", "vilox_catalog", "view", "Set the default case publishing destination for this application. Discovery and installation include all configured sources.", "rpc", false},
 	"catalog.get":            {"view", false, false, "required", "catalog get", "vilox_catalog", "view", "Read the current catalog entry, optionally checking its revision.", "rpc", false},
-	"catalog.plan":           {"view", false, false, "required", "catalog plan", "vilox_catalog", "view", "Plan keep, reuse, install, mount, upgrade, remove and publish actions with exact revisions, conflicts and missing permissions.", "rpc", false},
-	"catalog.apply":          {"view", true, false, "required", "catalog apply", "vilox_catalog", "view", "Apply an explicit catalog plan in the current workspace.", "rpc", false},
+	"catalog.plan":           {"view", false, false, "required", "catalog plan", "vilox_catalog", "view", "Plan catalog changes with exact revisions, conflicts and missing permissions. Submit one publish item separately with empty bindings and review the returned publishPreview.", "rpc", false},
+	"catalog.apply":          {"view", true, false, "required", "catalog apply", "vilox_catalog", "view", "Apply the complete reviewed plan in its workspace. Re-plan on publish drift. A partial publishResult identifies remote writes already made and the failed step. Inspect the branch before further action.", "rpc", false},
 	"catalog.check":          {"view", false, false, "required", "catalog check", "vilox_catalog", "view", "Refresh catalog sources. With a workspace, compare installed entries and report current, update, unreadable or removed with a reason.", "rpc", false},
 	"plugin.list":            {"view", false, false, "required", "plugin list", "vilox_plugin", "view", "List installed plugins and declared capabilities.", "rpc", false},
 	"plugin.install":         {"view", true, false, "required", "plugin install", "vilox_plugin", "view", "Install a plugin from a local package path.", "rpc", false},
@@ -2856,7 +2887,7 @@ var Methods = map[string]MethodInfo{
 	"agent.cancel":           {"run", true, false, "optional", "agent cancel", "vilox_agent", "run", "Cancel a non-terminal Vilox task-loop session.", "rpc", false},
 	"model.get":              {"view", false, false, "required", "model get", "vilox_model", "view", "Read model connections and role assignments for the current workspace.", "rpc", false},
 	"model.probe":            {"view", true, false, "required", "model probe", "vilox_model", "view", "Probe one existing workspace model connection with public synthetic samples. Reports verified, unverified, or unavailable for generate, decide, and vision, including structured JSON, image input, visual text reading, and region grounding. Uses the shared gateway request path and records model.call usage; never edits bindings or settings.", "caller", false},
-	"model.set":              {"view", true, false, "required", "model set", "vilox_model", "view", "Update the current workspace model configuration. Edit or create connections, switch capability bindings, or remove connections. Without connection-management fields, the flat form edits the generate-bound connection.", "rpc", false},
+	"model.set":              {"view", true, false, "required", "model set", "vilox_model", "view", "Pass expectedRevision from model.get to edit, create, bind or remove connections. Flat edits target the generate connection by default. Send only changed fields. Changing provider or baseUrl clears credentials unless you explicitly supply apiKey or apiKeyEnv for that destination.", "rpc", false},
 	"engine.storageStatus":   {"view", false, false, "optional", "engine storage-status", "vilox_engine", "view", "Read the Engine-local run artifact retention settings, current disk usage, and latest cleanup result.", "rpc", false},
 	"engine.storageSet":      {"view", true, false, "optional", "engine storage-set", "vilox_engine", "view", "Update the Engine-local run artifact retention policy. Omitted fields keep their current values; defaults are 7 days and 10 GiB.", "rpc", false},
 	"engine.storageCleanup":  {"view", true, false, "optional", "engine storage-cleanup", "vilox_engine", "view", "Run retention cleanup now: delete finished run directories exceeding the age or capacity policy and return the refreshed storage state.", "rpc", true},
@@ -2871,7 +2902,7 @@ var Methods = map[string]MethodInfo{
 	"attempt.op":             {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 	"workspace.preview":      {"view", false, false, "optional", "workspace preview", "vilox_workspace", "view", "Inspect workspace ownership, contents and activity before removal.", "rpc", false},
 	"workspace.export":       {"view", true, false, "optional", "workspace export", "vilox_workspace", "view", "Export portable workspace settings, cases and mocks to a local archive.", "rpc", false},
-	"workspace.import":       {"view", true, false, "optional", "workspace import", "vilox_workspace", "view", "Import an archive into a new managed workspace.", "rpc", false},
+	"workspace.import":       {"view", true, false, "optional", "workspace import", "vilox_workspace", "view", "Import into a new managed workspace. Bind each package in missingCaseBindings locally before running it.", "rpc", false},
 	"device.groups":          {"device.manage", true, false, "optional", "device groups", "vilox_device", "device", "List, save or remove named selections of device IDs.", "rpc", false},
 	"run.manage":             {"run", true, false, "required", "run manage", "vilox_run", "run", "Inspect run storage, pin runs against cleanup, unpin or remove finished runs.", "rpc", true},
 	"workspace.setDataScope": {"control.manual", true, true, "required", "workspace set-data-scope", "", "", "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.", "rpc", false},

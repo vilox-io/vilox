@@ -133,13 +133,15 @@ function composedContains(ancestor, node) {
 function state(element) {
   const box = element.getBoundingClientRect(), type = String(element.type || "").toLowerCase();
   const input = element.tagName === "TEXTAREA" || element.tagName === "INPUT" && !["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(type);
-  const text = element.innerText || element.textContent || "";
+  const protectedInput = type === "password";
+  const text = protectedInput ? "" : element.innerText || element.textContent || "";
+  const value = protectedInput ? undefined : element.value;
   const check = ["checkbox", "radio"].includes(type) ? element.checked : ["true", "false"].includes(element.getAttribute("aria-checked")) ? element.getAttribute("aria-checked") === "true" : undefined;
-  return { nodeId: "", tag: element.tagName, id: element.id || "", text: text.slice(0, 4096), textComplete: text.length <= 4096,
+  return { nodeId: "", tag: element.tagName, id: element.id || "", text: text.slice(0, 4096), textComplete: !protectedInput && text.length <= 4096,
     ...(["IFRAME", "FRAME"].includes(element.tagName) && element.src ? { frameUrl: element.src } : {}),
     ...(element.shadowRoot ? { shadowHost: true } : {}),
-    ...(type === "password" ? { protected: true } : {}),
-    ...(typeof element.value === "string" ? { value: element.value.slice(0, 10000) } : {}), valueAvailable: typeof element.value === "string" && element.value.length <= 10000,
+    ...(protectedInput ? { protected: true } : {}),
+    ...(typeof value === "string" ? { value: value.slice(0, 10000) } : {}), valueAvailable: typeof value === "string" && value.length <= 10000,
     enabled: enabled(element), visible: visible(element), editable: input && enabled(element) && !element.readOnly,
     ...(check === undefined ? {} : { checked: check }), focused: element.getRootNode().activeElement === element,
     bounds: { x: box.x, y: box.y, width: box.width, height: box.height } };

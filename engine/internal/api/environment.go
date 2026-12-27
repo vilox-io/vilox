@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
@@ -48,36 +49,20 @@ func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (co
 		if err != nil {
 			return contracts.NetworkEnvironmentStatus{}, err
 		}
-		s.mutation.Lock()
-		defer s.mutation.Unlock()
-		w, err := s.workspace(ctx, r.WorkspaceID)
+		_, err = s.mutateWorkspace(ctx, r.WorkspaceID, func(w *contracts.Workspace) error {
+			if w.NetworkEnvironment == nil {
+				w.NetworkEnvironment = &contracts.NetworkEnvironment{}
+			}
+			w.NetworkEnvironment.UpstreamCAs = paths
+			return nil
+		})
 		if err != nil {
 			return contracts.NetworkEnvironmentStatus{}, err
 		}
-		environment := contracts.NetworkEnvironment{}
-		if w.NetworkEnvironment != nil {
-			environment = *w.NetworkEnvironment
-		}
-		environment.UpstreamCAs = paths
-		w.NetworkEnvironment = &environment
-		if err := validateWorkspace(w); err != nil {
+		if err := s.Net.ReloadScene(r.WorkspaceID); err != nil {
 			return contracts.NetworkEnvironmentStatus{}, err
 		}
-		if err := s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w); err != nil {
-			return contracts.NetworkEnvironmentStatus{}, err
-		}
-		if _, err := s.Net.ApplyEnvironment(ctx, r.WorkspaceID); err != nil {
-			return contracts.NetworkEnvironmentStatus{}, err
-		}
-		w, err = s.workspace(ctx, r.WorkspaceID)
-		if err != nil {
-			return contracts.NetworkEnvironmentStatus{}, err
-		}
-		plugins, err := s.environmentPlugins(ctx, r.WorkspaceID)
-		if err != nil {
-			return contracts.NetworkEnvironmentStatus{}, err
-		}
-		return environmentStatus(w, plugins), nil
+		return s.environmentGet(ctx, r.WorkspaceID)
 	}
 	environment := str(r.Params, "environment")
 	if environment == "" {
@@ -155,27 +140,23 @@ func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (co
 		return contracts.NetworkEnvironmentStatus{}, errors.New("PLUGIN_ENVIRONMENT_OUTPUT_INVALID")
 	}
 	selection := contracts.NetworkEnvironmentSelection{PluginID: selected.ID, Environment: environment, Color: str(r.Params, "color"), Overrides: overrides}
-	s.mutation.Lock()
-	defer s.mutation.Unlock()
-	w.NetworkEnvironment = &value
-	w.NetworkEnvironmentSelection = selection
-	if err := validateWorkspace(w); err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
-	}
-	if err := s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w); err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
-	}
-	if _, err := s.Net.ApplyEnvironment(ctx, r.WorkspaceID); err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
-	}
-	if err := s.Net.SetCaptureHosts(ctx, w.WorkspaceID, w.CaptureHosts); err != nil {
-		return contracts.NetworkEnvironmentStatus{}, err
-	}
-	w, err = s.workspace(ctx, r.WorkspaceID)
+	updated, err := s.mutateWorkspace(ctx, workspaceID, func(current *contracts.Workspace) error {
+		// A second env.set may have changed routing or trust while the plugin ran.
+		if !reflect.DeepEqual(current.NetworkEnvironment, w.NetworkEnvironment) ||
+			!reflect.DeepEqual(current.NetworkEnvironmentSelection, w.NetworkEnvironmentSelection) {
+			return errors.New("NETWORK_ENVIRONMENT_CHANGED")
+		}
+		current.NetworkEnvironment = &value
+		current.NetworkEnvironmentSelection = selection
+		return nil
+	})
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}
-	return environmentStatus(w, plugins), nil
+	if err := s.Net.ReloadScene(workspaceID); err != nil {
+		return contracts.NetworkEnvironmentStatus{}, err
+	}
+	return environmentStatus(updated, plugins), nil
 }
 
 func (s *Server) environmentHosts(ctx context.Context, r contracts.APIRequest) ([]string, error) {
@@ -190,23 +171,14 @@ func (s *Server) environmentHosts(ctx context.Context, r contracts.APIRequest) (
 	if err != nil {
 		return nil, err
 	}
-	if err := netplane.ValidateCaptureHosts(hosts); err != nil {
-		return nil, err
-	}
-	s.mutation.Lock()
-	defer s.mutation.Unlock()
-	w, err := s.workspace(ctx, r.WorkspaceID)
+	_, err = s.mutateWorkspace(ctx, r.WorkspaceID, func(w *contracts.Workspace) error {
+		w.CaptureHosts = hosts
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	w.CaptureHosts = hosts
-	if err := validateWorkspace(w); err != nil {
-		return nil, err
-	}
-	if err := s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w); err != nil {
-		return nil, err
-	}
-	if err := s.Net.SetCaptureHosts(ctx, w.WorkspaceID, w.CaptureHosts); err != nil {
+	if err := s.Net.ApplyCaptureHosts(ctx, r.WorkspaceID); err != nil {
 		return nil, err
 	}
 	return append([]string{}, hosts...), nil

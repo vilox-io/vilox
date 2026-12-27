@@ -6,6 +6,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
+	"github.com/vilox-io/vilox/engine/internal/publish"
 )
 
 func (s *Server) envVarsService() *envvars.Service {
@@ -35,6 +36,11 @@ func (s *Server) envVarsOperation(ctx context.Context, r contracts.APIRequest) (
 				return nil, err
 			}
 			values = decoded
+			for key, entry := range values {
+				if entry.PublishOrigin != "" && (key != publish.TokenKey || !publish.ValidOrigin(entry.PublishOrigin)) {
+					return nil, errors.New("PUBLISH_CREDENTIAL_ORIGIN_INVALID")
+				}
+			}
 		}
 		remove := []string{}
 		if raw := r.Params["remove"]; raw != nil {

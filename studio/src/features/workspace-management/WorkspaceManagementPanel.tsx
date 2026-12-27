@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   Boxes,
   Copy,
@@ -8,6 +8,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { call } from "../../bridge";
+import type { Application } from "../../generated/protocol";
 import { useStudio } from "../../StudioContext";
 import type { WorkspaceView } from "../../studio-state";
 import { Badge, Button, Dialog, toast } from "../../ui";
@@ -37,7 +38,7 @@ type ApplicationDialogState =
 
 type PendingApplicationRemoval = {
   workspaceId: string;
-  application: WorkspaceApplication;
+  application: Application;
 };
 
 export function WorkspaceManagementPanel() {
@@ -235,7 +236,7 @@ export function WorkspaceManagementPanel() {
     setApplicationRemoveError("");
     setPendingApplicationRemoval({
       workspaceId: workspaceInfo.workspaceId,
-      application,
+      application: { id: application.id, name: application.name, targets: application.targets },
     });
   }
 
@@ -247,29 +248,23 @@ export function WorkspaceManagementPanel() {
 
   async function removeAdditionalApplication() {
     if (!online || !pendingApplicationRemoval || removingApplication) return;
-    const targetWorkspace = workspaces.find(item =>
-      item.workspaceId === pendingApplicationRemoval.workspaceId,
-    );
+    const targetWorkspace = pendingRemovalWorkspace;
     if (!targetWorkspace) {
       setApplicationRemoveError("工作区已不存在，请刷新后重试。");
       return;
     }
-    const applications = targetWorkspace.applications ?? [];
-    const index = pendingApplicationRemoval.application.index
-      ?? applications.findIndex(item =>
-        item.id === pendingApplicationRemoval.application.id,
-      );
-    if (index < 0 || index >= applications.length) {
+    const before = pendingApplicationRemoval.application;
+    if (!targetWorkspace.applications?.some(item => item.id === before.id)) {
       setApplicationRemoveError("该应用已不存在，请刷新后重试。");
       return;
     }
-    const applicationName = pendingApplicationRemoval.application.name || "未命名应用";
+    const applicationName = before.name || "未命名应用";
     setRemovingApplication(true);
     setApplicationRemoveError("");
     try {
       await call("workspace.update", "", {
         workspaceId: targetWorkspace.workspaceId,
-        applications: applications.filter((_, itemIndex) => itemIndex !== index),
+        applicationChange: { before },
       });
       let refreshed = true;
       try {
@@ -569,9 +564,8 @@ export function WorkspaceManagementPanel() {
       </section>
 
       {workspaceInfo && (
-        <>
+        <Fragment key={workspaceInfo.workspaceId}>
           <WorkspaceApplicationList
-            key={workspaceInfo.workspaceId}
             workspace={workspaceInfo}
             online={online}
             refreshWorkspaces={refreshWorkspaces}
@@ -582,12 +576,11 @@ export function WorkspaceManagementPanel() {
           />
           <ApplicationTransfer workspace={workspaceInfo} online={online} />
           <WorkspaceCaptureHosts
-            key={workspaceInfo.workspaceId}
             workspaceId={workspaceInfo.workspaceId}
             workspaceName={workspaceInfo.name}
             online={online}
           />
-        </>
+        </Fragment>
       )}
 
       {dialogMode && (

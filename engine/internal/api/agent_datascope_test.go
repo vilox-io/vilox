@@ -25,11 +25,11 @@ func newDataScopeResolverServer(t *testing.T) (*Server, contracts.Device) {
 
 func declareDataScope(t *testing.T, server *Server, workspaceID string, appIDs ...string) {
 	t.Helper()
-	ids := make([]any, 0, len(appIDs))
-	for _, id := range appIDs {
-		ids = append(ids, id)
+	w, err := server.workspace(context.Background(), workspaceID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := callSetDataScope(server, authz.Operator(), workspaceID, map[string]any{"appIds": ids}); err != nil {
+	if _, err := callSetDataScope(server, authz.Operator(), workspaceID, map[string]any{"applications": reviewedScopes(w, appIDs...)}); err != nil {
 		t.Fatalf("workspace.setDataScope: %v", err)
 	}
 }

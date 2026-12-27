@@ -16,50 +16,14 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 	}
 	switch r.Method {
 	case "capture.start", "capture.stop":
-		deviceID := str(r.Params, "deviceId")
-		if deviceID == "" {
-			return nil, errors.New("DEVICE_ID_REQUIRED")
-		}
-		if r.Method == "capture.stop" {
-			proxy := s.Net.DeviceProxy(deviceID)
-			var err error
-			if sessionID := str(r.Params, "studioSessionId"); sessionID != "" {
-				s.captureSessionsMu.Lock()
-				valid := s.captureSessions[sessionID] == r.WorkspaceID
-				s.captureSessionsMu.Unlock()
-				if !valid {
-					return nil, errors.New("CAPTURE_STUDIO_SESSION_DISCONNECTED")
-				}
-				err = s.Net.StopStudioDevice(ctx, deviceID, r.WorkspaceID, sessionID)
-			} else {
-				err = s.Net.StopManualDevice(ctx, deviceID, r.WorkspaceID)
-			}
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{"proxy": proxy}, nil
-		}
-		device, err := s.Authority.Device(ctx, deviceID)
-		if err != nil {
-			return nil, err
-		}
 		if sessionID := str(r.Params, "studioSessionId"); sessionID != "" {
 			s.captureSessionsMu.Lock()
 			defer s.captureSessionsMu.Unlock()
 			if s.captureSessions[sessionID] != r.WorkspaceID {
 				return nil, errors.New("CAPTURE_STUDIO_SESSION_DISCONNECTED")
 			}
-			proxy, err := s.Net.EnsureStudioDevice(ctx, device, r.WorkspaceID, sessionID)
-			if err != nil {
-				return nil, err
-			}
-			return map[string]any{"proxy": proxy}, nil
 		}
-		proxy, err := s.Net.EnsureManualDevice(ctx, device, r.WorkspaceID)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"proxy": proxy}, nil
+		return s.changeCapture(ctx, r.Method, r.WorkspaceID, r.Params)
 	case "capture.flows":
 		since, err := integerParam(r.Params, "sinceSeq")
 		if err != nil {
@@ -126,16 +90,33 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 	case "capture.ca":
 		deviceID := str(r.Params, "deviceId")
 		if deviceID == "" {
-			return s.Net.CaptureCA(ctx, "")
+			return s.Net.CaptureCAForDevice(ctx, nil)
 		}
-		device, err := s.Authority.Device(ctx, deviceID)
-		if err != nil {
-			return nil, err
-		}
-		return s.Authority.InstallDeviceCA(ctx, device, s.Net.CaptureCAForDevice)
+		return s.Authority.InstallDeviceCA(ctx, deviceID, s.Net.CaptureCAForDevice)
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
+}
+
+// Agent sessions own their own lifecycle. Browser sessions are checked
+// against the event stream before entering this shared manual path.
+func (s *Server) changeCapture(ctx context.Context, method, workspace string, params map[string]any) (any, error) {
+	deviceID := str(params, "deviceId")
+	if deviceID == "" {
+		return nil, errors.New("DEVICE_ID_REQUIRED")
+	}
+	sessionID := str(params, "studioSessionId")
+	var proxy string
+	var err error
+	if method == "capture.start" {
+		proxy, err = s.Net.StartManualDevice(ctx, deviceID, workspace, sessionID)
+	} else {
+		proxy, err = s.Net.StopManualDevice(ctx, deviceID, workspace, sessionID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"proxy": proxy}, nil
 }
 
 func (s *Server) captureFlowSource(ctx context.Context, workspace string, params map[string]any) (netplane.Flow, error) {

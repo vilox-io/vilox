@@ -25,7 +25,6 @@ export type WorkspaceApplication = {
   id: string;
   name: string;
   targets: Record<string, string>;
-  index?: number;
 };
 
 export type ApplicationExclusion =
@@ -55,13 +54,12 @@ export function listWorkspaceApplications(workspace: WorkspaceView): WorkspaceAp
       targets: normalizedTargets(workspace.apps ?? {}),
     });
   }
-  (workspace.applications ?? []).forEach((application, index) => {
+  (workspace.applications ?? []).forEach(application => {
     applications.push({
       kind: "additional",
       id: application.id,
       name: application.name,
       targets: application.targets ?? {},
-      index,
     });
   });
   return applications;
@@ -151,6 +149,9 @@ export function friendlyError(reason: unknown, fallback: string) {
   }
   if (text.includes("APPLICATION_DUPLICATE")) return "应用标识已被当前工作区中的其他应用使用。";
   if (text.includes("APPLICATION_TARGET_INVALID")) return "平台或包名格式无效，请检查三端包名和目标平台。";
+  if (text.includes("WORKSPACE_CHANGED") || text.includes("APPLICATION_CHANGED")) {
+    return "配置已变化，请刷新后重新核对应用。";
+  }
   if (text.includes("APPLICATION_NOT_FOUND")) return "该应用已不存在，请刷新后重试。";
   if (text.includes("INVALID_DATA_SCOPE_POLICY")) return "测试数据范围声明不完整，请先为该应用配置平台包名后再确认。";
   if (text.includes("LAB_APPLICATION_MANAGED")) {

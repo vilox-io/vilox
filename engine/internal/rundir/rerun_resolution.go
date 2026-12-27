@@ -218,7 +218,7 @@ func readRerunResult(runsRoot string, archive rerunArchive) rerunArchive {
 func aggregatePlannedCells(plan Plan, rows []CellResult) []CellResult {
 	planned := make([]CellResult, 0, len(rows))
 	for _, result := range rows {
-		if slotSelected(plan, result.CaseID, result.DeviceID) {
+		if plan.HasCell(result.CaseID, result.DeviceID) {
 			planned = append(planned, result)
 		}
 	}
@@ -413,14 +413,15 @@ func rerunCellSet(cells []CellResult) map[CellRef]bool {
 func rerunScopeSlots(slots map[CellRef]bool, plan Plan) map[CellRef]bool {
 	selected := map[CellRef]bool{}
 	for cell := range slots {
-		if slotSelected(plan, cell.CaseID, cell.DeviceID) {
+		if plan.HasCell(cell.CaseID, cell.DeviceID) {
 			selected[cell] = true
 		}
 	}
 	return selected
 }
 
-func slotSelected(plan Plan, caseID, deviceID string) bool {
+// HasCell matches the original pair. Plans without explicit cells span both axes.
+func (plan Plan) HasCell(caseID, deviceID string) bool {
 	if len(plan.Cells) == 0 {
 		caseFound, deviceFound := false, false
 		for _, item := range plan.Cases {

@@ -26,9 +26,18 @@ func newClient(config Config) (*gitLabClient, error) {
 		return nil, errors.New("PUBLISH_TARGET_REQUIRED")
 	}
 	target, err := url.Parse(repository)
-	if err != nil || target.Scheme != "https" || target.Hostname() == "" ||
-		target.User != nil || target.RawQuery != "" || target.Fragment != "" {
+	if err != nil || httpsPort(target) == 0 {
 		return nil, errors.New("PUBLISH_TARGET_INVALID")
+	}
+	if config.Credential.Origin == "" {
+		return nil, errors.New("PUBLISH_CREDENTIAL_ORIGIN_REQUIRED")
+	}
+	origin, ok := parseOrigin(config.Credential.Origin)
+	if !ok {
+		return nil, errors.New("PUBLISH_CREDENTIAL_ORIGIN_INVALID")
+	}
+	if !strings.EqualFold(target.Hostname(), origin.Hostname()) || httpsPort(target) != httpsPort(origin) {
+		return nil, errors.New("PUBLISH_CREDENTIAL_ORIGIN_MISMATCH")
 	}
 	project := strings.TrimSuffix(strings.Trim(target.Path, "/"), ".git")
 	if len(strings.Split(project, "/")) < 2 {
@@ -46,7 +55,7 @@ func newClient(config Config) (*gitLabClient, error) {
 	return &gitLabClient{
 		api:         "https://" + target.Host + "/api/v4",
 		projectPath: url.PathEscape(project),
-		token:       strings.TrimSpace(config.Token),
+		token:       strings.TrimSpace(config.Credential.Token),
 		httpClient:  httpClient,
 	}, nil
 }
@@ -63,16 +72,13 @@ func prepareConfig(ctx context.Context, config Config) (Config, error) {
 		if config.Branch == "" {
 			config.Branch = workspaceConfig.Branch
 		}
-		if config.Token == "" {
-			config.Token = workspaceConfig.Token
-		}
 	}
-	if config.Token == "" {
+	if config.Credential.Token == "" {
 		credential, err := ResolveCredential(ctx, config.WorkspaceID, config.Environment)
 		if err != nil {
 			return Config{}, err
 		}
-		config.Token = credential.Token
+		config.Credential = credential
 	}
 	return config, nil
 }

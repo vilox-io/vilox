@@ -55,33 +55,14 @@ func ValidateCaptureHosts(hosts []string) error {
 	return nil
 }
 
-func (n *Netplane) SetCaptureHosts(ctx context.Context, workspace string, hosts []string) error {
-	if err := ValidateCaptureHosts(hosts); err != nil {
-		return err
-	}
+// Reload committed hosts before updating the proxy. Another writer may have
+// committed newer targets since the caller released the workspace lock.
+func (n *Netplane) ApplyCaptureHosts(ctx context.Context, workspace string) error {
 	if n == nil || n.capture == nil {
 		return nil
 	}
 	if err := n.RefreshWorkspace(ctx, workspace); err != nil {
 		return err
 	}
-	n.capture.mu.Lock()
-	if state := n.capture.workspaces[workspace]; state != nil {
-		state.hosts = append([]string{}, hosts...)
-	}
-	n.capture.mu.Unlock()
 	return n.prepareMacBypass(ctx, "", workspace, nil)
-}
-
-func (n *Netplane) ApplyEnvironment(ctx context.Context, workspace string) ([]string, error) {
-	if n == nil || n.capture == nil {
-		return []string{}, nil
-	}
-	if err := n.RefreshWorkspace(ctx, workspace); err != nil {
-		return nil, err
-	}
-	if err := n.ReloadScene(workspace); err != nil {
-		return nil, err
-	}
-	return []string{workspace}, nil
 }

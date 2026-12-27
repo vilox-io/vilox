@@ -23,6 +23,8 @@ export interface OutlineDocument {
   steps: OutlineStep[];
   bodyStart: number;
   bodyEnd: number;
+  statements: { start: number; end: number }[];
+  bindings: ContextBindings;
   indent: string;
   errors: OutlineDiagnostic[];
 }
@@ -93,7 +95,27 @@ function numberProperty(node: ts.ObjectLiteralExpression, key: string): number |
   return undefined;
 }
 
-function selector(node: ts.Expression | undefined): Record<string, unknown> | undefined {
+type ContextBindings = Partial<Record<"ui" | "app" | "agent", string>>;
+
+function contextBindings(parameter?: ts.ParameterDeclaration): ContextBindings {
+  if (!parameter || parameter.dotDotDotToken) return {};
+  const { name } = parameter;
+  if (ts.isIdentifier(name)) {
+    const id = name.getText();
+    return { ui: id + ".ui", app: id + ".app", agent: id + ".agent" };
+  }
+  const bindings: ContextBindings = {};
+  if (ts.isObjectBindingPattern(name)) {
+    for (const field of name.elements) {
+      if (field.dotDotDotToken || !ts.isIdentifier(field.name)) continue;
+      const key = propertyName(field.propertyName ?? field.name);
+      if (key === "ui" || key === "app" || key === "agent") bindings[key] = field.name.getText();
+    }
+  }
+  return bindings;
+}
+
+function selector(node: ts.Expression | undefined, bindings: ContextBindings): Record<string, unknown> | undefined {
   if (!node) return undefined;
   if (ts.isObjectLiteralExpression(node)) return objectLiteral(node);
   if (!ts.isCallExpression(node)) return undefined;
@@ -103,17 +125,10 @@ function selector(node: ts.Expression | undefined): Record<string, unknown> | un
   const receiver = ts.isPropertyAccessExpression(node.expression)
     ? node.expression.expression
     : undefined;
-  const base =
-    receiver !== undefined &&
-    (ts.isIdentifier(receiver)
-      ? receiver.text === "ui" || receiver.text === "app"
-      : ts.isPropertyAccessExpression(receiver) &&
-        ts.isIdentifier(receiver.expression) &&
-        receiver.expression.text === "context" &&
-        (receiver.name.text === "ui" || receiver.name.text === "app"));
+  const base = receiver && (receiver.getText() === bindings.ui || receiver.getText() === bindings.app);
   const chained = (own: Record<string, unknown>) => {
     if (base) return own;
-    const ancestor = selector(receiver);
+    const ancestor = selector(receiver, bindings);
     return ancestor ? { kind: "descendant", ancestor, locator: own } : undefined;
   };
   if (method === "locator") {
@@ -143,7 +158,7 @@ interface CallShape {
   params: Record<string, unknown>;
 }
 
-function assertion(call: ts.CallExpression): CallShape | undefined {
+function assertion(call: ts.CallExpression, bindings: ContextBindings): CallShape | undefined {
   let outer = call;
   let matcher = "";
   let negated = false;
@@ -163,7 +178,7 @@ function assertion(call: ts.CallExpression): CallShape | undefined {
   } else {
     return undefined;
   }
-  const selected = selector(outer.arguments[0]);
+  const selected = selector(outer.arguments[0], bindings);
   const obligation = literal(outer.arguments[1]);
   if (!selected || typeof obligation !== "string") return undefined;
   const params: Record<string, unknown> = { selector: selected, obligationId: obligation };
@@ -192,22 +207,6 @@ function assertion(call: ts.CallExpression): CallShape | undefined {
   return { operation: "assert", target: targetOf(selected), params };
 }
 
-function chain(call: ts.CallExpression): string[] {
-  const names: string[] = [];
-  let current: ts.Expression = call;
-  while (ts.isCallExpression(current) || ts.isPropertyAccessExpression(current)) {
-    if (ts.isPropertyAccessExpression(current)) {
-      names.unshift(propertyName(current.name));
-      current = current.expression;
-    } else {
-      if (!ts.isPropertyAccessExpression(current.expression)) break;
-      names.unshift(propertyName(current.expression.name));
-      current = current.expression.expression;
-    }
-  }
-  return names;
-}
-
 function targetOf(selected: Record<string, unknown> | undefined): string {
   if (!selected) return "";
   for (const key of ["id", "label", "text", "placeholder", "role", "nodeId"]) {
@@ -217,7 +216,7 @@ function targetOf(selected: Record<string, unknown> | undefined): string {
   return JSON.stringify(selected);
 }
 
-function stepOf(node: ts.ExpressionStatement, sourceFile: ts.SourceFile): OutlineStep {
+function stepOf(node: ts.ExpressionStatement, sourceFile: ts.SourceFile, bindings: ContextBindings): OutlineStep {
   const source = node.getText(sourceFile);
   const raw = (): OutlineStep => ({
     index: 0,
@@ -234,45 +233,41 @@ function stepOf(node: ts.ExpressionStatement, sourceFile: ts.SourceFile): Outlin
   if (!ts.isCallExpression(call)) {
     return raw();
   }
-  const check = assertion(call);
+  const check = assertion(call, bindings);
   if (check)
     return { index: 0, ...check, source };
-  const names = chain(call);
-  const last = names.at(-1) ?? "";
-  const receiver = ts.isPropertyAccessExpression(call.expression)
-    ? call.expression.expression
-    : undefined;
+  if (!ts.isPropertyAccessExpression(call.expression)) return raw();
+  const last = call.expression.name.text;
+  const receiver = call.expression.expression;
+  const direct = receiver.getText() === bindings.ui;
   if (last === "click" || last === "tap") {
-    const found = selector(receiver) ?? selector(call.arguments[0]);
+    const found = selector(direct ? call.arguments[0] : receiver, bindings);
     if (!found) return raw();
-    const options = objectLiteral(call.arguments[0]);
-    const params = { selector: found, ...(options?.app === undefined ? {} : { app: options.app }) };
+    const options = objectLiteral(call.arguments[direct ? 1 : 0]);
+    const params = { ...options, selector: found };
     return { index: 0, operation: "tap", target: targetOf(found), params, source };
   }
   if (last === "longPress") {
-    const found = selector(receiver) ?? selector(call.arguments[0]);
+    const found = selector(receiver, bindings);
     if (!found) return raw();
     const options = objectLiteral(call.arguments[0]);
-    const params: Record<string, unknown> = { selector: found };
-    if (options?.app !== undefined) params.app = options.app;
-    if (options?.durationMs !== undefined) params.durationMs = options.durationMs;
+    const params = { ...options, selector: found };
     return { index: 0, operation: "longPress", target: targetOf(found), params, source };
   }
   if (last === "type" || last === "fill") {
-    const direct = !selector(receiver) && (names.includes("ui") || names.includes("app"));
-    const found = selector(receiver) ?? (direct ? selector(call.arguments[0]) : undefined);
+    const found = selector(direct ? call.arguments[0] : receiver, bindings);
     const text = literal(call.arguments[direct ? 1 : 0]);
     const options = objectLiteral(call.arguments[direct ? 2 : 1]);
     if (!found || typeof text !== "string") return raw();
     const params = {
+      ...options,
       selector: found,
       text,
       replace: options?.replace ?? last === "fill",
-      ...(options?.app === undefined ? {} : { app: options.app }),
     };
     return { index: 0, operation: "type", target: targetOf(found), params, source };
   }
-  if (names.join(".") === "context.ui.key" || names.join(".") === "ui.key") {
+  if (last === "key" && direct) {
     const key = literal(call.arguments[0]);
     if (typeof key !== "string") return raw();
     return {
@@ -284,14 +279,14 @@ function stepOf(node: ts.ExpressionStatement, sourceFile: ts.SourceFile): Outlin
     };
   }
   if (last === "scroll") {
-    const found = selector(receiver);
+    const found = selector(receiver, bindings);
     const direction = literal(call.arguments[0]);
     const options = objectLiteral(call.arguments[1]);
     if (!found || typeof direction !== "string" || (call.arguments.length > 1 && !options)) return raw();
     const params = { ...options, selector: found, direction };
     return { index: 0, operation: "scroll", target: targetOf(found), params, source };
   }
-  if (last === "swipe" && (!names.length || names.includes("ui"))) {
+  if (last === "swipe" && direct) {
     const params = objectLiteral(call.arguments[0]);
     if (!params) return raw();
     return {
@@ -316,7 +311,7 @@ function stepOf(node: ts.ExpressionStatement, sourceFile: ts.SourceFile): Outlin
       source,
     };
   }
-  if ((last === "launch" || last === "terminate") && names.includes("app")) {
+  if ((last === "launch" || last === "terminate") && receiver.getText() === bindings.app) {
     const params = objectLiteral(call.arguments[0]);
     if (call.arguments[0] && !params) return raw();
     return {
@@ -351,14 +346,7 @@ function registeredTests(sourceFile: ts.SourceFile): ts.CallExpression[] {
   return found;
 }
 
-function functionBody(node: ts.Expression | undefined): ts.Block | undefined {
-  if (!node) return undefined;
-  if (ts.isArrowFunction(node) || ts.isFunctionExpression(node))
-    return ts.isBlock(node.body) ? node.body : undefined;
-  return undefined;
-}
-
-function diagnostics(fileName: string): OutlineDiagnostic[] {
+function parseSource(fileName: string, source: string) {
   const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2023,
     module: ts.ModuleKind.ESNext,
@@ -369,39 +357,39 @@ function diagnostics(fileName: string): OutlineDiagnostic[] {
     baseUrl: dirname(fileURLToPath(import.meta.url)),
     paths: { "@vilox/test": ["./index.d.ts"] },
   };
-  const host = ts.createCompilerHost(options);
+  const host = ts.createCompilerHost(options, true);
+  // Type-check the same snapshot as the AST, including edits not yet on disk.
+  const read = host.readFile;
+  host.readFile = name => resolve(name) === fileName ? source : read(name);
   const nodeTypes = fileURLToPath(import.meta.resolve("@types/node/index.d.ts"));
   const program = ts.createProgram([fileName, nodeTypes], options, host);
   const sourceFile = program.getSourceFile(fileName);
-  const values = sourceFile
-    ? [
-        ...program.getSyntacticDiagnostics(sourceFile),
-        ...program.getSemanticDiagnostics(sourceFile),
-      ]
-    : [];
-  return values.map((diagnostic) => {
+  if (!sourceFile) throw new Error("CASE_SOURCE_UNAVAILABLE");
+  const values = [
+    ...program.getSyntacticDiagnostics(sourceFile),
+    ...program.getSemanticDiagnostics(sourceFile),
+  ];
+  const errors = values.map((diagnostic) => {
     const line = diagnostic.file && diagnostic.start !== undefined
       ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start).line + 1
       : 1;
     return { line, message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n") };
   });
+  return { sourceFile, errors };
 }
 
 export function outlineSource(source: string, fileName = "case.vilox.ts"): OutlineDocument {
-  const sourceFile = ts.createSourceFile(
-    fileName,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  );
+  const { sourceFile, errors } = parseSource(resolve(fileName), source);
   const tests = registeredTests(sourceFile);
   const test = tests[0];
   const title = test ? String(literal(test.arguments[0]) ?? "") : "";
-  const optionIndex = test && test.arguments.length > 1 && ts.isObjectLiteralExpression(test.arguments[1]) ? 1 : -1;
-  const options = optionIndex >= 0 && test ? objectLiteral(test.arguments[optionIndex]) : undefined;
-  const callback = test?.arguments[optionIndex >= 0 ? optionIndex + 1 : 1];
-  const body = functionBody(callback);
+  const options = objectLiteral(test?.arguments[1]);
+  const arg = test?.arguments.at(-1);
+  const callback = arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg)) ? arg : undefined;
+  const body = callback && ts.isBlock(callback.body) ? callback.body : undefined;
+  // TypeScript's explicit `this` parameter is erased before the callback runs.
+  const parameter = callback?.parameters.find(item => !ts.isIdentifier(item.name) || item.name.text !== "this");
+  const bindings = contextBindings(parameter);
   let editable = tests.length === 1 && !!body;
   const steps: OutlineStep[] = [];
   if (body) {
@@ -411,7 +399,7 @@ export function outlineSource(source: string, fileName = "case.vilox.ts"): Outli
         steps.length = 0;
         break;
       }
-      steps.push(stepOf(statement, sourceFile));
+      steps.push(stepOf(statement, sourceFile, bindings));
     }
   }
   steps.forEach((step, index) => (step.index = index));
@@ -427,17 +415,32 @@ export function outlineSource(source: string, fileName = "case.vilox.ts"): Outli
     const prefix = source.slice(lineStart, bodyStart);
     indent = (/^[ \t]*$/.test(prefix) ? prefix : "") + "  ";
   }
+  // TypeScript offsets count UTF-16 units. Go slices the original UTF-8 bytes.
+  // Keep an inline comment with its statement when inserting the next line.
+  let position = 0;
+  let bytes = 0;
+  function byteOffset(next: number) {
+    bytes += Buffer.byteLength(source.slice(position, next));
+    position = next;
+    return bytes;
+  }
+  const statements = editable && body ? body.statements.map(statement => ({
+    start: byteOffset(statement.getStart(sourceFile)),
+    end: byteOffset(ts.getTrailingCommentRanges(source, statement.end)?.at(-1)?.end ?? statement.end),
+  })) : [];
   return {
     title,
     platforms: stringOptions(options?.platforms),
     editable,
     steps,
+    statements,
+    bindings,
     bodyStart: body
       ? Buffer.byteLength(source.slice(0, body.getStart(sourceFile) + 1), "utf8")
       : -1,
     bodyEnd: body ? Buffer.byteLength(source.slice(0, body.end - 1), "utf8") : -1,
     indent,
-    errors: diagnostics(fileName),
+    errors,
   };
 }
 
@@ -456,7 +459,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     process.exitCode = 2;
   } else {
     try {
-      console.log(JSON.stringify(outlineFile(file)));
+      const outline = process.argv[3] === "--stdin"
+        ? outlineSource(readFileSync(0, "utf8"), file)
+        : outlineFile(file);
+      console.log(JSON.stringify(outline));
     } catch (error) {
       console.log(JSON.stringify({ error: "OUTLINE_FAILED", detail: error instanceof Error ? error.message : String(error) }));
       process.exitCode = 65;

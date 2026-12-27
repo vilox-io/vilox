@@ -181,9 +181,18 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, expected int6
 // Set updates the generation connection. With no connection configured it
 // creates one from provider, baseUrl, model and an optional apiKey or apiKeyEnv.
 func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]any) (Settings, error) {
+	expected, ok := contracts.JSONInteger(params["expectedRevision"])
+	if !ok || expected < 0 {
+		return Settings{}, errors.New("MODEL_SETTINGS_REVISION_REQUIRED")
+	}
 	current, err := g.Configuration(ctx, workspace)
 	if err != nil {
 		return Settings{}, err
+	}
+	// Compare the editor's snapshot before interpreting a default binding or
+	// applying a patch. Configure also checks it atomically at write time.
+	if current.Revision != expected {
+		return Settings{}, store.ErrConflict
 	}
 
 	// Connection-management operations take precedence over the flat edit form. They all funnel into the same atomic Configure write, so a
@@ -200,59 +209,27 @@ func (g *Gateway) Set(ctx context.Context, workspace string, params map[string]a
 	if bind, ok := params["bindVision"].(string); ok {
 		return g.rebind(ctx, workspace, current, VisionCapability, strings.TrimSpace(bind))
 	}
-	if boolParam(params, "newConnection") {
+	id := strings.TrimSpace(stringParam(params, "connectionId"))
+	if boolParam(params, "newConnection") || (id == "" && len(current.Connections) == 0) {
+		if id != "" {
+			return Settings{}, errors.New("MODEL_CONNECTION_ID_ASSIGNED_BY_ENGINE")
+		}
 		return g.addConnection(ctx, workspace, current, params)
 	}
-	if id := strings.TrimSpace(stringParam(params, "connectionId")); id != "" {
-		return g.editConnection(ctx, workspace, current, id, params)
+	if id == "" {
+		id = current.Bindings[GenerateCapability]
+		if id == "" {
+			id = current.Connections[0].ConnectionID
+		}
 	}
-	if len(current.Connections) == 0 {
-		provider := strings.ToLower(strings.TrimSpace(stringParam(params, "provider")))
-		baseURL := strings.TrimSpace(stringParam(params, "baseUrl"))
-		modelName := strings.TrimSpace(stringParam(params, "model"))
-		if provider == "" || baseURL == "" || modelName == "" {
-			return Settings{}, errors.New("MODEL_CONNECTION_PARAMETERS_REQUIRED")
-		}
-		protocol, ok := providerProtocol(provider)
-		if !ok || !supports(protocol, GenerateCapability) {
-			return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
-		}
-		connection := Config{
-			WorkspaceID:     workspace,
-			ConnectionID:    "default",
-			Provider:        provider,
-			Protocol:        protocol,
-			Endpoint:        baseURL,
-			Model:           modelName,
-			ReasoningEffort: stringParam(params, "reasoning"),
-			APIKeyEnv:       strings.TrimSpace(stringParam(params, "apiKeyEnv")),
-			APIKey:          strings.TrimSpace(stringParam(params, "apiKey")),
-		}
-		return g.Configure(ctx, workspace, current.Revision, []Config{connection}, capabilityBindings(connection))
-	}
-	index := 0
-	if id := current.Bindings[GenerateCapability]; id != "" {
-		for i, connection := range current.Connections {
-			if connection.ConnectionID == id {
-				index = i
-				break
-			}
-		}
+	index := connectionIndex(current.Connections, id)
+	if index < 0 {
+		return Settings{}, errors.New("MODEL_CONNECTION_UNKNOWN")
 	}
 	if err := applyFlatUpdates(&current.Connections[index], params); err != nil {
 		return Settings{}, err
 	}
-	// The Engine runs under launchd and never sees shell exports, so a key can
-	// be stored directly. Setting one form clears the other.
-	if value, ok := params["apiKey"].(string); ok && strings.TrimSpace(value) != "" {
-		current.Connections[index].APIKey = strings.TrimSpace(value)
-		current.Connections[index].APIKeyEnv = ""
-	}
-	if value, ok := params["apiKeyEnv"].(string); ok && strings.TrimSpace(value) != "" {
-		current.Connections[index].APIKeyEnv = strings.TrimSpace(value)
-		current.Connections[index].APIKey = ""
-	}
-	return g.Configure(ctx, workspace, current.Revision, current.Connections, current.Bindings)
+	return g.Configure(ctx, workspace, expected, current.Connections, current.Bindings)
 }
 
 func connectionIndex(connections []Config, id string) int {
@@ -287,68 +264,22 @@ func (g *Gateway) rebind(ctx context.Context, workspace string, current Settings
 	return g.Configure(ctx, workspace, current.Revision, current.Connections, bindings)
 }
 
-// addConnection appends a connection built from the flat provider/baseUrl/
-// model params. The caller picks connectionId or one is derived from the
-// provider; the new connection is not bound anywhere until an explicit bind.
+// Sessions persist connection IDs. Never recycle a deleted ID, including
+// when creating the first connection via the flat form.
 func (g *Gateway) addConnection(ctx context.Context, workspace string, current Settings, params map[string]any) (Settings, error) {
-	provider := strings.ToLower(strings.TrimSpace(stringParam(params, "provider")))
-	baseURL := strings.TrimSpace(stringParam(params, "baseUrl"))
-	modelName := strings.TrimSpace(stringParam(params, "model"))
-	if provider == "" || baseURL == "" || modelName == "" {
-		return Settings{}, errors.New("MODEL_CONNECTION_PARAMETERS_REQUIRED")
-	}
-	protocol, ok := providerProtocol(provider)
-	if !ok || !supports(protocol, GenerateCapability) {
-		return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
-	}
-	id := strings.TrimSpace(stringParam(params, "connectionId"))
-	if id == "" {
-		id = provider
-		for suffix := 2; connectionIndex(current.Connections, id) >= 0; suffix++ {
-			id = fmt.Sprintf("%s-%d", provider, suffix)
-		}
-	}
-	if connectionIndex(current.Connections, id) >= 0 {
-		return Settings{}, errors.New("MODEL_CONNECTION_DUPLICATE")
-	}
-	connection := Config{
-		WorkspaceID:     workspace,
-		ConnectionID:    id,
-		Provider:        provider,
-		Protocol:        protocol,
-		Endpoint:        baseURL,
-		Model:           modelName,
-		ReasoningEffort: stringParam(params, "reasoning"),
-		APIKeyEnv:       strings.TrimSpace(stringParam(params, "apiKeyEnv")),
-		APIKey:          strings.TrimSpace(stringParam(params, "apiKey")),
-	}
-	connections := append(append([]Config{}, current.Connections...), connection)
-	if len(current.Connections) == 0 {
-		return g.Configure(ctx, workspace, current.Revision, connections, capabilityBindings(connection))
-	}
-	return g.Configure(ctx, workspace, current.Revision, connections, current.Bindings)
-}
-
-// editConnection applies the flat field updates to the named connection
-// rather than the generate-bound one, without touching any binding.
-func (g *Gateway) editConnection(ctx context.Context, workspace string, current Settings, connectionID string, params map[string]any) (Settings, error) {
-	index := connectionIndex(current.Connections, connectionID)
-	if index < 0 {
-		return Settings{}, errors.New("MODEL_CONNECTION_UNKNOWN")
-	}
-	connections := append([]Config{}, current.Connections...)
-	if err := applyFlatUpdates(&connections[index], params); err != nil {
+	var connection Config
+	if err := applyFlatUpdates(&connection, params); err != nil {
 		return Settings{}, err
 	}
-	if value, ok := params["apiKey"].(string); ok && strings.TrimSpace(value) != "" {
-		connections[index].APIKey = strings.TrimSpace(value)
-		connections[index].APIKeyEnv = ""
+	if connection.Provider == "" || connection.Endpoint == "" || connection.Model == "" {
+		return Settings{}, errors.New("MODEL_CONNECTION_PARAMETERS_REQUIRED")
 	}
-	if value, ok := params["apiKeyEnv"].(string); ok && strings.TrimSpace(value) != "" {
-		connections[index].APIKeyEnv = strings.TrimSpace(value)
-		connections[index].APIKey = ""
+	connection.ConnectionID = store.ID(connection.Provider)
+	if len(current.Connections) == 0 {
+		current.Bindings = capabilityBindings(connection)
 	}
-	return g.Configure(ctx, workspace, current.Revision, connections, current.Bindings)
+	current.Connections = append(current.Connections, connection)
+	return g.Configure(ctx, workspace, current.Revision, current.Connections, current.Bindings)
 }
 
 // applyFlatUpdates writes the flat provider/baseUrl/model/reasoning/key
@@ -368,22 +299,25 @@ func applyFlatUpdates(connection *Config, params map[string]any) error {
 		connection.Provider = provider
 		connection.Protocol = protocol
 	}
-	if value, ok := params["model"].(string); ok && value != "" {
+	if value := strings.TrimSpace(stringParam(params, "model")); value != "" {
 		connection.Model = value
 	}
-	if value, ok := params["baseUrl"].(string); ok && strings.TrimSpace(value) != "" {
-		connection.Endpoint = strings.TrimSpace(value)
+	if value := strings.TrimSpace(stringParam(params, "baseUrl")); value != "" {
+		connection.Endpoint = value
 	}
 	if value, ok := params["reasoning"].(string); ok {
 		connection.ReasoningEffort = value
 	}
-	freshKey := strings.TrimSpace(stringParam(params, "apiKey")) != "" || strings.TrimSpace(stringParam(params, "apiKeyEnv")) != ""
 	if connection.Endpoint != endpointBefore || connection.Provider != providerBefore {
 		connection.Headers = nil
-		if !freshKey {
-			connection.APIKey = ""
-			connection.APIKeyEnv = ""
-		}
+		connection.APIKey = ""
+		connection.APIKeyEnv = ""
+	}
+	if key := strings.TrimSpace(stringParam(params, "apiKey")); key != "" {
+		connection.APIKey, connection.APIKeyEnv = key, ""
+	}
+	if name := strings.TrimSpace(stringParam(params, "apiKeyEnv")); name != "" {
+		connection.APIKey, connection.APIKeyEnv = "", name
 	}
 	return nil
 }
@@ -458,6 +392,9 @@ func (settings Settings) ConnectionID(ctx context.Context, capability string) st
 	id, _ := ctx.Value(mainConnectionKey{}).(string)
 	if id == "" {
 		id = settings.Bindings[GenerateCapability]
+	} else if connectionIndex(settings.Connections, id) < 0 {
+		// A dedicated role must not resume a session whose main connection is gone.
+		return ""
 	}
 	if dedicated := settings.Bindings[capability]; capability != GenerateCapability && dedicated != "" {
 		id = dedicated

@@ -67,6 +67,13 @@ flowchart TD
 
 文件变化看 `inspectRunInputs`。场景由 `netplane.InspectRunScene` 编译，启用的响应影响全轮。显式的 `net.mock` 还可以单独引用暂停规则中的响应。根据 `casepkg.Collect` 收集的名称和响应判断受影响入口，动态引用无法定位时保留未知。运行诊断和资产列表读取文件与场景，精准回归还会重新收集 Worker 注册信息。
 
+### 交互确认与重新提交
+
+- 文件编辑经 `case.read` 获取当前版本，`case.save` 用 `expectedVersion` 对照原文，新建用 `createOnly`。补录从 `recording.Target` 带回已读版本。前缀和插入使用同一套 Worker AST 语句边界，关闭抽屉用 `discard`。诊断与提交检查见 `case_scope.go` 的 `SaveCase`。
+- 应用管理用 `workspace.update` 的 `applicationChange`，确认授权时用当前应用的范围指纹。网络环境写回经 `mutateWorkspace` 读取最新对象。模型编辑取 `model.get` 的 `revision` 作为 `expectedRevision`，换址后重新指定凭据。
+- 复跑先按 `Plan.HasCell` 检查原配对，再检查映射后的会话设备。抓包按 Engine 的 `capture.owners` 事件判断占用和停止权限。MCP 按公开动作表解析，业务调用走受限端点，人工批准使用操作员入口。
+- 发布凭据授权目的地与目录源分开配置。`publishPreview` 比对操作员看过的项目、分支、作者、远端基线和待写内容。若收到部分成功回执，先读回远端提交及分支，再处理未完成的步骤。
+
 ## 如何读一次失败
 
 按 `workspaceId → runId → caseId/deviceId → attempt → step` 定位。第一个失败、最近一次和矩阵代表尝试可能不同。界面标题与列表位置只能用于展示。

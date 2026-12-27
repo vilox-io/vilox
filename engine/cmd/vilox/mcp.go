@@ -15,19 +15,22 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/vilox-io/vilox-device/errs"
-	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/mcpserver"
 )
 
-func mcpCommand(input io.Reader, output io.Writer, root, socket string, args []string) int {
+func mcpCommand(input io.Reader, output io.Writer, root, socket string, stateExplicit bool, args []string) int {
 	if len(args) != 0 {
 		return usageError("vilox mcp (stdio MCP server, no arguments)")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return serveMCPContext(ctx, input, output, func(ctx context.Context) (*client.Client, error) {
-		return connectEngineContext(ctx, root, socket, false, true)
+		engine, err := connectEngineContext(ctx, root, socket, stateExplicit, true)
+		if err != nil {
+			return nil, err
+		}
+		return client.New(engine.RestrictedSocket, "mcp"), nil
 	})
 }
 
@@ -323,8 +326,7 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest) (any, any) {
 func (s *mcpConnection) callTool(ctx context.Context, name string, args map[string]any) (value any, err error, rpcErr map[string]any, failed bool) {
 	action, _ := args["action"].(string)
 	method := mcpserver.Resolve(name, action)
-	info, exists := contracts.Methods[method]
-	if !exists || info.MCP != name {
+	if method == "" {
 		return nil, nil, map[string]any{"code": -32602, "message": "Unknown tool action"}, false
 	}
 	for key := range args {

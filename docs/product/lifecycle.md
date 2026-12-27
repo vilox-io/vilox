@@ -34,9 +34,11 @@ Studio、CLI 和 MCP 通过同一套 Engine 契约读写工作区和运行数据
 
 `workspace.export({workspaceId})` 返回 `{path}`，ZIP 写入 Engine 的 `exports/`，权限为 `0600`。归档清单版本为 `1`，保存名称、App 映射、后端来源、抓包范围和系统弹窗的 `manual` 标记。默认的 `accept` 策略无需写入清单。
 
-归档包含用例、Mock 与场景、根目录 `vilox.config.ts`，以及用例和配置可静态解析到的依赖文件。导出排除 `runs/`、`node_modules/`、`.vilox/`、隐藏路径，以及密钥、证书和描述文件扩展名。导入接受的清单文件总量上限为 2 GiB。
+归档包含用例、已安装用例包的 `case.json` 及清单声明的文件（包括独立正式基线）、Mock 与场景、根目录 `vilox.config.ts`，以及用例和配置可静态解析到的依赖文件。导出排除 `runs/`、`node_modules/`、`.vilox/`、隐藏路径，以及密钥、证书和描述文件扩展名。导入接受的清单文件总量上限为 2 GiB。
 
 `workspace.import({path, name?})` 校验清单、路径、文件大小、额外文件和符号链接，总是创建一个新的托管工作区，源工作区保持原状。未指定名称时使用清单名称。导入不覆盖已有工作区，不自动安装或运行 App，也不建立代理会话。
+
+导入回执的 `missingCaseBindings` 会列出需要在目标工作区重新选用的用例包 ID。运行未绑定的包会返回 `CASE_BINDING_NOT_SELECTED`。旧版散文件归档仍按散文件读取。
 
 工作区迁移不携带运行历史、插件选择、完整环境变量、允许 App、设备映射、资源绑定、自主探索授权和设备准备状态。依赖发现通过源码字符串引用的正则扫描完成，覆盖常见 `import`、`require`、`asset`、`data.json`、`data.csv` 和 `context.net.replay` 用法。运行复现包使用独立的 `run.export` 和 `run.import`，与工作区迁移是两条链路。
 

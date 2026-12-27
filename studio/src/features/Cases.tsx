@@ -35,7 +35,7 @@ import { caseApi, type CaseCheck, type CaseDetail, type CasePlatform, type CaseS
 import { platformLabel } from "../device-display";
 import { runStatus } from "../studio-state";
 import { AiTaskDrawer, type ExplorationDraft } from "./cases/AiTaskDrawer";
-import { CaseCenter } from "./cases/CaseCenter";
+import { CaseCenter, type CasePlanAction } from "./cases/CaseCenter";
 import { BaselineDialog } from "./cases/BaselineDialog";
 import { CodeView } from "./cases/CodeView";
 import { RecordingDrawer } from "./cases/RecordingDrawer";
@@ -233,7 +233,9 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   const caseRoutePath = route.casePath ?? "";
   const caseRouteTestId = route.caseTestId ?? "";
 
-  function selectTab(next: "mine" | "discover") {
+  async function selectTab(next: "mine" | "discover") {
+    if (next === "discover" && (saveError || !(await saveCurrent()))) return;
+    if (!alive.current || workspace !== editor.current.workspace) return;
     studio.navigate("cases", { casesTab: next });
   }
 
@@ -325,6 +327,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     selectedTestId: currentSelected?.testId,
     selectedIndex: selectedFileIndex,
     detailPath: detail?.path ?? "",
+    version: detail?.version ?? "",
     dirty,
     saving,
   });
@@ -335,6 +338,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     selectedTestId: currentSelected?.testId,
     selectedIndex: selectedFileIndex,
     detailPath: detail?.path ?? "",
+    version: detail?.version ?? "",
     dirty,
     saving,
   };
@@ -633,19 +637,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     }
   }, [appFilter, appOptions, listLoading, platformFilter, platformOptions]);
 
-  async function showInstalledCase(packageId: string) {
-    const owner = editor.current.workspace;
-    if (!owner) return;
-    setQuery("");
-    selectTab("mine");
-    const items = await loadCaseList(true);
-    if (!items || editor.current.workspace !== owner) return;
-    const installed = items.find(item =>
-      item.packageId === packageId && item.workspaceId === owner
-    );
-    if (installed) await revealCase(installed);
-  }
-
   useEffect(() => {
     selectedRow.current?.scrollIntoView({ block: "nearest" });
   }, [casesTab, selectedKey]);
@@ -742,6 +733,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       return;
     }
     if (selected && platformScopedCases.some(item => caseKey(item) === selectedKey)) return;
+    if (!selected && routeNotice) return;
     if (dirty || saving) return;
     const next = platformScopedCases[0];
     if (next) {
@@ -760,6 +752,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     online,
     platformScopedCases,
     routePackage,
+    routeNotice,
     saving,
     selected,
     selectedKey,
@@ -774,7 +767,9 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
 
   const loadDetail = useCallback(async (workspaceId: string, path: string) => {
     if (!workspaceId || !online || !path) return;
-    if (workspaceId !== editor.current.workspace) return;
+    const current = () => editor.current.workspace === workspaceId
+      && editor.current.selectedPath === path && !editor.current.dirty && !editor.current.saving;
+    if (!current()) return;
     const visit = ++detailVisit.current;
     setDetailLoading(true);
     setDetailError("");
@@ -783,14 +778,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     setCheck(undefined);
     try {
       const value = await caseApi.read(workspaceId, path);
-      if (visit !== detailVisit.current || workspaceId !== editor.current.workspace) return;
-      if (
-        editor.current.selectedWorkspace === workspaceId
-        && editor.current.selectedPath === path
-        && (editor.current.dirty || editor.current.saving)
-      ) {
-        return;
-      }
+      if (visit !== detailVisit.current || !current()) return;
       setDetailRecord({ workspaceId, detail: value });
       setSource(value.source);
       editorSource.current = value.source;
@@ -798,7 +786,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       setDirty(false);
       setBaselineFile("");
     } catch (cause) {
-      if (visit !== detailVisit.current || workspaceId !== editor.current.workspace) return;
+      if (visit !== detailVisit.current || !current()) return;
       setDetailError(cause instanceof Error ? cause.message : "读取用例失败");
       setDetailRecord(undefined);
     } finally {
@@ -903,17 +891,30 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     return next;
   }
 
-  async function refreshCases() {
-    if (!online || !workspace || listLoading) return;
-    if (dirty || saving) {
-      await saveCurrent();
+  async function refreshCases(change?: { action: CasePlanAction; packageId: string } | { action: "record" }) {
+    const owner = workspace;
+    if (!alive.current || !owner || owner !== editor.current.workspace) return;
+    if (!change && (!online || listLoading)) return;
+    const target = editor.current;
+    if (target.dirty || target.saving) {
+      if (change) await loadCaseList(true);
+      else await saveCurrent();
       return;
     }
-    const owner = workspace;
-    const target = editor.current;
+    if (change) {
+      // A successful file change at the same path invalidates the old editor.
+      // Keep it out of reach while refreshing, including on a list failure.
+      detailVisit.current++;
+      setDetailRecord(undefined);
+      setDetailLoading(false);
+      setCheck(undefined);
+      if (change.action === "install") {
+        setQuery("");
+        void selectTab("mine");
+      }
+    }
     const items = await loadCaseList(false);
-    if (!items) return;
-    if (!target.selectedWorkspace || !target.selectedPath) return;
+    if (!items || !alive.current) return;
     if (
       editor.current.workspace !== owner ||
       editor.current.selectedWorkspace !== target.selectedWorkspace ||
@@ -923,6 +924,17 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     ) {
       return;
     }
+    if (change?.action === "install") {
+      const installed = items.find(item => item.packageId === change.packageId);
+      if (installed) {
+        focusCase(installed, true);
+        if (installed.path !== target.selectedPath) {
+          await chooseCase(installed);
+          return;
+        }
+      }
+    }
+    if (!target.selectedWorkspace || !target.selectedPath) return;
     const next = reconcileSelection(
       items,
       target.selectedWorkspace,
@@ -930,6 +942,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       target.selectedTestId,
       target.selectedIndex,
     );
+    if (!next && change && items.length) setRouteNotice("当前文件已移除，请在左侧重新选择用例。");
     if (
       next
       && !editor.current.dirty
@@ -993,7 +1006,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
           const workspaceId = current.selectedWorkspace;
           const path = current.selectedPath;
           const value = editorSource.current;
-          const result = await caseApi.saveSource(workspaceId, path, value);
+          const result = await caseApi.saveSource(workspaceId, path, value, { expectedVersion: current.version });
           if (
             editor.current.workspace !== ownerWorkspace ||
             editor.current.selectedWorkspace !== workspaceId ||
@@ -1002,6 +1015,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
             return false;
           }
           setDetailRecord({ workspaceId, detail: result });
+          editor.current.version = result.version;
           // A later edit may have arrived while the previous save was in flight.
           if (editorSource.current !== value) continue;
           editorSource.current = result.source;
@@ -1016,6 +1030,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
           ) {
             return false;
           }
+          if (editor.current.dirty) continue;
           if (items) {
             const next = reconcileSelection(
               items,
@@ -1026,7 +1041,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
             );
             if (!next) return false;
           }
-          if (!editor.current.dirty) return true;
+          return true;
         }
       } catch (cause) {
         if (editor.current.workspace === ownerWorkspace) {
@@ -1194,11 +1209,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     setActiveRunId("");
   }
 
-  async function revealCase(item: ScopedCase) {
-    focusCase(item, true);
-    await chooseCase(item);
-  }
-
   async function checkCase() {
     const owner = selectedWorkspace;
     const path = selectedPath;
@@ -1232,24 +1242,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       ) return;
       setActionError(cause instanceof Error ? cause.message : "检查用例失败");
     }
-  }
-
-  async function recordingFinished(path: string) {
-    const owner = editor.current.selectedWorkspace;
-    const ownerWorkspace = editor.current.workspace;
-    if (!owner || owner !== ownerWorkspace) return;
-    const items = await loadCaseList(true);
-    if (!items || editor.current.workspace !== ownerWorkspace) return;
-    const created = items?.find(item => item.path === path && item.workspaceId === owner);
-    if (created) focusCase(created, true);
-    else setQuery("");
-    const next = { workspaceId: owner, path, testId: created?.testId };
-    rememberCase(next, items);
-    if (alive.current) replaceCaseRouteSelection(next.workspaceId, next.path, next.testId);
-    setSelected(next);
-    await loadDetail(owner, path);
-    if (editor.current.workspace !== ownerWorkspace) return;
-    toast("录制已写入用例", "ok");
   }
 
   function openImport() {
@@ -1367,10 +1359,13 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       }
       if (visit !== importVisit.current || editor.current.workspace !== owner) return;
       try {
-        await caseApi.saveSource(owner, path, importText, draftImport ? { createOnly: true, draftRequest: importRequest } : undefined);
+        await caseApi.saveSource(owner, path, importText, {
+          createOnly: true,
+          ...(draftImport ? { draftRequest: importRequest } : {}),
+        });
       } catch (cause) {
         if (visit !== importVisit.current || editor.current.workspace !== owner) return;
-        if (draftImport && cause instanceof StudioError && cause.code === "CASE_ALREADY_EXISTS") {
+        if (cause instanceof StudioError && cause.code === "CASE_ALREADY_EXISTS") {
           setImportError("目标文件已存在，请修改新用例路径后再保存。");
           return;
         }
@@ -1446,7 +1441,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     ? appLabelByKey.get(logicalAppKey(summary, currentWorkspace)) ?? "未命名应用"
     : "";
   const selectedDirectoryLabel = detail ? groupLabel(directoryOf(detail.path)) : "";
-  const noCases = Boolean(workspace && online && !listLoading && !listError && !workspaceCases.length);
+  const noCases = Boolean(workspace && online && !listLoading && !listError && !workspaceCases.length && !detail);
   const noScopedCases = Boolean(
     workspace && online && !listLoading && !listError
     && workspaceCases.length > 0 && !platformScopedCases.length && !detail
@@ -1575,7 +1570,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
           workspace={workspace}
           online={online}
           onConfigure={() => void configureCaseSource()}
-          onInstalled={showInstalledCase}
+          onChanged={(action, packageId) => void refreshCases({ action, packageId })}
         />
       )}
 
@@ -1771,10 +1766,14 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                   value={source}
                   ariaLabel={`${detail.path} 源码`}
                   onChange={value => {
+                    // Undoing back to the read snapshot lets a conflicted editor
+                    // refresh. An in-flight save may still move that snapshot.
+                    const changed = !!savePromise.current || value !== detail.source;
                     editorSource.current = value;
-                    editor.current.dirty = true;
+                    editor.current.dirty = changed;
                     setSource(value);
-                    setDirty(true);
+                    setDirty(changed);
+                    if (!changed) setSaveError("");
                   }}
                   onBlur={() => { void saveRef.current(); }}
                   onSave={() => { void saveRef.current(); }}
@@ -1926,17 +1925,21 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
               toast("已发布基线", "ok");
             }}
           />
-          <RecordingDrawer
-            open={modal === "record"}
+          {modal === "record" && <RecordingDrawer
+            key={selectedFileKey + "\u0000" + detail.version}
             onClose={() => setModal(null)}
             workspace={selectedWorkspace}
             online={online}
             devices={devices}
             path={detail.path}
+            version={detail.version}
             steps={recordingSteps ?? []}
-            onFinished={(path) => void recordingFinished(path)}
+            onFinished={() => {
+              toast("录制已写入用例", "ok");
+              void refreshCases({ action: "record" });
+            }}
             subscribeEngineEvents={studio.subscribeEngineEvents}
-          />
+          />}
           <Dialog
             open={modal === "check"}
             onClose={() => setModal(null)}

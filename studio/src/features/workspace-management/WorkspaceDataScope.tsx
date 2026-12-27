@@ -1,38 +1,47 @@
 import { useState } from "react";
 import { ShieldCheck, ShieldX } from "lucide-react";
-import { call } from "../../bridge";
+import { call, StudioError } from "../../bridge";
 import type { AutomationScope } from "../../generated/protocol";
 import type { WorkspaceView } from "../../studio-state";
 import { Badge, Button, Dialog, toast } from "../../ui";
 import { friendlyError, type WorkspaceApplication } from "./app-management";
 import { ApplicationTargetsView } from "./ApplicationSummary";
 
-export function applicationScopeStatus(
-  workspace: WorkspaceView,
-  appId: string,
-): AutomationScope["status"] | undefined {
-  if (!appId) return undefined;
-  return (workspace.automationScopes ?? []).find(scope => scope.appId === appId)?.status;
-}
-
-export function ApplicationScopeControl({
-  workspace,
-  application,
-  online,
-  refreshWorkspaces,
-}: {
+type ScopeControlProps = {
   workspace: WorkspaceView;
   application: WorkspaceApplication;
   online: boolean;
   refreshWorkspaces: () => Promise<void>;
-}) {
+};
+
+export function ApplicationScopeControl(props: ScopeControlProps) {
+  const { workspace, application } = props;
+  const scope = workspace.automationScopes?.find(item => item.appId === application.id);
+  // Discard an open confirmation with its checkbox when the reviewed scope
+  // changes, even when both the old and new declarations are stale.
+  return (
+    <ScopeControl
+      key={JSON.stringify([workspace.workspaceId, application.id, scope?.fingerprint, scope?.status])}
+      {...props}
+      scope={scope}
+    />
+  );
+}
+
+function ScopeControl({
+  workspace,
+  application,
+  online,
+  refreshWorkspaces,
+  scope,
+}: ScopeControlProps & { scope?: AutomationScope }) {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const appId = application.id.trim();
   const appName = application.name || appId || "未命名应用";
-  const status = applicationScopeStatus(workspace, appId);
+  const status = scope?.status;
   const stale = status === "stale";
   const enabled = status === "active" || stale;
   const packagesConfigured = Object.values(application.targets).some(value => Boolean(value?.trim()));
@@ -69,18 +78,28 @@ export function ApplicationScopeControl({
   }
 
   async function writeScope(flag: boolean, success: string): Promise<boolean> {
+    if (!scope) return false;
     setBusy(true);
     setError("");
     try {
-      // Exactly one of application, appIds or clear: the single-application
-      // form changes only this entry, so other declarations are never
-      // rewritten or renewed as a side effect.
       await call("workspace.setDataScope", workspace.workspaceId, {
-        application: { appId, enabled: flag },
+        application: flag
+          ? { appId, enabled: true, fingerprint: scope.fingerprint }
+          : { appId, enabled: false },
       });
       await refreshAfter(success);
       return true;
     } catch (reason) {
+      if (reason instanceof StudioError && reason.code === "WORKSPACE_DATA_SCOPE_CHANGED") {
+        setDialogOpen(false);
+        try {
+          await refreshWorkspaces();
+          toast("绑定范围已变化，请重新核对后确认。", "info");
+        } catch {
+          toast("绑定范围已变化，列表刷新失败，请点击刷新。", "err");
+        }
+        return false;
+      }
       const message = friendlyError(reason, "操作失败，请稍后重试。");
       if (dialogOpen) setError(message);
       else toast(message, "err");
@@ -117,7 +136,7 @@ export function ApplicationScopeControl({
             size="sm"
             variant="primary"
             icon={<ShieldCheck size={14} strokeWidth={1.8} />}
-            disabled={busy}
+            disabled={busy || !online || !packagesConfigured || !scope?.fingerprint}
             onClick={openDialog}
           >
             重新确认
@@ -127,7 +146,7 @@ export function ApplicationScopeControl({
             size="sm"
             variant="secondary"
             icon={<ShieldCheck size={14} strokeWidth={1.8} />}
-            disabled={busy || !online || !appId || !packagesConfigured}
+            disabled={busy || !online || !appId || !packagesConfigured || !scope?.fingerprint}
             disabledReason={
               !online
                 ? "引擎未连接"
@@ -165,7 +184,7 @@ export function ApplicationScopeControl({
             <Button variant="secondary" disabled={busy} onClick={closeDialog}>取消</Button>
             <Button
               variant="primary"
-              disabled={busy || (stale && !acknowledged)}
+              disabled={busy || !online || !scope?.fingerprint || (stale && !acknowledged)}
               disabledReason={stale && !acknowledged ? "请先勾选确认知晓" : undefined}
               onClick={() => void confirmEnable()}
             >

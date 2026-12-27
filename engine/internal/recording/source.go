@@ -88,7 +88,21 @@ func ScrollStep(selector map[string]any, direction string, app any) (Step, error
 	return Step{Operation: "scroll", Params: params}, nil
 }
 
+// Bindings are the receiver expressions in the test callback. A destructured
+// parameter can expose only a subset of the context, possibly under aliases.
+type Bindings struct {
+	UI    string `json:"ui"`
+	App   string `json:"app"`
+	Agent string `json:"agent"`
+}
+
+var defaultBindings = Bindings{UI: "context.ui", App: "context.app", Agent: "context.agent"}
+
 func RenderStep(step Step) (string, error) {
+	return defaultBindings.renderStep(step)
+}
+
+func (b Bindings) renderStep(step Step) (string, error) {
 	params := step.Params
 	if params == nil {
 		params = map[string]any{}
@@ -96,16 +110,31 @@ func RenderStep(step Step) (string, error) {
 	switch step.Operation {
 	case "web.click", "web.fill", "web.scroll", "web.assert":
 		return renderWebStep(step, params)
+	case "launch", "terminate":
+		if b.App == "" {
+			return "", errors.New("RECORDING_APP_BINDING_REQUIRED")
+		}
+	case "agent.check":
+		if b.Agent == "" {
+			return "", errors.New("RECORDING_AGENT_BINDING_REQUIRED")
+		}
+	case "raw":
+	default:
+		if b.UI == "" {
+			return "", errors.New("RECORDING_UI_BINDING_REQUIRED")
+		}
 	}
-	locator := "context.ui.locator(" + literal(selectorParam(params)) + ")"
+	locator := b.UI + ".locator(" + literal(selectorParam(params)) + ")"
+	options := map[string]any{}
+	for _, key := range []string{"app", "timeoutMs", "verify", "capture"} {
+		if params[key] != nil {
+			options[key] = params[key]
+		}
+	}
 	switch step.Operation {
 	case "tap", "click":
 		if selectorParam(params) == nil {
 			return "", errors.New("RECORDED_SELECTOR_REQUIRED")
-		}
-		options := map[string]any{}
-		if params["app"] != nil {
-			options["app"] = params["app"]
 		}
 		if len(options) == 0 {
 			return "await " + locator + ".click();", nil
@@ -115,11 +144,8 @@ func RenderStep(step Step) (string, error) {
 		if selectorParam(params) == nil {
 			return "", errors.New("RECORDED_SELECTOR_REQUIRED")
 		}
-		options := map[string]any{}
-		for _, key := range []string{"app", "durationMs"} {
-			if params[key] != nil {
-				options[key] = params[key]
-			}
+		if params["durationMs"] != nil {
+			options["durationMs"] = params["durationMs"]
 		}
 		if len(options) == 0 {
 			return "await " + locator + ".longPress();", nil
@@ -133,10 +159,7 @@ func RenderStep(step Step) (string, error) {
 		if !ok {
 			return "", errors.New("RECORDED_TEXT_REQUIRED")
 		}
-		options := map[string]any{"replace": params["replace"] == true || step.Operation == "fill"}
-		if params["app"] != nil {
-			options["app"] = params["app"]
-		}
+		options["replace"] = params["replace"] == true || step.Operation == "fill"
 		return "await " + locator + ".type(" + literal(text) + ", " + literal(options) + ");", nil
 	case "scroll":
 		direction, _ := params["direction"].(string)
@@ -144,8 +167,8 @@ func RenderStep(step Step) (string, error) {
 			return "", err
 		}
 		args := literal(direction)
-		if app := params["app"]; app != nil {
-			args += ", " + literal(map[string]any{"app": app})
+		if len(options) != 0 {
+			args += ", " + literal(options)
 		}
 		return "await " + locator + ".scroll(" + args + ");", nil
 	case "scrollIntoViewIfNeeded":
@@ -157,26 +180,26 @@ func RenderStep(step Step) (string, error) {
 		if strings.TrimSpace(containerID) == "" {
 			return "", errors.New("RECORDED_SCROLL_CONTAINER_ID_REQUIRED")
 		}
-		return "await " + locator + ".scrollIntoViewIfNeeded({ container: context.ui.locator(" + literal(container) + ") });", nil
+		return "await " + locator + ".scrollIntoViewIfNeeded({ container: " + b.UI + ".locator(" + literal(container) + ") });", nil
 	case "key":
 		key, _ := params["key"].(string)
 		if key == "" {
 			return "", errors.New("RECORDED_KEY_REQUIRED")
 		}
-		return "await context.ui.key(" + literal(sdkKey(key)) + ");", nil
+		return "await " + b.UI + ".key(" + literal(sdkKey(key)) + ");", nil
 	case "swipe":
-		return "await context.ui.swipe(" + literal(params) + ");", nil
+		return "await " + b.UI + ".swipe(" + literal(params) + ");", nil
 	case "tapPoint":
 		x, xOK := numberValue(params["x"])
 		y, yOK := numberValue(params["y"])
 		if !xOK || !yOK {
 			return "", errors.New("RECORDED_POINT_REQUIRED")
 		}
-		observation := `(await context.ui.observe({ projection: "combined" }) as { obsId: string }).obsId`
+		observation := "(await " + b.UI + `.observe({ projection: "combined" }) as { obsId: string }).obsId`
 		if value, ok := params["observationId"].(string); ok && value != "" {
 			observation = literal(value)
 		}
-		return "await context.ui.tapPoint({ x: " + literal(x) + ", y: " + literal(y) + ", observationId: " + observation + " });", nil
+		return "await " + b.UI + ".tapPoint({ x: " + literal(x) + ", y: " + literal(y) + ", observationId: " + observation + " });", nil
 	case "launch", "terminate":
 		options := map[string]any{}
 		for key, value := range params {
@@ -186,7 +209,7 @@ func RenderStep(step Step) (string, error) {
 				options[key] = value
 			}
 		}
-		return "await context.app." + step.Operation + "(" + literal(options) + ");", nil
+		return "await " + b.App + "." + step.Operation + "(" + literal(options) + ");", nil
 	case "waitHidden", "waitVisible":
 		if selectorParam(params) == nil {
 			return "", errors.New("RECORDED_SELECTOR_REQUIRED")
@@ -229,7 +252,7 @@ func RenderStep(step Step) (string, error) {
 		if id == "" {
 			return "", errors.New("RECORDED_ASSERTION_ID_REQUIRED")
 		}
-		return "await context.agent.check(" + literal(expectation) + ", " + literal(id) + ");", nil
+		return "await " + b.Agent + ".check(" + literal(expectation) + ", " + literal(id) + ");", nil
 	case "raw":
 		source, _ := params["source"].(string)
 		if strings.TrimSpace(source) == "" {
@@ -247,7 +270,7 @@ func RenderStep(step Step) (string, error) {
 	}
 }
 
-func RenderBody(steps []Step, indent string) (string, error) {
+func (b Bindings) RenderBody(steps []Step, indent string) (string, error) {
 	if indent == "" {
 		indent = "  "
 	}
@@ -255,7 +278,7 @@ func RenderBody(steps []Step, indent string) (string, error) {
 	needsLocalPage := false
 	needsHTTPPage := false
 	for _, step := range steps {
-		line, err := RenderStep(step)
+		line, err := b.renderStep(step)
 		if err != nil {
 			return "", err
 		}
@@ -302,7 +325,7 @@ func ApplicationSourceNetwork(title, appID string, steps []Step, proxyOptional *
 			}
 		}
 	}
-	body, err := RenderBody(steps, "  ")
+	body, err := defaultBindings.RenderBody(steps, "  ")
 	if err != nil {
 		return "", err
 	}

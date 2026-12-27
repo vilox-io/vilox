@@ -129,6 +129,7 @@ type EvidenceRef struct {
 type Approval struct {
 	ID        string          `json:"id"`
 	Kind      string          `json:"kind"`
+	Risk      string          `json:"risk,omitempty"`
 	Reason    string          `json:"reason"`
 	Method    string          `json:"method,omitempty"`
 	Params    json.RawMessage `json:"params,omitempty"`

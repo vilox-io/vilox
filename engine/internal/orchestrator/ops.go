@@ -622,9 +622,8 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 	// A delayed WLAN dialog can hold focus across runs, including a later
 	// offline launch. Apply the workspace's declared policy during launch.
 	if operation == "launch" && c.acceptsDeclaredDialogs() {
-		watchCtx, stopWatch := context.WithCancel(stepCtx)
+		stopWatch := watchSystemDialogs(stepCtx, c.provider, c.device, true, "runId", c.runID)
 		defer stopWatch()
-		go c.answerSystemDialogsDuring(watchCtx, true)
 	}
 	executeStarted := time.Now()
 	outcome := c.executeCommand(stepCtx, command, c.appID)
@@ -832,9 +831,8 @@ func (c *cellRun) dispatchNative(ctx context.Context, command contracts.NativeCo
 
 func (c *cellRun) executeActCommand(ctx context.Context, command contracts.NativeCommand, operationID string) stepOutcome {
 	if c.watchCaptureWarning() {
-		watchCtx, stopWatch := context.WithCancel(ctx)
+		stopWatch := watchSystemDialogs(ctx, c.provider, c.device, false, "runId", c.runID)
 		defer stopWatch()
-		go c.answerSystemDialogsDuring(watchCtx, false)
 	}
 	reply, err := c.dispatchNative(ctx, command)
 	if err != nil {

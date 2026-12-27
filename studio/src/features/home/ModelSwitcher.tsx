@@ -108,16 +108,14 @@ export function ModelSwitcher({
   const currentId = sessionMainLoading ? "" : mainConnectionId || workspaceDefaultId;
   const current = connections.find(connection => connection.connectionId === currentId);
   const explicitSessionConnection = locked && Boolean(mainConnectionId);
-  const sessionBadge = locked
-    ? explicitSessionConnection
-      ? "已指定"
-      : "跟随工作区默认"
-    : "本次会话主模型";
-  const sessionStatus = locked
-    ? explicitSessionConnection
-      ? "本次会话主模型已指定"
-      : "本次会话主模型跟随工作区默认"
-    : "仅用于本次会话";
+  const unavailable = explicitSessionConnection && !current;
+  const sessionBadge = !locked
+    ? "本次会话主模型"
+    : unavailable
+      ? "连接不可用"
+      : explicitSessionConnection ? "已指定" : "跟随工作区默认";
+  const sessionStatus = locked ? `本次会话主模型${sessionBadge}` : "仅用于本次会话";
+  const badge = <Badge tone={unavailable ? "warn" : "info"}>{sessionBadge}</Badge>;
 
   useEffect(() => {
     onStatusChange?.({
@@ -179,7 +177,7 @@ export function ModelSwitcher({
                 </span>
               </Badge>
             )}
-            {isCurrent && <Badge tone="info">{sessionBadge}</Badge>}
+            {isCurrent && badge}
           </span>
         </span>
       ),
@@ -263,7 +261,7 @@ export function ModelSwitcher({
           >
             <Cpu size={14} strokeWidth={1.75} aria-hidden="true" />
             <span className="home-model-trigger-name">{mainConnectionId}</span>
-            <Badge tone="info">{sessionBadge}</Badge>
+            {badge}
           </span>
         </div>
       );
@@ -278,7 +276,7 @@ export function ModelSwitcher({
         >
           <Cpu size={14} strokeWidth={1.75} aria-hidden="true" />
           <span className="home-model-trigger-name">未配置模型</span>
-          <Badge tone="info">{sessionBadge}</Badge>
+          {badge}
           <Settings2 size={13} strokeWidth={1.75} aria-hidden="true" />
         </button>
       );
@@ -310,7 +308,7 @@ export function ModelSwitcher({
             {current?.reasoningEffort && (
               <Badge tone="muted">{current.reasoningEffort}</Badge>
             )}
-            <Badge tone="info">{sessionBadge}</Badge>
+            {badge}
             <ChevronDown className="home-model-trigger-chevron" size={13} strokeWidth={1.75} aria-hidden="true" />
           </span>
         }

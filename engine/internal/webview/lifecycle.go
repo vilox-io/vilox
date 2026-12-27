@@ -22,6 +22,34 @@ func closePage(page *pageOwner) error {
 	return page.closeErr
 }
 
+// A top-level rebind replaces one page's contexts. Closing the browser
+// replaces all of them, including when closing the transport later fails.
+// The owner lock excludes Inspect while these captures are detached.
+func (m *Manager) dropBindings(ctx context.Context, browser *browserOwner, pageKey string) {
+	var removed []*boundContext
+	m.mu.Lock()
+	for id, entry := range m.bindings {
+		if entry.owner == browser && (pageKey == "" || entry.pageKey == pageKey) {
+			delete(m.bindings, id)
+			removed = append(removed, entry)
+		}
+	}
+	m.mu.Unlock()
+	for _, entry := range removed {
+		for _, capture := range entry.captures {
+			m.evidence.Delete(capture.inspection.EvidenceRef)
+			if !browser.closed {
+				entry.releaseObject(ctx, capture.objectID)
+			}
+		}
+		entry.captures = nil
+	}
+}
+
+func (entry *boundContext) releaseObject(ctx context.Context, object string) {
+	_, _ = entry.page.Call(ctx, "Runtime.releaseObject", map[string]any{"objectId": object}, false)
+}
+
 func (m *Manager) forgetClosedBrowser(browser *browserOwner) {
 	if !browser.closed || browser.closeErr != nil {
 		return
@@ -33,29 +61,18 @@ func (m *Manager) forgetClosedBrowser(browser *browserOwner) {
 			delete(m.browsers, key)
 		}
 	}
-	for id, binding := range m.bindings {
-		if binding.owner == browser {
-			delete(m.bindings, id)
-		}
-	}
 	m.mu.Unlock()
 	browser.pages = nil
 }
 
-func (m *Manager) closeBrowser(browser *browserOwner) error {
+func (m *Manager) closeBrowser(ctx context.Context, browser *browserOwner) error {
 	if browser.closed {
 		return browser.closeErr
 	}
 	browser.closed = true
 	pages := browser.pages
 	browser.pages = nil
-	m.mu.Lock()
-	for id, binding := range m.bindings {
-		if binding.owner == browser {
-			delete(m.bindings, id)
-		}
-	}
-	m.mu.Unlock()
+	m.dropBindings(ctx, browser, "")
 	pageKeys := make([]string, 0, len(pages))
 	for key := range pages {
 		pageKeys = append(pageKeys, key)
@@ -107,7 +124,7 @@ func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) e
 	var failures []error
 	for _, browser := range browsers {
 		browser.mu.Lock()
-		if err := m.closeBrowser(browser); err != nil {
+		if err := m.closeBrowser(ctx, browser); err != nil {
 			failures = append(failures, err)
 		} else {
 			m.forgetClosedBrowser(browser)
@@ -115,11 +132,6 @@ func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) e
 		browser.mu.Unlock()
 	}
 	m.mu.Lock()
-	for id, binding := range m.bindings {
-		if binding.scope.WorkspaceID == workspace && binding.scope.AttemptID == attempt {
-			delete(m.bindings, id)
-		}
-	}
 	if len(failures) == 0 {
 		delete(m.closedAttempts, key)
 	}

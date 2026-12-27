@@ -93,16 +93,17 @@ function EditableApplicationDialog({
   const isAdd = mode.kind === "add";
   const isPrimary = mode.kind === "primary";
   const primaryExists = isPrimary && hasPrimaryApplication(workspace);
-  const currentApplication = mode.kind === "additional" ? mode.application : undefined;
-  const baseTargets = isPrimary
-    ? workspace.apps ?? {}
-    : currentApplication?.targets ?? {};
-  const [name, setName] = useState(
-    isAdd ? "" : isPrimary ? workspace.name : currentApplication?.name ?? "",
-  );
-  const [applicationId, setApplicationId] = useState(
-    isAdd ? "" : isPrimary ? workspace.appId ?? "" : currentApplication?.id ?? "",
-  );
+  // Workspace events refresh conflict checks, but the draft still edits the
+  // application as it was when this dialog opened.
+  const [before] = useState(() => {
+    if (mode.kind === "additional") return mode.application;
+    if (mode.kind === "primary") {
+      return { id: workspace.appId ?? "", name: workspace.name, targets: workspace.apps ?? {} };
+    }
+  });
+  const baseTargets = before?.targets ?? {};
+  const [name, setName] = useState(before?.name ?? "");
+  const [applicationId, setApplicationId] = useState(before?.id ?? "");
   const [targetsDraft, setTargetsDraft] = useState<Record<string, string>>(() => ({ ...baseTargets }));
   const [showOverrides, setShowOverrides] = useState(
     () => DEVICE_OVERRIDE_KEYS.some(key => Boolean(baseTargets[key]?.trim())),
@@ -111,8 +112,8 @@ function EditableApplicationDialog({
   const [error, setError] = useState("");
   const exclusion: ApplicationExclusion | undefined = isPrimary
     ? { kind: "primary" }
-    : currentApplication
-      ? { kind: "additional", id: currentApplication.id }
+    : before
+      ? { kind: "additional", id: before.id }
       : undefined;
   const normalizedId = applicationId.trim();
   const targets = normalizedTargets(targetsDraft);
@@ -195,31 +196,13 @@ function EditableApplicationDialog({
     setError("");
     let updated = false;
     try {
-      if (mode.kind === "add") {
-        await call("workspace.update", "", {
-          workspaceId: workspace.workspaceId,
-          applications: [
-            ...(workspace.applications ?? []),
-            { id: normalizedId, name: name.trim(), targets },
-          ],
-        });
-      } else if (mode.kind === "additional") {
-        const nextApplications = [...(workspace.applications ?? [])];
-        const index = nextApplications.findIndex(item => item.id === mode.application.id);
-        if (index < 0) throw new Error("APPLICATION_NOT_FOUND");
-        nextApplications[index] = { id: normalizedId, name: name.trim(), targets };
-        await call("workspace.update", "", {
-          workspaceId: workspace.workspaceId,
-          applications: nextApplications,
-        });
-      } else {
-        await call("workspace.update", "", {
-          workspaceId: workspace.workspaceId,
-          name: name.trim(),
-          appId: normalizedId,
-          apps: targets,
-        });
-      }
+      const after = { id: normalizedId, name: name.trim(), targets };
+      await call("workspace.update", "", {
+        workspaceId: workspace.workspaceId,
+        ...(isPrimary
+          ? { expectedPrimary: before, appId: after.id, name: after.name, apps: after.targets }
+          : { applicationChange: { before, after } }),
+      });
       updated = true;
       await refreshWorkspaces();
       onSaved(

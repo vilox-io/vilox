@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` 应指向安装器放在 `$VILOX_BIN` 或 `$HOME/.local/bin` 中的受管启动器。
 `vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
-本指南适用于 Vilox 0.6.4。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
+本指南适用于 Vilox 0.6.5。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
 
 首次运行的 Lab 示例由 Studio 按所选平台下载官方 [Vilox Lab](https://github.com/vilox-io/vilox-lab) release 资产，并合并安装到受管的 Lab 工作区；Vilox 运行时不预置 Lab App、用例或 Lab 工作区。完整的源码 Lab 及其验收套件仍在独立的 `vilox-lab` 仓库中。
 
@@ -85,11 +85,11 @@ vilox device list
 
 这里的 `--app-id demo` 设置主应用的逻辑标识。它和各平台包名分开保存。
 
-要在同一工作区内添加另一个逻辑应用，请先替换下方示例中的应用标识、名称和包名，再传入完整的 `applications` 列表。该更新会整体替换列表，需要保留的其他附加应用也要一并传入。
+通过 `applicationChange.after` 在当前工作区添加一个逻辑应用。编辑时同时用 `before` 传入从 `workspace list` 核对的原应用，移除时只传 `before`。引擎会核对原标识、名称和平台映射。
 
 ```sh
 vilox --workspace WORKSPACE_ID workspace update \
-  --applications '[{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}]'
+  --application-change '{"after":{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}}'
 ```
 
 ### 准备设备并安装 APK

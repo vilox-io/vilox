@@ -17,6 +17,7 @@ import { Badge, Banner, Button, Field, Input, Select, toast } from "../../ui";
 import {
   PluginAccounts,
   accountScopeLabel,
+  settingHint,
   settingStatus,
   type PluginSettingStatus,
 } from "./PluginAccounts";
@@ -315,7 +316,9 @@ export function PluginConfigForm({
       const matches = readbackMatches(fields, submitted, result.values);
       setConfigState((previous) => {
         const values = { ...previous.values };
-        for (const key of Object.keys(submitted)) delete values[key];
+        for (const key of Object.keys(values)) {
+          if (values[key] === "" || Object.hasOwn(submitted, key)) delete values[key];
+        }
         return {
           ...previous,
           scope: targetScope,
@@ -480,10 +483,10 @@ export function PluginConfigForm({
                   <dt>{field.label}</dt>
                   <dd>
                     {item?.set ? (
-                      field.secret ? (
+                      item.value === undefined ? (
                         <Badge tone="ok">已设置</Badge>
                       ) : (
-                        <code>{item.value || "（空）"}</code>
+                        <code>{item.value}</code>
                       )
                     ) : (
                       <Badge tone="muted">未设置</Badge>
@@ -522,7 +525,7 @@ export function PluginConfigForm({
                     </Badge>
                   </span>
                 }
-                hint={field.hint}
+                hint={settingHint(field, config.status[field.key])}
               >
                 <Input
                   type={field.secret ? "password" : "text"}
@@ -530,9 +533,8 @@ export function PluginConfigForm({
                   disabled={busy}
                   value={
                     config.values[field.key]
-                    ?? (field.secret
-                      ? ""
-                      : config.status[field.key]?.value ?? "")
+                    ?? config.status[field.key]?.value
+                    ?? ""
                   }
                   placeholder={
                     config.status[field.key]?.set
