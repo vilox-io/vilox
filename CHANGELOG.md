@@ -2,7 +2,7 @@
 
 ## 0.6.4
 
-- Check existing Engine method signatures, CLI and MCP mappings, permissions and data shapes against the pull request base. New optional method arguments remain supported.
+- Add an implementation guide for maintainers and AI assistants, including call paths, ownership and verification commands.
 - Run all Engine packages and Studio regressions in CI. Replay frozen Worker inputs and verify stable case identity and registration diagnostics.
 - Check module boundaries using resolved Go imports and align setup, extension, approval and evidence guides with the shipped code.
 

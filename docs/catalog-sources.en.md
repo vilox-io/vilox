@@ -99,12 +99,13 @@ When a dependency in a case's `case.json` omits `sourceId`, the Engine resolves 
 {
   "kind": "resource",
   "id": "sample-users",
-  "as": "sample-users",
   "policy": "fixed"
 }
 ```
 
 The Engine expands dependencies recursively and supports version constraints, required plugin actions, resource aliases, and resource version policies. Planning rejects cycles, missing actions, version conflicts, or resource binding conflicts.
+
+Omit `as` to use the resource ID as the input name. For an explicit alias, use an identifier such as `sampleUsers` and read that name in the case.
 
 Callers only need to submit the target case to `catalog.plan`. The returned plan lists every entry to install, mount, upgrade, or remove, along with resource bindings, conflicts, and missing permissions. For an install plan targeting `lab-dataset-login`, the plan automatically includes `sample-users` and its binding.
 

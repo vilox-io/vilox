@@ -45,15 +45,11 @@ layout, and migration behavior are documented in
 The signed descriptor determines the version tag. Pre-release versions (a `-` in the
 version) publish as GitHub pre-releases.
 
-## Contract compatibility
+## Coordinated contract changes
 
-After generating bindings, run `python3 scripts/check-contract-compatibility.py v0.6.0`
-to compare with the start of the series. PR CI compares with the base commit.
-The check reports removed operations, changed data definitions and changes to
-existing method parameters, results, CLI names, MCP mappings or access rules.
-New methods and new optional top-level method parameters are allowed.
-Review any reported change before merging. Runtime interoperability, archived
-runs and third-party plugins also require execution checks.
+Change the canonical schema and all consumers together. Regenerate the
+bindings, run the regression checks and exercise the affected CLI, MCP and
+Studio paths. Document changes to stored data and any required migration.
 
 ## One product tag
 
