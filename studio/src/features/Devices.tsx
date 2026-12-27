@@ -1,10 +1,10 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type FormEvent,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { ResizeHandle, usePanelResize } from "../resizable";
 import {
@@ -69,7 +69,7 @@ import {
 import { captureCALabel, connectionLabel, deviceKindLabel, deviceStatus, platformLabel } from "../device-display";
 import { captureCA } from "./mock/rpc";
 import { WirelessConnection } from "./WirelessConnection";
-import { Preview } from "../Preview";
+import { Preview, type PreviewSize } from "../Preview";
 import {
   Badge,
   Banner,
@@ -84,7 +84,6 @@ import {
   Tabs,
   toast,
 } from "../ui";
-import "../resizable.css";
 import "../styles/devices.css";
 
 type Panel = "inspect" | "logs" | "apps";
@@ -279,7 +278,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const [frameRevision, setFrameRevision] = useState(0);
   const [frameBusy, setFrameBusy] = useState(false);
   const [frameError, setFrameError] = useState("");
-  const [screenSize, setScreenSize] = useState({ width: 1080, height: 2340 });
+  const [preview, setPreview] = useState<PreviewSize>();
   const [inspection, setInspection] = useState<InspectionSnapshot>();
   const [inspectionBusy, setInspectionBusy] = useState(false);
   const [inspectionError, setInspectionError] = useState("");
@@ -290,14 +289,6 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const [text, setText] = useState("");
   const stage = useRef<HTMLDivElement>(null);
   const initialSelection = useRef(initialDeviceId);
-  const gesture = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    startedAt: number;
-    point: { x: number; y: number };
-  } | undefined>(undefined);
-  const inspectionRequest = useRef(0);
   const mounted = useRef(true);
   const ownedRecordings = useRef(new Map<string, string>());
   const recordingBusy = recordingAction !== "";
@@ -365,7 +356,16 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     : undefined;
   const state = selected ? deviceStatus(selected) : undefined;
   const needsPrepare = selected?.state === "needsPrepare";
+  // Scope asynchronous UI work to one visit, including A → B → A.
+  // Recording ownership stays with the page across those visits.
+  const view = useMemo(() => ({ active: false }), [workspace, selected?.deviceId]);
   const inspecting = inspectMode;
+  const snapshot = inspecting ? inspection : undefined;
+  const screenSize = snapshot?.width && snapshot.height ? snapshot : preview;
+  const canAct = !!selected && online && !frameBusy && !inspectionBusy && !preparingId &&
+    (inspecting
+      ? snapshot?.source === "live" && !snapshot.stale && !!snapshot.width && !!snapshot.height
+      : preview?.ready === true);
   const inspectionNodes = useMemo(
     () => inspection ? inspectorNodes(inspection.tree) : [],
     [inspection],
@@ -410,14 +410,21 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   // 画面上的点击换算成控件树坐标后,命中最深层控件并选中。
   function inspectAt(clientX: number, clientY: number) {
     if (!inspection) return;
-    const point = pointFromEvent(clientX, clientY);
+    const image = stage.current?.querySelector<HTMLImageElement>(".device-inspect-image");
+    if (!image) return;
+    const point = canvasPoint(clientX, clientY, image.getBoundingClientRect(),
+      [inspection.width, inspection.height], inspection.physicalSize);
     if (!point) return;
     const hit = hitTestNode(inspection.tree, point.x, point.y);
     if (hit) selectNode(hit.nodeId);
   }
 
-  useEffect(() => {
-    inspectionRequest.current++;
+  useLayoutEffect(() => {
+    view.active = true;
+    setPreparingId("");
+    setFrameBusy(false);
+    setInspectionBusy(false);
+    setText("");
     setInspectMode(false);
     setInspection(undefined);
     setSelectedNodeId("");
@@ -426,10 +433,11 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     setTreeQuery("");
     setPrepareError(undefined);
     setFrameError("");
-    setScreenSize({ width: 1080, height: 2340 });
+    setPreview(undefined);
     setRecordingTargetOpen(false);
     setHarmonySigning(undefined);
-  }, [workspace, selectedId]);
+    return () => { view.active = false; };
+  }, [view]);
 
   // Esc 退出检查模式并立即恢复直接操控;输入框里按 Esc 不抢占文本编辑。
   useEffect(() => {
@@ -445,34 +453,34 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }, [inspectMode]);
 
   useEffect(() => {
-    if (!inspecting || !selected || inspection || inspectionBusy ||
+    if (!inspecting || !selected || inspection || inspectionBusy || preparingId || frameBusy || inspectionError ||
         state?.label === "需要准备" || state?.label === "出错") return;
     void inspectTree();
-  }, [inspecting, selectedId, state?.label]);
+  }, [inspecting, view, state?.label, preparingId, frameBusy]);
 
   async function inspectTree() {
-    if (!selected || !online || inspectionBusy) return;
+    if (!view.active || !selected || !online || inspectionBusy || preparingId || frameBusy) return;
     const deviceId = selected.deviceId;
-    const request = ++inspectionRequest.current;
     setInspectionBusy(true);
     setInspectionError("");
     setInspectionErrorCode("");
     try {
       const observation = await observeDevice(workspace, deviceId, true);
+      if (!view.active) return;
       const source = screenshotSource(observation.screenshot);
       const dimensions = source ? await imageDimensions(source) : { width: 0, height: 0 };
-      if (request !== inspectionRequest.current) return;
-      const width = dimensions.width || screenSize.width;
-      const height = dimensions.height || screenSize.height;
-      if (dimensions.width && dimensions.height) setScreenSize(dimensions);
+      if (!view.active) return;
+      const { width, height } = dimensions;
       const tree = observation.tree ?? [];
+      setSelectedNodeId("");
       setInspection({
         appId: observation.appId,
         tree,
-        treeComplete: observation.tree !== undefined,
+        treeComplete: observation.treeComplete,
+        physicalSize: observation.physicalSize ?? [width, height],
         width,
         height,
-        image: source,
+        image: width && height ? source : undefined,
         capturedAt: observation.capturedAt ?? timestamp(),
         source: observation.source,
         stale: observation.stale,
@@ -495,22 +503,23 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       openToDepth(tree, 0);
       setExpandedIds(initial);
     } catch (reason) {
-      if (request === inspectionRequest.current) {
+      if (view.active) {
         setInspectionErrorCode(reason instanceof StudioError ? reason.code : "");
         setInspectionError(deviceErrorMessage(reason, selected, "界面树读取失败。"));
       }
     } finally {
-      if (request === inspectionRequest.current) setInspectionBusy(false);
+      if (view.active) setInspectionBusy(false);
     }
   }
 
   async function performPrepare() {
-    if (!selected || !online || preparingId) return;
+    if (!view.active || !selected || !online || preparingId || frameBusy || inspectionBusy) return;
     const deviceId = selected.deviceId;
     setPreparingId(deviceId);
     setPrepareError(undefined);
     try {
       const result = await prepareDevice(workspace, deviceId);
+      if (!view.active) return;
       const outcome = result && typeof result === "object"
         ? result as { ok?: boolean; reason?: string }
         : undefined;
@@ -524,16 +533,21 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         throw new StudioError(code, reason);
       }
       await refreshDevices();
+      if (!view.active) return;
+      setInspection(undefined);
+      setSelectedNodeId("");
+      setInspectionError("");
+      setFrameRevision(value => value + 1);
       toast("设备已准备", "ok");
-      if (inspecting) void inspectTree();
     } catch (reason) {
+      if (!view.active) return;
       setPrepareError({
         deviceId,
         message: deviceErrorMessage(reason, selected, "准备失败。"),
         diagnostic: diagnosePrepare(reason, selected),
       });
     } finally {
-      setPreparingId("");
+      if (view.active) setPreparingId("");
     }
   }
 
@@ -647,78 +661,24 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }
 
   async function act(params: Record<string, unknown>) {
-    if (!selected || !online || frameBusy) return false;
+    if (!view.active || !selected || !canAct) return false;
     setFrameBusy(true);
     setFrameError("");
     try {
       const result = await actOnDevice(workspace, selected.deviceId, params);
+      if (!view.active) return false;
       const outcome = result && typeof result === "object" ? result as { ok?: boolean } : undefined;
       if (outcome?.ok === false) throw new Error("设备没有执行这次操作。");
       setInspection(undefined);
       setSelectedNodeId("");
-      if (inspecting) void inspectTree();
+      setInspectionError("");
       return true;
     } catch (reason) {
-      setFrameError(deviceErrorMessage(reason, selected, "设备操作失败。"));
+      if (view.active) setFrameError(deviceErrorMessage(reason, selected, "设备操作失败。"));
       return false;
     } finally {
-      setFrameBusy(false);
+      if (view.active) setFrameBusy(false);
     }
-  }
-
-  function pointFromEvent(clientX: number, clientY: number) {
-    const media = stage.current?.querySelector<HTMLElement>(".preview-media");
-    if (!media) return null;
-    const rect = media.getBoundingClientRect();
-    return canvasPoint(clientX, clientY, rect, [screenSize.width, screenSize.height]);
-  }
-
-  function pointerDown(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0 || inspecting) return;
-    const point = pointFromEvent(event.clientX, event.clientY);
-    if (!point) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    gesture.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      startedAt: performance.now(),
-      point,
-    };
-  }
-
-  function pointerUp(event: ReactPointerEvent<HTMLDivElement>) {
-    const active = gesture.current;
-    if (!active || active.pointerId !== event.pointerId) return;
-    gesture.current = undefined;
-    event.preventDefault();
-    try {
-      if (event.currentTarget.hasPointerCapture(event.pointerId))
-        event.currentTarget.releasePointerCapture(event.pointerId);
-    } catch {
-      // The operation itself is not replayed when pointer capture is already gone.
-    }
-    const end = pointFromEvent(event.clientX, event.clientY);
-    if (!end) return;
-    const distance = Math.hypot(event.clientX - active.startX, event.clientY - active.startY);
-    const elapsed = performance.now() - active.startedAt;
-    if (distance < 8) {
-      void act(elapsed >= 550
-        ? { action: "longPress", x: active.point.x, y: active.point.y }
-        : { action: "tap", x: active.point.x, y: active.point.y });
-    } else {
-      void act({
-        action: "swipe",
-        x: active.point.x,
-        y: active.point.y,
-        to: `${end.x},${end.y}`,
-      });
-    }
-  }
-
-  function cancelGesture() {
-    gesture.current = undefined;
   }
 
   function tapSelectedNode() {
@@ -733,6 +693,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       setInspectMode(false);
       return;
     }
+    setInspectionError("");
     setInspectMode(true);
     setPanel("inspect");
     setSidePanelOpen(true);
@@ -903,7 +864,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                 size="sm"
                 variant="secondary"
                 icon={<RefreshCw size={15} strokeWidth={1.75} />}
-                disabled={!selected || !online || inspectionBusy}
+                disabled={!selected || !online || inspectionBusy || !!preparingId || frameBusy}
                 onClick={() => void inspectTree()}
               >
                 {inspectionBusy ? "读取中..." : "刷新界面"}
@@ -912,7 +873,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={!selectedNode || !online || frameBusy}
+                  disabled={!selectedNode || !canAct}
                   onClick={tapSelectedNode}
                 >
                   点击所选
@@ -1176,7 +1137,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   size="sm"
                   variant={needsPrepare ? "primary" : "secondary"}
                   icon={<Cable size={15} strokeWidth={1.75} />}
-                  disabled={!selected || !online || !!preparingId}
+                  disabled={!selected || !online || !!preparingId || inspectionBusy || frameBusy}
                   disabledReason={!selected
                     ? "先选择设备"
                     : !online
@@ -1307,7 +1268,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                 <>
                   <div
                     className={"device-live-frame" + (inspecting ? " is-inspecting" : "")}
-                    style={{ aspectRatio: `${screenSize.width} / ${screenSize.height}` }}
+                    style={{ aspectRatio: screenSize ? `${screenSize.width} / ${screenSize.height}` : "9 / 19.5" }}
                   >
                     {inspecting && (
                       <span className="device-inspect-badge" role="status">
@@ -1353,28 +1314,19 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                         )}
                       </div>
                     ) : (
-                      <>
-                        <Preview
-                          key={`${workspace}:${selected.deviceId}:${frameRevision}`}
-                          workspace={workspace}
-                          deviceId={selected.deviceId}
-                          onGeometry={(width, height) => setScreenSize({ width, height })}
-                        />
-                        <div
-                          className={"device-touch-surface" + (inspecting ? " is-disabled" : "")}
-                          tabIndex={inspecting ? -1 : 0}
-                          aria-label="设备操作画面,点击、滑动或长按"
-                          onPointerDown={pointerDown}
-                          onPointerUp={pointerUp}
-                          onPointerCancel={cancelGesture}
-                          onLostPointerCapture={cancelGesture}
-                        />
-                      </>
+                      <Preview
+                        key={`${workspace}:${selected.deviceId}:${frameRevision}`}
+                        workspace={workspace}
+                        deviceId={selected.deviceId}
+                        onGeometry={setPreview}
+                        onAction={canAct && !inspecting ? act : undefined}
+                      />
                     )}
                     {frameBusy && <span className="device-frame-busy">正在操作...</span>}
                   </div>
                   <p className="device-frame-caption">
-                    {selected.name || platformLabel(selected.platform)} · {screenSize.width} × {screenSize.height}
+                    {selected.name || platformLabel(selected.platform)}
+                    {screenSize && ` · ${screenSize.width} × ${screenSize.height}`}
                     {inspecting ? " · 检查模式" : ""}
                     {inspecting && inspection?.source === "run-evidence"
                       ? ` · 证据快照 ${formatCaptureTime(inspection.capturedAt)}`
@@ -1398,20 +1350,20 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   onChange={event => setText(event.target.value)}
                   placeholder="输入文字后发送到当前设备"
                   aria-label="要输入的文字"
-                  disabled={!selected || !online || frameBusy}
+                  disabled={!canAct}
                 />
-                <Button size="sm" type="submit" disabled={!selected || !online || frameBusy || !text.trim()}>
+                <Button size="sm" type="submit" disabled={!canAct || !text.trim()}>
                   发送
                 </Button>
               </form>
               <div className="device-key-row" aria-label="设备按键">
-                <Button size="sm" variant="ghost" disabled={!selected || frameBusy} onClick={() => void act({ action: "back" })}>
+                <Button size="sm" variant="ghost" disabled={!canAct} onClick={() => void act({ action: "back" })}>
                   <ArrowLeft size={14} strokeWidth={1.75} /> 返回
                 </Button>
-                <Button size="sm" variant="ghost" disabled={!selected || frameBusy} onClick={() => void act({ action: "home" })}>
+                <Button size="sm" variant="ghost" disabled={!canAct} onClick={() => void act({ action: "home" })}>
                   <House size={14} strokeWidth={1.75} /> 主页
                 </Button>
-                <Button size="sm" variant="ghost" disabled={!selected || frameBusy} onClick={() => void act({ action: "key", key: "Enter" })}>
+                <Button size="sm" variant="ghost" disabled={!canAct} onClick={() => void act({ action: "key", key: "Enter" })}>
                   <CornerDownLeft size={14} strokeWidth={1.75} /> 回车
                 </Button>
               </div>

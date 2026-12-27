@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,14 +22,16 @@ func parameterFlag(key string, schema map[string]any) string {
 	return strings.ToLower(camelBoundary.ReplaceAllString(key, "${1}-${2}"))
 }
 
-func selectorFlag(key string) string {
-	switch key {
-	case "deviceId":
-		return "device"
-	case "appId":
-		return "app"
+func selectorFlag(key string, props map[string]any) string {
+	if key != "deviceId" && key != "appId" {
+		return ""
 	}
-	return ""
+	// The method's own --app descriptor takes precedence over an alias.
+	short := strings.TrimSuffix(key, "Id")
+	if _, exists := props[short]; exists {
+		return ""
+	}
+	return short
 }
 
 func catalogMethod(args []string) (string, int) {
@@ -49,7 +50,13 @@ func catalogMethod(args []string) (string, int) {
 	return best, count
 }
 
-func jsonArgument(raw string) (map[string]any, error) {
+func jsonArgument(args []string) (map[string]any, error) {
+	flag, raw, assigned := strings.Cut(args[0], "=")
+	if !assigned && len(args) == 2 {
+		raw = args[1]
+	} else if !assigned || len(args) != 1 {
+		return nil, fmt.Errorf("%s requires a single final object", flag)
+	}
 	body := []byte(raw)
 	if strings.HasPrefix(raw, "@") {
 		path := strings.TrimPrefix(raw, "@")
@@ -59,14 +66,12 @@ func jsonArgument(raw string) (map[string]any, error) {
 		var err error
 		body, err = os.ReadFile(path)
 		if err != nil {
-			return nil, fmt.Errorf("--json could not read %s", path)
+			return nil, fmt.Errorf("%s could not read %s", flag, path)
 		}
 	}
-	decoder := json.NewDecoder(strings.NewReader(string(body)))
-	decoder.UseNumber()
 	var params map[string]any
-	if decoder.Decode(&params) != nil || decoder.Decode(new(any)) != io.EOF || params == nil {
-		return nil, errors.New("--json requires exactly one JSON object")
+	if contracts.DecodeJSON(body, &params) != nil || params == nil {
+		return nil, fmt.Errorf("%s requires exactly one JSON object", flag)
 	}
 	return params, nil
 }
@@ -109,9 +114,7 @@ func flagValue(flag string, definition map[string]any, raw string) (any, error) 
 		}
 	}
 	var value any
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	decoder.UseNumber()
-	if decoder.Decode(&value) != nil || decoder.Decode(new(any)) != io.EOF {
+	if contracts.DecodeJSON([]byte(raw), &value) != nil {
 		return nil, fmt.Errorf("flag needs a JSON value: %s", flag)
 	}
 	return value, nil
@@ -126,32 +129,17 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 	params := map[string]any{}
 	for index := count; index < len(args); index++ {
 		flag := args[index]
-		if flag == "--json" || flag == "--params" {
-			if index+1 != len(args)-1 {
-				return method, nil, errors.New("--json must be the final argument")
+		name, _, _ := strings.Cut(flag, "=")
+		if name == "--json" || name == "--params" {
+			if index != count {
+				return method, nil, errors.New("use either field flags or a complete --json/--params object")
 			}
-			params, err := jsonArgument(args[index+1])
+			var err error
+			params, err = jsonArgument(args[index:])
 			if err != nil {
 				return method, nil, err
 			}
-			if err := contracts.Validate("method:"+method, params); err != nil {
-				return method, nil, errors.New("invalid parameters; use vilox help " + contracts.Methods[method].CLI)
-			}
-			return method, params, nil
-		}
-		if strings.HasPrefix(flag, "--json=") || strings.HasPrefix(flag, "--params=") {
-			if index+1 != len(args) {
-				return method, nil, errors.New("--json must be the final argument")
-			}
-			raw := flag[strings.IndexByte(flag, '=')+1:]
-			params, err := jsonArgument(raw)
-			if err != nil {
-				return method, nil, err
-			}
-			if err := contracts.Validate("method:"+method, params); err != nil {
-				return method, nil, errors.New("invalid parameters; use vilox help " + contracts.Methods[method].CLI)
-			}
-			return method, params, nil
+			break
 		}
 		if !strings.HasPrefix(flag, "--") || index+1 >= len(args) {
 			return method, nil, fmt.Errorf("unknown flag or missing value: %s", flag)
@@ -161,14 +149,17 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 		for candidate, raw := range props {
 			property := resolveCLIParameter(raw.(map[string]any), schema)
 			name := parameterFlag(candidate, property)
-			short := selectorFlag(candidate)
-			if flag == "--"+name || short != "" && (flag == "--"+short || flag == "--"+short+"-id") {
+			short := selectorFlag(candidate, props)
+			if flag == "--"+name || short != "" && flag == "--"+short {
 				key, definition = candidate, property
 				break
 			}
 		}
 		if key == "" {
 			return method, nil, fmt.Errorf("unknown flag: %s; use --json '<object>'", flag)
+		}
+		if _, exists := params[key]; exists {
+			return method, nil, fmt.Errorf("duplicate parameter: %s", flag)
 		}
 		index++
 		value, err := flagValue(flag, definition, args[index])
@@ -183,7 +174,11 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 	return method, params, nil
 }
 
-func catalogHelp(output io.Writer, args []string) error {
+func (opts cliOptions) catalogHelp(output io.Writer, args []string) error {
+	if len(args) > 0 && args[0] == "service" {
+		fmt.Fprint(output, serviceHelpText())
+		return nil
+	}
 	query := strings.Join(args, " ")
 	if query != "" {
 		if command, _ := catalogMethod(args); command != "" {
@@ -220,8 +215,8 @@ func catalogHelp(output io.Writer, args []string) error {
 					kind = "required"
 				}
 				label := "--" + parameterFlag(key, property)
-				if short := selectorFlag(key); short != "" {
-					label = "--" + short + ", --" + short + "-id"
+				if short := selectorFlag(key, props); short != "" {
+					label = "--" + short + ", " + label
 				}
 				typeText := fmt.Sprintf("%v", property["type"])
 				switch declared := property["type"].(type) {
@@ -250,7 +245,7 @@ func catalogHelp(output io.Writer, args []string) error {
 			if command == "run.start" {
 				fmt.Fprintln(output, "  --wait  wait until the run reaches a terminal status")
 			}
-			fmt.Fprintln(output, "  --json '{...}' accepts the complete parameter object.")
+			fmt.Fprintln(output, "  Use --json '{...}' or --params '{...}' instead of field flags for a complete parameter object.")
 			return nil
 		}
 	}
@@ -268,7 +263,7 @@ func catalogHelp(output io.Writer, args []string) error {
 	local := localCommandHelp(output, query)
 	var pluginLines []string
 	if query == "" || len(names) == 0 && !local {
-		pluginLines = pluginProjectionHelpLines(query)
+		pluginLines = opts.pluginProjectionHelpLines(query)
 	}
 	if len(names) == 0 && !local && len(pluginLines) == 0 {
 		return errors.New("INVALID_REQUEST: Unknown command; use vilox help")
@@ -301,7 +296,7 @@ func localCommandHelp(output io.Writer, query string) bool {
 		{"engine install", "vilox engine install --runtime DIR\n  Publish a verified payload directory into the local runtime state. Runs locally; use vilox update for download/verify/publish.\n"},
 		{"engine start", "vilox engine start [--runtime DIR] [--if-needed]\n  Escape hatch: start or reuse the Engine when automatic launch cannot recover it.\n"},
 		{"engine stop", "vilox engine stop [--drain] [--wait]\n  Escape hatch: stop the Engine explicitly; automatic launch leaves the stop in place.\n"},
-		{"service", "vilox service install | uninstall | status\n  Manage the login-resident Engine service (launchd). Runs locally; never contacts the Engine.\n"},
+		{"service", serviceHelpText()},
 		{"update", "vilox update [--runtime DIR]\n  Download, verify, stage and publish a payload locally, then nudge a running Engine to hand over. This is the only CLI command that downloads updates; vilox engine update is a nudge-only RPC.\n"},
 		{"device sign-setup", "vilox device sign-setup --platform harmony [--bundle dev.vilox.mobile] [--udid HEX64 ...] [--no-discover]\n  Acquire HarmonyOS debug signing material automatically: one browser login to the operator's own Huawei developer account, then unattended keystore, certificate, device registration and profile issuance. Writes ~/.vilox/device-signing.json. Runs locally; never contacts the Engine.\n"},
 		{"test", "vilox test ...\n  Alias of vilox run: vilox test start --json '{...}' equals vilox run start --json '{...}'.\n"},

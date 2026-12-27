@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 )
 
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
@@ -36,6 +39,16 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer root.Close()
+	if strings.HasPrefix(name, "cases/") {
+		data, err := orchestrator.BaselinePreview(root, name)
+		if err != nil {
+			http.Error(w, "candidate unavailable", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		http.ServeContent(w, r, path.Base(name), time.Time{}, bytes.NewReader(data))
+		return
+	}
 	file, err := root.Open(name)
 	if errors.Is(err, fs.ErrNotExist) && path.Base(name) == "device.log" {
 		file, err = root.Open(name + ".gz")
@@ -69,11 +82,17 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, info.Name(), modified, file)
 }
 
-// filePathAllowed limits served files to run evidence and exported
-// reproduction bundles. Both are artifacts Vilox itself writes; case sources,
-// mock data and other workspace files stay unreachable through this endpoint.
+// Only run artifacts, exported bundles and candidate previews are served.
 func filePathAllowed(name string) bool {
-	return fs.ValidPath(name) && (strings.HasPrefix(name, "runs/") || strings.HasPrefix(name, ".vilox/exports/"))
+	if !fs.ValidPath(name) {
+		return false
+	}
+	if strings.HasPrefix(name, "cases/") {
+		dir := path.Dir(name)
+		return path.Base(name) == "candidate.png" && strings.HasPrefix(path.Base(dir), "cand-") &&
+			path.Base(path.Dir(dir)) == "__baseline-candidates__"
+	}
+	return strings.HasPrefix(name, "runs/") || strings.HasPrefix(name, ".vilox/exports/")
 }
 
 func contentType(name string) string {

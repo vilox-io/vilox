@@ -517,6 +517,13 @@ func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash str
 	}
 	if err == nil {
 		err = n.writeMockScenes(state)
+		if err != nil && existing == nil {
+			// The scene rename failed. Undo only this creation before
+			// releasing the lock to an independent editor.
+			if removeErr := os.Remove(state.RuleFiles[rule.RuleID]); removeErr != nil {
+				err = fmt.Errorf("%w: cleanup incomplete: mock %s: %v", err, rule.RuleID, removeErr)
+			}
+		}
 	}
 	mockWriteMu.Unlock()
 	if err != nil {
@@ -531,7 +538,7 @@ func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash str
 	return result, nil
 }
 
-func (n *Netplane) DeleteMockRule(ctx context.Context, workspace, ruleID string) (contracts.MockAck, error) {
+func (n *Netplane) DeleteMockRule(ctx context.Context, workspace, ruleID, expectedHash string) (contracts.MockAck, error) {
 	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
 		return contracts.MockAck{}, err
 	}
@@ -551,6 +558,10 @@ func (n *Netplane) DeleteMockRule(ctx context.Context, workspace, ruleID string)
 	if index < 0 {
 		mockWriteMu.Unlock()
 		return contracts.MockAck{}, errors.New("NOT_FOUND")
+	}
+	if expectedHash != "" && state.RuleHashes[ruleID] != expectedHash {
+		mockWriteMu.Unlock()
+		return contracts.MockAck{}, errMockFileChanged
 	}
 	filePath := state.RuleFiles[ruleID]
 	state.Library.Rules = append(state.Library.Rules[:index], state.Library.Rules[index+1:]...)

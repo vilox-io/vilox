@@ -1,6 +1,5 @@
 import { StudioError } from "../../bridge";
-import { runFilePath } from "../../run-submission";
-import type { BaselineCandidate, BaselineDiff, BaselineSelector } from "./api";
+import type { BaselineDiff, BaselineSelector } from "./api";
 
 const BASELINE_ERRORS: Record<string, string> = {
   BASELINE_VARIANT_EXISTS: "该渲染档位已有正式基线，请确认差异后勾选允许替换再发布",
@@ -12,6 +11,11 @@ const BASELINE_ERRORS: Record<string, string> = {
   CASE_BASELINE_SCREENSHOT_INVALID: "该步骤没有可用截图",
   CASE_BASELINE_RUN_NOT_FINISHED: "运行尚未结束，不能采集",
   CASE_BASELINE_CASE_MISMATCH: "运行结果不属于这个用例",
+  CASE_BASELINE_PLATFORM_UNCONFIRMED: "原运行缺少设备平台证据，无法确认候选档位",
+  CASE_BASELINE_PLATFORM_MISMATCH: "候选档位与原运行设备平台不一致，请从原步骤重新采集",
+  CASE_BASELINE_APP_MISMATCH: "候选的原应用与当前用例包不一致",
+  CASE_BASELINE_TREE_INVALID: "界面树与所选步骤不匹配",
+  BASELINE_AMBIGUOUS: "有多个同名基线，请填写完整位置",
   CASE_BASELINE_REF_INVALID: "基线标识无效",
   CASE_BASELINE_TARGET_TREE_UNAVAILABLE: "该步骤没有界面树，不能按组件采集",
   CASE_BASELINE_REPLACE_INVALID: "替换选项无效",
@@ -93,7 +97,7 @@ export function baselineCaptureSelectorError(kind: string, value: string): strin
 export function baselinePublishTargetError(edited: string, recorded?: string): string {
   const next = edited.trim();
   if (!next || next === (recorded ?? "").trim()) return "";
-  if (next.startsWith("/") || next.startsWith("..") || next.includes("/../") || next.startsWith("__baseline-candidates__")) {
+  if (next.startsWith("/") || next.startsWith("..") || next.includes("/../") || next.split("/").includes("__baseline-candidates__")) {
     return "基线位置无效，不能指向候选区或上级目录";
   }
   return "";
@@ -116,14 +120,4 @@ export function baselineProfileText(profile?: Record<string, unknown>, profileKe
   }
   const parts = [text(profile?.platform), size, themeLabel, profileKey?.trim() ?? ""].filter(Boolean);
   return parts.join(" · ") || "渲染档在采集后由引擎计算";
-}
-
-export function baselineSourcePreviewPath(candidate: BaselineCandidate | undefined): string {
-  const source = candidate?.source;
-  if (!source?.runId || !source.screenshot || !source.caseId || !source.deviceId || !source.attempt) return "";
-  return runFilePath(source.runId, {
-    caseId: source.caseId,
-    deviceId: source.deviceId,
-    attempt: source.attempt,
-  }, source.screenshot);
 }

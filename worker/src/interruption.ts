@@ -374,6 +374,7 @@ function errorCode(error: unknown): string {
 function missingTarget(error: unknown): boolean {
   if (!(error instanceof OpError)) return false;
   const details = error.details;
+  if (object(details) && details.effect === "unknown") return false;
   if (object(details) && object(details.act)) {
     return details.act.effect === "not_applied" &&
       MISSING_ACT_FAILURES.has(String(details.act.failure));

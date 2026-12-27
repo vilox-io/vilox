@@ -169,7 +169,12 @@ func (l *Lease) closeContext(ctx context.Context) error {
 		if l.closers[index] == nil {
 			continue
 		}
-		result = errors.Join(result, l.closers[index](ctx))
+		if err := l.closers[index](ctx); err != nil {
+			result = errors.Join(result, err)
+		} else {
+			// A sibling can fail and keep this lease active until shutdown.
+			l.closers[index] = nil
+		}
 	}
 	if result == nil {
 		l.closed = true

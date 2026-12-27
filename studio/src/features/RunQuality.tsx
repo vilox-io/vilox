@@ -130,7 +130,7 @@ function AssetRow({
             <code className="rq-path">{asset.path}</code>
           </strong>
           <small>
-            {[asset.appId, asset.runId && `最近覆盖 ${asset.cases} 个用例`].filter(Boolean).join(" · ")}
+            {[asset.appId || "应用归属未知", asset.runId && `最近覆盖 ${asset.cases} 个用例`].filter(Boolean).join(" · ")}
           </small>
         </span>
         <span className="rt-row-summary">

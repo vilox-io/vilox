@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -1103,22 +1104,20 @@ func evaluateLayoutSnapshot(observation contracts.Observation, request layoutReq
 		compareText = *request.CompareText
 	}
 	comparison := layoutSnapshotComparison{
-		compareText:      compareText,
-		tolerance:        request.Tolerance,
-		strictOrder:      request.StrictOrder,
-		siblingOrder:     request.SiblingOrder,
-		maxExtraNodes:    request.MaxExtraNodes,
-		maxMissingNodes:  request.MaxMissingNodes,
-		ignoredTextPaths: map[string]bool{},
+		compareText:  compareText,
+		tolerance:    request.Tolerance,
+		strictOrder:  request.StrictOrder,
+		siblingOrder: request.SiblingOrder,
 	}
-	comparison.compareNode(expected, actual, "$", true)
+	comparison.compareNode(expected, actual, "$")
 	facts.Differences = comparison.differences
 	facts.ExtraNodes = comparison.extraNodes
 	facts.MissingNodes = comparison.missingNodes
 	facts.ActualSnapshot = cloneSnapshotPointer(actual)
 	facts.ExpectedSnapshot = cloneSnapshotPointer(expected)
 	overBudget := comparison.extraNodes > request.MaxExtraNodes || comparison.missingNodes > request.MaxMissingNodes
-	if len(comparison.differences) != 0 || overBudget {
+	// Added and missing nodes stay in the evidence even when tolerated.
+	if overBudget || slices.ContainsFunc(facts.Differences, func(diff layoutDifference) bool { return diff.Field != "node" }) {
 		summary := fmt.Sprintf("differences=%d extra=%d missing=%d", len(comparison.differences), comparison.extraNodes, comparison.missingNodes)
 		facts.UnavailableReasons = []string{"LAYOUT_SNAPSHOT_MISMATCH:" + summary}
 		return layoutEvaluation{Facts: facts, Err: fmt.Errorf("LAYOUT_SNAPSHOT_MISMATCH:%s", summary)}
@@ -1142,24 +1141,20 @@ func cloneSnapshot(node layoutSnapshotNode) layoutSnapshotNode {
 }
 
 type layoutSnapshotComparison struct {
-	compareText      bool
-	tolerance        float64
-	strictOrder      bool
-	siblingOrder     bool
-	maxExtraNodes    int
-	maxMissingNodes  int
-	extraNodes       int
-	missingNodes     int
-	orderViolations  int
-	differences      []layoutDifference
-	ignoredTextPaths map[string]bool
+	compareText  bool
+	tolerance    float64
+	strictOrder  bool
+	siblingOrder bool
+	extraNodes   int
+	missingNodes int
+	differences  []layoutDifference
 }
 
 func (c *layoutSnapshotComparison) addDiff(path, field, reason string, expected, actual any) {
 	c.differences = append(c.differences, layoutDifference{Path: path, Field: field, Reason: reason, Expected: expected, Actual: actual})
 }
 
-func (c *layoutSnapshotComparison) compareNode(expected, actual layoutSnapshotNode, path string, root bool) {
+func (c *layoutSnapshotComparison) compareNode(expected, actual layoutSnapshotNode, path string) {
 	if c.compareText && expected.textKnown && !actual.ignoreText {
 		if !actual.textKnown {
 			c.addDiff(path, "text", "actual text fact unavailable", expected.Text, nil)
@@ -1192,59 +1187,45 @@ func (c *layoutSnapshotComparison) compareNode(expected, actual layoutSnapshotNo
 	} else if len(expected.Bounds) == 4 {
 		c.addDiff(path, "bounds", "actual bounds unavailable", expected.Bounds, nil)
 	}
-	c.compareChildren(expected.Children, actual.Children, path, root)
+	c.compareChildren(expected.Children, actual.Children, path)
 }
 
-func (c *layoutSnapshotComparison) compareChildren(expected, actual []layoutSnapshotNode, path string, root bool) {
+func (c *layoutSnapshotComparison) compareChildren(expected, actual []layoutSnapshotNode, path string) {
 	if len(expected) == 0 && len(actual) == 0 {
 		return
 	}
-	if c.strictOrder {
-		maxLen := len(expected)
-		if len(actual) > maxLen {
-			maxLen = len(actual)
-		}
-		for index := 0; index < maxLen; index++ {
-			childPath := fmt.Sprintf("%s.children[%d]", path, index)
-			if index >= len(expected) {
-				c.extraNodes++
-				c.addDiff(childPath, "node", "unexpected extra node", nil, snapshotLabel(actual[index]))
-				continue
-			}
-			if index >= len(actual) {
-				c.missingNodes++
-				c.addDiff(childPath, "node", "missing expected node", snapshotLabel(expected[index]), nil)
-				continue
-			}
-			c.compareNode(expected[index], actual[index], childPath, false)
+	// With an insertion or removal, compare the order of the retained
+	// siblings. Pairing by absolute index would shift every following node.
+	if c.strictOrder && len(expected) == len(actual) {
+		for index, child := range expected {
+			c.compareNode(child, actual[index], fmt.Sprintf("%s.children[%d]", path, index))
 		}
 		return
 	}
 	used := make([]bool, len(actual))
 	matchedIndices := []int{}
 	for expectedIndex, exp := range expected {
-		match := findMatchingActual(exp, actual, used)
+		match := c.findMatchingActual(exp, actual, used)
 		childPath := fmt.Sprintf("%s.children[%d]", path, expectedIndex)
 		if match < 0 {
-			c.missingNodes++
+			c.missingNodes += snapshotNodeCount(exp)
 			c.addDiff(childPath, "node", "missing expected node", snapshotLabel(exp), nil)
 			continue
 		}
 		used[match] = true
 		matchedIndices = append(matchedIndices, match)
-		c.compareNode(exp, actual[match], childPath, false)
+		c.compareNode(exp, actual[match], childPath)
 	}
 	for index, node := range actual {
 		if used[index] {
 			continue
 		}
-		c.extraNodes++
+		c.extraNodes += snapshotNodeCount(node)
 		c.addDiff(fmt.Sprintf("%s.children[extra:%d]", path, index), "node", "unexpected extra node", nil, snapshotLabel(node))
 	}
-	if c.siblingOrder {
+	if c.strictOrder || c.siblingOrder {
 		for index := 1; index < len(matchedIndices); index++ {
 			if matchedIndices[index] < matchedIndices[index-1] {
-				c.orderViolations++
 				c.addDiff(path+".children", "order", "siblings are out of order", index-1, index)
 				break
 			}
@@ -1256,36 +1237,36 @@ func snapshotLabel(node layoutSnapshotNode) map[string]any {
 	return map[string]any{"id": node.ID, "role": node.Role, "type": node.Type, "text": node.Text, "bounds": node.Bounds}
 }
 
-func snapshotIdentityKey(node layoutSnapshotNode) string {
-	if node.ID != "" {
-		return "id:" + node.ID
+func snapshotNodeCount(node layoutSnapshotNode) int {
+	count := 1
+	for _, child := range node.Children {
+		count += snapshotNodeCount(child)
 	}
-	return fmt.Sprintf("tr:%s|%s|%s", node.Role, node.Type, node.Text)
+	return count
 }
 
-func findMatchingActual(expected layoutSnapshotNode, actual []layoutSnapshotNode, used []bool) int {
-	wantKey := snapshotIdentityKey(expected)
+func (c *layoutSnapshotComparison) findMatchingActual(expected layoutSnapshotNode, actual []layoutSnapshotNode, used []bool) int {
+	first := -1
 	for index, candidate := range actual {
-		if used[index] {
+		if used[index] || candidate.ID != expected.ID {
 			continue
 		}
-		if snapshotIdentityKey(candidate) == wantKey {
+		if expected.ID != "" {
 			return index
 		}
-	}
-	// Anonymous container nodes often carry neither id nor text. Pair them
-	// positionally among remaining nodes so structure remains comparable.
-	if expected.ID == "" && expected.Role == "" && expected.Type == "" && expected.Text == "" {
-		for index, candidate := range actual {
-			if used[index] {
-				continue
-			}
-			if candidate.ID == "" && candidate.Role == "" && candidate.Type == "" && candidate.Text == "" {
-				return index
-			}
+		if candidate.Role != expected.Role || candidate.Type != expected.Type {
+			continue
+		}
+		// Prefer exact text when it matters. A renamed node still needs a
+		// field comparison, even if the node budgets allow a substitution.
+		if !c.compareText || candidate.ignoreText || !expected.textKnown || expected.Text == candidate.Text {
+			return index
+		}
+		if first < 0 {
+			first = index
 		}
 	}
-	return -1
+	return first
 }
 
 func layoutFactsJSON(facts layoutFacts) []byte {

@@ -7,8 +7,8 @@ import (
 )
 
 // checkNetwork asserts that a mock rule intercepted at least one request since
-// the attempt's flow window opened. The summary stream marks whether a flow
-// was mock-served; the matched rule identity only lives on the flow detail.
+// the attempt's flow window opened. Use the exact rule ID published by the
+// capture plane, independent of whether the body is still cached.
 func (o *Orchestrator) checkNetwork(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
@@ -19,21 +19,11 @@ func (o *Orchestrator) checkNetwork(ctx context.Context, c *cellRun, params map[
 	deadline := time.Now().Add(timeout)
 	for {
 		for _, flow := range o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
-			if !flow.Mock {
+			if !flow.Mock || rule != "" && flow.RuleID != rule {
 				continue
 			}
-			if rule == "" {
-				assertion.Actual = flow.FlowID
-				return stepOutcome{Assertion: assertion, Target: rule, Value: map[string]any{"status": "pass", "obligationId": id}}
-			}
-			detail, err := o.Net.Flow(c.workspaceID, flow.FlowID)
-			if err != nil {
-				continue
-			}
-			if detail.RuleID == rule {
-				assertion.Actual = flow.FlowID
-				return stepOutcome{Assertion: assertion, Target: rule, Value: map[string]any{"status": "pass", "obligationId": id}}
-			}
+			assertion.Actual = flow.FlowID
+			return stepOutcome{Assertion: assertion, Target: rule, Value: typedCheckResult(c, id, "network", "deterministic", "", "pass")}
 		}
 		if time.Now().After(deadline) {
 			assertion.Actual = "mock rule not served"

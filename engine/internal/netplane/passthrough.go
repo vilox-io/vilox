@@ -21,7 +21,7 @@ func upstreamTransport(tlsConfig *tls.Config) *http.Transport {
 	return &http.Transport{
 		Proxy: func(req *http.Request) (*url.URL, error) {
 			policy := currentSystemProxy(req.Context())
-			if systemProxyBypassed(req.URL.Hostname(), policy.exceptions) {
+			if policy.bypassed(req.URL.Hostname()) {
 				return nil, nil
 			}
 			return policy.forRequest(req)
@@ -31,15 +31,19 @@ func upstreamTransport(tlsConfig *tls.Config) *http.Transport {
 	}
 }
 
+const tunnelHandshakeTimeout = 10 * time.Second
+
 // dialTunnel opens a raw TCP path to address, through the Mac's upstream
 // HTTP proxy when one applies, without terminating TLS.
 func dialTunnel(ctx context.Context, address string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, tunnelHandshakeTimeout)
+	defer cancel()
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
 	}
 	policy := currentSystemProxy(ctx)
-	if systemProxyBypassed(host, policy.exceptions) {
+	if policy.bypassed(host) {
 		return dialDirect(ctx, address)
 	}
 	upstream := policy.https
@@ -72,11 +76,14 @@ func dialDirect(ctx context.Context, address string) (net.Conn, error) {
 // dialHTTPTunnel opens a raw TCP path to address through an upstream HTTP
 // proxy with CONNECT, without terminating TLS.
 func dialHTTPTunnel(ctx context.Context, upstream *url.URL, address string) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", upstream.Host)
+	conn, err := dialDirect(ctx, upstream.Host)
 	if err != nil {
 		return nil, err
 	}
+	// DialContext stops watching cancellation once TCP connects. Keep
+	// ownership through the response, then detach before returning the tunnel.
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	if _, err = io.WriteString(conn, "CONNECT "+address+" HTTP/1.1\r\nHost: "+address+"\r\n\r\n"); err != nil {
 		conn.Close()
 		return nil, err
@@ -87,10 +94,13 @@ func dialHTTPTunnel(ctx context.Context, upstream *url.URL, address string) (net
 		conn.Close()
 		return nil, err
 	}
-	response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		conn.Close()
+		response.Body.Close()
 		return nil, errors.New("UPSTREAM_PROXY_CONNECT_REJECTED: " + response.Status)
+	}
+	if !stop() {
+		return nil, ctx.Err()
 	}
 	return &bufferedConn{Conn: conn, reader: reader}, nil
 }

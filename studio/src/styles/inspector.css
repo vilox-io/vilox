@@ -192,6 +192,19 @@
   color: var(--device-frame-muted);
 }
 
+.device-touch-surface {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  touch-action: none;
+  cursor: crosshair;
+  outline: 0;
+}
+
+.device-touch-surface:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
 .device-live-reconnect {
   position: absolute;
   inset: 0;

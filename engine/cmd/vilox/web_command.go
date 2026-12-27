@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 	"encoding/json"
 	"errors"
 	"net"
@@ -10,18 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
-func webCommand(root, socket string, stateExplicit bool, args []string) int {
+func webCommand(launch runtimecontrol.Launch, args []string) int {
 	if len(args) != 1 || args[0] != "open" {
 		return usageError("vilox web open")
 	}
-	launch, err := runtimecontrol.NewLaunch(root, socket)
-	if err != nil {
-		writeCLIError(os.Stderr, err)
-		return 69
-	}
-	launch.StateExplicit = stateExplicit
 	ctx, cancel := runtimecontrol.StartupContext(context.Background())
 	defer cancel()
 	status, err := launch.EnsureStarted(ctx)

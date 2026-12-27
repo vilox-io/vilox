@@ -13,7 +13,8 @@
 - `device.prepare` 准备所选设备;进度事件(type 为 `device.prepare`)从
   `engine.events`(CLI/SSE)读取,返回 `{ok, reason}`。
 - `device.observe` 返回 `{screenshot(base64 JPEG), appId, source, stale, capturedAt}`,
-  `tree=true` 时附带界面树。设备未被运行占用时 `source=live`；被 run 占用时不再抢
+  `tree=true` 时附带可用的界面树和同次观察的 `physicalSize`。仅在 `treeComplete=true`、
+  确定命中一个节点且没有未知候选时才能确认唯一。设备未被运行占用时 `source=live`；被 run 占用时不再抢
   设备端 UI 读取槽，返回最近一次已校验执行证据帧并标 `source=run-evidence`、`stale=true`
   及 `observationId/runId/casePath/caseId`。执行中还没有证据帧会返回
   `DEVICE_OBSERVATION_EXECUTING`，含义是“设备正在执行用例，暂时没有可展示的执行证据快照”。
@@ -23,6 +24,9 @@
   `scroll` 用容器 `selector` 和手指方向 `direction`，`swipe` 用 `to: "x,y"`。
 - `device.screen` 返回实时画面地址 `{url, expiresAt, mode}`;`mode` 是
   `h264`(Android,scrcpy) 或 `screenshots`,该地址不是证据。
+  WebSocket 先发模式，二进制消息由 4 字节大端 JSON 头长度、UTF-8 头和原始载荷组成。
+  `inputWidth/inputHeight` 是同帧输入像素尺寸，缺失或为零时仅可查看。
+  H.264 在 `session` 时清空解码状态，在 `config` 后等 `key` 再解码。
   可用 `fps`、`maxSide` 限制帧率和尺寸。`device.logs` 返回设备日志 SSE 地址。
 - `app.list/install/uninstall/launch/stop` 直接管理 App。`app.install` 的
   `path` 是工作区相对路径,`appId` 缺省时从安装包推断。

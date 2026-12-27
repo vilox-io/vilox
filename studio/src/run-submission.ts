@@ -30,6 +30,7 @@ export type RunSummary = GeneratedRunSummary;
 export type RunPlan = GeneratedRun;
 
 export interface RunAssertion {
+  afterUnknownInput?: boolean;
   matcher?: string;
   negated?: boolean;
   id?: string;
@@ -46,6 +47,8 @@ export interface RunStep {
   nativeTiming?: NativeActTiming;
   nativeDiagnostics?: NativeActResult["diagnostics"];
   nativeEffect?: NativeActResult["effect"];
+  inputSent?: boolean;
+  inputPartial?: boolean;
   nativeTarget?: NativeActResult["target"];
   nativeAction?: string;
   finishedAt?: string;

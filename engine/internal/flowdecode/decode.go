@@ -30,6 +30,14 @@ func DecodeGRPCRequest(descriptorBase64, method string, raw []byte, encoding str
 	return decodeGRPC(descriptorBase64, method, raw, encoding, true)
 }
 
+func DecodeUnaryRequest(descriptorBase64, method string, payload []byte) (json.RawMessage, error) {
+	files, message, err := methodMessage(descriptorBase64, method, true)
+	if err != nil {
+		return nil, err
+	}
+	return messageJSON(files, message, payload)
+}
+
 func decodeGRPC(descriptorBase64, method string, raw []byte, encoding string, request bool) ([]json.RawMessage, error) {
 	files, message, err := methodMessage(descriptorBase64, method, request)
 	if err != nil {

@@ -97,6 +97,7 @@ async function loadAuthorModules(
   const out = resolve(outputPath);
   await workerIO(() => mkdir(dirname(out), { recursive: true }));
   const modulePath = out + ".collect.mjs";
+  const replays: NonNullable<Snapshot["replayInputs"]> = {};
   const r: Runtime = {
     mode: "collect",
     root,
@@ -167,9 +168,12 @@ async function loadAuthorModules(
                     "PROJECT_CONFIG_TEST_IMPORT_FORBIDDEN",
                   );
               }
-              const bytes =
-                await readFile(args.path);
-              const text = bytes.toString("utf8");
+              const text = await readFile(args.path, "utf8");
+              const file = relative(root, args.path);
+              if (!configurationOnly && text.includes("replay")) {
+                const { replayInputs } = await import("./replay-inputs.js");
+                replays[file] = replayInputs(file, text);
+              }
               const loader: Loader = /\.tsx$/.test(args.path)
                 ? "tsx"
                 : /\.jsx$/.test(args.path)
@@ -179,7 +183,7 @@ async function loadAuthorModules(
                     : "js";
               return {
                 contents:
-                  `globalThis[Symbol.for('dev.vilox.author.runtime')].currentFile=${JSON.stringify(relative(root, args.path))};\n` +
+                  `globalThis[Symbol.for('dev.vilox.author.runtime')].currentFile=${JSON.stringify(file)};\n` +
                   text,
                 loader,
               };
@@ -212,6 +216,7 @@ async function loadAuthorModules(
     out,
     r,
     bytes,
+    replays,
   };
 }
 
@@ -279,7 +284,7 @@ async function collectAuthored(
   frozenConfig = JSON.parse(
     JSON.stringify(frozenConfig, checkedConfigurationValue),
   );
-  const { out, r, bytes } = await loadAuthorModules(
+  const { out, r, bytes, replays } = await loadAuthorModules(
     input,
     outputPath,
     signal,
@@ -304,6 +309,7 @@ async function collectAuthored(
     bundle: Buffer.from(bytes).toString("base64"),
     manifest: r.tests.map(manifest),
     config: frozenConfig,
+    ...(Object.keys(replays).length ? { replayInputs: replays } : {}),
     ...snapshotInputRefs,
   };
   if (data.manifest.length === 0) throw new Error("No registered tests");

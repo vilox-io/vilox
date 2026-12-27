@@ -17,6 +17,7 @@ type traceHistory struct {
 	runs          map[string]*rundir.Run
 	inputs        map[string]map[string]string
 	registrations map[string]*registrationIndex
+	apps          map[string]map[string]string
 }
 
 func newTraceHistory(root string) *traceHistory {
@@ -25,7 +26,15 @@ func newTraceHistory(root string) *traceHistory {
 		runs:          make(map[string]*rundir.Run),
 		inputs:        make(map[string]map[string]string),
 		registrations: make(map[string]*registrationIndex),
+		apps:          make(map[string]map[string]string),
 	}
+}
+
+func (h *traceHistory) appID(run *rundir.Run, caseID string) string {
+	if h.apps[run.ID()] == nil {
+		h.apps[run.ID()] = run.Plan().CaseAppIDs()
+	}
+	return h.apps[run.ID()][caseID]
 }
 
 func (h *traceHistory) registration(run *rundir.Run) *registrationIndex {
@@ -168,22 +177,14 @@ func (h *traceHistory) comparableCell(current, candidate *rundir.Run, cell rundi
 	}
 	plan, currentPlan := candidate.Plan(), current.Plan()
 
-	appID := func(plan rundir.Plan) string {
-		for _, item := range plan.Cases {
-			if item.CaseID == cell.CaseID {
-				return item.AppID
-			}
-		}
-		return ""
-	}
-	id := appID(plan)
-	if id == "" || id != appID(currentPlan) {
+	id := h.appID(candidate, cell.CaseID)
+	if id == "" || id != h.appID(current, cell.CaseID) {
 		return rundir.CellResult{}, "目标应用不同或未记录"
 	}
 
 	device, found := snapshotDevice(plan, cell.DeviceID)
 	currentDevice, currentFound := snapshotDevice(currentPlan, cell.DeviceID)
-	if !found || !currentFound || !reflect.DeepEqual(device.App, currentDevice.App) ||
+	if !found || !currentFound ||
 		device.Platform != currentDevice.Platform || device.Kind != currentDevice.Kind ||
 		device.Model != currentDevice.Model || device.OSVersion != currentDevice.OSVersion {
 		return rundir.CellResult{}, "设备或应用绑定不同"
@@ -208,6 +209,10 @@ func (h *traceHistory) comparableCell(current, candidate *rundir.Run, cell rundi
 	}
 
 	var row rundir.CellResult
+	app := h.frozenCellApp(current, cell)
+	if app == nil || app.AppID != id || app.PackageID == "" {
+		return rundir.CellResult{}, "当前尝试缺少可核实的应用绑定"
+	}
 	attempts := map[int]bool{}
 	for _, item := range candidate.Results() {
 		if item.CaseID != cell.CaseID || item.DeviceID != cell.DeviceID {
@@ -217,6 +222,9 @@ func (h *traceHistory) comparableCell(current, candidate *rundir.Run, cell rundi
 		// are unstable evidence, not a clean reference.
 		if item.Status != rundir.StatusPassed || item.EvidenceIncomplete || item.Attempt < 1 || attempts[item.Attempt] {
 			return rundir.CellResult{}, "该格没有全部通过的稳定尝试"
+		}
+		if previous := h.frozenCellApp(candidate, item); previous == nil || *previous != *app {
+			return rundir.CellResult{}, "应用绑定不同或未记录"
 		}
 		attempts[item.Attempt] = true
 		if item.Attempt >= row.Attempt {

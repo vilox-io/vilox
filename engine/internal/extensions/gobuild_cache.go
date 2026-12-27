@@ -9,12 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
 )
 
@@ -54,76 +54,6 @@ func goPluginBuildEnvironment() []string {
 		"GOTOOLCHAIN": "local",
 		"GOWORK":      "off",
 	}, nil)
-}
-
-func copyGoPluginSourceSnapshot(ctx context.Context, sourceDir, targetDir string) (string, error) {
-	sourceRoot, err := filepath.EvalSymlinks(sourceDir)
-	if err != nil {
-		return "", err
-	}
-	source, err := os.OpenRoot(sourceRoot)
-	if err != nil {
-		return "", err
-	}
-	defer source.Close()
-	hash := sha256.New()
-	err = filepath.WalkDir(sourceRoot, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(sourceRoot, path)
-		if err != nil {
-			return err
-		}
-		if rel == "." {
-			return nil
-		}
-		if !filepath.IsLocal(rel) {
-			return fmt.Errorf("PLUGIN_SOURCE_PATH_INVALID: %s", rel)
-		}
-		if entry.Name() == ".git" {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if entry.IsDir() {
-			return os.MkdirAll(filepath.Join(targetDir, rel), 0700)
-		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
-		input, err := source.Open(rel)
-		if err != nil {
-			return err
-		}
-		return copyGoPluginSnapshotFile(input, filepath.Join(targetDir, rel), rel, hash)
-	})
-	if err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
-}
-
-func copyGoPluginSnapshotFile(input *os.File, destination, relativePath string, digest io.Writer) error {
-	info, err := input.Stat()
-	if err != nil {
-		return errors.Join(err, input.Close())
-	}
-	if !info.Mode().IsRegular() {
-		return errors.Join(errors.New("PLUGIN_REGULAR_FILE_REQUIRED"), input.Close())
-	}
-	if _, err = io.WriteString(digest, filepath.ToSlash(relativePath)+"\x00"); err != nil {
-		return errors.Join(err, input.Close())
-	}
-	err = copyFile(destination, io.TeeReader(input, digest), info.Mode())
-	if err == nil {
-		_, err = digest.Write([]byte{0})
-	}
-	return errors.Join(err, input.Close())
 }
 
 func readGoBuildEnv(ctx context.Context, goPath, workDir string, environment []string) ([]byte, error) {
@@ -211,7 +141,7 @@ func goBuildCacheReady(cacheDir, entrypoint string) bool {
 		return false
 	}
 	packageDir := filepath.Join(cacheDir, "pkg")
-	if _, err := ReadManifest(packageDir); err != nil {
+	if _, err := readInstallManifest(packageDir, contracts.CommandNamespaces()); err != nil {
 		return false
 	}
 	return executableRegular(filepath.Join(packageDir, entrypoint))

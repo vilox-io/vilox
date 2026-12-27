@@ -2,6 +2,7 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -70,6 +71,14 @@ func inspectRunInputs(ctx context.Context, root string, run *rundir.Run) (map[st
 	reachable := map[string]inputDependencies{}
 	owned := map[string]bool{}
 	if len(differences) > 0 {
+		// Only static references can be attributed to one entry. Registration
+		// reads belong to the whole bundle, including in older snapshots.
+		var snapshot workersup.Snapshot
+		if data, err := os.ReadFile(rundir.InputsSnapshotPath(run.Dir())); err == nil {
+			if json.Unmarshal(data, &snapshot) != nil {
+				snapshot.ReplayInputs = nil
+			}
+		}
 		for entry := range result {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -77,7 +86,7 @@ func inspectRunInputs(ctx context.Context, root string, run *rundir.Run) (map[st
 			if states[entry] == "" {
 				continue
 			}
-			deps := archivedDependencies(archive, entry)
+			deps := archivedDependencies(archive, entry, snapshot.ReplayInputs)
 			reachable[entry] = deps
 			for name := range deps.files {
 				owned[name] = true
@@ -276,11 +285,11 @@ func (deps inputDependencies) usesMock(path string, changed map[string]bool) boo
 	})
 }
 
-func archivedDependencies(archive, entry string) inputDependencies {
+func archivedDependencies(archive, entry string, replays map[string]contracts.ReplayInputs) inputDependencies {
 	if archive == "" {
 		return inputDependencies{}
 	}
-	collection, err := collectRunInputs(archive, []string{entry}, workersup.Definition{})
+	collection, err := collectRunInputs(archive, []string{entry}, workersup.Definition{ReplayInputs: replays})
 	if err != nil {
 		return inputDependencies{}
 	}

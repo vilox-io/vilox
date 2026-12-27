@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sync"
 	"syscall"
 	"time"
 
@@ -16,12 +15,6 @@ import (
 
 var ErrWorkerSupervisorClosed = errors.New("WORKER_SUPERVISOR_CLOSED")
 
-type laneSlot struct {
-	guard   chan struct{}
-	worker  *workerLane
-	envHash string
-}
-
 type workerLane struct {
 	cmd       *exec.Cmd
 	control   *os.File
@@ -29,7 +22,6 @@ type workerLane struct {
 	faults    chan error
 	done      chan struct{}
 	waited    chan struct{}
-	stopOnce  sync.Once
 }
 
 func (s *Supervisor) runtimePaths() (string, string, error) {
@@ -47,43 +39,12 @@ func (s *Supervisor) runtimePaths() (string, string, error) {
 	return node, bootstrap, nil
 }
 
-func (s *Supervisor) lane(ctx context.Context, key string) (*laneSlot, func(), error) {
-	s.poolMu.Lock()
-	if s.poolClosed {
-		s.poolMu.Unlock()
-		return nil, nil, ErrWorkerSupervisorClosed
-	}
-	if s.lanes == nil {
-		s.lanes = map[string]*laneSlot{}
-	}
-	slot := s.lanes[key]
-	if slot == nil {
-		slot = &laneSlot{guard: make(chan struct{}, 1)}
-		s.lanes[key] = slot
-	}
-	s.poolMu.Unlock()
-	select {
-	case slot.guard <- struct{}{}:
-	case <-ctx.Done():
-		return nil, nil, ctx.Err()
-	}
-	release := func() { <-slot.guard }
-	s.poolMu.Lock()
-	closed := s.poolClosed
-	s.poolMu.Unlock()
-	if closed {
-		release()
-		return nil, nil, ErrWorkerSupervisorClosed
-	}
-	if err := ctx.Err(); err != nil {
-		release()
-		return nil, nil, err
-	}
-	return slot, release, nil
-}
-
 func (s *Supervisor) deviceExecution(ctx context.Context, deviceID string) (func(), error) {
 	s.deviceMu.Lock()
+	if s.closed {
+		s.deviceMu.Unlock()
+		return nil, ErrWorkerSupervisorClosed
+	}
 	if s.deviceLane == nil {
 		s.deviceLane = map[string]chan struct{}{}
 	}
@@ -95,13 +56,25 @@ func (s *Supervisor) deviceExecution(ctx context.Context, deviceID string) (func
 	s.deviceMu.Unlock()
 	select {
 	case guard <- struct{}{}:
-		return func() { <-guard }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	release := func() { <-guard }
+	s.deviceMu.Lock()
+	closed := s.closed
+	s.deviceMu.Unlock()
+	if closed {
+		release()
+		return nil, ErrWorkerSupervisorClosed
+	}
+	if err := ctx.Err(); err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
 }
 
-func (s *Supervisor) startLane(ctx context.Context, values map[string]string) (*workerLane, error) {
+func (s *Supervisor) startLane(values map[string]string) (*workerLane, error) {
 	node, bootstrap, err := s.runtimePaths()
 	if err != nil {
 		return nil, err
@@ -171,7 +144,6 @@ func (s *Supervisor) startLane(ctx context.Context, values map[string]string) (*
 	}()
 	go func() {
 		defer close(lane.done)
-		defer controlW.Close()
 		defer outputR.Close()
 		defer resultR.Close()
 		_ = cmd.Wait()
@@ -183,24 +155,21 @@ func (s *Supervisor) startLane(ctx context.Context, values map[string]string) (*
 }
 
 func (lane *workerLane) stop() {
-	lane.stopOnce.Do(func() {
+	// Unblock Node's pending fd 3 read before requesting process exit.
+	_ = lane.control.Close()
+	select {
+	case <-lane.waited:
+	default:
+		_ = processgroup.Signal(lane.cmd.Process.Pid, syscall.SIGTERM)
+		timer := time.NewTimer(250 * time.Millisecond)
+		defer timer.Stop()
 		select {
 		case <-lane.waited:
-			return
-		default:
+		case <-timer.C:
+			_ = processgroup.Signal(lane.cmd.Process.Pid, syscall.SIGKILL)
 		}
-		_ = processgroup.Signal(lane.cmd.Process.Pid, syscall.SIGTERM)
-		go func() {
-			timer := time.NewTimer(250 * time.Millisecond)
-			defer timer.Stop()
-			select {
-			case <-lane.waited:
-				return
-			case <-timer.C:
-				_ = processgroup.Signal(lane.cmd.Process.Pid, syscall.SIGKILL)
-			}
-		}()
-	})
+	}
+	<-lane.done
 }
 
 func (s *Supervisor) executeLane(ctx context.Context, d Definition, snapshot, workspaceRoot, testID, attemptID, deviceID, platform, runtimeKind, workspace, appID string, timeout time.Duration) (map[string]any, error) {
@@ -211,33 +180,12 @@ func (s *Supervisor) executeLane(ctx context.Context, d Definition, snapshot, wo
 		return nil, workerContextError(ctx, err)
 	}
 	defer releaseDevice()
-	laneKey := deviceID + "\x00" + workspace
-	slot, release, err := s.lane(ctx, laneKey)
+	// The device slot survives, but JS listeners, timers and process.env belong
+	// to this attempt. Join the process before handing the slot to another one.
+	lane, err := s.startLane(d.Env)
 	if err != nil {
 		return nil, workerContextError(ctx, err)
 	}
-	defer release()
-	if slot.worker != nil {
-		select {
-		case <-slot.worker.done:
-			slot.worker = nil
-		default:
-		}
-	}
-	if slot.worker != nil && slot.envHash != d.EnvHash {
-		slot.worker.stop()
-		<-slot.worker.done
-		slot.worker = nil
-	}
-	if slot.worker == nil {
-		slot.worker, err = s.startLane(ctx, d.Env)
-		slot.envHash = d.EnvHash
-		if err != nil {
-			slot.envHash = ""
-			return nil, workerContextError(ctx, err)
-		}
-	}
-	lane := slot.worker
 	deadline, _ := ctx.Deadline()
 	request := map[string]any{"deadlineEpochMs": deadline.UnixMilli(), "type": "attempt", "attemptId": attemptID, "testId": testID, "snapshotPath": snapshot, "workspaceRoot": workspaceRoot, "deviceId": deviceID, "platform": platform, "runtimeKind": runtimeKind, "workspaceId": workspace, "appId": appID, "socket": s.Socket}
 	err = writeWorkerFrame(lane.control, request)
@@ -256,17 +204,7 @@ func (s *Supervisor) executeLane(ctx context.Context, d Definition, snapshot, wo
 	if err == nil && (frame["type"] != "attemptResult" || frame["attemptId"] != attemptID) {
 		err = errors.New("WORKER_INVALID_RESULT")
 	}
-	// Cancellation wins even if a result and the cancellation became ready
-	// together. A canceled attempt never leaves its producer lane reusable.
-	if ctx.Err() != nil {
-		err = ctx.Err()
-	}
-	if err != nil {
-		lane.stop()
-		<-lane.done
-		slot.worker = nil
-		slot.envHash = ""
-	}
+	lane.stop()
 	result, _ := frame["result"].(map[string]any)
 	if err == nil {
 		if code, _ := frame["error"].(string); code != "" {
@@ -293,32 +231,19 @@ func workerContextError(ctx context.Context, err error) error {
 	return err
 }
 
-// Close joins every owned lane.
+// Close prevents new attempts and waits for the active device slots to drain.
 func (s *Supervisor) Close(ctx context.Context) error {
-	s.poolMu.Lock()
-	s.poolClosed = true
-	slots := make([]*laneSlot, 0, len(s.lanes))
-	for _, slot := range s.lanes {
-		slots = append(slots, slot)
-	}
-	s.poolMu.Unlock()
-	for _, slot := range slots {
+	s.deviceMu.Lock()
+	s.closed = true
+	guards := s.deviceLane
+	s.deviceMu.Unlock()
+	for _, guard := range guards {
 		select {
-		case slot.guard <- struct{}{}:
+		case guard <- struct{}{}:
+			<-guard
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		lane := slot.worker
-		if lane != nil {
-			lane.stop()
-			select {
-			case <-lane.done:
-			case <-ctx.Done():
-				<-slot.guard
-				return ctx.Err()
-			}
-		}
-		<-slot.guard
 	}
 	return nil
 }

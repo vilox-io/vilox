@@ -112,7 +112,7 @@ func (c *Lifecycle) Status() Status {
 func (c *Lifecycle) QuietFor(settle time.Duration) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.inflight != 0 {
+	if c.instance.Phase != "ready" || c.inflight != 0 {
 		return false
 	}
 	if c.lastDone.IsZero() {

@@ -3,6 +3,7 @@ package agentloop
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -278,6 +279,53 @@ func RiskApproval(method string, params json.RawMessage) (kind, reason string) {
 		}
 	}
 	return "", ""
+}
+
+func methodParams(method string) map[string]any {
+	properties, _ := contracts.MethodSchema(method)["properties"].(map[string]any)
+	params, _ := properties["params"].(map[string]any)
+	return params
+}
+
+// Bind the target of this operation, never an unrelated top-level deviceId.
+// Optional device fields have distinct semantics. In particular capture.ca
+// without a device only reads the CA and run.rerun binds after remapping.
+func (s Session) bindToolTarget(method string, params map[string]any, plugin PluginReview) {
+	deviceID, app := s.Target.DeviceID, stringValue(s.Target.App)
+	if s.Screen != nil {
+		switch method {
+		case "device.act", "device.observe", "app.launch", "app.stop":
+			deviceID = firstNonEmpty(deviceID, s.Screen.DeviceID)
+			app = firstNonEmpty(app, s.Screen.AppID)
+		}
+		if _, supplied := params["observationId"]; !supplied && method == "device.act" {
+			params["observationId"] = s.Screen.ObservationID
+		}
+	}
+	required := stringSlice(methodParams(method)["required"])
+	if deviceID != "" {
+		bindDevice := slices.Contains(required, "deviceId") || plugin.UsesDevice ||
+			method == "capture.flows" || method == "capture.clear" || method == "agent.history"
+		if bindDevice && stringValue(params["deviceId"]) == "" {
+			params["deviceId"] = deviceID
+		}
+		if _, supplied := params["deviceIds"]; !supplied && slices.Contains(required, "deviceIds") {
+			params["deviceIds"] = []any{deviceID}
+		}
+	}
+	if stringValue(params["appId"]) != "" {
+		return
+	}
+	switch method {
+	case "app.launch", "app.stop", "app.uninstall", "plugin.invoke":
+		if app != "" && (method != "plugin.invoke" || plugin.UsesDevice) {
+			params["appId"] = app
+		}
+	case "case.list", "catalog.list", "run.start", "run.preflight":
+		if s.Target.AppID != "" {
+			params["appId"] = s.Target.AppID
+		}
+	}
 }
 
 func ValidateTarget(method string, target Target, params json.RawMessage) error {

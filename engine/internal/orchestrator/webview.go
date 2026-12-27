@@ -115,8 +115,11 @@ func (o *Orchestrator) webInputOperation(ctx context.Context, c *cellRun, operat
 	if inputID == "" {
 		return stepOutcome{Err: errors.New("INPUT_ID_REQUIRED")}
 	}
-	stepCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	stepCtx, cancel := c.inputContext(ctx)
 	defer cancel()
+	// CDP and WebKit stop preflight on cancellation but drain a sent call.
+	stop := context.AfterFunc(c.execution, cancel)
+	defer stop()
 	target := operationTarget(operation, params)
 	sequence, err := c.nextSequence()
 	if err != nil {
@@ -136,19 +139,26 @@ func (o *Orchestrator) webInputOperation(ctx context.Context, c *cellRun, operat
 		Sequence:        sequence,
 		Operation:       operation,
 		Params:          wire,
-		TimeoutMs:       remainingTimeout(stepCtx, 15*time.Second).Milliseconds(),
 	}
 	anchor, err := o.webAnchor(stepCtx, c)
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}
-	receipt, err := o.WebViews.Execute(stepCtx, c.device, command, anchor)
-	if err != nil {
-		return stepOutcome{Target: target, Err: err}
+	if wire["anchorId"] != anchor.AnchorID {
+		return stepOutcome{Target: target, Err: webRejectionError("web context identity differs")}
 	}
-	switch receipt.Outcome {
-	case "native_settled_ok", "settled_ok":
-		return stepOutcome{Target: target, Value: contracts.NativeInput{
+	command.TimeoutMs, err = c.inputBudget(stepCtx, 0)
+	if err != nil {
+		return stepOutcome{Target: target, NativeEffect: "not_applied", Err: err}
+	}
+	receipt, sent, err := o.WebViews.Execute(stepCtx, c.device, command, anchor)
+	outcome := stepOutcome{Target: target, InputSent: sent, InputPartial: receipt.Partial, Err: err}
+	switch {
+	case err != nil && !sent:
+		outcome.NativeEffect = "not_applied"
+	case err == nil && !receipt.Partial && (receipt.Outcome == "native_settled_ok" || receipt.Outcome == "settled_ok"):
+		outcome.NativeEffect = "applied"
+		outcome.Value = contracts.NativeInput{
 			InputID:       inputID,
 			OwnerID:       c.runID,
 			DeviceID:      c.device.DeviceID,
@@ -165,12 +175,18 @@ func (o *Orchestrator) webInputOperation(ctx context.Context, c *cellRun, operat
 			SessionID:     c.device.SessionID,
 			Receipt:       receipt,
 			FinishedAt:    store.Now(),
-		}}
-	case "rejected_before_effect":
-		return stepOutcome{Target: target, Err: webRejectionError(receipt.TerminalBasis)}
+		}
+	case err == nil && !receipt.Partial && receipt.Outcome == "rejected_before_effect":
+		outcome.NativeEffect = "not_applied"
+		outcome.Err = webRejectionError(receipt.TerminalBasis)
 	default:
-		return stepOutcome{Target: target, Err: errors.New("WEB_INPUT_OUTCOME_UNKNOWN")}
+		outcome.NativeEffect = "unknown"
+		c.unsettledInput.Store(true)
+		if err == nil {
+			outcome.Err = errors.New("WEB_INPUT_OUTCOME_UNKNOWN")
+		}
 	}
+	return outcome
 }
 
 // Keep the public code stable. Renderer exceptions can include page data,
@@ -186,7 +202,7 @@ func webRejectionError(basis string) error {
 	if reason, ok := strings.CutPrefix(basis, "DOM precondition rejected: "); ok {
 		switch reason {
 		case "WEBVIEW_DOCUMENT_UNAVAILABLE", "CAPTURE_UNAVAILABLE", "TARGET_CAPTURE_INCOMPLETE",
-			"TARGET_REMOVED", "TARGET_NOT_ENABLED", "TARGET_NOT_RENDERED", "ROOT_OR_TARGET_NOT_VISIBLE",
+			"ROOT_CHANGED", "ROOT_AMBIGUOUS", "TARGET_CHANGED", "TARGET_REMOVED", "TARGET_NOT_ENABLED", "TARGET_NOT_RENDERED", "ROOT_OR_TARGET_NOT_VISIBLE",
 			"TARGET_COVERED", "NOT_EDITABLE":
 			return fmt.Errorf("INPUT_REJECTED: %s", reason)
 		}

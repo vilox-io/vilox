@@ -68,8 +68,8 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 			if err := p.Require(info.Scope, ws, false); err != nil {
 				return nil, err
 			}
-			if s.AdmissionFrozen() && blocksHandover(method) {
-				return nil, errors.New("ENGINE_UPDATE_HANDOVER")
+			if s.blocksHandover(method) {
+				return nil, orchestrator.ErrHandover
 			}
 			if method == "capture.start" || method == "capture.stop" {
 				if s.Net == nil {
@@ -89,10 +89,10 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 					return nil, err
 				}
 				result := map[string]any{
-					"tree": observation.Tree, "treeComplete": observation.TreeComplete,
+					"tree": observation.Tree, "treeComplete": observation.TreeComplete != nil && *observation.TreeComplete,
 					"appId": observation.AppID, "stale": observation.Stale,
 					"source": observation.Source, "capturedAt": observation.CapturedAt,
-					"systemForeground": systemForeground,
+					"systemForeground": systemForeground, "platform": observation.Platform,
 				}
 				if projection == contracts.ObserveCombined {
 					result["screenshot"] = base64.StdEncoding.EncodeToString(observation.Screenshot)
@@ -117,7 +117,7 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 		Generate: s.Model.GenerateActionJSON,
 		Decide:   s.Model.DecideActionJSON,
 	}
-	if boolean(r.Params, "background") && blocksHandover(r.Method) {
+	if boolean(r.Params, "background") && backgroundAgentTurn(r.Method) {
 		return s.startAgentTurn(ctx, service, r)
 	}
 	return dispatchAgent(ctx, service, r)
@@ -189,6 +189,14 @@ func dispatchAgent(ctx context.Context, service *agentloop.Service, r contracts.
 	}
 }
 
+func backgroundAgentTurn(method string) bool {
+	switch method {
+	case "agent.create", "agent.message", "agent.demonstrate", "agent.localInput", "agent.step", "agent.approve":
+		return true
+	}
+	return false
+}
+
 // Background turns own a lifecycle slot beyond the HTTP response. New turns
 // return after their first durable write. A steer on an active turn returns
 // once the running writer accepts it into its queue, while this worker stays
@@ -250,12 +258,12 @@ func (s *Server) reviewPluginAction(ctx context.Context, workspace, pluginID, ac
 		for _, action := range plugin.Actions {
 			if action.ID == actionID {
 				summary := fmt.Sprintf("调用 %s %s 的「%s」 (%s · %s)", plugin.Name, plugin.Version, action.Name, action.ID, action.Effect)
+				usesDevice := len(action.DeviceEndpoints) > 0 || action.DeclaresDevice()
 				return agentloop.PluginReview{
-					Version: plugin.Version,
-					Summary: summary,
-					RequiresDecide: extensions.ActionWriteLevel(action.Effect) ||
-						len(action.DeviceEndpoints) > 0 ||
-						orchestrator.ActionDeclaresDevice(action.Input),
+					Version:        plugin.Version,
+					Summary:        summary,
+					UsesDevice:     usesDevice,
+					RequiresDecide: extensions.ActionWriteLevel(action.Effect) || usesDevice,
 				}, nil
 			}
 		}

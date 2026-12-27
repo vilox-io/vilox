@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -117,6 +118,7 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 // effective options per test so a local override can stay unchanged.
 type registrationIndex struct {
 	project   string
+	config    map[string]any
 	workspace WorkspaceSnapshot
 	assertion time.Duration
 	scopes    map[string]any
@@ -136,6 +138,9 @@ func indexRegistration(def workersup.Definition) (*registrationIndex, error) {
 		index.project = project.Name
 	}
 	index.workspace = definitionWorkspaceSnapshot(def)
+	// Host membership is unordered. Sort the decoded copy once per registration.
+	slices.Sort(index.workspace.CaptureHosts)
+	index.config = def.Config
 	// The Worker materializes the test budget in Options, but the assertion
 	// budget and scope definitions remain in the frozen configuration.
 	run, _ := def.Config["run"].(map[string]any)
@@ -182,6 +187,13 @@ func (before *registrationIndex) sameOptions(after *registrationIndex, caseID, a
 		return false
 	}
 	old.Options.Reset, current.Options.Reset = nil, nil
+	// Compare the same effective network inputs used at dispatch. An explicit
+	// empty environment suppresses inherited overrides.
+	if !slices.Equal(before.workspace.CaptureHosts, after.workspace.CaptureHosts) {
+		return false
+	}
+	old.Options.Network.Environment = before.workspace.networkFor(old)
+	current.Options.Network.Environment = after.workspace.networkFor(current)
 	if !reflect.DeepEqual(old.Options, current.Options) {
 		return false
 	}
@@ -228,10 +240,13 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 			if deviceKnown && !runTestApplies(after.tests[item.CaseID], target) {
 				choice.Reasons = []string{"notApplicable"}
 			} else {
-				if registered && deviceKnown && !before.sameOptions(after, item.CaseID, out.AppID, target) {
+				// Older runs did not archive the set of capture targets. Comparing a
+				// missing set to today's targets cannot establish configuration drift.
+				comparable := registered && deviceKnown && before.workspace.CaptureHosts != nil
+				if comparable && !before.sameOptions(after, item.CaseID, out.AppID, target) {
 					choice.Reasons = append(choice.Reasons, "options")
 				}
-				markImpact(&choice, row, exists, inputs[item.Path], deviceKnown && registered)
+				markImpact(&choice, row, exists, inputs[item.Path], comparable)
 			}
 			out.Items = append(out.Items, choice)
 			if choice.Selected {

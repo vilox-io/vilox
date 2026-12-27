@@ -14,7 +14,6 @@ import {
 import { useStudio } from "../../StudioContext";
 import type {
   CatalogPlan,
-  CatalogPlanItem,
   ResourceBinding,
 } from "../../generated/protocol";
 import {
@@ -25,18 +24,20 @@ import {
   EmptyState,
   Field,
   Input,
+  Select,
   Skeleton,
   toast,
 } from "../../ui";
+import { planActionLabel } from "../catalog-plan";
 import { PublishWizard } from "../publish/PublishWizard";
 import {
   applyResourcePlan,
-  bindingAliases,
   bindingFor,
   loadResources,
   mountResource,
   planUnmountResource,
   resourceAliases,
+  resourceViews,
   resourcePlanBlockers,
   type ResourceCheck,
   type ResourceKind,
@@ -62,6 +63,7 @@ function emptySnapshot(workspaceId = ""): ResourceSnapshot {
 }
 
 function kindLabel(kind: ResourceKind) {
+  if (kind === "unknown") return "资源";
   if (kind === "code") return "代码";
   if (kind === "protocol") return "协议";
   if (kind === "knowledge") return "知识";
@@ -121,16 +123,6 @@ function policyExplanation(
   return "挂载时不固定提交；每次运行准备时从本次被测构建的资源映射解析提交，缺少映射会阻断运行。";
 }
 
-function planActionLabel(action: CatalogPlanItem["action"]) {
-  if (action === "remove") return "移除";
-  if (action === "upgrade") return "更新";
-  if (action === "mount") return "挂载";
-  if (action === "install") return "安装";
-  if (action === "publish") return "发布";
-  if (action === "keep") return "保持";
-  return "复用";
-}
-
 function sourceURL(repository: string) {
   const scp = /^git@([^:]+):(.+)$/.exec(repository);
   if (scp) return "https://" + scp[1] + "/" + scp[2].replace(/\.git$/, "");
@@ -149,8 +141,14 @@ function bindingPolicies(bindings: ResourceBinding[]) {
   return [...new Set(bindings.map(binding => binding.versionPolicy))];
 }
 
+function resourceStatus(resource: ResourceView) {
+  if (resource.bindings.length) return "已挂载";
+  return resource.installed ? "已选用" : "未挂载";
+}
+
 function resourcePolicySummary(resource: ResourceView) {
   if (!resource.bindings.length) {
+    if (resource.installed) return "无绑定";
     return resourcePolicyLabel(resource, resource.defaultVersionPolicy);
   }
   const policies = bindingPolicies(resource.bindings);
@@ -218,26 +216,16 @@ function resourceKey(resource: ResourceView) {
   return `${resource.entry.sourceId}/${resource.id}`;
 }
 
-function initialMountPolicy(resource?: ResourceView): ResourceVersionPolicy {
-  if (!resource || resource.inline) return "fixed";
-  const policies = bindingPolicies(resource.bindings);
-  return policies.length === 1 ? policies[0] : resource.defaultVersionPolicy;
-}
-
-function initialFixedRevision(
-  resource: ResourceView | undefined,
-  policy: ResourceVersionPolicy,
-) {
-  if (!resource || resource.inline || policy !== "fixed" || resource.bindings.length === 0) {
-    return "";
+function mountDrafts(resource?: ResourceView) {
+  if (!resource) return [];
+  if (!resource.bindings.length) {
+    return [{ input: resource.id, policy: resource.defaultVersionPolicy, fixedRevision: "" }];
   }
-  let revision = "";
-  for (const binding of resource.bindings) {
-    if (binding.versionPolicy !== "fixed" || !binding.resolvedRevision) return "";
-    if (revision && revision !== binding.resolvedRevision) return "";
-    revision = binding.resolvedRevision;
-  }
-  return revision;
+  return resource.bindings.map(binding => ({
+    input: binding.input,
+    policy: binding.versionPolicy,
+    fixedRevision: binding.versionPolicy === "fixed" ? binding.resolvedRevision ?? "" : "",
+  }));
 }
 
 function ResourceRow({
@@ -255,7 +243,7 @@ function ResourceRow({
   const mounted = resource.bindings.length > 0;
   const aliases = resourceAliases(resource);
   const aliasText = aliases.length <= 2
-    ? aliases.join("、")
+    ? aliases.join("、") || "无"
     : `${aliases.slice(0, 2).join("、")} +${aliases.length - 2}`;
   const revisionSummary = mountedRevisionSummary(resource);
   const hasUpdate = resource.check?.status === "update";
@@ -270,7 +258,7 @@ function ResourceRow({
           <Badge tone="muted">{kindLabel(resource.kind)}</Badge>
           <Badge tone="info">{resourcePolicySummary(resource)}</Badge>
           <Badge tone={mounted ? "ok" : "muted"}>
-            {mounted ? "已挂载" : "未挂载"}
+            {resourceStatus(resource)}
           </Badge>
           {resource.check && resource.check.status !== "current" && (
             <Badge
@@ -323,12 +311,17 @@ function ResourceRow({
         <Button variant="ghost" size="sm" onClick={onDetail}>
           详情
         </Button>
-        {mounted && (
+        {resource.installed && (
           <Button variant="ghost" size="sm" onClick={onUnmount}>
             取消挂载
           </Button>
         )}
-        <Button variant="secondary" size="sm" onClick={onMount}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={onMount}
+          disabledReason={resource.source.permission !== "readable" ? "资源来源不可用" : undefined}
+        >
           {hasUpdate
             ? "更新"
             : mounted
@@ -353,13 +346,16 @@ function MountDialog({
   onClose: () => void;
   onRefresh: () => void;
 }) {
-  const [policy, setPolicy] = useState<ResourceVersionPolicy>(() =>
-    initialMountPolicy(resource)
-  );
-  const [fixedRevision, setFixedRevision] = useState(() => {
-    const initialPolicy = initialMountPolicy(resource);
-    return initialFixedRevision(resource, initialPolicy);
-  });
+  const [drafts, setDrafts] = useState(() => mountDrafts(resource));
+  const [index, setIndex] = useState(0);
+  const draft = drafts[index];
+  const policy = draft?.policy;
+  const fixedRevision = draft?.fixedRevision ?? "";
+  function editDraft(change: Partial<typeof draft>) {
+    setDrafts(current => current.map((value, i) =>
+      i === index ? { ...value, ...change } : value
+    ));
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const bindingsKey = resource?.bindings
@@ -370,9 +366,8 @@ function MountDialog({
 
   useEffect(() => {
     if (!resource) return;
-    const nextPolicy = initialMountPolicy(resource);
-    setPolicy(nextPolicy);
-    setFixedRevision(initialFixedRevision(resource, nextPolicy));
+    setDrafts(mountDrafts(resource));
+    setIndex(0);
     setBusy(false);
     setError("");
   }, [
@@ -384,20 +379,17 @@ function MountDialog({
   ]);
 
   const updating = Boolean(resource && resource.bindings.length > 0);
-  const requiresCommit = Boolean(
-    resource && !resource.inline && policy === "fixed",
+  const invalidCommit = !resource?.inline && drafts.find(value =>
+    value.policy === "fixed" && !isFullCommit(value.fixedRevision.trim())
   );
 
   async function submit() {
-    if (!resource || !workspace || busy) return;
+    if (!resource || !workspace || busy || invalidCommit) return;
     setBusy(true);
     setError("");
     try {
-      const aliases = resource.bindings.length > 0
-        ? bindingAliases(resource.bindings)
-        : [resource.id];
-      const bindings = aliases.map(input =>
-        bindingFor(resource, policy, fixedRevision.trim(), input)
+      const bindings = drafts.map(value =>
+        bindingFor(resource, value.policy, value.fixedRevision, value.input)
       );
       await mountResource(workspace, resource, bindings);
       onRefresh();
@@ -431,13 +423,13 @@ function MountDialog({
             disabled={
               busy
               || !workspace
-              || (requiresCommit && !isFullCommit(fixedRevision.trim()))
+              || Boolean(invalidCommit)
             }
             disabledReason={
               !workspace
                 ? "先选择工作区"
-                : requiresCommit && !isFullCommit(fixedRevision.trim())
-                  ? "填写 40 或 64 位完整 SHA"
+                : invalidCommit
+                  ? `为 ${invalidCommit.input} 填写 40 或 64 位完整 SHA`
                   : undefined
             }
             onClick={() => void submit()}
@@ -492,6 +484,15 @@ function MountDialog({
             </p>
           ) : (
             <>
+              {drafts.length > 1 && (
+                <Field label="调整别名">
+                  <Select value={index} disabled={busy} onChange={event => setIndex(Number(event.target.value))}>
+                    {drafts.map((value, i) => (
+                      <option key={value.input} value={i}>{value.input}</option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
               <div className="resource-policy-options">
                 <label
                   className={
@@ -505,7 +506,7 @@ function MountDialog({
                     value="fixed"
                     checked={policy === "fixed"}
                     disabled={busy}
-                    onChange={() => setPolicy("fixed")}
+                    onChange={() => editDraft({ policy: "fixed" })}
                   />
                   <span>
                     <strong>固定提交</strong>
@@ -524,7 +525,7 @@ function MountDialog({
                     value="track-branch"
                     checked={policy === "track-branch"}
                     disabled={busy}
-                    onChange={() => setPolicy("track-branch")}
+                    onChange={() => editDraft({ policy: "track-branch" })}
                   />
                   <span>
                     <strong>跟踪分支</strong>
@@ -543,7 +544,7 @@ function MountDialog({
                     value="follow-build"
                     checked={policy === "follow-build"}
                     disabled={busy}
-                    onChange={() => setPolicy("follow-build")}
+                    onChange={() => editDraft({ policy: "follow-build" })}
                   />
                   <span>
                     <strong>跟随构建</strong>
@@ -561,7 +562,7 @@ function MountDialog({
                       value={fixedRevision}
                       placeholder="40 或 64 位 Git commit SHA"
                       disabled={busy}
-                      onChange={(event) => setFixedRevision(event.target.value)}
+                      onChange={(event) => editDraft({ fixedRevision: event.target.value })}
                     />
                   </Field>
                 </div>
@@ -595,9 +596,6 @@ function ResourceDetail({
   if (!resource) return null;
   const mounted = resource.bindings.length > 0;
   const policies = bindingPolicies(resource.bindings);
-  const policy = policies.length === 1
-    ? policies[0]
-    : resource.defaultVersionPolicy;
   const aliases = resourceAliases(resource);
   const revisionSummary = mountedRevisionSummary(resource);
   const hasUpdate = resource.check?.status === "update";
@@ -613,12 +611,16 @@ function ResourceDetail({
           <Button variant="secondary" onClick={onClose}>
             关闭
           </Button>
-          {mounted && (
+          {resource.installed && (
             <Button variant="ghost" onClick={onUnmount}>
               取消挂载
             </Button>
           )}
-          <Button variant="primary" onClick={onMount}>
+          <Button
+            variant="primary"
+            onClick={onMount}
+            disabledReason={resource.source.permission !== "readable" ? "资源来源不可用" : undefined}
+          >
             {hasUpdate
               ? "更新到工作区"
               : mounted
@@ -639,7 +641,7 @@ function ResourceDetail({
           <dd>{workspaceName}</dd>
           <dt>挂载别名</dt>
           <dd>
-            {aliases.map(alias => <code key={alias}>{alias}</code>)}
+            {aliases.length ? aliases.map(alias => <code key={alias}>{alias}</code>) : "无"}
             <span className="catalog-muted">
               {mounted ? "保留已有挂载别名" : "新建挂载默认使用资源 ID"}
             </span>
@@ -658,6 +660,12 @@ function ResourceDetail({
           </dd>
           <dt>目录修订</dt>
           <dd><code>{resource.entry.revision || "未声明"}</code></dd>
+          {resource.installed && (
+            <>
+              <dt>已装修订</dt>
+              <dd><code>{resource.installed.revision}</code></dd>
+            </>
+          )}
           <dt>已挂载版本</dt>
           <dd>
             <code title={mountedRevisionTitle(resource)}>
@@ -669,7 +677,7 @@ function ResourceDetail({
           <dt>挂载状态</dt>
           <dd>
             <Badge tone={mounted ? "ok" : "muted"}>
-              {mounted ? "已挂载" : "未挂载"}
+              {resourceStatus(resource)}
             </Badge>
           </dd>
           <dt>检查状态</dt>
@@ -734,10 +742,14 @@ function ResourceDetail({
           </section>
         )}
 
-        <section className="catalog-detail-section">
-          <h3>版本解析</h3>
-          <p className="catalog-muted">{policyExplanation(resource, policy)}</p>
-        </section>
+        {(mounted || !resource.installed) && (
+          <section className="catalog-detail-section">
+            <h3>版本解析</h3>
+            {(policies.length ? policies : [resource.defaultVersionPolicy]).map(policy => (
+              <p key={policy} className="catalog-muted">{policyExplanation(resource, policy)}</p>
+            ))}
+          </section>
+        )}
 
         <section className="catalog-detail-section">
           <h3>资源文件</h3>
@@ -783,6 +795,7 @@ function UnmountDialog({
 
   const resourceSourceId = resource?.entry.sourceId;
   const resourceId = resource?.id;
+  const installedRevision = resource?.installed?.revision;
   const installedKey = resource?.bindings
     .map(binding =>
       `${binding.input}:${binding.versionPolicy}:${binding.entryRef.revision}:${binding.resolvedRevision ?? ""}`
@@ -814,7 +827,7 @@ function UnmountDialog({
     return () => {
       active = false;
     };
-  }, [resourceSourceId, resourceId, installedKey, workspace, attempt]);
+  }, [resourceSourceId, resourceId, installedRevision, installedKey, workspace, attempt]);
 
   if (!resource) return null;
   const plan = planState?.plan;
@@ -914,10 +927,17 @@ function UnmountDialog({
         <dl className="catalog-meta">
           <dt>挂载别名</dt>
           <dd>
-            {aliases.map(alias => <code key={alias}>{alias}</code>)}
+            {aliases.length ? aliases.map(alias => <code key={alias}>{alias}</code>) : "无"}
           </dd>
+          {resource.installed && (
+            <>
+              <dt>已装修订</dt>
+              <dd><code>{resource.installed.revision}</code></dd>
+            </>
+          )}
           <dt>已挂载版本</dt>
           <dd>
+            {mountedVersions.length === 0 && "未挂载"}
             {mountedVersions.map(version => (
               <code key={version}>{version}</code>
             ))}
@@ -961,7 +981,7 @@ function UnmountDialog({
                           </div>
                         </div>
                         <Badge tone={item.action === "remove" ? "err" : "muted"}>
-                          {planActionLabel(item.action)}
+                          {planActionLabel[item.action]}
                         </Badge>
                       </li>
                     ))}
@@ -997,7 +1017,7 @@ function UnmountDialog({
 }
 
 export function Resources() {
-  const { online, workspace, workspaceInfo, navigate } = useStudio();
+  const { online, workspace, workspaceInfo, navigate, refreshWorkspaces } = useStudio();
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
   const loadSeq = useRef(0);
@@ -1021,7 +1041,7 @@ export function Resources() {
     setLoading(true);
     setError("");
     try {
-      const next = await loadResources(targetWorkspace);
+      const [next] = await Promise.all([loadResources(targetWorkspace), refreshWorkspaces()]);
       if (seq !== loadSeq.current || workspaceRef.current !== targetWorkspace) {
         return;
       }
@@ -1039,7 +1059,7 @@ export function Resources() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [refreshWorkspaces]);
 
   useEffect(() => {
     setPublishOpen(false);
@@ -1063,7 +1083,9 @@ export function Resources() {
   }, [online, workspace, load]);
 
   const hasCurrentSnapshot = snapshot.workspaceId === workspace;
-  const currentSnapshot = hasCurrentSnapshot ? snapshot : emptySnapshot();
+  const currentSnapshot = useMemo(() => hasCurrentSnapshot && (snapshot.generatedFrom || !loading)
+    ? { ...snapshot, resources: resourceViews(snapshot, workspaceInfo) }
+    : emptySnapshot(), [hasCurrentSnapshot, snapshot, workspaceInfo, loading]);
   const workspaceName = workspaceInfo?.name?.trim() || "当前工作区";
   const visible = useMemo(
     () => currentSnapshot.resources.filter(resource => matches(resource, query)),
@@ -1073,10 +1095,10 @@ export function Resources() {
     resource => resourceKey(resource) === detailId,
   );
   const mounting = currentSnapshot.resources.find(
-    resource => resourceKey(resource) === mountId,
+    resource => resourceKey(resource) === mountId && resource.source.permission === "readable",
   );
   const unmounting = currentSnapshot.resources.find(
-    resource => resourceKey(resource) === unmountId,
+    resource => resourceKey(resource) === unmountId && resource.installed,
   );
   const updateCount = currentSnapshot.checks.filter(
     check => check.status === "update",

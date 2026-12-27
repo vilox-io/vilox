@@ -14,6 +14,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/flowdecode"
+	"github.com/vilox-io/vilox/sdk/network"
 )
 
 const captureFlowLimit = 5000
@@ -23,6 +24,7 @@ type FlowSummary = contracts.NetworkFlowSummary
 type Flow struct {
 	FlowID               string            `json:"flowId"`
 	Seq                  int64             `json:"seq"`
+	FirstSeq             int64             `json:"firstSeq,omitempty"`
 	DeviceID             string            `json:"deviceId,omitempty"`
 	SourceLevel          string            `json:"sourceLevel"`
 	Method               string            `json:"method"`
@@ -36,7 +38,7 @@ type Flow struct {
 	ResponseTrailers     map[string]string `json:"responseTrailers,omitempty"`
 	RequestBody          string            `json:"requestBody,omitempty"`
 	RequestBodyBase64    bool              `json:"requestBodyBase64,omitempty"`
-	RequestBodySHA256    string            `json:"-"`
+	RequestBodySHA256    string            `json:"requestBodySHA256,omitempty"`
 	ResponseBody         string            `json:"responseBody,omitempty"`
 	ResponseBodyBase64   bool              `json:"responseBodyBase64,omitempty"`
 	RequestDecoded       bool              `json:"requestDecoded,omitempty"`
@@ -50,31 +52,41 @@ type Flow struct {
 	Grpc                 bool              `json:"grpc,omitempty"`
 	Error                string            `json:"error,omitempty"`
 	DecodeError          string            `json:"decodeError,omitempty"`
+	requestUnary         []byte
 	appCommit            string
 	attemptID            string
 	flowEpoch            int64
 	deviceEpoch          int64
 }
 
-func (n *Netplane) FlowsSince(deviceID string, seq int64) []FlowSummary {
-	if n == nil || n.capture == nil {
-		return []FlowSummary{}
-	}
+// FlowCursor uses the same publication order as openFlow and finishFlow.
+func (n *Netplane) FlowCursor(workspace string) int64 {
 	n.capture.mu.Lock()
-	device := n.capture.devices[deviceID]
-	attempt := n.capture.deviceAttempts[deviceID]
-	n.capture.mu.Unlock()
-	if device == nil || attempt == nil {
-		return []FlowSummary{}
-	}
-	return n.captureFlows(device.Workspace, deviceID, attempt.id, "", seq)
+	defer n.capture.mu.Unlock()
+	return n.capture.workspaces[workspace].flowSeq
 }
 
-func (n *Netplane) CaptureFlows(workspace, deviceID, query string, seq int64) []FlowSummary {
-	if n == nil || n.capture == nil {
-		return []FlowSummary{}
+// AttemptFlows returns an immutable terminal tail and all currently pending
+// requests in one snapshot. Earlier uploads can still be pending after a
+// later request advanced a live wait's terminal cursor.
+func (n *Netplane) AttemptFlows(deviceID string, after int64) (terminal, pending []FlowSummary) {
+	n.capture.mu.Lock()
+	attempt := n.capture.deviceAttempts[deviceID]
+	if attempt != nil {
+		terminal = attempt.terminal
+		for _, flow := range attempt.pending {
+			pending = append(pending, flow)
+		}
 	}
-	return n.captureFlows(workspace, deviceID, "", query, seq)
+	n.capture.mu.Unlock()
+	start := sort.Search(len(terminal), func(i int) bool { return terminal[i].Seq > after })
+	sort.Slice(pending, func(i, j int) bool { return pending[i].Seq < pending[j].Seq })
+	return terminal[start:len(terminal):len(terminal)], pending
+}
+
+func (n *Netplane) FlowsSince(deviceID string, after int64) []FlowSummary {
+	terminal, _ := n.AttemptFlows(deviceID, after)
+	return terminal
 }
 
 // WorkspaceFlowCount reports how many live flows the workspace's capture
@@ -89,7 +101,7 @@ func (n *Netplane) WorkspaceFlowCount(workspace string) int64 {
 	if state == nil {
 		return 0
 	}
-	return int64(len(state.flowsByID))
+	return int64(len(state.flowsByID) + len(state.openFlows))
 }
 
 // ClearCapture drops live flows for one device, or the whole workspace when
@@ -117,6 +129,7 @@ func (n *Netplane) ClearCapture(workspace, deviceID string) error {
 		state.flowEpoch++
 		state.flows = map[string][]*Flow{}
 		state.flowsByID = map[string]*Flow{}
+		state.flowBytes = 0
 		state.openFlows = map[string]FlowSummary{}
 		return nil
 	}
@@ -127,6 +140,7 @@ func (n *Netplane) ClearCapture(workspace, deviceID string) error {
 	delete(state.flows, deviceID)
 	for flowID, flow := range state.flowsByID {
 		if flow.DeviceID == deviceID {
+			state.flowBytes -= flow.retainedBytes()
 			delete(state.flowsByID, flowID)
 		}
 	}
@@ -138,7 +152,10 @@ func (n *Netplane) ClearCapture(workspace, deviceID string) error {
 	return nil
 }
 
-func (n *Netplane) captureFlows(workspace, deviceID, attemptID, query string, seq int64) []FlowSummary {
+func (n *Netplane) CaptureFlows(workspace, deviceID, query string, seq int64) []FlowSummary {
+	if n == nil || n.capture == nil {
+		return []FlowSummary{}
+	}
 	n.capture.mu.Lock()
 	state := n.capture.workspaces[workspace]
 	var flows []*Flow
@@ -152,7 +169,7 @@ func (n *Netplane) captureFlows(workspace, deviceID, attemptID, query string, se
 		} else {
 			flows = append(flows, state.flows[deviceID]...)
 		}
-		if attemptID == "" && seq == 0 {
+		if seq == 0 {
 			for _, flow := range state.openFlows {
 				if (deviceID == "" || flow.DeviceID == deviceID) && strings.Contains(strings.ToLower(flow.URL), needle) {
 					result = append(result, flow)
@@ -162,7 +179,7 @@ func (n *Netplane) captureFlows(workspace, deviceID, attemptID, query string, se
 	}
 	n.capture.mu.Unlock()
 	for _, flow := range flows {
-		if flow.Seq <= seq || attemptID != "" && flow.attemptID != attemptID {
+		if flow.Seq <= seq {
 			continue
 		}
 		if needle != "" && !strings.Contains(strings.ToLower(flow.URL), needle) &&
@@ -181,24 +198,45 @@ func (n *Netplane) captureFlows(workspace, deviceID, attemptID, query string, se
 	return result
 }
 
-// AttemptFlow restricts plugin input to traffic opened by this attempt.
-func (n *Netplane) AttemptFlow(workspace, deviceID, attemptID, id string) (Flow, error) {
-	flow, err := n.RawFlow(workspace, id)
-	if err != nil {
-		return Flow{}, err
-	}
-	if flow.DeviceID != deviceID || attemptID == "" || flow.attemptID != attemptID {
+// AttemptFlow reads a terminal request from the hot cache, the in-progress
+// archive write or this exact attempt's archive. No I/O holds capture.mu.
+func (n *Netplane) AttemptFlow(workspace, deviceID, attemptID, id string, read func(string) ([]byte, error)) (Flow, error) {
+	n.capture.mu.Lock()
+	attempt := n.capture.deviceAttempts[deviceID]
+	if attempt == nil || attempt.id != attemptID {
+		n.capture.mu.Unlock()
 		return Flow{}, errors.New("FLOW_NOT_IN_ATTEMPT")
 	}
-	return flow, nil
-}
-
-func (n *Netplane) Flow(workspace, id string) (Flow, error) {
-	flow, err := n.RawFlow(workspace, id)
+	terminal := attempt.terminal
+	flow := n.capture.workspaces[workspace].flowsByID[id]
+	if flow == nil {
+		flow = attempt.writing[id]
+	}
+	n.capture.mu.Unlock()
+	if flow != nil {
+		if flow.DeviceID != deviceID || flow.attemptID != attemptID {
+			return Flow{}, errors.New("FLOW_NOT_IN_ATTEMPT")
+		}
+		return *flow, nil
+	}
+	raw, err := read(id)
 	if err != nil {
 		return Flow{}, err
 	}
-	return n.PresentFlow(workspace, flow), nil
+	detail, err := UnmarshalFlowArtifact(raw)
+	if err != nil || detail.FlowID != id || detail.DeviceID != deviceID {
+		return Flow{}, errors.New("RUN_FLOW_REFERENCE_INVALID")
+	}
+	index := sort.Search(len(terminal), func(i int) bool { return terminal[i].Seq >= detail.Seq })
+	if index == len(terminal) || terminal[index].Seq != detail.Seq || terminal[index].FlowID != id {
+		return Flow{}, errors.New("FLOW_NOT_IN_ATTEMPT")
+	}
+	if detail.Grpc && !detail.RequestDecoded {
+		if content, ok := flowBody(detail.RequestBody, detail.RequestBodyBase64); ok {
+			detail.prepareUnary(content)
+		}
+	}
+	return detail, nil
 }
 
 func (n *Netplane) RawFlow(workspace, id string) (Flow, error) {
@@ -234,12 +272,16 @@ func (n *Netplane) PresentFlow(workspace string, flow Flow) Flow {
 	if parsed, parseErr := url.Parse(flow.URL); parseErr == nil {
 		path = parsed.Path
 	}
-	if body, ok := flowBody(flow.RequestBody, flow.RequestBodyBase64); ok {
+	if flow.requestUnary != nil {
+		if message, err := flowdecode.DecodeUnaryRequest(descriptor, path, flow.requestUnary); err == nil {
+			flow.RequestBody, flow.RequestBodyBase64, flow.RequestDecoded = encodeMessages([]json.RawMessage{message}), false, true
+		}
+	} else if body, ok := flowBody(flow.RequestBody, flow.RequestBodyBase64); ok && !flow.RequestDecoded && !flow.Incomplete && !flow.Truncated {
 		if messages, decodeErr := flowdecode.DecodeGRPCRequest(descriptor, path, body, flow.RequestHeaders["Grpc-Encoding"]); decodeErr == nil {
 			flow.RequestBody, flow.RequestBodyBase64, flow.RequestDecoded = encodeMessages(messages), false, true
 		}
 	}
-	if body, ok := flowBody(flow.ResponseBody, flow.ResponseBodyBase64); ok {
+	if body, ok := flowBody(flow.ResponseBody, flow.ResponseBodyBase64); ok && !flow.ResponseDecoded {
 		if messages, decodeErr := flowdecode.DecodeGRPC(descriptor, path, body, flow.ResponseHeaders["Grpc-Encoding"]); decodeErr == nil {
 			flow.ResponseBody, flow.ResponseBodyBase64, flow.ResponseDecoded = encodeMessages(messages), false, true
 		}
@@ -261,6 +303,49 @@ func UnmarshalFlowArtifact(raw []byte) (Flow, error) {
 	err := json.Unmarshal(raw, &artifact)
 	artifact.Flow.appCommit = artifact.AppCommit
 	return artifact.Flow, err
+}
+
+// Keep the framed bytes for streams and the archive. Decode a unary request
+// once per materialized flow, before it is shared with concurrent readers.
+// A valid stream with multiple messages stays on the streaming path.
+func (flow *Flow) prepareUnary(content []byte) {
+	flow.requestUnary = nil
+	if !grpcMediaType(flow.RequestHeaders["Content-Type"]) || flow.Truncated || flow.Incomplete || len(content) == 0 {
+		return
+	}
+	_, rest, _, err := network.SplitGRPCFrame(content)
+	if err == nil && len(rest) != 0 {
+		return
+	}
+	if err == nil {
+		flow.requestUnary, err = DecodeUnary(content, flow.RequestHeaders["Grpc-Encoding"])
+	}
+	if len(flow.requestUnary) > captureBodyLimit {
+		flow.Truncated = true
+		flow.requestUnary = nil
+	}
+	if err != nil {
+		flow.Incomplete = true
+		flow.DecodeError = err.Error()
+	}
+}
+
+// A caller-selected framing applies only to explicit net.capture decodes.
+func (flow Flow) RequestPayload(content []byte, framed *bool) ([]byte, error) {
+	isGRPC := grpcMediaType(flow.RequestHeaders["Content-Type"])
+	if framed != nil {
+		isGRPC = *framed
+	}
+	if !isGRPC {
+		return content, nil
+	}
+	if flow.requestUnary != nil {
+		return flow.requestUnary, nil
+	}
+	if flow.Incomplete || flow.Truncated {
+		return nil, errors.New("REQUEST_BODY_UNAVAILABLE")
+	}
+	return DecodeUnary(content, flow.RequestHeaders["Grpc-Encoding"])
 }
 
 func (n *Netplane) captureDescriptor(ctx context.Context, workspace, appCommit string) (string, error) {
@@ -304,17 +389,15 @@ func encodeMessages(messages []json.RawMessage) string {
 func (n *Netplane) openFlow(ep *captureEndpoint, flow *Flow) {
 	n.capture.mu.Lock()
 	state := n.capture.workspaces[ep.workspace]
-	if len(ep.devices) == 1 {
-		for deviceID := range ep.devices {
-			flow.DeviceID = deviceID
-		}
-	}
-	if attempt := n.capture.deviceAttempts[flow.DeviceID]; attempt != nil {
-		flow.attemptID = attempt.id
-	}
 	flow.flowEpoch = state.flowEpoch
 	flow.deviceEpoch = state.deviceEpoch[flow.DeviceID]
-	state.openFlows[flow.FlowID] = captureFlowEventSummary(flow, "open")
+	state.flowSeq++
+	flow.FirstSeq, flow.Seq = state.flowSeq, state.flowSeq
+	summary := captureFlowEventSummary(flow, "open")
+	state.openFlows[flow.FlowID] = summary
+	if attempt := n.capture.deviceAttempts[flow.DeviceID]; attempt != nil && attempt.id == flow.attemptID {
+		attempt.pending[flow.FlowID] = summary
+	}
 	n.capture.mu.Unlock()
 	if n.AppCommit != nil {
 		flow.appCommit = n.AppCommit(flow.DeviceID)
@@ -336,16 +419,12 @@ func (n *Netplane) finishFlow(ep *captureEndpoint, flow *Flow, started time.Time
 	}
 	state.flowSeq++
 	flow.Seq = state.flowSeq
-	flows := append(state.flows[flow.DeviceID], flow)
-	state.flowsByID[flow.FlowID] = flow
-	if len(flows) > captureFlowLimit {
-		delete(state.flowsByID, flows[0].FlowID)
-		flows[0] = nil
-		flows = flows[1:]
-	}
-	state.flows[flow.DeviceID] = flows
+	n.memory.retainFlow(ep.workspace, flow)
 	attempt := n.capture.deviceAttempts[flow.DeviceID]
 	if attempt != nil && attempt.id == flow.attemptID {
+		delete(attempt.pending, flow.FlowID)
+		attempt.terminal = append(attempt.terminal, flow.Summary())
+		attempt.writing[flow.FlowID] = flow
 		attempt.writes.Add(1)
 	} else {
 		attempt = nil
@@ -353,6 +432,9 @@ func (n *Netplane) finishFlow(ep *captureEndpoint, flow *Flow, started time.Time
 	n.capture.mu.Unlock()
 	if attempt != nil {
 		attempt.writeFlow(*flow)
+		n.capture.mu.Lock()
+		delete(attempt.writing, flow.FlowID)
+		n.capture.mu.Unlock()
 		attempt.writes.Done()
 	}
 	n.publishFlowEvent(ep, flow, flowLifecycle(flow))
@@ -381,7 +463,7 @@ func captureFlowEventSummary(flow *Flow, lifecycle string) contracts.NetworkFlow
 		Status: flow.Status, SourceLevel: flow.SourceLevel, At: flow.At,
 		Protocol: flow.Protocol, Grpc: flow.Grpc, Lifecycle: lifecycle, Incomplete: flow.Incomplete,
 		Truncated: flow.Truncated, DurationMs: flow.DurationMs,
-		Seq: flow.Seq, Method: flow.Method, URL: flow.URL, RuleID: flow.RuleID,
+		Seq: flow.Seq, FirstSeq: flow.FirstSeq, Method: flow.Method, URL: flow.URL, RuleID: flow.RuleID,
 		Mock: flow.Mock, Patched: flow.Patched, Error: flow.Error,
 		SizeBytes:  int64(len(flow.RequestBody) + len(flow.ResponseBody)),
 		URLPreview: urlPreview, URLTruncated: urlTruncated,

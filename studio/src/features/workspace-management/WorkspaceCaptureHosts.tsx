@@ -22,6 +22,7 @@ export function WorkspaceCaptureHosts({
     const current = ++request.current;
     setHosts("");
     setError("");
+    setSaving(false);
     if (!online || !workspaceId) {
       setLoading(false);
       return;
@@ -41,17 +42,19 @@ export function WorkspaceCaptureHosts({
 
   async function save() {
     if (!workspaceId || loading || saving) return;
+    const current = request.current;
     setSaving(true);
     setError("");
     try {
       const values = hosts.split("\n").map(value => value.trim()).filter(Boolean);
-      await call("env.hosts", workspaceId, { hosts: values });
-      setHosts(values.join("\n"));
+      const saved = await call("env.hosts", workspaceId, { hosts: values });
+      if (request.current !== current) return;
+      setHosts(saved.join("\n"));
       toast(`已保存工作区「${workspaceName}」的抓包范围`, "ok");
     } catch (reason) {
-      setError(friendlyError(reason, "保存抓包范围失败。"));
+      if (request.current === current) setError(friendlyError(reason, "保存抓包范围失败。"));
     } finally {
-      setSaving(false);
+      if (request.current === current) setSaving(false);
     }
   }
 

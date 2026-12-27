@@ -5,9 +5,7 @@ import (
 	"errors"
 
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
-	"github.com/vilox-io/vilox/engine/internal/resources"
 )
 
 // catalogOperation dispatches catalog.* methods. list/get/check are served by
@@ -42,15 +40,13 @@ func (s *workspaceCatalog) dispatchCatalog(ctx context.Context, r contracts.APIR
 	}
 }
 
-func (s *workspaceCatalog) workspaceCatalogInput(ctx context.Context, workspace string, requested *contracts.CatalogPlan, applying bool) (extensions.WorkspaceCatalogInput, error) {
+func (s *workspaceCatalog) workspaceCatalogInput(ctx context.Context, workspace string, requested *contracts.CatalogPlan, applying bool) (extensions.Manager, extensions.WorkspaceCatalogInput, error) {
 	readSource := func(id string) (extensions.Catalog, error) {
 		return s.sources.read(ctx, id, false)
 	}
-	manager := extensions.Manager{WorkspaceID: workspace, Root: s.Store.Root, WorkspaceStore: s.Store}
-	manager.Env = func(ctx context.Context) (map[string]string, error) {
-		return (&envvars.Service{Store: s.Store}).Resolve(ctx, workspace)
-	}
-	return manager.ResolveDependencies(ctx, workspace, readSource, requested, applying)
+	manager := s.workspaceExtensions(workspace)
+	input, err := manager.ResolveDependencies(ctx, workspace, readSource, requested, applying)
+	return manager, input, err
 }
 
 // A remote commit and a workspace selection cannot be committed atomically.
@@ -87,21 +83,10 @@ func (s *workspaceCatalog) catalogPlan(ctx context.Context, r contracts.APIReque
 	if err != nil {
 		return nil, err
 	}
-	input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, &requested, false)
+	m, input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, &requested, false)
 	if err != nil {
 		return nil, err
 	}
-	if len(requested.Bindings) > 0 && s.Resources == nil {
-		return nil, errors.New("RESOURCE_MANAGER_UNAVAILABLE")
-	}
-	for i, binding := range requested.Bindings {
-		preview, err := s.Resources.PreviewMount(ctx, r.WorkspaceID, binding)
-		if err != nil {
-			return nil, err
-		}
-		requested.Bindings[i] = preview.Binding
-	}
-	m := extensions.Manager{Root: s.Store.Root, WorkspaceStore: s.Store}
 	plan, err := m.CatalogPlan(ctx, requested, input)
 	if err != nil {
 		return nil, err
@@ -125,41 +110,16 @@ func (s *workspaceCatalog) catalogApply(ctx context.Context, r contracts.APIRequ
 	if publishing {
 		return s.applyPublish(ctx, r.WorkspaceID, requested)
 	}
-	input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, &requested, true)
+	m, input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, &requested, true)
 	if err != nil {
 		return nil, err
 	}
-	m := extensions.Manager{Root: s.Store.Root, WorkspaceStore: s.Store}
 	m.CompileProgress = func(entryID, phase, detail string) {
 		_ = s.Store.Append(ctx, r.WorkspaceID, "catalog.install.progress", entryID, map[string]any{
 			"type": "catalog.install.progress", "workspaceId": r.WorkspaceID, "entryId": entryID, "phase": phase, "detail": detail,
 		})
 	}
-	var mounts []resources.Mount
-	var removed []contracts.CatalogEntryRef
-	for _, item := range requested.Items {
-		if item.Action == "remove" && item.Entry.Kind == "resource" {
-			removed = append(removed, item.Entry)
-		}
-	}
-	if (len(requested.Bindings) > 0 || len(removed) > 0) && s.Resources == nil {
-		return nil, errors.New("RESOURCE_MANAGER_UNAVAILABLE")
-	}
-	for i, binding := range requested.Bindings {
-		mounted, err := s.Resources.PrepareMount(ctx, r.WorkspaceID, binding)
-		if err != nil {
-			return nil, err
-		}
-		requested.Bindings[i] = mounted.Binding
-		mounts = append(mounts, mounted)
-	}
-	applyResources := func(commit func() error) error {
-		if len(mounts) == 0 && len(removed) == 0 {
-			return commit()
-		}
-		return s.Resources.ApplyBindings(r.WorkspaceID, mounts, removed, commit)
-	}
-	plan, err := m.CatalogApply(ctx, requested, input, applyResources)
+	plan, err := m.CatalogApply(ctx, requested, input)
 	if err != nil {
 		return nil, err
 	}

@@ -26,6 +26,8 @@ type stepOutcome struct {
 	NativeTarget      *contracts.NativeActTargetInfo
 	NativeTiming      *contracts.NativeActTiming
 	NativeEffect      string
+	InputSent         bool
+	InputPartial      bool
 	NativeDiagnostics *contracts.NativeActDiagnostics
 	WaitForReadIdle   bool
 	NativeAction      string
@@ -79,14 +81,17 @@ func (c *cellRun) beginStep() (int, time.Time) {
 }
 
 func (c *cellRun) recordStep(ctx context.Context, index int, operation string, started time.Time, outcome stepOutcome) error {
+	if outcome.Assertion != nil {
+		outcome.Assertion.AfterUnknownInput = c.unsettledInput.Load()
+	}
 	status := rundir.StatusPassed
 	message := ""
 	if outcome.Err != nil {
-		// An in-flight read may see its RPC canceled when the attempt
-		// deadline expires. Keep the deadline on the failing step instead
-		// of overwriting the supervisor's timeout with OPERATION_FAILED.
-		readCancelled := errors.Is(outcome.Err, context.Canceled) || errors.Is(outcome.Err, context.DeadlineExceeded)
-		if readCancelled && errors.Is(c.execution.Err(), context.DeadlineExceeded) && errs.CodeOf(outcome.Err) == "" {
+		// The case deadline can interrupt an RPC after the write. Attribute
+		// the timeout to the case while retaining the underlying input facts.
+		cancelled := errors.Is(outcome.Err, context.Canceled) || errors.Is(outcome.Err, context.DeadlineExceeded)
+		inputTimeout := outcome.InputSent && (cancelled || errs.HasCode(outcome.Err, "TIMEOUT") || errs.HasCode(outcome.Err, "EXECUTION_TIMEOUT"))
+		if errors.Is(c.execution.Err(), context.DeadlineExceeded) && (inputTimeout || cancelled && errs.CodeOf(outcome.Err) == "") {
 			outcome.Err = fmt.Errorf("%w: %w", workersup.ErrWorkerTimedOut, outcome.Err)
 		}
 		status = rundir.StatusFailed
@@ -111,6 +116,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		NativeTarget:      outcome.NativeTarget,
 		NativeTiming:      outcome.NativeTiming,
 		NativeEffect:      outcome.NativeEffect,
+		InputPartial:      outcome.InputPartial,
 		NativeDiagnostics: outcome.NativeDiagnostics,
 		Target:            outcome.Target,
 		StartedAt:         started.UTC().Format(time.RFC3339Nano),
@@ -118,6 +124,9 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		Error:             message,
 		Assertion:         outcome.Assertion,
 		AttachmentType:    outcome.AttachmentType,
+	}
+	if outcome.NativeEffect != "" || outcome.InputSent {
+		step.InputSent = &outcome.InputSent
 	}
 	finished := time.Now()
 	if !outcome.SkipEvidence && status != rundir.StatusCancelled && (status == rundir.StatusFailed || status == rundir.StatusUnverified || outcome.Assertion != nil) {

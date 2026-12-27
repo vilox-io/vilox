@@ -59,7 +59,15 @@ type assetKey struct {
 // window. A later run of an unrelated case cannot change the asset's verdict.
 func qualityAssets(ctx context.Context, root string, files []CaseSummary, runs []*rundir.Run) ([]contracts.QualityAsset, error) {
 	assets := map[assetKey]contracts.QualityAsset{}
+	// A loose file can register tests for different applications. Its listing
+	// default is a launch choice, not evidence that the file belongs to it.
+	current := make(map[string]CaseSummary, len(files))
+	covered := make(map[string]bool)
 	for _, file := range files {
+		current[file.Path] = file
+		if !file.declaredApp {
+			continue
+		}
 		key := assetKey{file.AppID, file.Path}
 		assets[key] = contracts.QualityAsset{AppID: key.appID, Path: key.path, State: "unseen", Verified: file.Verified}
 	}
@@ -92,19 +100,23 @@ func qualityAssets(ctx context.Context, root string, files []CaseSummary, runs [
 			return nil, err
 		}
 		for key, count := range counts {
-			asset, exists := assets[key]
-			if !exists {
-				asset = contracts.QualityAsset{AppID: key.appID, Path: key.path}
+			file, exists := current[key.path]
+			covered[key.path] = true
+			asset := contracts.QualityAsset{
+				AppID: key.appID, Path: key.path, RunID: record.RunID,
+				Cases: count, Status: rundir.MatrixStatus(rows[key]),
+				Verified: file.Verified && (!file.declaredApp || file.AppID == key.appID),
 			}
-			asset.RunID = record.RunID
-			asset.Cases = count
-			asset.Status = rundir.MatrixStatus(rows[key])
 			input := inputs[key.path]
 			switch {
-			case key.appID == "" || key.path == "":
+			case key.path == "":
 				asset.State = "unknown"
 			case !exists:
 				asset.State = "removed"
+			case key.appID == "":
+				asset.State = "unknown"
+			case file.declaredApp && file.AppID != key.appID:
+				asset.State = "changed"
 			case input.Source == "changed" || input.Dependencies == "changed":
 				asset.State = "changed"
 			case input.Source == "unchanged" && input.Dependencies == "unchanged":
@@ -116,6 +128,11 @@ func qualityAssets(ctx context.Context, root string, files []CaseSummary, runs [
 		}
 	}
 	out := make([]contracts.QualityAsset, 0, len(assets))
+	for _, file := range files {
+		if !file.declaredApp && !covered[file.Path] {
+			out = append(out, contracts.QualityAsset{Path: file.Path, State: "unknown", Verified: file.Verified})
+		}
+	}
 	for _, item := range assets {
 		out = append(out, item)
 	}

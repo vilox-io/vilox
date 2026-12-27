@@ -25,6 +25,7 @@ import (
 )
 
 type CaseSummary struct {
+	declaredApp  bool
 	WorkspaceID  string   `json:"workspaceId"`
 	TestID       string   `json:"testId,omitempty"`
 	RuntimeKinds []string `json:"runtimeKinds,omitempty"`
@@ -314,6 +315,7 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 		caseHashes[relative] = rundir.HashBytes(body)
 		manifest, found, manifestErr := caseManifestForEntry(workspaceRoot, relative)
 		if manifestErr == nil && found {
+			item.declaredApp = true
 			item.AppID = manifest.App.ID
 			item.AppName = manifest.App.Name
 			if item.AppName == "" {
@@ -347,6 +349,15 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 // attribution. Keep the stored case_draft keys valid across upgrades.
 func caseFileVersion(workspace, path string, body []byte) string {
 	return rundir.HashBytes([]byte(workspace + "\x00" + path + "\x00" + rundir.HashBytes(body)))
+}
+
+// Compare while holding the same case file lock as the following write or removal.
+func checkCaseVersion(root *os.Root, workspace, path, expected string) error {
+	current, err := root.ReadFile(filepath.FromSlash(path))
+	if errors.Is(err, fs.ErrNotExist) || err == nil && caseFileVersion(workspace, path, current) != expected {
+		return errors.New("CASE_VERSION_CONFLICT")
+	}
+	return err
 }
 
 func (o *Orchestrator) ReadCase(ctx context.Context, workspace, original string) (CaseView, error) {
@@ -422,7 +433,7 @@ func collectCaseError(err error) CaseParseError {
 	return CaseParseError{Line: line, Message: message}
 }
 
-func (o *Orchestrator) DeleteCase(ctx context.Context, workspace, original string) error {
+func (o *Orchestrator) DeleteCase(ctx context.Context, workspace, original, expectedVersion string) error {
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return err
@@ -446,6 +457,11 @@ func (o *Orchestrator) DeleteCase(ctx context.Context, workspace, original strin
 	}
 	if info.IsDir() {
 		return errors.New("CASE_PATH_IS_DIRECTORY")
+	}
+	if expectedVersion != "" {
+		if err := checkCaseVersion(root, workspace, name, expectedVersion); err != nil {
+			return err
+		}
 	}
 	return root.Remove(filepath.FromSlash(name))
 }
@@ -518,7 +534,7 @@ func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string,
 		// The exclusive link committed the file. Finish attributing this exact
 		// version even when the client closes the preview immediately afterwards.
 		if err := o.Store.Put(context.WithoutCancel(ctx), "case_draft", view.Version, workspace, edit.Origin); err != nil {
-			return CaseView{}, &errs.CaseCreatedError{Cause: fmt.Errorf("CASE_SAVED_ORIGIN_WRITE_FAILED: %w", err)}
+			return view, &errs.CaseCreatedError{Cause: fmt.Errorf("CASE_SAVED_ORIGIN_WRITE_FAILED: %w", err)}
 		}
 		view.DraftOrigin = edit.Origin
 	}
@@ -571,11 +587,7 @@ func commitCase(ctx context.Context, root *os.Root, workspace string, view CaseV
 		}
 		return err
 	}
-	current, err := root.ReadFile(name)
-	if errors.Is(err, fs.ErrNotExist) || err == nil && caseFileVersion(workspace, view.Path, current) != expected {
-		return errors.New("CASE_VERSION_CONFLICT")
-	}
-	if err != nil {
+	if err := checkCaseVersion(root, workspace, view.Path, expected); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -720,6 +732,10 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	if err != nil {
 		return err
 	}
+	capture := planCellCapture(ctx, definition, definition.Manifest[0], nil)
+	if capture.err != nil {
+		return capture.err
+	}
 	cacheRoot := filepath.Join(w.Root, ".vilox")
 	if err := os.MkdirAll(cacheRoot, 0755); err != nil {
 		return err
@@ -774,7 +790,7 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	}
 	cell := run.Cell(item.CaseID, deviceID)
 	if err := o.ExecuteCell(ctx, CellJob{
-		Run: run, Cell: cell, Definition: definition, Test: definition.Manifest[0],
+		Run: run, Cell: cell, Definition: definition, Test: definition.Manifest[0], Capture: capture,
 		CaseAppID: item.AppID, CasePath: item.Path, WorkspaceID: workspace, Device: device, Provider: provider,
 	}); err != nil {
 		return err

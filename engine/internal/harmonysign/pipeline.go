@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/vilox-io/vilox-device/providers"
 )
 
 // SetupRequest names what the operator wants signed. Bundle is the package
@@ -23,7 +25,7 @@ type SetupRequest struct {
 }
 
 // SetupResult reports where the material landed. Passwords are intentionally
-// absent from the result — they live only inside device-signing.json.
+// absent from the result and CLI output.
 type SetupResult struct {
 	StoreFile string   `json:"storeFile"`
 	CertPath  string   `json:"certPath"`
@@ -82,18 +84,11 @@ func saveTokenCache(info *TokenInfo) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
 	raw, err := json.Marshal(info)
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return writePrivate(path, raw)
 }
 
 func randomPassword() (string, error) {
@@ -101,7 +96,8 @@ func randomPassword() (string, error) {
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(raw), nil
+	// Device treats long all-hex strings as encrypted DevEco passwords.
+	return "v-" + hex.EncodeToString(raw), nil
 }
 
 func validUDID(udid string) bool {
@@ -117,7 +113,7 @@ func validUDID(udid string) bool {
 }
 
 func validateRequest(request SetupRequest) error {
-	if strings.TrimSpace(request.Bundle) == "" || strings.ContainsAny(request.Bundle, "\x00\r\n") {
+	if !providers.ValidAppID(request.Bundle) {
 		return errors.New("HARMONY_AUTOSIGN_BUNDLE_INVALID")
 	}
 	if len(request.UDIDs) == 0 {
@@ -206,6 +202,8 @@ func siteForCallback(siteID string) string {
 	}
 }
 
+var errAccountChanged = errors.New("HARMONY_AUTOSIGN_ACCOUNT_CHANGED")
+
 // withTokenRetry runs one API operation, and on a token refusal performs a
 // single refresh-and-retry. Anything more is a server-side defect, not a
 // credential problem.
@@ -218,45 +216,19 @@ func withTokenRetry(ctx context.Context, client **agcClient, info **TokenInfo, a
 	if refreshErr != nil {
 		return errors.Join(err, refreshErr)
 	}
+	if signingAccount(nextInfo) != signingAccount(*info) {
+		return errAccountChanged
+	}
 	*client = nextClient
 	*info = nextInfo
 	return operation()
 }
 
-// materialPaths lays out the per-account cache. The keystore and certificate
-// are per-account (reused across bundles); profiles are per-bundle.
-type materialPaths struct {
-	dir       string
-	p12       string
-	csr       string
-	cer       string
-	profileFn func(bundle string) string
-}
-
-func pathsFor(account string) (materialPaths, error) {
-	root, err := stateDir()
-	if err != nil {
-		return materialPaths{}, err
+func signingAccount(info *TokenInfo) string {
+	if info.UserID != "" {
+		return info.UserID
 	}
-	safe := strings.Map(func(r rune) rune {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
-			return r
-		}
-		return '_'
-	}, account)
-	if safe == "" {
-		safe = "account"
-	}
-	dir := filepath.Join(root, safe)
-	return materialPaths{
-		dir: dir,
-		p12: filepath.Join(dir, "vilox-debug.p12"),
-		csr: filepath.Join(dir, "vilox-debug.csr"),
-		cer: filepath.Join(dir, "vilox-debug.cer"),
-		profileFn: func(bundle string) string {
-			return filepath.Join(dir, bundle+".p7b")
-		},
-	}, nil
+	return info.UserName
 }
 
 // EnsureMaterial is the full chain: authenticate (login once), mint or reuse
@@ -274,6 +246,17 @@ func EnsureMaterial(ctx context.Context, request SetupRequest, announce func(log
 	if err := validateRequest(request); err != nil {
 		return SetupResult{}, err
 	}
+	// All accounts share the login cache and a single active selection.
+	root, err := stateDir()
+	if err != nil {
+		return SetupResult{}, err
+	}
+	lock, err := lockSetup(ctx, root)
+	if err != nil {
+		return SetupResult{}, err
+	}
+	defer lock.Close()
+
 	client, info, relogin, err := loginAndClient(ctx, announce)
 	if err != nil {
 		return SetupResult{}, err
@@ -293,39 +276,28 @@ func EnsureMaterial(ctx context.Context, request SetupRequest, announce func(log
 	if err != nil {
 		return SetupResult{}, err
 	}
-	account := info.UserID
-	if account == "" {
-		account = info.UserName
-	}
-	paths, err := pathsFor(account)
+	identity, err := ensureIdentity(ctx, keytool, root, signingAccount(info))
 	if err != nil {
 		return SetupResult{}, err
 	}
-	if err := os.MkdirAll(paths.dir, 0700); err != nil {
+
+	// A previous selection may still be in use while this request is issuing.
+	// Only the final config rename makes the new files visible to readers.
+	dir, err := os.MkdirTemp(filepath.Dir(identity.store), "issued-")
+	if err != nil {
 		return SetupResult{}, err
 	}
-
-	// Keystore: mint once per account, reuse forever. The password is random
-	// per keystore and only ever lives in the operator's own signing config.
-	password := ""
-	if _, err := os.Stat(paths.p12); err != nil {
-		password, err = randomPassword()
-		if err != nil {
-			return SetupResult{}, err
+	published := false
+	defer func() {
+		if !published {
+			os.RemoveAll(dir)
 		}
-		if err := generateKeypair(ctx, keytool, paths.p12, password); err != nil {
-			return SetupResult{}, err
-		}
-	} else {
-		// The password of an existing keystore is recoverable from the existing
-		// signing config, which this flow itself wrote earlier.
-		password, err = existingStorePassword()
-		if err != nil {
-			return SetupResult{}, err
-		}
-	}
-
-	csr, err := generateCSR(ctx, keytool, paths.p12, password, paths.csr)
+	}()
+	certPath := filepath.Join(dir, "vilox-debug.cer")
+	profilePath := filepath.Join(dir, "profile.p7b")
+	csrPath := filepath.Join(dir, "vilox-debug.csr")
+	defer os.Remove(csrPath)
+	csr, err := generateCSR(ctx, keytool, identity.store, identity.passwordPath(), csrPath)
 	if err != nil {
 		return SetupResult{}, err
 	}
@@ -333,11 +305,7 @@ func EnsureMaterial(ctx context.Context, request SetupRequest, announce func(log
 	// Certificate identity is cryptographic, not filename-based. The cert name
 	// carries the public-key hash so a re-minted keystore can never collide
 	// with a stale server cert issued for a key the operator no longer has.
-	publicKey, err := keystorePublicKey(paths.p12, password)
-	if err != nil {
-		return SetupResult{}, err
-	}
-	keyHash := sha256.Sum256(publicKey)
+	keyHash := sha256.Sum256(identity.publicKey)
 	certName := fmt.Sprintf("vilox_debug_%s_%s.cer", team, hex.EncodeToString(keyHash[:])[:8])
 	var certID, certObjectID string
 	err = withTokenRetry(ctx, &client, &info, announce, func() error {
@@ -394,13 +362,13 @@ func EnsureMaterial(ctx context.Context, request SetupRequest, announce func(log
 	// still fail the profile. The write is cheap, deterministic, and followed
 	// immediately by the private-key pairing proof.
 	err = withTokenRetry(ctx, &client, &info, announce, func() error {
-		return downloadFile(ctx, client, team, certObjectID, paths.cer)
+		return downloadFile(ctx, client, team, certObjectID, certPath)
 	})
 	if err != nil {
 		return SetupResult{}, err
 	}
-	if err := validateDownloadedCertificate(paths.p12, password, paths.cer); err != nil {
-		_ = os.Remove(paths.cer)
+	certificate, err := validateDownloadedCertificate(identity.publicKey, certPath)
+	if err != nil {
 		return SetupResult{}, err
 	}
 
@@ -457,24 +425,32 @@ func EnsureMaterial(ctx context.Context, request SetupRequest, announce func(log
 	if err != nil {
 		return SetupResult{}, err
 	}
-	profilePath := paths.profileFn(request.Bundle)
 	err = withTokenRetry(ctx, &client, &info, announce, func() error {
 		return downloadFile(ctx, client, team, provision.FileURL, profilePath)
 	})
 	if err != nil {
 		return SetupResult{}, err
 	}
-	_ = withTokenRetry(ctx, &client, &info, announce, func() error {
+	// Remote cleanup is best effort, but a new login must never publish
+	// material prepared under the previous account.
+	err = withTokenRetry(ctx, &client, &info, announce, func() error {
 		return deleteProvision(ctx, client, team, provision.ID)
 	})
-
-	if err := writeSigningConfig(paths, password, request.Bundle, profilePath); err != nil {
+	if errors.Is(err, errAccountChanged) {
 		return SetupResult{}, err
 	}
 
+	if err := validateDownloadedProfile(profilePath, certificate, request.Bundle, profileUDIDs); err != nil {
+		return SetupResult{}, err
+	}
+	if err := writeSigningConfig(ctx, root, identity, request.Bundle, certPath, profilePath); err != nil {
+		return SetupResult{}, err
+	}
+	published = true
+
 	return SetupResult{
-		StoreFile: paths.p12,
-		CertPath:  paths.cer,
+		StoreFile: identity.store,
+		CertPath:  certPath,
 		Profile:   profilePath,
 		Bundle:    request.Bundle,
 		UDIDs:     profileUDIDs,
@@ -496,71 +472,4 @@ func mergeStringSet(groups ...[]string) []string {
 		}
 	}
 	return merged
-}
-
-// existingStorePassword reads the password this flow previously wrote into
-// the operator's signing config. It never leaves the machine.
-func existingStorePassword() (string, error) {
-	root, err := viloxHome()
-	if err != nil {
-		return "", err
-	}
-	raw, err := os.ReadFile(filepath.Join(root, "device-signing.json"))
-	if err != nil {
-		return "", errors.New("HARMONY_AUTOSIGN_KEYSTORE_PASSWORD_UNKNOWN")
-	}
-	var document struct {
-		Harmony struct {
-			StorePassword string `json:"storePassword"`
-		} `json:"harmony"`
-	}
-	if json.Unmarshal(raw, &document) != nil || document.Harmony.StorePassword == "" {
-		return "", errors.New("HARMONY_AUTOSIGN_KEYSTORE_PASSWORD_UNKNOWN")
-	}
-	return document.Harmony.StorePassword, nil
-}
-
-// writeSigningConfig merges the fresh material into ~/.vilox/device-signing.json.
-// The merge preserves any keys this flow does not own (for example the iOS
-// section or operator-added profile entries for other bundles).
-func writeSigningConfig(paths materialPaths, password, bundle, profilePath string) error {
-	root, err := viloxHome()
-	if err != nil {
-		return err
-	}
-	configPath := filepath.Join(root, "device-signing.json")
-	document := map[string]any{}
-	if raw, err := os.ReadFile(configPath); err == nil {
-		if json.Unmarshal(raw, &document) != nil {
-			return errors.New("HARMONY_AUTOSIGN_EXISTING_CONFIG_INVALID")
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	harmony, _ := document["harmony"].(map[string]any)
-	if harmony == nil {
-		harmony = map[string]any{}
-	}
-	harmony["storeFile"] = paths.p12
-	harmony["storePassword"] = password
-	harmony["keyAlias"] = keyAlias
-	harmony["keyPassword"] = password
-	harmony["certPath"] = paths.cer
-	harmony["signAlg"] = keyAlgorithm
-	profiles, _ := harmony["profiles"].(map[string]any)
-	if profiles == nil {
-		profiles = map[string]any{}
-	}
-	profiles[bundle] = profilePath
-	harmony["profiles"] = profiles
-	document["harmony"] = harmony
-	raw, err := json.MarshalIndent(document, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := configPath + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, configPath)
 }

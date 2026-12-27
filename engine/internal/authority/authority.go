@@ -2,7 +2,6 @@ package authority
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -87,7 +86,7 @@ func (a *Authority) DetachWorkspacePrepared(ctx context.Context, workspace strin
 		a.mu.Unlock()
 		var result error
 		if exists && prepared.input.WorkspaceID == workspace {
-			// Unbind removes the connection even if closing it reports an error.
+			// Mark this session unavailable before closing its transport.
 			a.InvalidateSession(prepared.Device)
 			result = releasePrepared(ctx, nativeRegistry(a.providers[prepared.Platform]), prepared.Device)
 			if result == nil {
@@ -116,10 +115,6 @@ func nativeRegistry(provider providers.Provider) *providers.AgentRegistry {
 	return nil
 }
 
-func launcherKey(d contracts.Device) string {
-	return providers.ProcessKey(contracts.PreparationRecord{BaseDevice: d, DeviceID: d.DeviceID, PreparationID: d.PreparationID})
-}
-
 // Called under the preparation mutex and device lease. The registry and
 // launcher pool are shared by devices in other workspaces.
 func releasePrepared(ctx context.Context, registry *providers.AgentRegistry, d contracts.Device) error {
@@ -128,11 +123,7 @@ func releasePrepared(ctx context.Context, registry *providers.AgentRegistry, d c
 	}
 	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	err := registry.Unbind(closeCtx, d.DeviceID)
-	if registry.Processes != nil {
-		err = errors.Join(err, registry.Processes.StopAndWait(closeCtx, launcherKey(d)))
-	}
-	return err
+	return registry.ReleasePreparation(closeCtx, d.DeviceID, d.PreparationID)
 }
 
 // PrepareLock serializes preparation and preparation checks for one device.

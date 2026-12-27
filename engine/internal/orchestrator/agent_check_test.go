@@ -169,7 +169,7 @@ func newAgentCheckFixture(t *testing.T, raw providers.RawObservation) *agentChec
 		_ = run.Finish(rundir.StatusFailed)
 	})
 	cell := run.Cell(agentCheckTestCase, device.DeviceID)
-	if err := cell.BeginExecution(); err != nil {
+	if err := cell.BeginExecution(nil); err != nil {
 		t.Fatalf("begin cell execution: %v", err)
 	}
 	c := &cellRun{

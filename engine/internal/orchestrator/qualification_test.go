@@ -96,7 +96,7 @@ func archiveQualificationInputs(t *testing.T, run *rundir.Run, root string, path
 func addQualificationPassedAttempt(t *testing.T, run *rundir.Run, caseID, deviceID string) {
 	t.Helper()
 	cell := run.Cell(caseID, deviceID)
-	if err := cell.BeginExecution(); err != nil {
+	if err := cell.BeginExecution(nil); err != nil {
 		t.Fatalf("begin attempt: %v", err)
 	}
 	if err := cell.Step(rundir.Step{

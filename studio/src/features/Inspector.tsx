@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Braces, ChevronRight, Copy, ScanSearch, ShieldAlert } from "lucide-react";
 import type { UINode } from "../generated/protocol";
-import { nativeNodes } from "../native-selection";
+import { nativeMatches, nativeNodes, type PortableSelector } from "../native-selection";
 import { Badge, Banner, Button, EmptyState, StatusDot, toast } from "../ui";
 import "../styles/inspector.css";
 
@@ -67,30 +67,6 @@ export type SelectorCandidate = {
 };
 
 type InspectionTree = { tree?: UINode[]; treeComplete?: boolean };
-type Predicate = { field: "id" | "text" | "label"; value: string };
-
-/**
- * 统计一组条件在树内的命中情况。字段缺失(unavailableFields)的节点
- * 不计入确定命中,单独归为 unknown,避免把「平台没给」当成「不匹配」。
- */
-function countWhere(nodes: UINode[], predicates: Predicate[]) {
-  let count = 0, unknown = 0;
-  for (const candidate of nodes) {
-    let excluded = false, uncertain = false;
-    for (const { field, value } of predicates) {
-      if (candidate.unavailableFields?.includes(field)) {
-        uncertain = true;
-      } else if (candidate[field] !== value) {
-        excluded = true;
-        break;
-      }
-    }
-    if (excluded) continue;
-    if (uncertain) unknown++;
-    else count++;
-  }
-  return { count, unknown };
-}
 
 /**
  * 生成定位候选,优先级 resourceId > 无障碍 label > 可见文本 > id+text > 坐标。
@@ -100,18 +76,16 @@ function countWhere(nodes: UINode[], predicates: Predicate[]) {
  */
 export function selectorCandidates(observation: InspectionTree, node: UINode): SelectorCandidate[] {
   const nodes = nativeNodes(observation.tree ?? []);
-  const complete = observation.treeComplete === true;
   const protectedInput = node.inputProtection === "protected";
   const out: SelectorCandidate[] = [];
 
   const finish = (
     kind: SelectorCandidate["kind"],
     source: string,
-    predicates: Predicate[],
+    selector: PortableSelector,
     note: string,
   ) => {
-    const { count, unknown } = countWhere(nodes, predicates);
-    out.push({ kind, source, count, unknown, unique: complete && count === 1, note });
+    out.push({ kind, source, ...nativeMatches(nodes, selector, node, observation.treeComplete), note });
   };
 
   const hasId = known(node, "id");
@@ -120,20 +94,20 @@ export function selectorCandidates(observation: InspectionTree, node: UINode): S
 
   if (hasId) {
     finish("id", `context.ui.getByTestId(${exact(node.id!)})`,
-      [{ field: "id", value: node.id! }], "resourceId,跨语言最稳定");
+      { id: node.id }, "resourceId,跨语言最稳定");
   }
   if (hasLabel) {
     finish("label", `context.ui.getByLabel(${exact(node.label!)})`,
-      [{ field: "label", value: node.label! }], "无障碍标签,适合读屏语义");
+      { label: node.label }, "无障碍标签,适合读屏语义");
   }
   if (hasText) {
     finish("text", `context.ui.getByText(${exact(node.text!)})`,
-      [{ field: "text", value: node.text! }], "可见文本,易受文案改动影响");
+      { text: node.text }, "可见文本,易受文案改动影响");
   }
   if (hasId && hasText) {
     finish("id-text",
       `context.ui.locator({ id: ${exact(node.id!)}, text: ${exact(node.text!)} })`,
-      [{ field: "id", value: node.id! }, { field: "text", value: node.text! }],
+      { id: node.id, text: node.text },
       "resourceId + 文本双重确认");
   }
   if (!out.length && inspectableBounds(node)) {
@@ -156,7 +130,8 @@ export function selectorCandidates(observation: InspectionTree, node: UINode): S
 export type InspectionSnapshot = {
   appId: string;
   tree: UINode[];
-  treeComplete: boolean;
+  treeComplete?: boolean;
+  physicalSize: number[];
   width: number;
   height: number;
   /** observe 返回的截图 data URL,检查模式下的静态底图。 */
@@ -170,9 +145,7 @@ export type InspectionSnapshot = {
   caseId?: string;
 };
 
-export function inspectorNodes(nodes: UINode[]): UINode[] {
-  return nodes.flatMap(node => [node, ...inspectorNodes(node.children ?? [])]);
-}
+export const inspectorNodes = nativeNodes;
 
 function nodeLabel(node: UINode): string {
   if (node.text) return node.text;
@@ -331,26 +304,28 @@ export function InspectorOverlay({
       preserveAspectRatio="xMidYMid meet"
       aria-hidden="true"
     >
-      {inspectorNodes(snapshot.tree)
-        .filter(inspectableBounds)
-        .map((node, index) => {
-          const isSelected = selected === node.nodeId;
-          const isHovered = hovered === node.nodeId;
-          return (
-            <rect
-              key={node.nodeId + ":" + index}
-              x={node.bounds[0]}
-              y={node.bounds[1]}
-              width={node.bounds[2] - node.bounds[0]}
-              height={node.bounds[3] - node.bounds[1]}
-              className={
-                isSelected ? "inspector-box selected" : isHovered ? "inspector-box hovered" : "inspector-box"
-              }
-              onPointerEnter={() => setHovered(node.nodeId)}
-              onPointerLeave={() => setHovered("")}
-            />
-          );
-        })}
+      <g transform={`scale(${snapshot.width / snapshot.physicalSize[0]} ${snapshot.height / snapshot.physicalSize[1]})`}>
+        {inspectorNodes(snapshot.tree)
+          .filter(inspectableBounds)
+          .map((node, index) => {
+            const isSelected = selected === node.nodeId;
+            const isHovered = hovered === node.nodeId;
+            return (
+              <rect
+                key={node.nodeId + ":" + index}
+                x={node.bounds[0]}
+                y={node.bounds[1]}
+                width={node.bounds[2] - node.bounds[0]}
+                height={node.bounds[3] - node.bounds[1]}
+                className={
+                  isSelected ? "inspector-box selected" : isHovered ? "inspector-box hovered" : "inspector-box"
+                }
+                onPointerEnter={() => setHovered(node.nodeId)}
+                onPointerLeave={() => setHovered("")}
+              />
+            );
+          })}
+      </g>
     </svg>
   );
 }
@@ -434,7 +409,7 @@ export function InspectorProperties({
           <ShieldAlert size={16} strokeWidth={1.75} /> 受保护控件,不生成文本定位或断言。
         </Banner>
       )}
-      {!snapshot.treeComplete && <Banner tone="warn">控件树不完整,无法确认定位唯一。</Banner>}
+      {!snapshot.treeComplete && <Banner tone="warn">控件树完整性未确认，无法判断定位是否唯一。</Banner>}
 
       <div className="inspector-section-head">
         <h4>定位候选</h4>

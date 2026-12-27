@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 )
 
 // keyToolchain locates the Java keytool needed to mint the debug keystore and
@@ -37,18 +36,18 @@ func keyToolchain() (string, error) {
 
 func runKeytool(ctx context.Context, keytool string, args ...string) error {
 	command := exec.CommandContext(ctx, keytool, args...)
-	output, err := command.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("HARMONY_AUTOSIGN_KEYTOOL_FAILED: %s", strings.TrimSpace(string(output)))
+	if err := command.Run(); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("HARMONY_AUTOSIGN_KEYTOOL_FAILED: %w", err)
 	}
 	return nil
 }
 
-// generateKeypair mints one EC P-256 debug keystore. The password is generated
-// by the caller and stored only in the operator's own signing config — the
-// keystore is debug-only by design (validity mirrors DevEco's 25 years).
-func generateKeypair(ctx context.Context, keytool, keystorePath, password string) error {
-	_ = os.Remove(keystorePath)
+// The caller supplies a fresh private directory. Keep the password out of
+// command arguments for both creation and later CSR requests.
+func generateKeypair(ctx context.Context, keytool, keystorePath, passwordPath string) error {
 	return runKeytool(ctx, keytool,
 		"-genkeypair",
 		"-alias", keyAlias,
@@ -56,7 +55,7 @@ func generateKeypair(ctx context.Context, keytool, keystorePath, password string
 		"-keysize", "256",
 		"-validity", "9125",
 		"-keystore", keystorePath,
-		"-storepass", password,
+		"-storepass:file", passwordPath,
 		"-dname", "CN=DebugKey,OU=,O=,L=,ST=,C=",
 		"-storetype", "pkcs12",
 	)
@@ -64,12 +63,12 @@ func generateKeypair(ctx context.Context, keytool, keystorePath, password string
 
 // generateCSR writes the certificate-signing request for the keystore's key
 // and returns its PEM text for upload.
-func generateCSR(ctx context.Context, keytool, keystorePath, password, csrPath string) (string, error) {
+func generateCSR(ctx context.Context, keytool, keystorePath, passwordPath, csrPath string) (string, error) {
 	if err := runKeytool(ctx, keytool,
 		"-certreq",
 		"-alias", keyAlias,
 		"-keystore", keystorePath,
-		"-storepass", password,
+		"-storepass:file", passwordPath,
 		"-file", csrPath,
 		"-sigalg", keyAlgorithm,
 	); err != nil {

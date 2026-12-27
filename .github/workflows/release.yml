@@ -35,6 +35,8 @@ jobs:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.candidate_run_id == ''
     # Combine the signed Device Runtime with the pinned Engine module.
     runs-on: [self-hosted, macOS, ARM64, vilox-release]
+    env:
+      GOWORK: 'off'
     defaults:
       run:
         shell: bash
@@ -50,8 +52,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          # The self-hosted runner keeps the pinned OpenHarmony/Node/Gradle
-          # toolchains in the ignored .toolchains directory.
+          # Preserve pinned Node and the signed Device download cache.
           clean: false
       - uses: actions/setup-go@v6
         with:
@@ -76,7 +77,6 @@ jobs:
             echo "$openssl_bin" >> "$GITHUB_PATH"
           fi
           xcodebuild -version
-          java -version
           gh --version
           go version
           python3 --version
@@ -84,24 +84,19 @@ jobs:
       # so untracked directories such as lab/ stay untouched.
       - name: Restore tracked build leftovers
         run: git restore --source=HEAD --staged --worktree -- .
-      - name: Resolve pinned device module
-        working-directory: engine
-        run: go mod download github.com/vilox-io/vilox-device
+      - name: Check pinned Device source before contract generation
+        run: python3 packaging/device_runtime.py --check-source
       - name: Gate
         run: |
           python3 scripts/check-layout.py
           python3 contracts/generate.py --check
       - name: Check SDK module
-        env:
-          GOWORK: off
         run: |
           go mod tidy -diff
           go mod verify
           go build ./...
           go vet ./...
       - name: Check Engine module
-        env:
-          GOWORK: off
         working-directory: engine
         run: |
           go mod tidy -diff
@@ -110,19 +105,15 @@ jobs:
           go vet ./...
       - name: Check independent SDK consumption
         run: python3 scripts/check-sdk-consumer.py
-      - name: Prepare pinned toolchains
-        run: |
-          export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
-          python3 scripts/prepare-node.py
-          python3 scripts/prepare-gradle.py
+      - name: Prepare pinned Node
+        run: python3 scripts/prepare-node.py
       - name: Record candidate source
         run: |
           mkdir -p dist
           python3 scripts/source-manifest.py dist/source-manifest.json
       - name: Build payload
         run: |
-          python3 packaging/plugin.py build \
+          python3 packaging/plugin.py build --release \
             --output "$RUNNER_TEMP/vilox-release/candidate" \
             --unsigned
           python3 packaging/plugin.py verify \

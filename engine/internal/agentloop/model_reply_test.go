@@ -103,12 +103,12 @@ func TestInvalidModelReplyStaysWaitingWithoutAutomaticRetry(t *testing.T) {
 	}
 }
 
-func TestWireRejectedDecisionReasksTwiceThenParks(t *testing.T) {
+func TestWireRejectedDecisionParksWithoutRetry(t *testing.T) {
 	service := openLiveDecisionService(t)
 	modelCalls := 0
 	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
 		modelCalls++
-		if modelCalls <= 3 {
+		if modelCalls == 1 {
 			recordWireRejection(ctx)
 			return nil, model.NewOutputInvalidError("wire_schema")
 		}
@@ -130,31 +130,19 @@ func TestWireRejectedDecisionReasksTwiceThenParks(t *testing.T) {
 	if session.Status != StatusWaitingUser || session.Error != "MODEL_OUTPUT_INVALID" {
 		t.Fatalf("session = %s/%s, want waiting_user/MODEL_OUTPUT_INVALID", session.Status, session.Error)
 	}
-	if modelCalls != 3 {
-		t.Fatalf("model calls = %d, want 3: one rejection and two bounded repair re-asks", modelCalls)
+	if modelCalls != 1 {
+		t.Fatalf("model calls = %d, want one rejection", modelCalls)
 	}
 	if session.Step != 0 {
 		t.Fatalf("session step = %d, want 0: no rejected decision may count as executed", session.Step)
 	}
-	repairMessages := 0
-	for _, message := range session.Messages {
-		if message.Role == MessageSystem && strings.Contains(message.Text, "传输格式") {
-			repairMessages++
-		}
-		if strings.Contains(message.Text, "wire_schema") || strings.Contains(message.Text, "params") && message.Role == MessageSystem && message.Data == nil {
-			t.Fatalf("repair feedback leaks wire internals: %+v", message)
-		}
+	if len(session.Messages) != 2 || session.Messages[1].Role != MessageSystem ||
+		session.Messages[1].Data["error"] != "MODEL_OUTPUT_INVALID" ||
+		strings.Contains(session.Messages[1].Text, "wire_schema") {
+		t.Fatalf("expected one safe rejection message: %+v", session.Messages)
 	}
-	if repairMessages != 2 {
-		t.Fatalf("repair feedback messages = %d, want exactly 2 for the two bounded repairs", repairMessages)
-	}
-	for _, message := range session.Messages {
-		if strings.Contains(message.Text, "wire_schema") {
-			t.Fatalf("user-facing message leaks wire internals: %+v", message)
-		}
-	}
-	if len(session.ModelCalls) != 3 {
-		t.Fatalf("model call records = %d, want 3", len(session.ModelCalls))
+	if len(session.ModelCalls) != 1 {
+		t.Fatalf("model call records = %d, want 1", len(session.ModelCalls))
 	}
 	for _, call := range session.ModelCalls {
 		if call["errorCode"] != "MODEL_OUTPUT_INVALID" || call["outputInvalidStage"] != "wire_schema" {
@@ -169,12 +157,12 @@ func TestWireRejectedDecisionReasksTwiceThenParks(t *testing.T) {
 	if stepped.Status != StatusWaitingUser || stepped.Error != "MODEL_OUTPUT_INVALID" {
 		t.Fatalf("Step session = %s/%s, want waiting_user/MODEL_OUTPUT_INVALID", stepped.Status, stepped.Error)
 	}
-	if modelCalls != 3 {
-		t.Fatalf("Step re-asked the model beyond the repair budget: %d calls", modelCalls)
+	if modelCalls != 1 {
+		t.Fatalf("Step re-asked the model: %d calls", modelCalls)
 	}
 }
 
-func TestWireRepairSucceedsOnReask(t *testing.T) {
+func TestWireRejectionResumesOnUserMessage(t *testing.T) {
 	service := openLiveDecisionService(t)
 	modelCalls := 0
 	service.Decide = func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error) {
@@ -193,11 +181,15 @@ func TestWireRepairSucceedsOnReask(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	if session.Status != StatusDone {
-		t.Fatalf("session = %s/%s, want done after a successful repair re-ask", session.Status, session.Error)
+	if session.Status != StatusWaitingUser || modelCalls != 1 {
+		t.Fatalf("before user message: %s, calls=%d", session.Status, modelCalls)
+	}
+	session, err = service.Message(context.Background(), "ws-wire-repair-ok", map[string]any{"sessionId": session.ID, "text": "继续"})
+	if err != nil || session.Status != StatusDone {
+		t.Fatalf("manual continuation: status=%s, err=%v", session.Status, err)
 	}
 	if modelCalls != 2 {
-		t.Fatalf("model calls = %d, want 2: rejection then successful repair", modelCalls)
+		t.Fatalf("model calls = %d, want 2: rejection then manual continuation", modelCalls)
 	}
 }
 

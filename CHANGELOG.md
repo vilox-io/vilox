@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.6
+
+- Use Vilox Device 0.1.3 for local executors, per-user Android operations, foreground checks, stream dimensions and preparation cleanup.
+- Reproduce runs from private frozen inputs. Isolate each Worker attempt and include replay data referenced from authored tests.
+- Record the application and package for each attempt. Resolve failures and rerun outcomes from archived facts across history, comparison and trends.
+- Preserve the exact screenshot frame for image matching and local vision with `ctx.ui.screenshotFrame(image)`. Review and publish the image from the selected baseline candidate.
+- Freeze capture routes and recording windows, preserve request counts after cache eviction and report upstream TLS failures in network evidence.
+- Respect the remaining test deadline, preserve uncertain write outcomes and drain queued work before an update takes over.
+- Apply confirmed task decisions once. Reject generated assertions that disagree with the reviewed expectations.
+- Validate CLI selectors and input forms before dispatch. Bind the local login service, Worker and Studio to the selected installation.
+- Verify plugin source and installed package identity, mount resources by input and guard endpoint lifetimes. Expose author fields and host inputs through `vilox plugin check`.
+- Require the pinned Device source and signed mobile runtime at release time. Include the mobile dependency inventory and its supporting materials.
+
 ## 0.6.5
 
 - Save case edits against the version read by the editor. Use `createOnly` for imports and preserve the original TypeScript when adding recorded steps.

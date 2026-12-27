@@ -10,6 +10,7 @@ import {
   Dialog,
   Skeleton,
 } from "../../ui";
+import { planActionLabel, planActionTone } from "../catalog-plan";
 import {
   planBlockers,
   type MarketAction,
@@ -30,29 +31,6 @@ export interface PlanDialogState {
   plan?: CatalogPlan;
   error: string;
 }
-
-const PLAN_ACTION_LABEL: Record<CatalogPlanItem["action"], string> = {
-  install: "安装",
-  mount: "挂载",
-  upgrade: "更新",
-  remove: "移除",
-  publish: "发布",
-  keep: "保持",
-  reuse: "复用",
-};
-
-const PLAN_ACTION_TONE: Record<
-  CatalogPlanItem["action"],
-  "err" | "info" | "muted"
-> = {
-  install: "info",
-  mount: "info",
-  upgrade: "info",
-  remove: "err",
-  publish: "info",
-  keep: "muted",
-  reuse: "muted",
-};
 
 function sameEntry(left: CatalogEntryRef, right: CatalogEntryRef) {
   return left.sourceId === right.sourceId
@@ -117,11 +95,11 @@ export function PluginPlanDialog({
   );
   const planAction = primaryPlanItem?.action ?? draft.action;
   const addsToWorkspace = primaryPlanItem
-    ? planAction === "mount" || planAction === "reuse"
+    ? planAction === "mount"
     : draft.action === "install" && draft.pkg.installed;
   const actionLabel = addsToWorkspace
     ? "添加到工作区"
-    : PLAN_ACTION_LABEL[planAction];
+    : planActionLabel[planAction];
   const title = planAction === "remove"
     ? `从当前工作区移除 ${draft.pkg.name}`
     : addsToWorkspace
@@ -244,8 +222,8 @@ export function PluginPlanDialog({
                             + index
                           }
                         >
-                          <Badge tone={PLAN_ACTION_TONE[item.action]}>
-                            {PLAN_ACTION_LABEL[item.action]}
+                          <Badge tone={planActionTone(item.action)}>
+                            {planActionLabel[item.action]}
                           </Badge>
                           <div className="plugin-plan-copy">
                             <strong>{itemName}</strong>

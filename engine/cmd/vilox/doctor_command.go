@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -73,7 +74,7 @@ const doctorStatusUsage = "vilox status [--platform android|ios|harmony] [--fix]
 const doctorStatusHelp = doctorStatusUsage + "\n" +
 	"  Check local tools, Engine, devices and the Mac system proxy; --platform limits tool checks and device reporting to one platform; --fix installs missing tools in scope: adb, hdc, the managed Go toolchain and Xcode Command Line Tools. Prints JSON."
 
-func statusCommand(root, socket string, args []string) int {
+func statusCommand(launch runtimecontrol.Launch, args []string) int {
 	fix := false
 	platform := ""
 	platformSet := false
@@ -112,10 +113,10 @@ func statusCommand(root, socket string, args []string) int {
 	if fix {
 		initialTools := doctorToolChecks(ctx, doctorPlatformToolNames(platform))
 		fixes := doctorApplyToolFixes(ctx, initialTools)
-		checks = doctorChecks(ctx, root, socket, platform)
+		checks = doctorChecks(ctx, launch, platform)
 		checks = append(checks, fixes...)
 	} else {
-		checks = doctorChecks(ctx, root, socket, platform)
+		checks = doctorChecks(ctx, launch, platform)
 	}
 	result := map[string]any{"checks": checks}
 	if platform != "" {
@@ -195,17 +196,16 @@ func doctorFixResult(id, detail string, err error) doctorCheck {
 	return doctorCheck{id, "ok", detail, ""}
 }
 
-func doctorChecks(ctx context.Context, root, socket, platform string) []doctorCheck {
+func doctorChecks(ctx context.Context, launch runtimecontrol.Launch, platform string) []doctorCheck {
 	checks := make([]doctorCheck, 0, 8)
 	checks = append(checks, doctorToolChecks(ctx, doctorPlatformToolNames(platform))...)
 	engineRunning := false
-	launch, err := runtimecontrol.NewLaunch(root, socket)
-	if err != nil {
-		checks = append(checks, doctorCheck{"engine", "unavailable", "无法读取 Engine 状态：" + err.Error(), "检查 state 目录权限"})
+	statusCtx, cancelStatus := context.WithTimeout(ctx, 10*time.Second)
+	status, statusErr := launch.ReadStatus(statusCtx)
+	cancelStatus()
+	if errors.Is(statusErr, runtimecontrol.ErrStateMismatch) {
+		checks = append(checks, doctorCheck{"engine", "unavailable", statusErr.Error(), "核对 --state 和 --socket"})
 	} else {
-		statusCtx, cancelStatus := context.WithTimeout(ctx, 10*time.Second)
-		status, statusErr := launch.ReadStatus(statusCtx)
-		cancelStatus()
 		if statusErr != nil || status.Phase != "ready" && status.Phase != "closing" {
 			fix := "需要 Engine 的命令会按需启动它；可用 vilox service status 查看登录服务状态"
 			if statusErr == nil && status.Phase == "stopped" {
@@ -213,9 +213,7 @@ func doctorChecks(ctx context.Context, root, socket, platform string) []doctorCh
 			}
 			checks = append(checks, doctorCheck{"engine", "needs_setup", "Engine 未运行", fix})
 		} else {
-			clientCtx, cancelClient := context.WithTimeout(ctx, 10*time.Second)
-			c, connectErr := runtimecontrol.Connect(clientCtx, launch, false)
-			cancelClient()
+			c, connectErr := launch.ClientFor(status)
 			if connectErr != nil {
 				checks = append(checks, doctorCheck{"engine", "needs_setup", "Engine 无法连接：" + connectErr.Error(), "运行 vilox engine status 核对实例状态"})
 			} else {
@@ -226,7 +224,7 @@ func doctorChecks(ctx context.Context, root, socket, platform string) []doctorCh
 		}
 	}
 	checks = append(checks, doctorMacProxyCheck(ctx, engineRunning))
-	checks = append(checks, doctorStateDiskCheck(root))
+	checks = append(checks, doctorStateDiskCheck(launch.State))
 	return checks
 }
 

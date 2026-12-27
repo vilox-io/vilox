@@ -40,7 +40,7 @@ func (n *Netplane) serveCaptureConn(ep *captureEndpoint, conn *captureConn) {
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			n.serveCapture(ep, conn, w, r)
 		})
-		serveOneConn(&bufferedConn{Conn: conn, reader: reader}, handler)
+		serveOneConn(conn.ctx, &bufferedConn{Conn: conn, reader: reader}, handler)
 		return
 	}
 	target, err := socksHandshake(reader, conn)

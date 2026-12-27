@@ -24,9 +24,30 @@ vilox plugin check .
 vilox plugin build .
 ```
 
-The check validates the source manifest. The build prints a package path
+The check retains the source manifest and reports the CLI product version,
+the root SDK requirement from `go.mod` (when present), and compatibility of
+`minProtocol` with the host protocol. The plugin's own `version` and manifest
+`schemaVersion` remain at the top level. The build prints a package path
 for local installation. Commit the module files and vendor directory with
 the source so an installer with the required toolchain can build offline.
+
+## Action input and results
+
+`vilox plugin check .` lists each action under `check.actions[<id>]`. Use
+`authorFields` and `requiredAuthorFields` for caller input and `hostFields` for
+reserved names. The original `actions[].input` contains the full schema.
+Declare fields consumed by callers in `output.properties` and list mandatory
+ones in `output.required`. Without an output schema the result can be any JSON
+object. Check validates command references. Invoke the built command to check
+handler registration and actual results.
+
+The Engine populates a declared `device` property and supplies
+`descriptorBase64` for bound protobuf resources before input validation.
+Declare TCP routes in the action's `deviceEndpoints`, for example
+`[{"name":"service","protocol":"tcp","port":8080}]`. Supply `deviceId` and
+`appId` on the invocation. The Engine adds `endpoints` after validation.
+Read the route with `address, err := plugin.EndpointAddress(input, "service")`
+and use the address only during the current call. The Engine closes the route.
 
 ## Minimal plugin
 
@@ -52,6 +73,9 @@ func echo(_ context.Context, input plugin.Object) (plugin.Object, error) {
 }
 
 func greetUser(_ context.Context, input plugin.Object) (plugin.Object, error) {
+	if err := plugin.CheckFields(input, "name"); err != nil {
+		return nil, err
+	}
 	name, ok := input["name"].(string)
 	if !ok {
 		return nil, errors.New("name must be a string")
@@ -87,8 +111,8 @@ pass argv to handlers, accept empty stdin, or handle JSONL.
 `Commands.Run` handles only the standard single-JSON-object command protocol.
 The manifest `descriptor` and decoder `streamCommand` commands are independent
 protocols. Declare their command names in `plugin.json`'s `commands` list, then
-dispatch them in `main` from `os.Args` before calling `Commands.Main`. Do not
-register them in `plugin.Commands`.
+use `plugin.Main` to share signal cancellation, error reporting and exit
+status. Dispatch their argv before calling `Commands.Run` for ordinary commands.
 
 The `descriptor` command receives the declared command words followed by
 `--commit <sha>` and empty stdin. For a declared command `"descriptor"`, the
@@ -104,9 +128,9 @@ as argv, for example `[]string{"stream", "decode"}`. The host then exchanges
 JSONL, one JSON object per line. It sends `init`, `chunk`, and `end` requests
 defined by `sdk/stream.DecoderStreamRequest` and reads one
 `sdk/stream.DecoderStreamResponse` per line. The process should exit after
-writing the terminal response. `sdk/stream` supplies the frame types and
-`DecoderStreamCursor` continuity helpers, not a process dispatcher.
-`Commands.Run` cannot handle a multi-line JSONL stream.
+writing the terminal response, including an early terminal on init or chunk.
+The host stops sending frames and rejects further output. Use the frame types
+and `DecoderStreamCursor` in `sdk/stream` in your own JSONL loop.
 
 The following replaces `main` from the minimal plugin, keeps its `echo` and
 `greetUser` handlers, and adds the descriptor branch using only the standard
@@ -116,55 +140,36 @@ library and `sdk/plugin`:
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"flag"
-	"fmt"
-	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/vilox-io/vilox/sdk/plugin"
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "descriptor" {
-		if err := runDescriptor(os.Args[2:]); err != nil {
-			reportError(err)
+	commands := plugin.Commands{"echo": echo, "greet user": greetUser}
+	plugin.Main(func(ctx context.Context) error {
+		args := os.Args[1:]
+		if len(args) > 0 && args[0] == "descriptor" {
+			return runDescriptor(args[1:])
 		}
-		return
-	}
-	plugin.Commands{
-		"echo":       echo,
-		"greet user": greetUser,
-	}.Main()
+		return commands.Run(ctx, args, os.Stdin, os.Stdout)
+	})
 }
 
 func runDescriptor(args []string) error {
-	flags := flag.NewFlagSet("descriptor", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	commit := flags.String("commit", "", "source commit")
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if *commit == "" || flags.NArg() != 0 {
+	if len(args) != 2 || args[0] != "--commit" || !regexp.MustCompile("^[0-9a-f]{4,64}$").MatchString(args[1]) {
 		return errors.New("descriptor requires --commit <sha>")
 	}
-	file, err := filepath.Abs(filepath.Join("descriptors", *commit+".pb"))
+	file, err := filepath.Abs(filepath.Join("descriptors", args[1]+".pb"))
 	if err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]string{"file": file})
-}
-
-func reportError(err error) {
-	var code plugin.ErrorCode
-	if errors.As(err, &code) {
-		fmt.Fprintln(os.Stderr, "VILOX_PLUGIN_ERROR="+string(code))
-	} else {
-		fmt.Fprintln(os.Stderr, err)
-	}
-	os.Exit(1)
 }
 ```
 
@@ -172,6 +177,12 @@ If the descriptor command uses multiple words, match all of its declared words
 before parsing `--commit`. Any command that needs its own options or a non-object
 stdin must use the same `main` dispatch pattern. The `streamCommand` branch
 needs its own JSONL read/write loop instead of `Commands.Main`.
+
+For a smaller command budget use `commands.RunWithLimits(ctx, args, os.Stdin,
+os.Stdout, plugin.Limits{InputBytes: 4 << 20})`. A zero limit uses the host
+maximum. Output limits include the trailing newline. `plugin.CheckFields`
+checks exact top-level keys, including any host fields received by the handler.
+Check types, nested fields and required values in the handler.
 
 ## Protocol
 
@@ -189,10 +200,9 @@ needs its own JSONL read/write loop instead of `Commands.Main`.
   `Commands.Run` returns errors without printing them or exiting.
 - **Numbers:** input numbers are decoded as `json.Number`, not `float64`.
   Returning them unchanged preserves large integers and decimal precision.
-- **Exit status:** `Commands.Main` exits 0 on success. On failure it writes the
-  error or error-code marker to stderr and exits 1. Custom dispatch is
-  responsible for its own exit status and stderr output.
-- **Cancellation:** `Commands.Main` cancels the handler context on `SIGINT` or
+- **Exit status:** `Commands.Main` and `plugin.Main` exit 0 on success. On failure
+  they write the error or error-code marker to stderr and exit 1.
+- **Cancellation:** Both entry points cancel the context on `SIGINT` or
   `SIGTERM`. The Engine cancels a running command with `SIGTERM` and waits only
   briefly, so blocking handlers must observe `ctx.Done()` and return promptly,
   normally returning `ctx.Err()` or an error wrapping it.
@@ -217,9 +227,8 @@ invocation. On a match, the Engine reports its generic process failure code
 its detail. Any additional stderr byte prevents recognition and leaves only the
 generic failure code, or the stderr-truncated code when stderr exceeds the
 64 KiB capture limit. `Commands.Run` does not print or exit, so an embedding
-caller decides how to report the returned error. A custom `descriptor` or JSONL
-dispatcher that bypasses `Commands.Main` must write the same single marker line
-to stderr and exit non-zero itself for the Engine to recognize its `ErrorCode`.
+caller decides how to report the returned error. Return the error to
+`plugin.Main` for the same behavior in descriptor and JSONL handlers.
 
 ## Embedding and direct calls
 
@@ -248,7 +257,7 @@ Plugin authors keep their own Go module. Add the SDK at the release tag they
 target:
 
 ```sh
-GOWORK=off go get github.com/vilox-io/vilox@v0.6.5
+GOWORK=off go get github.com/vilox-io/vilox@v0.6.6
 GOWORK=off go mod tidy
 GOWORK=off go mod vendor
 ```

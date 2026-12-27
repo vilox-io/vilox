@@ -1,6 +1,6 @@
 // The public author API is a stable barrel. Runtime state belongs to the fresh
 // attempt isolate; implementation modules never create a second SDK identity.
-export const VERSION = "0.6.5";
+export const VERSION = "0.6.6";
 export {runtime,installRuntime} from "./runtime.js";
 export type {TestOptions,Registration,AuthorHook,AuthorFailure,Runtime} from "./runtime.js";
 export {test,beforeEach,afterEach,defineConfig,asset,data,hash,executeRegistration,finalizeRegistrations} from "./author.js";
@@ -17,7 +17,7 @@ export type {VisualHealthMeasureOptions,VisualHealthMeasurement} from "./visual-
 export {buildLayoutSnapshot,ratioSnapshot} from "./layout-snapshot.js";
 export type {LayoutSnapshotDocument,LayoutSnapshotOptions,LayoutSnapshotNode} from "./layout-snapshot.js";
 export {fixture,makeContext} from "./context.js";
-export type {Fixture,TestContext,BackendOptions,SettledNativeInput,ImageLocateOptions,ImageLocateResult,GroundingBox,GroundingRequest,GroundingMatch,GroundingResult} from "./context.js";
+export type {Fixture,TestContext,BackendOptions,SettledNativeInput,ImageLocateOptions,ImageLocateResult,ScreenshotFrame,GroundingBox,GroundingRequest,GroundingMatch,GroundingResult} from "./context.js";
 export type {TemplateMatch,TemplateMatchBounds,TemplateMatchOptions,TemplateMatchPoint,TemplateMatchResult,TemplateRegion} from "./template.js";
 export type {ResourceData,ResourceContent} from "./resource.js";
 export type {InterruptionRequest,InterruptionSource,InterruptionPolicy,InterruptionCapture,InterruptionResult} from "./interruption.js";
@@ -33,4 +33,4 @@ export type {NetworkRule} from "./generated/protocol.js";
 
 export {NetworkRequestExpectation} from "./network.js";
 export type {NetworkWaitOptions,NetworkRecordedRequestOptions,NetworkAssertionOptions,NetworkRequestMatcher,NetworkRequestAssertion,NetworkMockHandle,NetworkRecordingHandle} from "./network.js";
-export type {RequestBodyMatch,RequestBodyArrayMatch,NetworkRequestMatch,NetworkCapturedRequest,NetworkRequestResult,NetworkCaptureDecode,NetworkRequestObservation,AttemptNetObserveParams,NetworkEnvironment} from "./generated/protocol.js";
+export type {RequestBodyMatch,RequestBodyArrayMatch,NetworkRequestMatch,NetworkCapturedRequest,NetworkRequestResult,NetworkCaptureDecode,NetworkRequestObservation,AttemptNetObserveParams,NetworkEnvironment,NetworkFlowFact,NetworkFlowError} from "./generated/protocol.js";

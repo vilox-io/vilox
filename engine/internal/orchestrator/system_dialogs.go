@@ -251,11 +251,11 @@ func (c *cellRun) dismissSystemDialogs(ctx context.Context, observation contract
 			Params:          params,
 			TimeoutMs:       15000,
 		}
-		reply, err := c.provider.Execute(ctx, c.device, command)
+		reply, outcome := c.dispatchNative(ctx, command)
 		switch {
-		case err != nil:
-			return err
-		case reply.Status != "completed":
+		case outcome.Err != nil:
+			return outcome.Err
+		case reply.Status != "completed" || outcome.NativeEffect == "unknown":
 			return fmt.Errorf("system dialog answer not completed: status %s code %s", reply.Status, reply.Code)
 		}
 		return nil

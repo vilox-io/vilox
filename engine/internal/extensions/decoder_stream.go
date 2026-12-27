@@ -21,7 +21,7 @@ func (m Manager) DecodeStream(ctx context.Context, id, version, decoderID string
 	if err != nil {
 		return Installed{}, nil, err
 	}
-	p, err := m.verifiedVersion(id, version)
+	p, err := m.VerifiedVersion(id, version)
 	if err != nil {
 		return Installed{}, nil, err
 	}
@@ -59,10 +59,8 @@ func (m Manager) DecodeStream(ctx context.Context, id, version, decoderID string
 		deadline:        "PLUGIN_DECODER_STREAM_DEADLINE_EXCEEDED",
 		failed:          "PLUGIN_DECODER_STREAM_EXECUTION_FAILED",
 	}
-	err = m.executeStream(ctx, p, strings.Fields(selected.StreamCommand), codes, func(input io.Writer, stdout io.Reader) (bool, error) {
-		budget := &decoderStreamBudgetReader{reader: stdout, remaining: contracts.RPCResponseBytes}
-		session.scanner = bufio.NewScanner(budget)
-		session.scanner.Buffer(make([]byte, 4096), contracts.RPCResponseBytes)
+	err = m.executeStream(ctx, p, strings.Fields(selected.StreamCommand), codes, func(input io.Writer, scanner *bufio.Scanner) (bool, error) {
+		session.scanner = scanner
 		init := stream.DecoderStreamRequest{Type: "init", FlowID: flowID, Flow: flow}
 		if len(configuration) != 0 {
 			init.Context = json.RawMessage(configuration)

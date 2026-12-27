@@ -367,13 +367,11 @@ func ApplyBatch(workspaceRoot string, packageDirs []string, removeIDs []string, 
 		return nil
 	}
 	snapshots := map[string]fileSnapshot{}
-	order := make([]string, 0, len(writes)+len(deletes)+len(installedRecords)+len(removeOrder))
 	addSnapshot := func(snapshot fileSnapshot) error {
 		if _, exists := snapshots[snapshot.path]; exists {
 			return invalid("CASE_FILE_TARGET_DUPLICATE", snapshot.path)
 		}
 		snapshots[snapshot.path] = snapshot
-		order = append(order, snapshot.path)
 		return nil
 	}
 	for _, write := range writes {

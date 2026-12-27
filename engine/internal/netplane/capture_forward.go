@@ -66,7 +66,8 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, accepted *captureConn, w ht
 		}
 		var upstream captureUpstream
 		defer upstream.close()
-		if !n.captureHost(ep, accepted, host, port) {
+		route := n.requestRoute(ep)
+		if !route.matchesHost(host, port) {
 			// A plain-HTTP request for a host outside the capture boundary is
 			// foreign traffic the device only happened to send through this
 			// proxy: it keeps the plain system-proxy route and never sees the
@@ -74,12 +75,9 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, accepted *captureConn, w ht
 			n.forwardUncaptured(w, r, "http", ep, nil, &upstream)
 			return
 		}
-		defer func() {
-			ep.mu.Lock()
-			accepted.intercepted = false
-			ep.mu.Unlock()
-		}()
-		n.forwardCapture(w, r, "http", ep, &upstream)
+		accepted.setIntercepted(true)
+		defer accepted.setIntercepted(false)
+		n.forwardCapture(w, r, "http", ep, &upstream, route)
 		return
 	}
 	n.connectCapture(ep, accepted, w, r, host, port)
@@ -191,8 +189,8 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 		_ = refuse()
 		return
 	}
-	ctx := context.Background()
-	if !n.captureHost(ep, accepted, host, port) {
+	ctx := accepted.ctx
+	if !n.requestRoute(ep).matchesHost(host, port) {
 		upstream, err := dialTunnel(ctx, target)
 		if err != nil {
 			_ = refuse()
@@ -211,6 +209,7 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 		relayTunnel(ctx, conn, upstream)
 		return
 	}
+	accepted.setIntercepted(true)
 	if err := confirm(); err != nil {
 		return
 	}
@@ -221,13 +220,23 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 	}
 	var upstream captureUpstream
 	defer upstream.close()
-	if first[0] != 0x16 {
-		handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
-			in.URL.Scheme = "http"
-			in.URL.Host = target
-			n.forwardCapture(out, in, "http", ep, &upstream)
-		})
-		serveOneConn(conn, handler)
+	scheme := "http"
+	if first[0] == 0x16 {
+		scheme = "https"
+	}
+	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
+		in.URL.Scheme, in.URL.Host = scheme, target
+		// A keep-alive tunnel may span several requests or registrations.
+		// Only a still-admitted host borrows this request's environment.
+		route := n.requestRoute(ep)
+		if !route.matchesHost(host, port) {
+			n.forwardUncaptured(out, in, scheme, ep, nil, &upstream)
+			return
+		}
+		n.forwardCapture(out, in, scheme, ep, &upstream, route)
+	})
+	if scheme == "http" {
+		serveOneConn(ctx, conn, handler)
 		return
 	}
 	leaf, err := ep.ca.Leaf(host)
@@ -244,17 +253,12 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 		slog.Warn("Capture TLS handshake failed", "proxyPort", ep.port, "host", host, "stage", "handshake", "error", err)
 		return
 	}
-	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
-		in.URL.Scheme = "https"
-		in.URL.Host = target
-		n.forwardCapture(out, in, "https", ep, &upstream)
-	})
 	if tunnel.ConnectionState().NegotiatedProtocol == "h2" {
 		var server http2.Server
-		server.ServeConn(tunnel, &http2.ServeConnOpts{Handler: handler})
+		server.ServeConn(tunnel, &http2.ServeConnOpts{Context: ctx, Handler: handler})
 		return
 	}
-	serveOneConn(tunnel, handler)
+	serveOneConn(ctx, tunnel, handler)
 }
 
 // forwardUncaptured relays a request that interception never claims. The
@@ -265,7 +269,7 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 // header mutation applies.
 func (n *Netplane) forwardUncaptured(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint, environment *networkEnvironment, upstream *captureUpstream) {
 	if webSocketUpgrade(r) {
-		n.tunnelWebSocket(w, r, scheme, ep, nil, time.Now(), nil, environment)
+		n.tunnelWebSocket(w, r, scheme, ep, nil, time.Now(), environment)
 		return
 	}
 	outgoing := r.Clone(r.Context())
@@ -382,83 +386,27 @@ func (u *captureUpstream) release(transport *http.Transport) {
 	}
 }
 
-func serveOneConn(conn net.Conn, handler http.Handler) {
+func serveOneConn(ctx context.Context, conn net.Conn, handler http.Handler) {
 	listener := &oneListener{conn: &notifyConn{Conn: conn, done: make(chan struct{})}}
-	server := &http.Server{Handler: handler}
+	server := &http.Server{Handler: handler, BaseContext: func(net.Listener) context.Context { return ctx }}
 	_ = server.Serve(listener)
 }
 
-func (n *Netplane) captureHost(ep *captureEndpoint, accepted *captureConn, host, port string) bool {
-	n.capture.mu.Lock()
-	defer n.capture.mu.Unlock()
-	if len(ep.devices) == 0 {
-		return false
-	}
-	deviceIDs := make([]string, 0, len(ep.devices))
-	for deviceID := range ep.devices {
-		deviceIDs = append(deviceIDs, deviceID)
-	}
-	var hosts []string
-	if state := n.capture.workspaces[ep.workspace]; state != nil {
-		hosts = append([]string(nil), state.hosts...)
-	}
-	mockHosts := mockHostsForDevices(n.capture, ep.workspace, deviceIDs)
-	hosts = append(hosts, mockHosts...)
-	if !captureHostMatches(host, port, hosts) {
-		return false
-	}
-	ep.mu.Lock()
-	accepted.intercepted = true
-	ep.mu.Unlock()
-	return true
+func (route CaptureRoute) matchesHost(host, port string) bool {
+	return captureHostMatches(host, port, route.hosts) ||
+		captureHostMatches(host, port, route.rules.targets) ||
+		captureHostMatches(host, port, route.sceneRules.targets)
 }
 
-// mockHostsForDevices collects the hosts declared by the mock rules active on
-// the given devices, plus the workspace scene rules. A registered mock is an
-// explicit statement that its host must be intercepted, so the capture plane
-// admits those hosts even when captureHosts does not list them. Callers must
-// hold capture.mu.
-func mockHostsForDevices(capture *capturePlane, workspace string, deviceIDs []string) []string {
-	seen := map[string]bool{}
-	hosts := []string{}
-	collect := func(rules []Rule) {
-		for _, rule := range rules {
-			_, port, pattern := ruleHost(rule)
-			if pattern == "" || seen[pattern] {
-				continue
-			}
-			seen[pattern] = true
-			if port != "" {
-				hosts = append(hosts, net.JoinHostPort(pattern, port))
-				continue
-			}
-			hosts = append(hosts, pattern)
-		}
-	}
-	for _, deviceID := range deviceIDs {
-		if attempt := capture.deviceAttempts[deviceID]; attempt != nil {
-			collect(attempt.rules.items)
-			collect(attempt.sceneRules.items)
-		}
-	}
-	if state := capture.workspaces[workspace]; state != nil {
-		collect(state.sceneRules.items)
-	}
-	return hosts
-}
-
-// ruleHost derives the interception boundary one mock rule declares. URL rules
-// take the URL's hostname; bare rule hosts are host-only because mock matching
-// (ruleMatch) compares hostnames without ports, so ports are never derived and
-// the rule matches the host on every port. Rules matching only by path or
-// method declare no host.
-func ruleHost(rule Rule) (scheme, port, host string) {
+// Deduplicate only complete authorities. A URL with no explicit port
+// declares its scheme's default, whereas a bare host covers every port.
+func ruleTarget(rule Rule) string {
 	if rule.URL != "" {
 		if parsed, err := url.Parse(rule.URL); err == nil {
-			return parsed.Scheme, parsed.Port(), parsed.Hostname()
+			return strings.ToLower(dialAddress(parsed, parsed.Scheme))
 		}
 	}
-	return "", "", rule.Host
+	return strings.ToLower(rule.Host)
 }
 
 // captureHostMatches reports whether host:port is inside the interception
@@ -510,26 +458,7 @@ func captureRequestMatches(host, port, scheme string, patterns []string) bool {
 	return false
 }
 
-func (n *Netplane) captureRequest(ep *captureEndpoint, request *http.Request) bool {
-	n.capture.mu.Lock()
-	if len(ep.devices) == 0 {
-		n.capture.mu.Unlock()
-		return false
-	}
-	var targets []string
-	var sets []captureRules
-	if state := n.capture.workspaces[ep.workspace]; state != nil {
-		targets = append(targets, state.hosts...)
-		sets = append(sets, state.sceneRules)
-	}
-	for deviceID := range ep.devices {
-		if attempt := n.capture.deviceAttempts[deviceID]; attempt != nil {
-			sets = append(sets, attempt.rules)
-			sets = append(sets, attempt.sceneRules)
-		}
-	}
-	n.capture.mu.Unlock()
-
+func (route CaptureRoute) matchesRequest(request *http.Request) bool {
 	host := request.URL.Hostname()
 	port := request.URL.Port()
 	if port == "" {
@@ -538,7 +467,7 @@ func (n *Netplane) captureRequest(ep *captureEndpoint, request *http.Request) bo
 			port = "443"
 		}
 	}
-	for _, target := range targets {
+	for _, target := range route.hosts {
 		if !strings.Contains(target, "://") {
 			if captureHostMatches(host, port, []string{target}) {
 				return true
@@ -582,7 +511,7 @@ func (n *Netplane) captureRequest(ep *captureEndpoint, request *http.Request) bo
 			return true
 		}
 	}
-	for _, set := range sets {
+	for _, set := range []captureRules{route.rules, route.sceneRules} {
 		if set.err != nil {
 			continue
 		}
@@ -596,30 +525,18 @@ func (n *Netplane) captureRequest(ep *captureEndpoint, request *http.Request) bo
 	return false
 }
 
-func (n *Netplane) captureEnvironment(ep *captureEndpoint) *networkEnvironment {
-	n.capture.mu.Lock()
-	defer n.capture.mu.Unlock()
-	if state := n.capture.workspaces[ep.workspace]; len(ep.devices) != 0 && state != nil {
-		return state.environment
-	}
-	return nil
-}
-
-func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint, upstream *captureUpstream) {
-	if ep == nil {
-		http.Error(w, "capture endpoint unavailable", http.StatusBadGateway)
-		return
-	}
-	if !n.captureRequest(ep, r) {
+func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint, upstream *captureUpstream, route requestRoute) {
+	if !route.matchesRequest(r) {
 		// The host was admitted into the decryption tunnel, so this request
 		// is same-host traffic outside the URL boundary: it borrows the
 		// workspace environment's route override exactly like a captured
 		// request would, without flows, mocks or header mutations.
-		n.forwardUncaptured(w, r, scheme, ep, n.captureEnvironment(ep), upstream)
+		n.forwardUncaptured(w, r, scheme, ep, route.environment, upstream)
 		return
 	}
 	started := time.Now()
 	flow := &Flow{
+		DeviceID: route.deviceID, attemptID: route.attemptID,
 		FlowID:      store.ID("flow"),
 		Method:      r.Method,
 		URL:         absoluteURL(r, scheme),
@@ -635,6 +552,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	flow.RequestHeaders = headerMap(r.Header)
 	requestBody, replay, truncated, err := captureRequestBody(r)
 	if err != nil {
+		flow.Incomplete = true
 		http.Error(w, "request body unavailable", http.StatusBadGateway)
 		n.finishFlow(ep, flow, started, "REQUEST_BODY_UNAVAILABLE")
 		return
@@ -644,11 +562,12 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	if !truncated {
 		flow.RequestBodySHA256 = fmt.Sprintf("%x", sha256.Sum256(requestBody))
 	}
-	decodedRequest := decodeCapturedBody(requestBody, r.Header.Get("Content-Encoding"))
+	decodedRequest, _ := captureContent(flow, requestBody, flow.RequestHeaders["Content-Encoding"])
 	flow.RequestBody, flow.RequestBodyBase64 = bodyText(decodedRequest)
+	flow.prepareUnary(decodedRequest)
 
 	matchContext, cancelMatch := context.WithTimeout(r.Context(), 30*time.Second)
-	rule, matchErr := n.matchCaptureRule(matchContext, ep.workspace, flow, r, requestBody, truncated, flow.RequestBodySHA256)
+	rule, matchErr := route.matchCaptureRule(matchContext, flow, r, decodedRequest)
 	cancelMatch()
 	if matchErr != nil {
 		flow.Error = "request_match_unavailable"
@@ -656,23 +575,22 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		n.finishFlow(ep, flow, started, "")
 		return
 	}
-	if rule != nil && rule.Action == "mock" && rule.State != nil {
-		var exhausted string
-		rule, exhausted = n.advanceMockSequence(flow, *rule)
-		switch exhausted {
-		case "passThrough":
-			rule = nil
-		case "failClosed", "attemptEnded":
-			flow.RuleID = rule.ID
-			flow.Mock = true
-			flow.Error = "mock_sequence_exhausted"
-			if exhausted == "attemptEnded" {
-				flow.Error = "mock_attempt_ended"
-			}
-			http.Error(w, strings.ReplaceAll(flow.Error, "_", " "), http.StatusBadGateway)
-			n.finishFlow(ep, flow, started, "")
-			return
-		}
+	rule, exhausted := n.resolveCaptureMatch(flow, rule)
+	switch exhausted {
+	case "attemptEnded":
+		flow.Error = "mock_attempt_ended"
+		http.Error(w, "mock attempt ended", http.StatusBadGateway)
+		n.finishFlow(ep, flow, started, "")
+		return
+	case "passThrough":
+		rule = nil
+	case "failClosed":
+		flow.RuleID = rule.ID
+		flow.Mock = true
+		flow.Error = "mock_sequence_exhausted"
+		http.Error(w, strings.ReplaceAll(flow.Error, "_", " "), http.StatusBadGateway)
+		n.finishFlow(ep, flow, started, "")
+		return
 	}
 	if rule != nil {
 		flow.RuleID = rule.ID
@@ -742,12 +660,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 					}
 				}
 			}
-			stored := body
-			if len(stored) > captureBodyLimit {
-				stored = stored[:captureBodyLimit]
-				flow.Truncated = true
-			}
-			flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(stored)
+			captureResponseBody(flow, body, flow.ResponseHeaders["Content-Encoding"])
 			n.finishFlow(ep, flow, started, "")
 			return
 		}
@@ -763,8 +676,11 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 		outgoing.URL.Host = r.Host
 	}
 	outgoing.Host = outgoing.URL.Host
-	removeRequestHop(outgoing.Header, r.Header)
-	environment := n.captureEnvironment(ep)
+	upgrade := webSocketUpgrade(r)
+	if !upgrade {
+		removeRequestHop(outgoing.Header, r.Header)
+	}
+	environment := route.environment
 	if environment != nil {
 		environment.applyHeaders(outgoing.Header)
 	}
@@ -779,7 +695,9 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	if rule != nil && rule.Direction == "request" {
 		var patched []byte
 		var patchErr error
-		if rule.Action == "jsonPatch" && !jsonMediaType(r.Header.Get("Content-Type")) {
+		if flow.Incomplete || flow.Truncated {
+			patchErr = errors.New("REQUEST_BODY_UNAVAILABLE")
+		} else if rule.Action == "jsonPatch" && !jsonMediaType(r.Header.Get("Content-Type")) {
 			patchErr = errors.New("JSON_CONTENT_TYPE_REQUIRED")
 		} else {
 			patched, patchErr = n.applyCapturePatch(ep.workspace, rule, decodedRequest, r.Header.Get("Grpc-Encoding"))
@@ -790,6 +708,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			outgoing.Header.Del("Content-Encoding")
 			outgoing.Header.Set("Content-Length", strconv.Itoa(len(patched)))
 			flow.RequestBody, flow.RequestBodyBase64 = bodyText(patched)
+			flow.prepareUnary(patched)
 			flow.Patched = true
 		} else if rule.OnError != "passThrough" {
 			flow.Incomplete = true
@@ -799,8 +718,8 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			return
 		}
 	}
-	if webSocketUpgrade(r) {
-		n.tunnelWebSocket(w, r, scheme, ep, flow, started, rule, environment)
+	if upgrade {
+		n.tunnelWebSocket(w, outgoing, scheme, ep, flow, started, environment)
 		return
 	}
 	transport, err := upstream.forRequest(outgoing, environment)
@@ -821,10 +740,7 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 	outgoing = outgoing.WithContext(httptrace.WithClientTrace(outgoing.Context(), trace))
 	response, err := transport.RoundTrip(outgoing)
 	if err != nil {
-		flow.Error = "upstream_error"
-		if handshakeFailed.Load() {
-			flow.Error = "upstream_tls_handshake_failed"
-		}
+		flow.Error = upstreamFailure(err, handshakeFailed.Load())
 		slog.Warn("Capture upstream round trip failed", "flowId", flow.FlowID, "host", r.URL.Hostname(), "code", flow.Error, "error", err)
 		n.finishFlow(ep, flow, started, "")
 		panic(http.ErrAbortHandler)
@@ -859,10 +775,12 @@ func (n *Netplane) forwardCapture(w http.ResponseWriter, r *http.Request, scheme
 			n.finishFlow(ep, flow, started, "")
 			return
 		}
-		decoded := captureResponseBody(flow, raw, response.Header.Get("Content-Encoding"))
+		decoded, complete := captureResponseBody(flow, raw, response.Header.Get("Content-Encoding"))
 		var patched []byte
 		var patchErr error
-		if rule.Action == "jsonPatch" && !jsonMediaType(response.Header.Get("Content-Type")) {
+		if readErr != nil || !complete {
+			patchErr = errors.New("RESPONSE_BODY_UNAVAILABLE")
+		} else if rule.Action == "jsonPatch" && !jsonMediaType(response.Header.Get("Content-Type")) {
 			patchErr = errors.New("JSON_CONTENT_TYPE_REQUIRED")
 		} else {
 			patched, patchErr = n.applyCapturePatch(ep.workspace, rule, decoded, response.Header.Get("Grpc-Encoding"))
@@ -979,33 +897,34 @@ func (w *limitedBuffer) Write(body []byte) (int, error) {
 	return len(body), nil
 }
 
-func decodeCapturedBody(raw []byte, encoding string) []byte {
-	decoded, err := DecodeHTTPContent(raw, encoding)
-	if err != nil {
-		return raw
-	}
-	if len(decoded) > captureBodyLimit {
-		return decoded[:captureBodyLimit]
-	}
-	return decoded
-}
-
-func captureResponseBody(flow *Flow, raw []byte, encoding string) []byte {
-	if len(raw) != 0 {
+// Content-Encoding describes the transport, not the stored body. Consume it
+// here, before matching, and preserve the original headers for inspection.
+func captureContent(flow *Flow, raw []byte, encoding string) ([]byte, bool) {
+	complete := true
+	if encoding != "" {
 		decoded, err := DecodeHTTPContent(raw, encoding)
 		if err != nil {
 			flow.Incomplete = true
 			flow.DecodeError = err.Error()
+			complete = false
 		} else {
 			raw = decoded
 		}
 	}
 	if len(raw) > captureBodyLimit {
 		flow.Truncated = true
-		raw = raw[:captureBodyLimit]
+		return raw[:captureBodyLimit], false
 	}
+	return raw, complete
+}
+
+func captureResponseBody(flow *Flow, raw []byte, encoding string) ([]byte, bool) {
+	if len(raw) == 0 {
+		return raw, true
+	}
+	raw, complete := captureContent(flow, raw, encoding)
 	flow.ResponseBody, flow.ResponseBodyBase64 = bodyText(raw)
-	return raw
+	return raw, complete
 }
 
 func bodyText(body []byte) (string, bool) {

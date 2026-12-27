@@ -27,7 +27,7 @@ Homebrew `openssl@3` location. If neither exists, install Homebrew from
 [brew.sh](https://brew.sh), then run the first command below. If OpenSSL 3 is
 already available, start at `curl`.
 
-This guide covers Vilox 0.6.5. The installer downloads the latest published release. Run
+This guide covers Vilox 0.6.6. The installer downloads the latest published release. Run
 `vilox version` after installing. If your version differs, use the README at
 the matching release tag or [build from source](#build-from-source) to try
 this revision.
@@ -434,8 +434,10 @@ vilox update
 vilox version
 ```
 
-To choose the switch time, stop the Engine while allowing active work to finish,
-update, and start it again.
+To choose the switch time, wait for each run to reach a terminal status in
+Studio or with `vilox run get --run-id RUN_ID`. An explicit stop cancels active
+runs. `--drain` waits for in-flight requests and `--wait` confirms the Engine
+process has exited.
 
 ```sh
 vilox engine stop --drain --wait
@@ -474,8 +476,8 @@ Build the development runtime. The build replaces its `--output` directory.
 python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
 ```
 
-Verify the candidate. If an Engine is running, let it finish its work with
-`vilox engine stop --drain --wait` before installing.
+Verify the candidate. Before installing it, wait for active runs to finish,
+then stop the running Engine with `vilox engine stop --drain --wait`.
 
 ```sh
 python3 packaging/plugin.py verify --plugin .checks/plugin-candidate/plugin

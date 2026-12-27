@@ -16,12 +16,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
-func connectEngineContext(ctx context.Context, root, socket string, stateExplicit, start bool) (*client.Client, error) {
-	launch, err := runtimecontrol.NewLaunch(root, socket)
-	if err != nil {
-		return nil, err
-	}
-	launch.StateExplicit = stateExplicit
+func connectEngineContext(ctx context.Context, launch runtimecontrol.Launch, start bool) (*client.Client, error) {
 	startup, cancel := runtimecontrol.StartupContext(ctx)
 	defer cancel()
 	c, err := runtimecontrol.Connect(startup, launch, start)
@@ -31,23 +26,26 @@ func connectEngineContext(ctx context.Context, root, socket string, stateExplici
 	return c, err
 }
 
-func engineCommand(root, socket string, stateExplicit bool, args []string) int {
+const engineStopHelp = "vilox engine stop [--drain] [--wait]\n" +
+	"  Stop cancels active runs. Wait for their terminal status first to let them finish.\n" +
+	"  --drain waits for in-flight requests. --wait confirms process exit and final status.\n"
+
+func engineCommand(l runtimecontrol.Launch, args []string) int {
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprintln(os.Stdout, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
 		return 0
 	}
 	for _, arg := range args[1:] {
 		if arg == "--help" || arg == "-h" {
+			if args[0] == "stop" {
+				fmt.Fprint(os.Stdout, engineStopHelp)
+				return 0
+			}
 			fmt.Fprintln(os.Stdout, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
 			return 0
 		}
 	}
-	l, err := runtimecontrol.NewLaunch(root, socket)
-	if err != nil {
-		writeCLIError(os.Stderr, err)
-		return cliErrorExit(err)
-	}
-	l.StateExplicit = stateExplicit
+	var err error
 	paths := l.Paths
 	operation, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -80,31 +78,20 @@ func engineCommand(root, socket string, stateExplicit bool, args []string) int {
 				break
 			}
 		}
-		l, err = runtimecontrol.NewLaunch(root, socket)
-		if err == nil {
-			l.StateExplicit = stateExplicit
-			if *ifNeeded {
-				result, err = l.EnsureStarted(operation)
-			} else {
-				result, err = l.Start(operation)
-			}
+		if *ifNeeded {
+			result, err = l.EnsureStarted(operation)
+		} else {
+			result, err = l.Start(operation)
 		}
 	case "status":
 		if len(args) != 1 {
 			return usageError("vilox engine status")
 		}
-		var status runtimecontrol.Status
-		status, err = l.ReadStatus(operation)
-		if err == nil {
-			err = l.ValidateStateTarget(status)
-		}
-		if err == nil {
-			result = status
-		}
+		result, err = l.ReadStatus(operation)
 	case "stop":
 		flags := flag.NewFlagSet("engine stop", flag.ContinueOnError)
 		flags.SetOutput(io.Discard)
-		drain := flags.Bool("drain", false, "finish authorized Engine work before exiting")
+		drain := flags.Bool("drain", false, "wait for in-flight requests before shutdown cancels active runs")
 		wait := flags.Bool("wait", false, "wait for the Engine process to release the state directory")
 		if flags.Parse(args[1:]) != nil || flags.NArg() != 0 {
 			return usageError("vilox engine stop [--drain] [--wait]")
@@ -119,7 +106,7 @@ func engineCommand(root, socket string, stateExplicit bool, args []string) int {
 			break
 		}
 		var c *client.Client
-		c, err = runtimecontrol.Connect(operation, l, false)
+		c, err = l.ClientFor(status)
 		if err != nil {
 			break
 		}

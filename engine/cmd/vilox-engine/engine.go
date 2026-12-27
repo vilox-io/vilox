@@ -41,7 +41,7 @@ import (
 func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result error) {
 	startup := newStartupMetrics(slog.Default(), time.Now)
 	defer func() { startup.finish(result) }()
-	version, buildID := c.payloadIdentity()
+	version, buildID := c.version, c.buildID
 	if err := c.paths.Prepare(c.root); err != nil {
 		return err
 	}
@@ -117,12 +117,9 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	runtime := device.NewRuntime(c.root, payloadDir, c.scrcpy, c.iosWebInspector)
 	harmonyProvider := runtime.Platforms["harmony"].(*harmony.Provider)
 	providersFinished(nil)
+	// Authority handles manual runner failures under its lease. A batch can
+	// rebuild between cells. Neither delegates input replay to the registry.
 	a := authority.New(runtime.Providers)
-	// Runner-death recovery is the authority's preparation engine driven from
-	// the registry's transport evidence. The registry exists before the
-	// authority, so the delegate is injected here rather than imported — the
-	// same construction order that keeps the providers themselves decoupled.
-	runtime.Registry.SetRepreparer(a.ReprepareDevice)
 	if rows, err := db.List(ctx, "device_alias", ""); err != nil {
 		return err
 	} else {
