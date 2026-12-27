@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide covers Vilox 0.6.2. Check your installed version with `vilox version` and use the
+This guide covers Vilox 0.6.3. Check your installed version with `vilox version` and use the
 matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
@@ -26,6 +26,8 @@ acceptance suite remain in the separate `vilox-lab` repository.
 To upgrade or migrate an existing installation, see [Updates](../README.md#updates).
 
 ## Prepare a simulator
+
+Run `vilox engine start`, then `vilox status --platform android`. Use `ios` or `harmony` for other platforms. Review the `fix` field for setup instructions.
 
 For the Lab example, prepare the tools and start one simulator for each platform you want to verify. You can select one platform or several.
 

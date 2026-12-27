@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { call, StudioError } from "../../bridge";
 import { useStudio } from "../../StudioContext";
-import type { CatalogSourceInfo } from "../../generated/protocol";
+import type { CatalogSourceInfo, CatalogSourcePreview } from "../../generated/protocol";
 import { Badge, Button, Dialog, EmptyState, Field, Input, Select, toast } from "../../ui";
 
 function messageOf(reason: unknown) {
@@ -49,6 +49,47 @@ const COMMUNITY_NAME = "Vilox Community";
 interface CommunityResult {
   summary: string;
   problem?: string;
+}
+
+interface SourcePreviewState {
+  result?: CatalogSourcePreview;
+  error?: string;
+}
+
+function SourcePreview({ value }: { value: SourcePreviewState }) {
+  const { result, error } = value;
+  return (
+    <div className="settings-card" role={error ? "alert" : "status"}>
+      <div className="settings-row">
+        <div className="settings-row-copy">
+          {error ? (
+            <span className="settings-row-note catalog-source-error">{error}</span>
+          ) : result ? (
+            <>
+              <span className="settings-row-title">
+                {result.source.name || result.source.sourceId}
+                <Badge tone={result.replaces ? "warn" : "muted"}>
+                  {result.replaces ? `将替换「${result.source.sourceId}」的现有配置` : "将作为新源添加"}
+                </Badge>
+              </span>
+              <span className="settings-row-note">
+                插件 {result.plugins} · 用例 {result.cases} · 资源 {result.resources}
+                {result.source.revision ? ` · ${result.source.revision}` : ""}
+              </span>
+              {result.source.error && (
+                <span className="settings-row-note catalog-source-error">{result.source.error}</span>
+              )}
+              {result.source.problems?.map(problem => (
+                <span className="settings-row-note catalog-source-error" key={problem.path + problem.problem}>
+                  <code>{problem.path}</code> · {problem.problem}
+                </span>
+              ))}
+            </>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 async function readCatalog(workspace: string) {
@@ -145,6 +186,9 @@ export function CatalogSources() {
   const [caseBinding, setCaseBinding] = useState<string>();
   const [removeTarget, setRemoveTarget] = useState<CatalogSourceInfo>();
   const [addedSource, setAddedSource] = useState("");
+  const [preview, setPreview] = useState<SourcePreviewState>();
+  const [previewing, setPreviewing] = useState(false);
+  const previewSeq = useRef(0);
 
   const editor = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -164,6 +208,9 @@ export function CatalogSources() {
     setCommunityResult(undefined);
     setRemoveTarget(undefined);
     setAddedSource("");
+    previewSeq.current += 1;
+    setPreview(undefined);
+    setPreviewing(false);
     setLoading(true);
     return () => pending.current?.abort();
   }, [online, workspace]);
@@ -225,7 +272,14 @@ export function CatalogSources() {
   }
 
   function update(patch: Partial<SourceForm>) {
+    discardPreview();
     setForm(current => ({ ...current, ...patch }));
+  }
+
+  function discardPreview() {
+    previewSeq.current += 1;
+    setPreview(undefined);
+    setPreviewing(false);
   }
 
   function startAdd() {
@@ -233,6 +287,7 @@ export function CatalogSources() {
     setEditingId("");
     setAdvancedOpen(false);
     setAddedSource("");
+    discardPreview();
     setEditing(true);
   }
 
@@ -248,6 +303,7 @@ export function CatalogSources() {
     setEditingId(source.sourceId);
     setAdvancedOpen(true);
     setAddedSource("");
+    discardPreview();
     setEditing(true);
   }
 
@@ -256,19 +312,41 @@ export function CatalogSources() {
     setForm(EMPTY_FORM);
     setEditingId("");
     setAdvancedOpen(false);
+    discardPreview();
+  }
+
+  function sourceParams() {
+    return {
+      ...(editingId ? { sourceId: editingId, kind: form.kind } : {}),
+      repository: form.repository.trim(),
+      ...(form.ref.trim() ? { ref: form.ref.trim() } : {}),
+      ...(form.name.trim() ? { name: form.name.trim() } : {}),
+      ...(form.directory.trim() ? { directory: form.directory.trim() } : {}),
+      ...(form.publish ? { publish: form.publish } : {}),
+    };
+  }
+
+  function previewSource() {
+    if (!online || loading || pending.current || previewing || !canSave) return;
+    const seq = ++previewSeq.current;
+    setPreviewing(true);
+    setPreview(undefined);
+    void call("catalog.source.preview", workspace, sourceParams())
+      .then(result => {
+        if (seq === previewSeq.current) setPreview({ result });
+      })
+      .catch(reason => {
+        if (seq === previewSeq.current) setPreview({ error: messageOf(reason) });
+      })
+      .finally(() => {
+        if (seq === previewSeq.current) setPreviewing(false);
+      });
   }
 
   function save() {
     return changeCatalog("manual", async signal => {
       const wasEditing = Boolean(editingId);
-      const saved = await call("catalog.source.add", workspace, {
-        ...(editingId ? { sourceId: editingId, kind: form.kind } : {}),
-        repository: form.repository.trim(),
-        ...(form.ref.trim() ? { ref: form.ref.trim() } : {}),
-        ...(form.name.trim() ? { name: form.name.trim() } : {}),
-        ...(form.directory.trim() ? { directory: form.directory.trim() } : {}),
-        ...(form.publish ? { publish: form.publish } : {}),
-      });
+      const saved = await call("catalog.source.add", workspace, sourceParams());
       if (signal.aborted) return;
       const problem = sourceProblems(saved);
       if (problem) {
@@ -500,10 +578,14 @@ export function CatalogSources() {
                   <Button variant="primary" disabled={busy || !canSave} onClick={() => void save()}>
                     {saving ? "..." : editingId ? "保存" : "添加"}
                   </Button>
+                  <Button variant="secondary" disabled={busy || previewing || !canSave} onClick={previewSource}>
+                    {previewing ? "正在预览…" : "预览来源"}
+                  </Button>
                   <Button variant="secondary" disabled={saving} onClick={cancelEdit}>
                     取消
                   </Button>
                 </div>
+                {preview && <SourcePreview value={preview} />}
               </div>
             </div>
           )}

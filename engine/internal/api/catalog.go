@@ -252,7 +252,7 @@ func (sources *CatalogSources) Add(spec catalogSourceSpec) error {
 	return err
 }
 
-func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource, error) {
+func configuredSource(stateRoot string, spec catalogSourceSpec) (extensions.GitSource, error) {
 	kind := spec.Kind
 	if kind == "" {
 		kind = "repository"
@@ -272,7 +272,7 @@ func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource
 			Directory:  spec.Directory,
 			Publish:    spec.Publish,
 		}
-		if err := validation.Configure(catalogCacheRoot(sources.stateRoot)); err != nil {
+		if err := validation.Configure(catalogCacheRoot(stateRoot)); err != nil {
 			return extensions.GitSource{}, fmt.Errorf("CATALOG_CONFIG_INVALID: source %q: %w", spec.ID, err)
 		}
 		derived, ok := catalogSourceIDFromRepository(spec.Repository)
@@ -290,11 +290,18 @@ func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource
 		Directory:  spec.Directory,
 		Publish:    spec.Publish,
 	}
-	if err := next.Configure(catalogCacheRoot(sources.stateRoot)); err != nil {
+	if err := next.Configure(catalogCacheRoot(stateRoot)); err != nil {
 		return extensions.GitSource{}, fmt.Errorf("CATALOG_CONFIG_INVALID: source %q: %w", next.ID, err)
 	}
-	sources.mu.Lock()
-	defer sources.mu.Unlock()
+	return next, nil
+}
+
+// proposedSource validates a private copy under the caller's read or write lock.
+func (sources *CatalogSources) proposedSource(spec catalogSourceSpec) (catalogSourceConfig, extensions.GitSource, bool, error) {
+	next, err := configuredSource(sources.stateRoot, spec)
+	if err != nil {
+		return catalogSourceConfig{}, extensions.GitSource{}, false, err
+	}
 	list := append([]extensions.GitSource(nil), sources.config.Sources...)
 	existing := -1
 	for index := range list {
@@ -303,8 +310,8 @@ func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource
 			break
 		}
 	}
-	if existing >= 0 && !explicitID {
-		return extensions.GitSource{}, fmt.Errorf("CATALOG_SOURCE_DUPLICATE: %s", next.ID)
+	if existing >= 0 && spec.ID == "" {
+		return catalogSourceConfig{}, extensions.GitSource{}, false, fmt.Errorf("CATALOG_SOURCE_DUPLICATE: %s", next.ID)
 	}
 	for index := range list {
 		if index == existing {
@@ -313,8 +320,9 @@ func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource
 		if list[index].Repository != next.Repository || list[index].Ref != next.Ref {
 			continue
 		}
-		return extensions.GitSource{}, fmt.Errorf("CATALOG_SOURCE_DUPLICATE: %s#%s is already configured as %s", next.Repository, next.Ref, list[index].ID)
+		return catalogSourceConfig{}, extensions.GitSource{}, false, fmt.Errorf("CATALOG_SOURCE_DUPLICATE: %s#%s is already configured as %s", next.Repository, next.Ref, list[index].ID)
 	}
+	replaces := existing >= 0
 	if existing >= 0 {
 		list[existing] = next
 	} else {
@@ -322,18 +330,28 @@ func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource
 		existing = len(list) - 1
 	}
 	if err := configureSources(sources.stateRoot, list); err != nil {
-		return extensions.GitSource{}, err
+		return catalogSourceConfig{}, extensions.GitSource{}, false, err
 	}
 	config := catalogSourceConfig{Sources: list}
 	if validCaseSourceBinding(list, sources.config.CaseSourceID) {
 		config.CaseSourceID = sources.config.CaseSourceID
+	}
+	return config, list[existing], replaces, nil
+}
+
+func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource, error) {
+	sources.mu.Lock()
+	defer sources.mu.Unlock()
+	config, next, _, err := sources.proposedSource(spec)
+	if err != nil {
+		return extensions.GitSource{}, err
 	}
 	if err := writeCatalogSourceConfig(sources.stateRoot, config); err != nil {
 		return extensions.GitSource{}, err
 	}
 	sources.config = config
 	delete(sources.batches, next.ID)
-	return list[existing], nil
+	return next, nil
 }
 
 func validCaseSourceBinding(list []extensions.GitSource, sourceID string) bool {
@@ -628,6 +646,41 @@ func (s *workspaceCatalog) catalogSources(ctx context.Context, r contracts.APIRe
 		out = append(out, catalogSourceInfo(source, spec))
 	}
 	return out, nil
+}
+
+func (s *workspaceCatalog) catalogSourcePreview(ctx context.Context, r contracts.APIRequest) (any, error) {
+	spec, err := decodeParams[catalogSourceSpec](r.Params)
+	if err != nil {
+		return nil, err
+	}
+	s.sources.mu.RLock()
+	_, source, replaces, err := s.sources.proposedSource(spec)
+	s.sources.mu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	batches := extensions.BuildCatalogBatches(ctx, []extensions.GitSource{source})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	catalog, err := extensions.MergeCatalogBatches(batches)
+	if err != nil {
+		return nil, err
+	}
+	preview := contracts.CatalogSourcePreview{
+		Source: catalogSourceInfo(catalog.Sources[0], source), Replaces: replaces,
+	}
+	for _, entry := range catalog.Entries {
+		switch entry.Kind {
+		case "plugin":
+			preview.Plugins++
+		case "case":
+			preview.Cases++
+		case "resource":
+			preview.Resources++
+		}
+	}
+	return preview, nil
 }
 
 // catalogSourceAdd answers catalog.source.add: validate, upsert, persist and

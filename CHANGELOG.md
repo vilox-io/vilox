@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3
+
+- Target a single platform with `vilox status --platform android`, `ios` or `harmony`. Scope optional tool setup to the chosen platform.
+- Preview an extension repository in Studio, CLI or MCP before saving it. Inspect the revision, package counts and validation problems.
+
 ## 0.6.2
 
 - Review version trends and case assets with Studio or `vilox run quality`. Group results by application, platform, declared build and commit. Keep unknown versions separate and count missing evidence independently.

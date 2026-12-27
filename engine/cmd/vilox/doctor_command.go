@@ -68,31 +68,63 @@ var doctorToolFixes = map[string]string{
 	"go":     "运行 vilox status --fix 自动安装受管 Go 1.26.0 工具链，或自行安装 Go 1.26.0+",
 }
 
+const doctorStatusUsage = "vilox status [--platform android|ios|harmony] [--fix]"
+
+const doctorStatusHelp = doctorStatusUsage + "\n" +
+	"  Check local tools, Engine, devices and the Mac system proxy; --platform limits tool checks and device reporting to one platform; --fix installs missing tools in scope: adb, hdc, the managed Go toolchain and Xcode Command Line Tools. Prints JSON."
+
 func statusCommand(root, socket string, args []string) int {
 	fix := false
-	for _, arg := range args {
-		switch arg {
-		case "--help", "-h":
-			fmt.Fprintln(os.Stdout, "vilox status [--fix]\n  Check local tools, Engine, devices and the Mac system proxy; --fix installs missing adb, hdc, Go and Xcode Command Line Tools. Prints JSON.")
+	platform := ""
+	platformSet := false
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		switch {
+		case arg == "--help" || arg == "-h":
+			fmt.Fprintln(os.Stdout, doctorStatusHelp)
 			return 0
-		case "--fix":
+		case arg == "--fix":
 			fix = true
+		case arg == "--platform":
+			if index+1 >= len(args) {
+				return usageError(doctorStatusUsage)
+			}
+			index++
+			platform = args[index]
+			platformSet = true
+		case strings.HasPrefix(arg, "--platform="):
+			platform = strings.TrimPrefix(arg, "--platform=")
+			platformSet = true
 		default:
-			return usageError("vilox status [--fix]")
+			return usageError(doctorStatusUsage)
+		}
+	}
+	if platformSet {
+		switch platform {
+		case "android", "ios", "harmony":
+		default:
+			return usageError(doctorStatusUsage)
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var checks []doctorCheck
 	if fix {
-		initialTools := doctorToolChecks(ctx)
+		initialTools := doctorToolChecks(ctx, doctorPlatformToolNames(platform))
 		fixes := doctorApplyToolFixes(ctx, initialTools)
-		checks = doctorChecks(ctx, root, socket)
+		checks = doctorChecks(ctx, root, socket, platform)
 		checks = append(checks, fixes...)
 	} else {
-		checks = doctorChecks(ctx, root, socket)
+		checks = doctorChecks(ctx, root, socket, platform)
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(map[string]any{"checks": checks}); err != nil {
+	result := map[string]any{"checks": checks}
+	if platform != "" {
+		result["platform"] = platform
+		for i := range checks {
+			checks[i].Fix = strings.ReplaceAll(checks[i].Fix, "vilox status --fix", "vilox status --platform "+platform+" --fix")
+		}
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		return 1
 	}
 	for _, check := range checks {
@@ -103,9 +135,22 @@ func statusCommand(root, socket string, args []string) int {
 	return 0
 }
 
-func doctorToolChecks(ctx context.Context) []doctorCheck {
-	checks := make([]doctorCheck, 0, 5)
-	for _, name := range []string{"xcrun", "simctl", "adb", "hdc", "go"} {
+func doctorPlatformToolNames(platform string) []string {
+	switch platform {
+	case "android":
+		return []string{"adb"}
+	case "ios":
+		return []string{"xcrun", "simctl"}
+	case "harmony":
+		return []string{"hdc"}
+	default:
+		return []string{"xcrun", "simctl", "adb", "hdc", "go"}
+	}
+}
+
+func doctorToolChecks(ctx context.Context, names []string) []doctorCheck {
+	checks := make([]doctorCheck, 0, len(names))
+	for _, name := range names {
 		checks = append(checks, doctorToolCheck(ctx, name))
 	}
 	return checks
@@ -150,9 +195,9 @@ func doctorFixResult(id, detail string, err error) doctorCheck {
 	return doctorCheck{id, "ok", detail, ""}
 }
 
-func doctorChecks(ctx context.Context, root, socket string) []doctorCheck {
+func doctorChecks(ctx context.Context, root, socket, platform string) []doctorCheck {
 	checks := make([]doctorCheck, 0, 8)
-	checks = append(checks, doctorToolChecks(ctx)...)
+	checks = append(checks, doctorToolChecks(ctx, doctorPlatformToolNames(platform))...)
 	engineRunning := false
 	launch, err := runtimecontrol.NewLaunch(root, socket)
 	if err != nil {
@@ -176,7 +221,7 @@ func doctorChecks(ctx context.Context, root, socket string) []doctorCheck {
 			} else {
 				engineRunning = true
 				checks = append(checks, doctorCheck{"engine", "ok", fmt.Sprintf("Engine 已运行（pid %d，%s）", status.PID, status.Phase), ""})
-				checks = append(checks, doctorDeviceChecks(ctx, c)...)
+				checks = append(checks, doctorDeviceChecks(ctx, c, platform)...)
 			}
 		}
 	}
@@ -317,7 +362,7 @@ func doctorVersion(name, output string) string {
 	return ""
 }
 
-func doctorDeviceChecks(ctx context.Context, c *client.Client) []doctorCheck {
+func doctorDeviceChecks(ctx context.Context, c *client.Client, platform string) []doctorCheck {
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	body, err := c.Call(callCtx, "device.list", "", map[string]any{})
@@ -329,20 +374,38 @@ func doctorDeviceChecks(ctx context.Context, c *client.Client) []doctorCheck {
 		return []doctorCheck{{"device.list", "unavailable", "设备列表格式无法读取", "vilox device list"}}
 	}
 	checks := make([]doctorCheck, 0, len(list.Devices)+1)
-	if len(list.Failures) > 0 {
-		details := make([]string, 0, len(list.Failures))
-		for _, failure := range list.Failures {
+	details := make([]string, 0, len(list.Failures))
+	for _, failure := range list.Failures {
+		if platform == "" || failure.Platform == platform {
 			details = append(details, failure.Platform+" "+failure.Source+"："+failure.Code)
 		}
+	}
+	if len(details) > 0 {
 		checks = append(checks, doctorCheck{"device.discovery", "unavailable", "部分设备发现失败：" + strings.Join(details, "；"), "vilox device list"})
 	}
 	for _, device := range list.Devices {
+		if platform != "" && device.Platform != platform {
+			continue
+		}
 		checks = append(checks, doctorDeviceCheck(device))
 	}
 	if len(checks) == 0 {
-		checks = append(checks, doctorCheck{"device.list", "ok", "未发现已连接设备", ""})
+		if platform != "" {
+			checks = append(checks, doctorCheck{"device." + platform, "needs_setup", "未发现已连接的 " + platform + " 设备", doctorNoDeviceFix(platform)})
+		} else {
+			checks = append(checks, doctorCheck{"device.list", "ok", "未发现已连接设备", ""})
+		}
 	}
 	return checks
+}
+
+func doctorNoDeviceFix(platform string) string {
+	manager := map[string]string{
+		"android": "Android Studio 的 Device Manager",
+		"ios":     "Xcode 的 Open Developer Tool → Simulator",
+		"harmony": "DevEco Studio 的设备管理器",
+	}
+	return "从" + manager[platform] + "启动模拟器，再运行 vilox status --platform " + platform
 }
 
 func doctorDeviceCheck(device doctorDevice) doctorCheck {
