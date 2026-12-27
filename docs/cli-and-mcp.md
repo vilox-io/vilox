@@ -91,6 +91,10 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 
 返回 `cells`（格数）和 `checks[]`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检会枚举可归档的基线文件，动态依赖与实际设备的渲染配置仍需在运行时核实。
 
+`vilox run diagnose --run-id RUN_ID`（MCP 的 `vilox_run`，action 为 `diagnose`）读取已结束运行的归档，比较当前工作区和冻结输入。正文与依赖分别返回 `changed`、`unchanged` 或 `unknown`。设备和应用信息取自运行时快照。旧归档缺少版本时无法确认当前环境是否一致。
+
+`groups` 按受影响格数降序排列，每组第一格为代表。用它的 `caseId/deviceId` 和 `attempt` 查看证据。相同现象可以有不同原因，先检查 `gaps`，再核实 `comparison` 指向的差异。检查历史运行不会执行用例或更新原结论。
+
 `run triage` 解释运行中的一格，不调用模型、不改变结论。`cellId` 由完整 `caseId`（含 `#testId`）与 `deviceId` 用 `/` 拼接，`attempt` 从 1 起计数，默认读矩阵选中的代表记录。
 
 ```sh
@@ -114,7 +118,7 @@ MCP 在 `vilox_run` 工具中选择 `preflight` 或 `triage`，参数放入 `par
 {"action":"triage","workspaceId":"WORKSPACE_ID","params":{"runId":"RUN_ID","cellId":"CASE_ID/DEVICE_ID","attempt":1}}
 ```
 
-历史对照要求同一用例和设备、相同应用来源和已记录的构建或提交、相同运行时及环境配置，并且参照格每次执行都通过。缺少依据时，`comparison.reason` 会说明原因。结构化事实中仅保留简短数字、布尔值和标准计数，详细内容可查看归档步骤。
+历史对照要求同一用例和设备、相同的归档输入清单与文件摘要、相同应用来源和已记录的构建或提交、相同运行时及环境配置，并且参照格每次执行都通过。缺少依据时，`comparison.reason` 会说明原因。结构化事实中仅保留简短数字、布尔值和标准计数，详细内容可查看归档步骤。
 
 ### 诊断运行耗时
 
