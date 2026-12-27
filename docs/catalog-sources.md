@@ -47,7 +47,7 @@ Vilox 用统一的 **扩展源** 在当前工作区发现和同步插件、用�
 
 `vilox catalog sources --workspace WORKSPACE_ID` 返回当前工作区已配置源的当前状态，包括当前 `revision`、不可达原因 `error` 和条目问题 `problems`。允许发布的源还会在 `publishes` 中列出可发布的条目类别。包含 `error` 的源显示为「不可达」。
 
-删除源会停止同步。已安装到当前工作区的包、文件和工作区选用状态仍然保留。删除源，或将其替换为不再支持用例的源时，指向它的默认发布目标会被清除。
+删除源会停止同步。已安装到当前工作区的包、文件和工作区选用状态仍然保留。删除默认发布源会清除该默认值。要将默认源改为只读或改为其他单一类别，请先清除默认值或选择另一个可发布用例的源。
 
 ## Studio 入口
 
@@ -68,7 +68,7 @@ Vilox 用统一的 **扩展源** 在当前工作区发现和同步插件、用�
 
 ## 一次接入社区仓库
 
-在当前工作区的 **扩展 → 来源** 点击「接入 Vilox 社区」。Studio 只在该工作区添加或复用一个只读 `repository` 源。
+接入社区是可选步骤。在当前工作区的 **扩展 → 来源** 点击「接入 Vilox 社区」。Studio 只在该工作区添加或复用一个只读 `repository` 源。
 
 | 配置 | 值 |
 | --- | --- |
@@ -115,7 +115,7 @@ Engine 会递归展开依赖，支持版本约束、必需动作、资源别名�
 
 `catalog.caseSource.get` 与 `catalog.caseSource.set` 只读写当前工作区的**默认用例发布目标**，该目标按工作区保存。当前工作区配置了允许发布用例的源后，可在 **扩展 → 来源 → 用例发布** 设置或清除「默认发布目标」，选择「发布时选择」会清除默认值。发布用例包时，可以显式选择当前工作区中的任意其他允许发布用例的源，显式选择的源优先于默认目标。
 
-未设置显式目标且当前工作区没有默认值时，发布会返回 `PUBLISH_TARGET_SOURCE_REQUIRED`。目标源不存在、不支持用例发布或未启用发布时，返回 `PUBLISH_TARGET_SOURCE_NOT_FOUND`。设置默认目标时，源不存在返回 `CATALOG_CASE_SOURCE_NOT_FOUND`，选择不支持用例的源返回 `CATALOG_CASE_SOURCE_KIND_INVALID`。传入空 `sourceId` 会清除默认值。
+未设置显式目标且当前工作区没有默认值时，发布会返回 `PUBLISH_TARGET_SOURCE_REQUIRED`。选择只读源作为默认目标、将默认目标替换为只读源或向只读源发布时，返回 `PUBLISH_TARGET_SOURCE_READ_ONLY`。设置默认目标时，源不存在返回 `CATALOG_CASE_SOURCE_NOT_FOUND`，选择不支持用例的源返回 `CATALOG_CASE_SOURCE_KIND_INVALID`。传入空 `sourceId` 会清除默认值。
 
 CLI 的对应命令如下。`WORKSPACE_ID` 是当前工作区的 `workspaceId`，把 `team-cases` 换成当前工作区中已配置且允许发布用例的源。
 
@@ -128,6 +128,8 @@ vilox catalog case-source set --workspace WORKSPACE_ID --source-id ""
 ## 检查更新与升级
 
 `vilox catalog check --workspace WORKSPACE_ID` 刷新当前工作区的目录源，并把当前工作区已安装条目的基线与当前目录比较。每个条目返回 `current`、`update`、`unreadable` 或 `removed`，并在 `reason` 中说明原因。Studio 的扩展页显示当前工作区的可用条目和安装状态。
+
+本地安装的插件成品缺少目录源码修订，检查结果为 `unreadable`，原因中提示来源待确认。选择同版目录插件时，计划核对两份成品，内容一致才可复用并绑定目录修订。
 
 检查更新不会自动改变当前工作区的选用内容。需要升级时，按最新 `revision` 生成新的 `catalog.plan`，再调用 `catalog.apply` 应用。依赖变化影响同一工作区里其他已选用例且该用例的目录修订未变时，计划会把它纳入供确认。受影响用例需要新的目录修订时，会返回 `CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE`，需要在计划中一并更新该用例。
 
@@ -248,6 +250,8 @@ MCP 的 `source.add` 调用参数如下。
 }
 ```
 
+Go 插件在本地构建、首发和市场安装时都离线编译根目录的主程序。使用 Git 时，先将插件源码、清单和依赖加入索引，Vilox 读取已跟踪文件的工作区内容。无 Git 时按当前平台的 Go 构建输入（含嵌入文件）、插件清单、解码器 schema、模块文件和 `vendor/` 选取。含模块依赖时须提供 `vendor/modules.txt`。使用 Vilox SDK 时，它与 `go.mod` 须固定相同的 SDK 发行标签，且禁止替换 SDK。
+
 省略 `publishTargetSourceId` 时，用例取默认发布目标，目录插件和资源取条目所在源。本机插件或资源首发需指定目标及 `publishLocalPath` 绝对路径。预览列出实际项目、写入者、目标分支、提交分支、直推或 MR、分支基线、文件原提交及待发字节的 SHA-256。若有 `authorConfirmations`，请按文件和行号处理代码与清单后重新预览。
 
 把完整返回值放入 `catalog.apply` 的 `plan` 字段，首发路径已在预览内。Engine 复核后提交同一批内容。更新或删除文件时将原 `lastCommitId` 交给 GitLab 校验，新增文件要求路径仍为空。返回的 `plan.publishPreview` 标识实际目标，`publishResult` 记录已写分支、提交和已创建的 MR 编号。
@@ -265,7 +269,9 @@ MCP 的 `source.add` 调用参数如下。
 | `CATALOG_CASE_SOURCE_KIND_INVALID` | 默认发布目标选到了不支持用例的源。改用 `repository` 或 `case` 源。 |
 | `CATALOG_CASE_SOURCE_NOT_FOUND` | 默认发布目标指向当前工作区中不存在的源。先确认源 ID，或传入空 `sourceId` 清除默认值。 |
 | `PUBLISH_TARGET_SOURCE_REQUIRED` | 发布时没有显式目标，当前工作区也未设置默认发布目标。先选择允许发布用例的源。 |
-| `PUBLISH_TARGET_SOURCE_NOT_FOUND` | 发布目标不存在、不支持用例发布或未启用发布权限。 |
+| `PUBLISH_TARGET_SOURCE_NOT_FOUND` | 当前工作区没有该发布源。 |
+| `PUBLISH_TARGET_KIND_INVALID` | 目标源不支持待发布的条目类别。 |
+| `PUBLISH_TARGET_SOURCE_READ_ONLY` | 该源只供浏览和安装。请另选发布目标。 |
 | `PUBLISH_CREDENTIAL_ORIGIN_REQUIRED`、`PUBLISH_CREDENTIAL_ORIGIN_INVALID` 或 `PUBLISH_CREDENTIAL_ORIGIN_MISMATCH` | 检查凭据绑定的 HTTPS 主机和端口。 |
 | `PUBLISH_SEPARATE_PLAN_REQUIRED` | 将发布动作单独提交，移除本次计划中的其他动作和绑定。 |
 | `PUBLISH_PLAN_STALE` 或 `PUBLISH_COMMIT_CONFLICT` | 核对来源、作者、分支与文件，重新生成并审阅计划。 |

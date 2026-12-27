@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"go.mozilla.org/pkcs7"
 	pkcs12 "software.sslmate.com/src/go-pkcs12"
 )
 
@@ -337,59 +338,81 @@ func parseCertificateLeaf(raw []byte) (*x509.Certificate, error) {
 	return leaves[0], nil
 }
 
-func samePublicKey(left, right any) bool {
-	switch leftKey := left.(type) {
-	case *ecdsa.PublicKey:
-		rightKey, ok := right.(*ecdsa.PublicKey)
-		return ok && leftKey.Equal(rightKey)
-	case *rsa.PublicKey:
-		rightKey, ok := right.(*rsa.PublicKey)
-		return ok && leftKey.Equal(rightKey)
-	default:
-		return false
+// Match the server certificate against the public key already decoded from
+// the local store. The profile must authorize this exact leaf, even on renewal.
+func validateDownloadedCertificate(publicKey []byte, certPath string) ([]byte, error) {
+	raw, err := os.ReadFile(certPath)
+	if err != nil {
+		return nil, err
 	}
+	leaf, err := parseCertificateLeaf(raw)
+	if err != nil {
+		return nil, err
+	}
+	key, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
+	if err != nil || !bytes.Equal(key, publicKey) {
+		return nil, errors.New("HARMONY_AUTOSIGN_CERT_KEYSTORE_MISMATCH")
+	}
+	return leaf.Raw, nil
 }
 
-// keystoreMatchesCert proves that the downloaded .cer belongs to the private
-// key inside the local .p12. Reusing a merely same-named server certificate
-// would bind the profile to a key the operator does not possess.
-func keystoreMatchesCert(keystorePath, password, certPath string) error {
-	pfx, err := os.ReadFile(keystorePath)
+func verifiedProfileContent(raw []byte) ([]byte, error) {
+	profile, err := pkcs7.Parse(raw)
+	if err != nil || profile.Verify() != nil {
+		return nil, errors.New("HARMONY_SIGNING_PROFILE_INVALID")
+	}
+	return profile.Content, nil
+}
+
+// Check the issued response before switching the shared selection. Device
+// still performs its platform verification at preparation and install time.
+func validateDownloadedProfile(path string, certificate []byte, bundle string, udids []string) error {
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	key, _, err := pkcs12.Decode(pfx, password)
-	if err != nil || key == nil {
-		return errors.New("HARMONY_AUTOSIGN_KEYSTORE_PARSE_FAILED")
-	}
-	certRaw, err := os.ReadFile(certPath)
+	content, err := verifiedProfileContent(raw)
 	if err != nil {
 		return err
 	}
-	certificate, err := parseCertificateLeaf(certRaw)
-	if err != nil {
-		return err
+	var profile struct {
+		Type     string `json:"type"`
+		Validity struct {
+			NotBefore int64 `json:"not-before"`
+			NotAfter  int64 `json:"not-after"`
+		} `json:"validity"`
+		Bundle struct {
+			Name        string `json:"bundle-name"`
+			Certificate string `json:"development-certificate"`
+		} `json:"bundle-info"`
+		Debug struct {
+			Devices []string `json:"device-ids"`
+		} `json:"debug-info"`
 	}
-	var public any
-	switch typed := key.(type) {
-	case *ecdsa.PrivateKey:
-		public = &typed.PublicKey
-	case *rsa.PrivateKey:
-		public = &typed.PublicKey
-	default:
-		return errors.New("HARMONY_AUTOSIGN_KEYSTORE_KEY_UNSUPPORTED")
+	if json.Unmarshal(content, &profile) != nil || profile.Type != "debug" {
+		return errors.New("HARMONY_SIGNING_PROFILE_INVALID")
 	}
-	if !samePublicKey(public, certificate.PublicKey) {
-		return errors.New("HARMONY_AUTOSIGN_CERT_KEYSTORE_MISMATCH")
+	if profile.Bundle.Name != bundle {
+		return errors.New("HARMONY_SIGNING_PROFILE_BUNDLE_MISMATCH")
+	}
+	now := time.Now().Unix()
+	if now < profile.Validity.NotBefore || now >= profile.Validity.NotAfter {
+		return errors.New("HARMONY_SIGNING_PROFILE_EXPIRED")
+	}
+	block, rest := pem.Decode([]byte(profile.Bundle.Certificate))
+	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 || !bytes.Equal(block.Bytes, certificate) {
+		return errors.New("HARMONY_SIGNING_CERT_PROFILE_MISMATCH")
+	}
+	covered := map[string]bool{}
+	for _, id := range profile.Debug.Devices {
+		covered[strings.ToUpper(id)] = true
+	}
+	for _, id := range udids {
+		if !covered[id] {
+			return errors.New("HARMONY_SIGNING_PROFILE_DEVICE_NOT_COVERED")
+		}
 	}
 	return nil
-}
-
-// validateDownloadedCertificate refuses to cache a server certificate that is
-// not paired with the local private key. The write happens only after this
-// check so one bad server response cannot poison later runs.
-func validateDownloadedCertificate(keystorePath, password, certPath string) error {
-	return keystoreMatchesCert(keystorePath, password, certPath)
 }
 
 // deleteProvision mirrors DevEco: the remote profile record is removed after
@@ -431,9 +454,13 @@ func downloadFile(ctx context.Context, client *agcClient, team, sourceURL, saveP
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HARMONY_AUTOSIGN_DOWNLOAD_REJECTED: status %d", resp.StatusCode)
 	}
-	content, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	const maxSize = 4 << 20
+	content, err := io.ReadAll(io.LimitReader(resp.Body, maxSize+1))
 	if err != nil {
 		return err
+	}
+	if len(content) == 0 || len(content) > maxSize {
+		return errors.New("HARMONY_AUTOSIGN_DOWNLOAD_SIZE_INVALID")
 	}
 	return os.WriteFile(savePath, content, 0600)
 }

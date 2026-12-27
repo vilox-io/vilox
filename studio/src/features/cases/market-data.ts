@@ -7,6 +7,7 @@ import type {
   CatalogSourceInfo,
   MethodParams,
   ResourceBinding,
+  Workspace,
 } from "../../generated/protocol";
 
 export type MarketKind = CatalogEntryRef["kind"];
@@ -280,37 +281,43 @@ export async function getWorkspaceCaseState(workspaceId: string): Promise<Worksp
   if (!workspaceId) return { cases: [], bindings: [] };
   const workspaces = await call("workspace.list", "", {});
   const workspace = workspaces.find(item => item.workspaceId === workspaceId);
+  return workspaceExtensionState(workspace);
+}
+
+export function workspaceExtensionState(workspace?: Workspace) {
+  const resources: CatalogEntryRef[] = [];
   const policy = workspace && isRecord(workspace.policy) ? workspace.policy : undefined;
   const selection = policy && isRecord(policy.extensionSelection)
     ? policy.extensionSelection
     : undefined;
-  if (!selection) return { cases: [], bindings: [] };
+  if (!selection) return { cases: [], resources, bindings: [] };
   const selectionWorkspace = stringValue(selection.workspaceId);
-  if (selectionWorkspace && selectionWorkspace !== workspaceId) {
-    return { cases: [], bindings: [] };
+  if (selectionWorkspace && selectionWorkspace !== workspace?.workspaceId) {
+    return { cases: [], resources, bindings: [] };
   }
-  const cases = (Array.isArray(selection.entries) ? selection.entries : [])
-    .flatMap(value => {
-      if (!isRecord(value)) return [];
-      const entry = catalogEntryRef(value.entry);
-      if (!entry || entry.kind !== "case") return [];
-      const dependencies = (Array.isArray(value.dependencies) ? value.dependencies : [])
-        .map(catalogEntryRef)
-        .filter((dependency): dependency is CatalogEntryRef => Boolean(dependency));
-      const selected: WorkspaceCaseSelectionEntry = {
-        entry,
-        dependencies,
-        enabled: value.enabled !== false,
-      };
-      if (typeof value.installBaseline === "string") {
-        selected.installBaseline = value.installBaseline;
-      }
-      return [selected];
-    });
+  const cases: WorkspaceCaseSelectionEntry[] = [];
+  for (const value of Array.isArray(selection.entries) ? selection.entries : []) {
+    if (!isRecord(value)) continue;
+    const entry = catalogEntryRef(value.entry);
+    if (entry?.kind === "resource") resources.push(entry);
+    if (entry?.kind !== "case") continue;
+    const dependencies = (Array.isArray(value.dependencies) ? value.dependencies : [])
+      .map(catalogEntryRef)
+      .filter((dependency): dependency is CatalogEntryRef => Boolean(dependency));
+    const selected: WorkspaceCaseSelectionEntry = {
+      entry,
+      dependencies,
+      enabled: value.enabled !== false,
+    };
+    if (typeof value.installBaseline === "string") {
+      selected.installBaseline = value.installBaseline;
+    }
+    cases.push(selected);
+  }
   const bindings = (Array.isArray(selection.bindings) ? selection.bindings : [])
     .map(resourceBinding)
     .filter((binding): binding is ResourceBinding => Boolean(binding));
-  return { cases, bindings };
+  return { cases, resources, bindings };
 }
 
 export interface WorkspaceCasePackage {

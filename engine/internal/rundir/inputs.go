@@ -2,6 +2,7 @@ package rundir
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -152,40 +153,51 @@ func InputsWorkspaceRoot(runDir string) string {
 	return filepath.Join(inputsDir(runDir), "workspace")
 }
 
-// StageInputsWorkspace materializes the frozen inputs into the run's private
-// workspace root. Existing content is replaced wholesale: the inputs manifest
-// is immutable after creation, so restaging is deterministic.
-func StageInputsWorkspace(runDir string) error {
+// ReadFrozenInputs validates the archived files and passes the exact bytes
+// checked to the caller. Import only needs validation.
+func ReadFrozenInputs(ctx context.Context, runDir string, visit func(InputsFile, []byte) error) (InputsManifest, error) {
 	manifest, err := ReadInputsManifest(runDir)
 	if err != nil {
-		return err
+		return InputsManifest{}, err
 	}
 	if len(manifest.Files) == 0 {
-		return errors.New("RUN_INPUTS_NOT_ARCHIVED")
+		return InputsManifest{}, errors.New("RUN_INPUTS_NOT_ARCHIVED")
 	}
-	root := InputsWorkspaceRoot(runDir)
-	if err := os.RemoveAll(root); err != nil {
-		return err
+	root, err := os.OpenRoot(inputsFilesDir(runDir))
+	if err != nil {
+		return InputsManifest{}, err
 	}
+	defer root.Close()
 	for _, item := range manifest.Files {
+		if err := ctx.Err(); err != nil {
+			return InputsManifest{}, err
+		}
 		clean, err := cleanInputsPath(item.Path)
 		if err != nil {
-			return err
+			return InputsManifest{}, err
 		}
-		data, err := os.ReadFile(InputsFilePath(runDir, clean))
+		data, err := root.ReadFile(filepath.FromSlash(clean))
 		if err != nil {
-			return err
+			return InputsManifest{}, err
 		}
 		if int64(len(data)) != item.Size || HashBytes(data) != item.SHA256 {
-			return errors.New("RUN_INPUT_DIGEST_MISMATCH: " + clean)
+			return InputsManifest{}, errors.New("RUN_INPUT_DIGEST_MISMATCH: " + clean)
 		}
-		target := filepath.Join(root, filepath.FromSlash(clean))
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(target, data, 0644); err != nil {
-			return err
+		if visit != nil {
+			if err := visit(item, data); err != nil {
+				return InputsManifest{}, err
+			}
 		}
 	}
-	return nil
+	return manifest, ctx.Err()
+}
+
+// StageInputsWorkspace builds the execution copy once, from the new run's
+// own archive. The archive and the worker must not share writable files.
+func StageInputsWorkspace(runDir string) error {
+	root := InputsWorkspaceRoot(runDir)
+	if err := os.Mkdir(root, 0700); err != nil {
+		return err
+	}
+	return os.CopyFS(root, os.DirFS(inputsFilesDir(runDir)))
 }

@@ -77,6 +77,14 @@ type inspectedAttempt struct {
 }
 
 func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, compareRunID string) (inspectedAttempt, error) {
+	// The matrix selects a trace, but its verdict and gaps span all repetitions.
+	if cell.Attempts > 0 {
+		attempt, err := run.Attempt(cell.CaseID, cell.DeviceID, cell.Attempt)
+		if err != nil {
+			return inspectedAttempt{}, err
+		}
+		cell = attempt
+	}
 	steps, err := readAttemptSteps(run, cell)
 	if err != nil {
 		return inspectedAttempt{}, err
@@ -297,7 +305,9 @@ func failureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 // Step indices describe start order. A concurrent operation may have
 // finished after the assertion started and cannot be cited as prior input.
 func precedingInput(prev, failed rundir.Step) *contracts.TraceInput {
-	if prev.Status != rundir.StatusPassed || prev.Index < 1 || prev.Index+1 != failed.Index || prev.Attempt != failed.Attempt {
+	unknown := prev.Status == rundir.StatusFailed && prev.NativeEffect == "unknown" &&
+		failed.Assertion != nil && failed.Assertion.AfterUnknownInput
+	if (prev.Status != rundir.StatusPassed && !unknown) || prev.Index < 1 || prev.Index+1 != failed.Index || prev.Attempt != failed.Attempt {
 		return nil
 	}
 	action := prev.Action
@@ -307,7 +317,8 @@ func precedingInput(prev, failed rundir.Step) *contracts.TraceInput {
 			return nil
 		}
 		action = prev.NativeAction
-	case "native.scroll", "tap", "swipe", "key", "type", "longPress", "doubleTap":
+	case "native.scroll", "tap", "swipe", "key", "type", "longPress", "doubleTap", "drag", "pinch", "gesture",
+		"web.click", "web.fill", "web.scroll":
 	default:
 		return nil
 	}

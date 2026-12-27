@@ -115,7 +115,7 @@ func signSetupCommand(root string, args []string) int {
 		},
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(view)
-	fmt.Fprintln(os.Stderr, "Signing material ready. vilox device prepare will now sign and install without further interaction.")
+	fmt.Fprintln(os.Stderr, "Shared signing material ready. Dedicated executor and application imports take precedence.")
 	return 0
 }
 

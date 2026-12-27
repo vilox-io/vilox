@@ -65,7 +65,7 @@ test("points needing expectation confirmation are new points without a valid bas
   assert.equal(taskPointNeedsConfirmation(point({ basis: null })), true);
   assert.equal(taskPointNeedsConfirmation(point({ basis: { type: "user", ref: "应提示密码错误" } })), true);
   assert.equal(taskPointNeedsConfirmation(point({ new: false, basis: null })), false);
-  assert.equal(taskPointNeedsConfirmation(point({ basis: { type: "requirement", ref: "req-1" } })), false);
+  assert.equal(taskPointNeedsConfirmation(point({ basis: { type: "requirement", ref: "req-1" } })), true);
   assert.equal(taskPointNeedsConfirmation(point({ basis: { type: "author", ref: "task.start" } })), false);
 });
 
@@ -233,7 +233,7 @@ test("effective decision defaults from adjudicated status and only suggested sta
   assert.equal(taskCheckEffectiveDecision(check({ status: "accepted" })), true);
   assert.equal(taskCheckEffectiveDecision(check({ status: "rejected" })), false);
   assert.equal(taskCheckEffectiveDecision(check({ status: "suggested" })), undefined);
-  assert.equal(taskCheckEffectiveDecision(check({ status: "rejected" }), { accepted: true }), true);
+  assert.equal(taskCheckEffectiveDecision(check({ status: "rejected" }), { accepted: true }), false);
 });
 
 test("accepted and rejected statuses count as decided without an explicit choice", () => {

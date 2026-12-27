@@ -60,6 +60,7 @@ type PluginReview struct {
 	Version        string
 	Summary        string
 	RequiresDecide bool
+	UsesDevice     bool
 }
 
 type Service struct {
@@ -139,12 +140,16 @@ func (s *Service) finalizeCancelled(ctx context.Context, workspace, id string) {
 	if err != nil || terminal(session.Status) || session.Status == StatusWaitingUser {
 		return
 	}
+	_ = s.cancelSession(cleanup, &session)
+}
+
+func (s *Service) cancelSession(ctx context.Context, session *Session) error {
 	session.Status = StatusCancelled
 	session.Pending = nil
 	session.interruptCalls("AGENT_CANCELLED")
 	session.Error = "AGENT_CANCELLED"
-	s.appendMessage(&session, MessageSystem, "会话已取消。", nil)
-	_ = s.put(cleanup, &session, "agent.session.cancelled", nil)
+	s.appendMessage(session, MessageSystem, "会话已取消。", nil)
+	return s.put(ctx, session, "agent.session.cancelled", nil)
 }
 
 func (s *Service) get(ctx context.Context, workspace, id string) (Session, int64, error) {

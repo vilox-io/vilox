@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"time"
 
@@ -14,51 +15,28 @@ import (
 // directory, its version rides along so CLI/daemon drift is visible in one
 // place. A missing or unreachable Engine is not an error: version is a local
 // fact command.
-func versionCommand(root, socket string) int {
+func versionCommand(launch runtimecontrol.Launch) int {
 	out := map[string]any{
 		"version":         buildVersion,
 		"protocolVersion": contracts.ProtocolVersion,
 		"schemaHash":      contracts.SchemaHash,
 	}
-	paths, pathsErr := runtimecontrol.DefaultPaths()
-	if pathsErr == nil {
-		var active runtimecontrol.Installed
-		if readErr := paths.Read("active", &active); readErr == nil {
-			out["runtime"] = map[string]any{
-				"version":        active.Version,
-				"buildId":        active.BuildID,
-				"installationId": active.InstallationID,
-			}
+	var active runtimecontrol.Installed
+	if readErr := launch.Paths.Read("active", &active); readErr == nil {
+		out["runtime"] = map[string]any{
+			"version":        active.Version,
+			"buildId":        active.BuildID,
+			"installationId": active.InstallationID,
 		}
-	}
-	launch, err := runtimecontrol.NewLaunch(root, socket)
-	if err != nil {
-		_ = json.NewEncoder(os.Stdout).Encode(out)
-		return 0
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	c, connectErr := runtimecontrol.Connect(ctx, launch, false)
-	if connectErr != nil {
-		_ = json.NewEncoder(os.Stdout).Encode(out)
-		return 0
+	daemon, err := launch.ReadStatus(ctx)
+	if errors.Is(err, runtimecontrol.ErrStateMismatch) {
+		writeCLIError(os.Stderr, err)
+		return cliErrorExit(err)
 	}
-	defer c.HTTP.CloseIdleConnections()
-	body, callErr := c.Call(ctx, "engine.status", "", map[string]any{})
-	if callErr != nil {
-		_ = json.NewEncoder(os.Stdout).Encode(out)
-		return 0
-	}
-	var daemon struct {
-		PID             int    `json:"pid"`
-		Phase           string `json:"phase"`
-		Version         string `json:"version"`
-		BuildID         string `json:"buildId"`
-		ProtocolVersion string `json:"protocolVersion"`
-		SchemaHash      string `json:"schemaHash"`
-		StartedAt       string `json:"startedAt"`
-	}
-	if json.Unmarshal(body, &daemon) == nil {
+	if err == nil && (daemon.Phase == "ready" || daemon.Phase == "closing") {
 		out["daemon"] = map[string]any{
 			"pid":             daemon.PID,
 			"phase":           daemon.Phase,

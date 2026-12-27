@@ -37,7 +37,9 @@ so the host loads the new tool catalog.
 `installed` identifies the selected runtime. `current: true` means the selected
 runtime is at least as new as the latest release. Engine handover is asynchronous. `engineUpdate` is the
 Engine's snapshot when notified, and `restarted: false` means the CLI did not
-restart it. A busy Engine waits for its device sessions and requests to finish.
+restart it. An automatic handover waits for in-flight requests, device sessions and
+runs from input collection through queueing and final cleanup. During the
+handover, new runs, reruns and case qualification return `ENGINE_UPDATE_HANDOVER`.
 A stopped Engine uses the selected runtime on its next start. If the installer
 selected the runtime but could not notify the running Engine, the receipt
 includes `engineNotifyError` alongside `installed`.
@@ -254,13 +256,13 @@ preparation. Coordinate access to shared simulators before starting the Engine.
 
 The default scope requires a simulator and a physical device for each platform.
 A version-specific scope listed in `ACCEPTANCE_SCOPES` selects the approved
-matrix for that version. For example, Vilox 0.6.5 accepts one Android, one iOS
+matrix for that version. For example, Vilox 0.6.6 accepts one Android, one iOS
 and one HarmonyOS simulator. All 195 cells must pass together.
 
 ```sh
 python3 packaging/acceptance.py qualify --stage "$STAGE" --lab "$LAB_ROOT" \
   --runtime "$VILOX_RUNTIME" --vilox "$STAGE/candidate-cli" \
-  --workspace "$LAB_WORKSPACE" --scope simulators-v0.6.5 \
+  --workspace "$LAB_WORKSPACE" --scope simulators-v0.6.6 \
   --device "$ANDROID_ID" --device "$IOS_ID" --device "$HARMONY_ID"
 ```
 
@@ -360,7 +362,7 @@ mode `0600` stored outside the repository.
 ```sh
 go run packaging/release_sign.go keygen --output ~/vilox-release-signing-key.pem
 python3 packaging/release.py public-key --key ~/vilox-release-signing-key.pem
-python3 packaging/release.py sign \
+GOWORK=off python3 packaging/release.py sign \
   --runtime .checks/plugin-candidate/plugin/runtime \
   --version <version> --tag v<version> \
   --output dist/release \
@@ -369,8 +371,8 @@ python3 packaging/release.py sign \
 
 Dispatch the workflow on the default branch. The release version comes from `.codex-plugin/plugin.json`.
 The release workflow uses a self-hosted Apple silicon Mac labeled
-`vilox-release`. Install Xcode, Python 3.12+, OpenSSL 3, Go, JDK 17, and `gh` on the runner.
-The workflow prepares the pinned Node and Gradle toolchains and verifies the
+`vilox-release`. Install Xcode, Python 3.12+, OpenSSL 3, Go and `gh` on the runner.
+The workflow prepares pinned Node, builds with `GOWORK=off` and `--release`, and verifies the
 Device distribution pinned in `engine/go.mod`. See [Device integration](../docs/device-integration.md).
 Use `-f checkout_ssh=true` on a build dispatch when the runner is provisioned with a GitHub SSH identity and known host key. This selects SSH only for that repository checkout. Keep the normal promotion inputs for publishing.
 The Device release process owns the native toolchains and the scrcpy build.
@@ -381,7 +383,11 @@ The workflow uploads the archive, `SHA256SUMS`, `SHA256SUMS.sig`, and `update.js
 to the same GitHub release. It publishes pre-release versions as GitHub pre-releases.
 
 Before changing the runtime for a running Engine, inspect it with `vilox engine status`.
-Use `vilox engine stop --drain --wait` when you need to wait for its work to finish.
+To let runs finish, check each one in Studio or with `vilox run get --run-id RUN_ID`
+until it reaches a terminal status. Then use `vilox engine stop --drain --wait`.
+An explicit stop cancels active runs, including those waiting for a device.
+`--drain` waits for in-flight requests. `--wait` confirms process exit and the
+final state of the instance that accepted the stop.
 
 ## Remove an installation
 

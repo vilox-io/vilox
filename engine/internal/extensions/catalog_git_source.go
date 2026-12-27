@@ -7,13 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -412,75 +411,26 @@ func resolveCatalogPackage(root, relativePath string) (string, error) {
 	return evaluatedTarget, nil
 }
 
-// catalogTrackedDirectoryDigest hashes the contents of tracked files only.
-// Catalog checkouts keep ignored local build outputs in the worktree, so
-// walking the directory directly makes the same upstream source produce
-// different revisions on different machines.
-func catalogTrackedDirectoryDigest(ctx context.Context, root string) (string, error) {
+// Both the catalog revision and the package snapshot use the index's file
+// list and the current bytes of those files, including local author edits.
+func trackedPluginFiles(ctx context.Context, root string) ([]string, error) {
 	tracked, err := runGit(ctx, "-C", root, "ls-files", "--cached", "-z", "--", ".")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	names := []string{}
-	for _, name := range strings.Split(string(tracked), "\x00") {
-		if name == "" {
-			continue
-		}
-		relativePath := filepath.FromSlash(name)
-		if !filepath.IsLocal(relativePath) {
-			return "", fmt.Errorf("CATALOG_TRACKED_PATH_INVALID: %s", name)
-		}
-		info, err := os.Lstat(filepath.Join(root, relativePath))
-		if err != nil {
-			return "", err
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		names = append(names, name)
+	names := strings.Split(strings.TrimSuffix(string(tracked), "\x00"), "\x00")
+	if !slices.Contains(names, "plugin.json") {
+		return nil, errors.New("PLUGIN_MANIFEST_NOT_TRACKED")
 	}
-	return catalogContentDigest(root, names)
+	return names, nil
 }
 
-// Catalog revisions describe the source tree. A directly installed binary
-// package has no Git index, so use its packaged files with the same encoding.
-func catalogPackageDigest(root string) (string, error) {
-	files, err := packageFiles(root)
+func catalogTrackedDirectoryDigest(ctx context.Context, root string) (string, error) {
+	names, err := trackedPluginFiles(ctx, root)
 	if err != nil {
 		return "", err
 	}
-	names := make([]string, len(files))
-	for index, file := range files {
-		names[index] = file.relative
-	}
-	return catalogContentDigest(root, names)
-}
-
-func catalogContentDigest(root string, names []string) (string, error) {
-	sort.Strings(names)
-	hash := sha256.New()
-	for _, relativePath := range names {
-		file, err := os.Open(filepath.Join(root, filepath.FromSlash(relativePath)))
-		if err != nil {
-			return "", err
-		}
-		if _, err := io.WriteString(hash, relativePath+"\x00"); err != nil {
-			file.Close()
-			return "", err
-		}
-		if _, err := io.Copy(hash, file); err != nil {
-			file.Close()
-			return "", err
-		}
-		if _, err := io.WriteString(hash, "\x00"); err != nil {
-			file.Close()
-			return "", err
-		}
-		if err := file.Close(); err != nil {
-			return "", err
-		}
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
+	return pluginSourceDigest(ctx, root, names, "")
 }
 
 func deduplicateCatalogComponents(components []CatalogComponent) []CatalogComponent {

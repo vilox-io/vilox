@@ -42,13 +42,19 @@ type mockSequenceState struct {
 // Each published set is immutable, including while requests are matching it.
 type captureRules struct {
 	items    []Rule
+	targets  []string
 	patterns map[string]*regexp.Regexp
 	err      error
 }
 
 func compileCaptureRules(rules []Rule) captureRules {
 	set := captureRules{items: append([]Rule(nil), rules...)}
+	seen := make(map[string]bool)
 	for _, rule := range rules {
+		if target := ruleTarget(rule); target != "" && !seen[target] {
+			seen[target] = true
+			set.targets = append(set.targets, target)
+		}
 		if rule.PathRegex == "" || set.patterns[rule.PathRegex] != nil {
 			continue
 		}
@@ -66,11 +72,16 @@ func compileCaptureRules(rules []Rule) captureRules {
 }
 
 type captureAttempt struct {
-	id         string
-	rules      captureRules
-	sceneRules captureRules
-	writeFlow  func(Flow)
-	writes     sync.WaitGroup
+	id        string
+	ctx       context.Context
+	route     CaptureRoute
+	writeFlow func(Flow)
+	writes    sync.WaitGroup
+	// Only request metadata survives hot-cache eviction for this attempt.
+	// Terminal summaries are append-only so readers can scan outside capture.mu.
+	terminal []FlowSummary
+	pending  map[string]FlowSummary
+	writing  map[string]*Flow
 }
 
 type captureDevice struct {
@@ -96,6 +107,7 @@ type captureWorkspace struct {
 	sceneLoaded bool
 	flows       map[string][]*Flow
 	flowsByID   map[string]*Flow
+	flowBytes   int
 	openFlows   map[string]FlowSummary
 	flowSeq     int64
 	flowEpoch   int64
@@ -177,6 +189,8 @@ type captureEndpoint struct {
 type captureConn struct {
 	net.Conn
 	endpoint    *captureEndpoint
+	ctx         context.Context
+	cancel      context.CancelFunc
 	intercepted bool
 	once        sync.Once
 	closeErr    error
@@ -189,7 +203,8 @@ func (ep *captureEndpoint) ownConn(conn net.Conn) *captureConn {
 		_ = conn.Close()
 		return nil
 	}
-	owned := &captureConn{Conn: conn, endpoint: ep}
+	ctx, cancel := context.WithCancel(context.Background())
+	owned := &captureConn{Conn: conn, endpoint: ep, ctx: ctx, cancel: cancel}
 	ep.conns[owned] = struct{}{}
 	ep.mu.Unlock()
 	return owned
@@ -205,8 +220,15 @@ func (ep *captureEndpoint) releaseConn(conn *captureConn) bool {
 	return true
 }
 
+func (c *captureConn) setIntercepted(value bool) {
+	c.endpoint.mu.Lock()
+	c.intercepted = value
+	c.endpoint.mu.Unlock()
+}
+
 func (c *captureConn) Close() error {
 	c.once.Do(func() {
+		c.cancel()
 		c.closeErr = c.Conn.Close()
 		c.endpoint.mu.Lock()
 		delete(c.endpoint.conns, c)
@@ -252,6 +274,21 @@ func newCapturePlane() *capturePlane {
 	}
 }
 
+// A frozen attempt needs the flow buffer even if it never starts a proxy.
+func (c *capturePlane) workspaceLocked(workspace string) *captureWorkspace {
+	state := c.workspaces[workspace]
+	if state == nil {
+		state = &captureWorkspace{
+			flows:       map[string][]*Flow{},
+			flowsByID:   map[string]*Flow{},
+			openFlows:   map[string]FlowSummary{},
+			deviceEpoch: map[string]int64{},
+		}
+		c.workspaces[workspace] = state
+	}
+	return state
+}
+
 // captureWorkspaceState loads or refreshes one workspace's capture hosts,
 // upstream environment and file root. Capture state is scoped to the caller's
 // workspace; it is never a process-wide active selection.
@@ -276,16 +313,7 @@ func (n *Netplane) captureWorkspaceState(ctx context.Context, workspace string) 
 		environment = compiled
 	}
 	n.capture.mu.Lock()
-	state := n.capture.workspaces[workspace]
-	if state == nil {
-		state = &captureWorkspace{
-			flows:       map[string][]*Flow{},
-			flowsByID:   map[string]*Flow{},
-			openFlows:   map[string]FlowSummary{},
-			deviceEpoch: map[string]int64{},
-		}
-		n.capture.workspaces[workspace] = state
-	}
+	state := n.capture.workspaceLocked(workspace)
 	state.root = w.Root
 	state.hosts = append([]string(nil), w.CaptureHosts...)
 	state.environment = environment
@@ -322,6 +350,9 @@ func (n *Netplane) workspaceSceneState(ctx context.Context, workspace string) (*
 }
 
 func (n *Netplane) reloadWorkspaceScene(workspace, root string) error {
+	// A watcher must not publish a scene it read before a rollback.
+	mockWriteMu.Lock()
+	defer mockWriteMu.Unlock()
 	rules, err := CompileScene(root)
 	if err != nil {
 		return err
@@ -330,7 +361,7 @@ func (n *Netplane) reloadWorkspaceScene(workspace, root string) error {
 	if compiled.err != nil {
 		return compiled.err
 	}
-	if err := n.prepareMacBypass(context.Background(), "", workspace, rules); err != nil {
+	if err := n.prepareMacBypass(context.Background(), "", workspace, &compiled); err != nil {
 		return err
 	}
 	n.capture.mu.Lock()
@@ -392,8 +423,10 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 	if workspace == "" {
 		return "", errors.New("CAPTURE_WORKSPACE_REQUIRED")
 	}
-	if _, err := n.workspaceSceneState(ctx, workspace); err != nil {
-		return "", err
+	if ownerKind != captureOwnerRun {
+		if _, err := n.workspaceSceneState(ctx, workspace); err != nil {
+			return "", err
+		}
 	}
 	ca, err := HostCA(n.DB)
 	if err != nil {
@@ -479,9 +512,6 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 			if err := n.verifyHarmonyCaptureProxyAdoption(ctx, device, proxy); err != nil {
 				return "", err
 			}
-		}
-		if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-			return "", err
 		}
 		if ownerKind == captureOwnerRun {
 			n.capture.mu.Lock()
@@ -572,8 +602,10 @@ func (n *Netplane) ensureDevice(ctx context.Context, device contracts.Device, wo
 		return "", errors.Join(cause, stopErr)
 	}
 
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return fail(err, pending, false)
+	if ownerKind != captureOwnerRun {
+		if err := n.ensureMockWatcher(ctx, workspace); err != nil {
+			return fail(err, pending, false)
+		}
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -901,7 +933,11 @@ func (n *Netplane) stopDeviceLocked(ctx context.Context, deviceID, workspace str
 			device.RunID = ""
 			// Return a borrowed endpoint unless its Studio owner has left.
 			if device.OwnerKind != captureOwnerRun && !(device.OwnerKind == captureOwnerStudio && device.OwnerID == "") {
+				mac := n.capture.macProxyOwner == device
 				n.capture.mu.Unlock()
+				if mac {
+					return n.syncMacBypassLocked(ctx, device, "", nil)
+				}
 				return nil
 			}
 		} else if device.OwnerKind != captureOwnerRun || device.OwnerID != ownerID {
@@ -1132,22 +1168,37 @@ func deviceProxyHint(device contracts.Device, address string) string {
 	}
 }
 
-func (n *Netplane) BeginCaptureAttempt(workspace, deviceID, attemptID string, rules []Rule, writeFlow func(Flow), sceneRules []Rule) int64 {
-	deviceSet, sceneSet := compileCaptureRules(rules), compileCaptureRules(sceneRules)
+func (n *Netplane) BeginCaptureAttempt(ctx context.Context, workspace string, device contracts.Device, attemptID string, route CaptureRoute, writeFlow func(Flow)) (int64, error) {
 	n.capture.mu.Lock()
-	defer n.capture.mu.Unlock()
-	n.capture.clearMockStates(deviceID)
-	n.capture.deviceAttempts[deviceID] = &captureAttempt{id: attemptID, rules: deviceSet, sceneRules: sceneSet, writeFlow: writeFlow}
-	return n.capture.workspaces[workspace].flowSeq
+	n.capture.clearMockStates(device.DeviceID)
+	n.capture.deviceAttempts[device.DeviceID] = &captureAttempt{id: attemptID, ctx: ctx, route: route, writeFlow: writeFlow,
+		pending: make(map[string]FlowSummary), writing: make(map[string]*Flow),
+	}
+	seq := n.capture.workspaceLocked(workspace).flowSeq
+	n.capture.mu.Unlock()
+	if device.Platform == "ios" && device.Kind == "simulator" {
+		if err := n.prepareMacBypass(ctx, device.DeviceID, workspace, nil); err != nil {
+			return seq, err
+		}
+	}
+	return seq, nil
 }
 
-func (n *Netplane) SetAttemptMocks(deviceID, attemptID string, rules []Rule) {
+func (n *Netplane) SetAttemptMocks(ctx context.Context, workspace string, device contracts.Device, attemptID string, rules []Rule) error {
 	compiled := compileCaptureRules(rules)
+	if device.Platform == "ios" && device.Kind == "simulator" {
+		if err := n.prepareMacBypass(ctx, device.DeviceID, workspace, &compiled); err != nil {
+			return err
+		}
+	}
 	n.capture.mu.Lock()
 	defer n.capture.mu.Unlock()
-	if attempt := n.capture.deviceAttempts[deviceID]; attempt != nil && attempt.id == attemptID {
-		attempt.rules = compiled
+	attempt := n.capture.deviceAttempts[device.DeviceID]
+	if attempt == nil || attempt.id != attemptID {
+		return errors.New("MOCK_ATTEMPT_ENDED")
 	}
+	attempt.route.rules = compiled
+	return nil
 }
 
 func (n *Netplane) EndCaptureAttempt(deviceID, attemptID string) {
@@ -1205,25 +1256,29 @@ func (n *Netplane) CaptureCAForDevice(ctx context.Context, device *contracts.Dev
 	return result, nil
 }
 
-func (n *Netplane) advanceMockSequence(flow *Flow, rule Rule) (*Rule, string) {
+// Commit the match against the attempt that admitted the request. Even an
+// unmatched request must pass this check before it can go to the network.
+func (n *Netplane) resolveCaptureMatch(flow *Flow, rule *Rule) (*Rule, string) {
+	n.capture.mu.Lock()
+	defer n.capture.mu.Unlock()
 	deviceID := flow.DeviceID
-	state := rule.State
-	if state == nil {
-		return &rule, ""
+	active := n.capture.deviceAttempts[deviceID]
+	if active == nil {
+		if flow.attemptID != "" {
+			return rule, "attemptEnded"
+		}
+	} else if active.id != flow.attemptID || active.ctx.Err() != nil {
+		return rule, "attemptEnded"
 	}
+	if rule == nil || rule.Action != "mock" || rule.State == nil {
+		return rule, ""
+	}
+	state := rule.State
 	stateID := state.StateID
 	if stateID == "" {
 		stateID = rule.ID
 	}
 	key := deviceID + "\x00" + stateID
-	n.capture.mu.Lock()
-	// Matching may have yielded to the next attempt. Never spend its
-	// response or forward an old mocked request to the real upstream.
-	active := n.capture.deviceAttempts[deviceID]
-	if (active == nil && flow.attemptID != "") || (active != nil && active.id != flow.attemptID) {
-		n.capture.mu.Unlock()
-		return &rule, "attemptEnded"
-	}
 	position := n.capture.mockStates[key]
 	if position == nil {
 		position = &mockSequenceState{}
@@ -1239,40 +1294,36 @@ func (n *Netplane) advanceMockSequence(flow *Flow, rule Rule) (*Rule, string) {
 		if position.remaining == 0 {
 			position.step++
 		}
-		n.capture.mu.Unlock()
-		materialized := responseRule(rule, step.Response)
+		materialized := responseRule(*rule, step.Response)
 		return &materialized, ""
 	}
-	n.capture.mu.Unlock()
 	if state.Exhaustion == "repeatLast" && len(state.Sequence) != 0 {
-		materialized := responseRule(rule, state.Sequence[len(state.Sequence)-1].Response)
+		materialized := responseRule(*rule, state.Sequence[len(state.Sequence)-1].Response)
 		return &materialized, ""
 	}
-	return &rule, state.Exhaustion
+	return rule, state.Exhaustion
 }
 
-func (n *Netplane) matchCaptureRule(ctx context.Context, workspace string, flow *Flow, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
-	n.capture.mu.Lock()
-	var deviceRules, sceneRules captureRules
-	if attempt := n.capture.deviceAttempts[flow.DeviceID]; attempt != nil && attempt.id == flow.attemptID {
-		deviceRules = attempt.rules
-		// The run owns its scene, including a deliberately empty selection.
-		sceneRules = attempt.sceneRules
-	} else if state := n.capture.workspaces[workspace]; flow.attemptID == "" && state != nil {
-		sceneRules = state.sceneRules
+func (route CaptureRoute) matchCaptureRule(ctx context.Context, flow *Flow, r *http.Request, content []byte) (*Rule, error) {
+	match := &requestMatch{
+		request: r, sha256: flow.RequestBodySHA256, bodyUnavailable: flow.Truncated,
+		body: sync.OnceValues(func() ([]byte, error) {
+			if flow.Incomplete {
+				return nil, errors.New("REQUEST_BODY_UNAVAILABLE")
+			}
+			return flow.RequestPayload(content, nil)
+		}),
 	}
-	n.capture.mu.Unlock()
-	if rule, err := selectCaptureRule(ctx, deviceRules, r, requestBody, truncated, requestBodySHA256); err != nil || rule != nil {
-		return rule, err
+	for _, rules := range []captureRules{route.rules, route.sceneRules} {
+		if rules.err != nil {
+			return nil, rules.err
+		}
+		match.patterns = rules.patterns
+		if rule, err := selectRule(ctx, rules.items, match); err != nil || rule != nil {
+			return rule, err
+		}
 	}
-	return selectCaptureRule(ctx, sceneRules, r, requestBody, truncated, requestBodySHA256)
-}
-
-func selectCaptureRule(ctx context.Context, rules captureRules, r *http.Request, requestBody []byte, truncated bool, requestBodySHA256 string) (*Rule, error) {
-	if rules.err != nil || len(rules.items) == 0 {
-		return nil, rules.err
-	}
-	return selectRule(ctx, rules.items, &requestMatch{request: r, patterns: rules.patterns, sha256: requestBodySHA256, body: requestBodyMatcher{request: r, wire: requestBody}, bodyUnavailable: truncated})
+	return nil, nil
 }
 
 func (n *Netplane) mockRuleBody(ctx context.Context, workspace string, rule Rule) ([]byte, error) {
@@ -1315,7 +1366,7 @@ func (n *Netplane) applyCapturePatch(workspace string, rule *Rule, body []byte, 
 		return body, nil
 	}
 	if len(rule.JsonPatches) > 0 {
-		scope := &rewriteScope{pool: n.ruleMemory, workspace: workspace}
+		scope := &rewriteScope{pool: n.memory, workspace: workspace}
 		defer scope.close()
 		return patchJSON(scope, *rule, body)
 	}

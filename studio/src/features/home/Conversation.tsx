@@ -999,14 +999,16 @@ function previewTargetCopy(preview: HomeApprovalPreview) {
 function previewInputCopy(preview: HomeApprovalPreview) {
   const input = preview.input;
   if (!input?.present) return undefined;
-  const length = input.length !== undefined ? `，${input.length} 个字符` : "";
+  const details: string[] = [];
+  if (input.replace !== undefined) details.push(input.replace ? "覆盖" : "追加");
+  if (input.length !== undefined) details.push(`${input.length} 个字符`);
+  const meta = details.join(" · ");
   if (input.redacted) {
-    return { sensitive: true, text: `受保护内容，已隐去${length}` };
+    return { sensitive: true, text: `受保护内容，已隐去${meta ? "，" + meta : ""}` };
   }
-  const text = textValue(input.preview);
+  const text = input.length === 0 ? "空文本" : input.preview;
   if (!text) return undefined;
-  if (input.length !== undefined) return { sensitive: false, text, meta: `${input.length} 个字符` };
-  return { sensitive: false, text, meta: undefined };
+  return { sensitive: false, text, meta };
 }
 
 function PreviewFact({ label, children }: { label: string; children: React.ReactNode }) {
@@ -1058,7 +1060,11 @@ function ApprovalPreviewFacts({ preview }: { preview: HomeApprovalPreview }) {
           ))}
         </PreviewFact>
       )}
-      {primitive && <PreviewFact label="动作">{primitive}</PreviewFact>}
+      {primitive && (
+        <PreviewFact label="动作">
+          {primitive}{preview.durationMs !== undefined && " · " + preview.durationMs + " 毫秒"}
+        </PreviewFact>
+      )}
       {target && (
         <PreviewFact label="控件">
           <span className="home-confirm-preview-control">

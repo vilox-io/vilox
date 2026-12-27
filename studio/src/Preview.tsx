@@ -1,19 +1,25 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { Monitor, RotateCw } from "lucide-react";
+import { canvasPoint } from "./geometry";
 import { openDeviceScreen } from "./features/device/contracts";
 import { Skeleton, StatusDot, type StatusTone } from "./ui";
 import "./styles/inspector.css";
 
 type ScreenMode = "h264" | "screenshots";
 
-type H264Packet = {
-  codec: string;
+export type PreviewSize = { width: number; height: number; ready: boolean };
+
+type InputSize = { inputWidth: number; inputHeight: number };
+type H264Packet = InputSize & {
+  codec: "h264";
   width: number;
   height: number;
-  config: boolean;
-  key: boolean;
   pts: string;
+  session?: boolean;
+  config?: boolean;
+  key?: boolean;
 };
+type ScreenHeader = H264Packet | (InputSize & { codec: "jpeg" });
 
 function sameOriginSocket(path: string) {
   const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
@@ -48,71 +54,74 @@ function nalUnits(data: Uint8Array) {
   return units;
 }
 
-// WebCodecs H264 decoder fed by scrcpy packets. Config packets carry SPS/PPS;
-// the decoder is (re)created for each key frame so mid-stream size changes
-// and late joins still produce output without any retry logic.
+// Annex B needs SPS/PPS in the first key chunk. A configuration replaces
+// the entire decode chain, including any output still pending on the old one.
 class H264Decoder {
-  private decoder: VideoDecoder | null = null;
-  private configured = false;
-  private sps: Uint8Array | null = null;
-  private pps: Uint8Array | null = null;
-  width = 0;
-  height = 0;
+  private decoder?: VideoDecoder;
+  private config?: { header: H264Packet; bytes: Uint8Array; codec: string };
 
-  constructor(private readonly paint: (frame: VideoFrame) => void) {}
+  constructor(
+    private readonly paint: (frame: VideoFrame, header: H264Packet) => void,
+    private readonly invalidate: () => void,
+  ) {}
 
-  push(packet: H264Packet, data: Uint8Array) {
-    for (const unit of nalUnits(data)) {
-      if (unit.type === 7) this.sps = unit.body;
-      if (unit.type === 8) this.pps = unit.body;
+  push(header: H264Packet, data: Uint8Array) {
+    if (header.config || header.session) {
+      this.close();
+      if (header.session) return;
+      const units = nalUnits(data);
+      const sps = units.find(unit => unit.type === 7)?.body;
+      if (!sps || sps.length < 4 || !units.some(unit => unit.type === 8)) return;
+      const profile = [sps[1], sps[2], sps[3]]
+        .map(value => value.toString(16).padStart(2, "0")).join("");
+      this.config = { header, bytes: data, codec: "avc1." + profile };
+      return;
+    }
+
+    if (!this.config) return;
+    const { header: size, bytes, codec } = this.config;
+    if (size.width !== header.width || size.height !== header.height ||
+        size.inputWidth !== header.inputWidth || size.inputHeight !== header.inputHeight) {
+      this.close();
+      return;
     }
     if (!this.decoder) {
-      if (!packet.key || !this.sps || !this.pps) return;
+      if (!header.key) return;
       const decoder = new VideoDecoder({
-        output: frame => this.paint(frame),
-        error: () => this.reset(),
-      });
-      decoder.configure({
-        codec: "avc1." + this.codecProfile(this.sps),
-        optimizeForLatency: true,
+        output: frame => {
+          try {
+            if (this.decoder === decoder) this.paint(frame, size);
+          } finally {
+            frame.close();
+          }
+        },
+        error: () => {
+          if (this.decoder === decoder) this.reset();
+        },
       });
       this.decoder = decoder;
-      this.configured = true;
+      decoder.configure({ codec, optimizeForLatency: true });
+      const key = new Uint8Array(bytes.length + data.length);
+      key.set(bytes);
+      key.set(data, bytes.length);
+      data = key;
     }
-    if (!this.configured) return;
-    const chunk = new EncodedVideoChunk({
-      type: packet.key ? "key" : "delta",
-      timestamp: Number(packet.pts),
+    this.decoder.decode(new EncodedVideoChunk({
+      type: header.key ? "key" : "delta",
+      timestamp: Number(header.pts),
       data,
-    });
-    try {
-      this.decoder.decode(chunk);
-    } catch {
-      this.reset();
-    }
+    }));
   }
 
-  private codecProfile(sps: Uint8Array) {
-    if (sps.length < 4) return "42001f";
-    return [sps[1], sps[2], sps[3]]
-      .map(value => value.toString(16).padStart(2, "0"))
-      .join("");
-  }
-
-  reset() {
-    this.configured = false;
-    try {
-      this.decoder?.close();
-    } catch {
-      // The decoder may already be closed after its own error callback.
-    }
-    this.decoder = null;
+  private reset() {
+    if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
+    this.decoder = undefined;
+    this.invalidate();
   }
 
   close() {
+    this.config = undefined;
     this.reset();
-    this.sps = null;
-    this.pps = null;
   }
 }
 
@@ -121,11 +130,13 @@ export function Preview({
   deviceId,
   onStatus,
   onGeometry,
+  onAction,
 }: {
   workspace: string;
   deviceId: string;
   onStatus?: (status: string, tone: StatusTone) => void;
-  onGeometry?: (width: number, height: number) => void;
+  onGeometry: (size: PreviewSize | undefined) => void;
+  onAction?: (action: Record<string, unknown>) => void;
 }) {
   const [status, setStatus] = useState("正在连接画面...");
   const [resolution, setResolution] = useState("");
@@ -142,67 +153,158 @@ export function Preview({
     onStatus?.(status, tone);
   }, [status, tone, onStatus]);
 
-  useEffect(() => {
+  const input = useRef<InputSize | undefined>(undefined);
+  const gesture = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startedAt: number;
+    point: { x: number; y: number };
+  } | undefined>(undefined);
+
+  function cancelGesture() {
+    gesture.current = undefined;
+  }
+
+  function pointFromEvent(event: PointerEvent<HTMLDivElement>) {
+    const canvas = canvasRef.current;
+    const size = input.current;
+    if (!canvas || !size) return null;
+    return canvasPoint(event.clientX, event.clientY, canvas.getBoundingClientRect(),
+      [canvas.width, canvas.height], [size.inputWidth, size.inputHeight]);
+  }
+
+  function pointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    const point = pointFromEvent(event);
+    if (!point) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      startedAt: performance.now(),
+      point,
+    };
+  }
+
+  function pointerUp(event: PointerEvent<HTMLDivElement>) {
+    const active = gesture.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    cancelGesture();
+    event.preventDefault();
+    const end = pointFromEvent(event);
+    if (!end) return;
+    const distance = Math.hypot(event.clientX - active.startX, event.clientY - active.startY);
+    if (distance < 8) {
+      const action = performance.now() - active.startedAt >= 550 ? "longPress" : "tap";
+      onAction?.({ action, ...active.point });
+    } else {
+      onAction?.({ action: "swipe", ...active.point, to: `${end.x},${end.y}` });
+    }
+  }
+
+  useLayoutEffect(() => {
+    if (!onAction) cancelGesture();
+  }, [onAction]);
+
+  useLayoutEffect(() => {
     let disposed = false;
     let socket: WebSocket | undefined;
     let decoder: H264Decoder | undefined;
-    let canvasContext: CanvasRenderingContext2D | null = null;
     let mode: ScreenMode | "" = "";
     let jpegBusy = false;
-    const pendingJPEG: ArrayBuffer[] = [];
+    let jpegSize: InputSize | undefined;
+    let pendingJPEG: { size: InputSize; data: Blob } | undefined;
 
     setStatus("正在连接画面...");
     setResolution("");
     setDisconnected(false);
 
-    function drawFrame(frame: VideoFrame) {
+    function invalidate() {
       const canvas = canvasRef.current;
-      if (!canvas) {
-        frame.close();
-        return;
+      if (input.current && canvas) {
+        onGeometry({ width: canvas.width, height: canvas.height, ready: false });
       }
-      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-        canvas.width = frame.displayWidth;
-        canvas.height = frame.displayHeight;
-        setResolution(frame.displayWidth + " × " + frame.displayHeight);
-        onGeometry?.(frame.displayWidth, frame.displayHeight);
-      }
-      canvasContext ??= canvas.getContext("2d");
-      canvasContext?.drawImage(frame, 0, 0);
-      frame.close();
+      input.current = undefined;
+      cancelGesture();
     }
 
-    function drawImage(image: CanvasImageSource, width: number, height: number) {
+    function draw(image: CanvasImageSource, width: number, height: number, size: InputSize) {
       const canvas = canvasRef.current;
-      if (!canvas) return;
-      if (canvas.width !== width || canvas.height !== height) {
+      const context = canvas?.getContext("2d");
+      if (disposed || !canvas || !context) return;
+      const resized = canvas.width !== width || canvas.height !== height;
+      if (resized) {
         canvas.width = width;
         canvas.height = height;
-        setResolution(width + " × " + height);
-        onGeometry?.(width, height);
       }
-      canvasContext ??= canvas.getContext("2d");
-      canvasContext?.drawImage(image, 0, 0);
+      context.drawImage(image, 0, 0);
+      if (resized || input.current !== size) {
+        cancelGesture();
+        input.current = size;
+        const ready = Number.isSafeInteger(size.inputWidth) && size.inputWidth > 0 &&
+          Number.isSafeInteger(size.inputHeight) && size.inputHeight > 0 &&
+          Math.sign(width - height) === Math.sign(size.inputWidth - size.inputHeight);
+        onGeometry({ width, height, ready });
+        setResolution(width + " × " + height);
+        setStatus("实时画面");
+      }
     }
 
     async function pumpJPEG() {
       if (jpegBusy) return;
       jpegBusy = true;
-      while (pendingJPEG.length && !disposed) {
-        const frame = pendingJPEG.shift();
-        if (!frame) continue;
+      while (pendingJPEG && !disposed) {
+        const { size, data } = pendingJPEG;
+        pendingJPEG = undefined;
         try {
-          const bitmap = await createImageBitmap(new Blob([frame], { type: "image/jpeg" }));
-          if (!disposed) {
-            drawImage(bitmap, bitmap.width, bitmap.height);
-            setStatus("实时画面");
-          }
+          const bitmap = await createImageBitmap(data);
+          if (size === jpegSize) draw(bitmap, bitmap.width, bitmap.height, size);
           bitmap.close();
         } catch {
-          // A truncated frame is dropped; the next capture is already coming.
+          if (size === jpegSize) invalidate();
         }
       }
       jpegBusy = false;
+    }
+
+    function receive(buffer: ArrayBuffer) {
+      const length = new DataView(buffer).getUint32(0);
+      const head = new Uint8Array(buffer, 4, length);
+      const header: ScreenHeader = JSON.parse(new TextDecoder().decode(head));
+      const body = new Uint8Array(buffer, 4 + length);
+      if (mode === "h264" && header.codec === "h264") {
+        decoder?.push(header, body);
+      } else if (mode === "screenshots" && header.codec === "jpeg") {
+        // Identity invalidates an in-flight decode even across A → B → A.
+        if (!jpegSize || jpegSize.inputWidth !== header.inputWidth ||
+            jpegSize.inputHeight !== header.inputHeight) {
+          invalidate();
+          jpegSize = header;
+        }
+        pendingJPEG = { size: jpegSize, data: new Blob([body], { type: "image/jpeg" }) };
+        void pumpJPEG();
+      } else {
+        disconnect("画面格式不支持");
+      }
+    }
+
+    function dispose() {
+      disposed = true;
+      pendingJPEG = undefined;
+      jpegSize = undefined;
+      if (decoder) decoder.close();
+      else invalidate();
+      socket?.close();
+    }
+
+    function disconnect(message = "画面已断开") {
+      if (disposed) return;
+      dispose();
+      setStatus(message);
+      setDisconnected(true);
     }
 
     void openDeviceScreen(workspace, deviceId)
@@ -213,78 +315,58 @@ export function Preview({
         socket.binaryType = "arraybuffer";
         socket.onmessage = event => {
           if (disposed) return;
-          if (typeof event.data === "string") {
-            let message: { kind?: string; mode?: ScreenMode; error?: string };
-            try {
-              message = JSON.parse(event.data);
-            } catch {
+          try {
+            if (typeof event.data !== "string") {
+              receive(event.data);
               return;
             }
-            if (message.kind === "mode" && message.mode) {
-              mode = message.mode;
-              if (mode === "h264" && typeof VideoDecoder === "undefined") {
-                setStatus("当前环境不支持硬解码,请使用桌面应用。");
-                socket?.close();
-                return;
-              }
-              if (mode === "h264") decoder = new H264Decoder(drawFrame);
-              setStatus("实时画面");
-            }
+            const message = JSON.parse(event.data);
             if (message.kind === "error") {
-              setStatus("画面已断开:" + (message.error ?? "未知原因"));
-              setDisconnected(true);
-              socket?.close();
+              disconnect("画面已断开：" + (message.error ?? "未知原因"));
+            } else if (message.kind === "mode") {
+              mode = message.mode;
+              if (mode === "h264") {
+                if (typeof VideoDecoder === "undefined") {
+                  disconnect("当前环境不支持硬解码,请使用桌面应用。");
+                  return;
+                }
+                decoder = new H264Decoder((frame, size) => {
+                  if (frame.displayWidth !== size.width || frame.displayHeight !== size.height) {
+                    invalidate();
+                    return;
+                  }
+                  draw(frame, frame.displayWidth, frame.displayHeight, size);
+                }, invalidate);
+              }
             }
-            return;
-          }
-          const bytes = new Uint8Array(event.data as ArrayBuffer);
-          if (mode === "h264") {
-            if (bytes.length < 4) return;
-            const headLength =
-              ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
-            if (4 + headLength >= bytes.length) return;
-            const head = new Uint8Array(bytes.buffer, bytes.byteOffset + 4, headLength);
-            const body = new Uint8Array(bytes.buffer, bytes.byteOffset + 4 + headLength);
-            let packet: H264Packet;
-            try {
-              packet = JSON.parse(new TextDecoder().decode(head));
-            } catch {
-              return;
-            }
-            decoder?.push(packet, body);
-          } else if (mode === "screenshots") {
-            pendingJPEG.push(bytes.buffer as ArrayBuffer);
-            if (pendingJPEG.length > 2) pendingJPEG.shift();
-            void pumpJPEG();
+          } catch {
+            disconnect("画面数据无效");
           }
         };
-        socket.onerror = () => {
-          if (disposed) return;
-          setStatus("画面已断开");
-          setDisconnected(true);
-        };
-        socket.onclose = () => {
-          if (disposed) return;
-          setDisconnected(true);
-          setStatus(current => /断开/.test(current) ? current : "画面已断开");
-        };
+        socket.onerror = socket.onclose = () => disconnect();
       })
-      .catch(reason => {
-        if (disposed) return;
-        setDisconnected(true);
-        setStatus(reason instanceof Error ? reason.message : "设备画面暂不可用。");
-      });
+      .catch(reason => disconnect(reason instanceof Error ? reason.message : "设备画面暂不可用。"));
 
     return () => {
-      disposed = true;
-      decoder?.close();
-      socket?.close();
+      dispose();
+      onGeometry(undefined);
     };
-  }, [workspace, deviceId, attempt]);
+  }, [workspace, deviceId, attempt, onGeometry]);
 
   return (
     <div className="live-preview" data-testid="device-live-preview">
       <canvas className="preview-media" ref={canvasRef} />
+      {onAction && !disconnected && (
+        <div
+          className="device-touch-surface"
+          tabIndex={0}
+          aria-label="设备操作画面,点击、滑动或长按"
+          onPointerDown={pointerDown}
+          onPointerUp={pointerUp}
+          onPointerCancel={cancelGesture}
+          onLostPointerCapture={cancelGesture}
+        />
+      )}
       {disconnected ? (
         <button
           type="button"

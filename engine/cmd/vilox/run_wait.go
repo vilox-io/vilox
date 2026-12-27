@@ -23,47 +23,43 @@ func runFinished(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &payload) == nil && rundir.Terminal(payload.Run.Status)
 }
 
-func waitForRun(ctx context.Context, c *client.Client, workspace string, result json.RawMessage) (json.RawMessage, error) {
+func waitForRun(ctx context.Context, c *client.Client, workspace string, result json.RawMessage) (json.RawMessage, string, error) {
 	var started struct {
 		RunID string `json:"runId"`
 	}
 	if json.Unmarshal(result, &started) != nil || started.RunID == "" {
-		return result, errRunResponseInvalid
+		return result, "", errRunResponseInvalid
 	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			return result, started.RunID, err
 		}
 		next, err := c.Call(ctx, "run.get", workspace, map[string]any{"runId": started.RunID})
 		if err != nil {
-			return result, err
+			return result, started.RunID, err
 		}
 		result = next
 		if runFinished(result) {
-			return result, nil
+			return result, started.RunID, nil
 		}
 		timer := time.NewTimer(200 * time.Millisecond)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return result, ctx.Err()
+			return result, started.RunID, ctx.Err()
 		case <-timer.C:
 		}
 	}
 }
 
-func writeRunWaitError(output io.Writer, result json.RawMessage, err error) {
-	var started struct {
-		RunID string `json:"runId"`
-	}
-	_ = json.Unmarshal(result, &started)
+func writeRunWaitError(output io.Writer, runID string, result json.RawMessage, err error) {
 	code := errs.CodeOf(err)
 	if code == "" {
 		code = "OPERATION_FAILED"
 	}
 	response := map[string]any{"error": map[string]string{"code": code, "message": err.Error()}}
-	if started.RunID != "" {
-		response["runId"] = started.RunID
+	if runID != "" {
+		response["runId"] = runID
 		response["lastObservedRun"] = result
 	}
 	_ = json.NewEncoder(output).Encode(response)

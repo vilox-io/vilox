@@ -22,6 +22,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	uiselect "github.com/vilox-io/vilox/engine/internal/selector"
 	"github.com/vilox-io/vilox/engine/internal/store"
+	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
 func decodeOperationParams(params map[string]any, target any) error {
@@ -30,24 +31,6 @@ func decodeOperationParams(params map[string]any, target any) error {
 		return err
 	}
 	return contracts.DecodeJSON(raw, target)
-}
-
-// ActionDeclaresDevice reports whether an action input schema declares a
-// top-level device property. The schema is the plugin's own declaration, so
-// each host injects the device route exactly where the action reads
-// it.
-func ActionDeclaresDevice(schema json.RawMessage) bool {
-	if len(schema) == 0 {
-		return false
-	}
-	var document struct {
-		Properties map[string]any `json:"properties"`
-	}
-	if json.Unmarshal(schema, &document) != nil {
-		return false
-	}
-	_, declared := document.Properties["device"]
-	return declared
 }
 
 func getString(p map[string]any, key string) string { s, _ := p[key].(string); return s }
@@ -94,6 +77,16 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 	if operation == "native.action" {
 		outcome.NativeAction = getString(params, "action")
 	}
+	// An act reply already carries its own effect. Preserve write facts for
+	// lost replies and interrupted inputs without exposing their payloads.
+	if outcome.NativeEffect == "unknown" && outcome.Err != nil {
+		var settled inputOutcomeError
+		if !errors.As(outcome.Err, &settled) {
+			outcome.Err = inputOutcomeError{err: outcome.Err, outcome: map[string]any{
+				"effect": "unknown", "sent": outcome.InputSent, "partial": outcome.InputPartial,
+			}}
+		}
+	}
 	outcome.Transfers = transfers
 	if stepErr := c.recordStep(ctx, index, operation, started, outcome); stepErr != nil {
 		outcome.Err = stepErr
@@ -114,6 +107,9 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 }
 
 func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operation string, params map[string]any) stepOutcome {
+	if modelOperation(operation) && c.cell.Run().Plan().Kind == "qualify" {
+		return stepOutcome{Err: errors.New("CASE_QUALIFY_MODEL_REVIEW_REQUIRED: use a regular run for model operations")}
+	}
 	switch operation {
 	case "net.mock", "net.unmock", "net.replay":
 		c.mockMu.Lock()
@@ -123,11 +119,10 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		if err := o.Net.CheckIOSSimulatorProxy(ctx, c.device); err != nil {
 			return stepOutcome{Err: err}
 		}
-		if strings.HasPrefix(operation, "net.") && !c.caChecked {
-			if reason := caNotInstalled(ctx, o.Net, c.device); reason != "" {
+		if strings.HasPrefix(operation, "net.") {
+			if reason := c.checkCaptureCA(ctx); reason != "" {
 				return stepOutcome{Err: errors.New(reason)}
 			}
-			c.caChecked = true
 		}
 	}
 	switch operation {
@@ -258,7 +253,8 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 		return stepOutcome{Target: target, Err: errors.New("PLUGIN_NOT_BOUND")}
 	}
 	manager.ExpectedPackageDigest = bound.PackageDigest
-	plugin, err := boundPluginVersion(manager, pluginID, bound.Version)
+	// Verify the frozen package before using its declarations to open endpoints.
+	plugin, err := manager.VerifiedVersion(pluginID, bound.Version)
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}
@@ -278,19 +274,6 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 		return stepOutcome{Target: target, Value: output, Err: err}
 	}
 	return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_NOT_FOUND")}
-}
-
-func boundPluginVersion(manager extensions.Manager, pluginID, version string) (extensions.Installed, error) {
-	versions, err := manager.Versions(pluginID)
-	if err != nil {
-		return extensions.Installed{}, err
-	}
-	for _, plugin := range versions {
-		if plugin.Version == version {
-			return plugin, nil
-		}
-	}
-	return extensions.Installed{}, fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s@%s", pluginID, version)
 }
 
 func copyActionInput(input map[string]any) map[string]any {
@@ -317,7 +300,7 @@ func (o *Orchestrator) InvokePluginAction(ctx context.Context, manager extension
 	if err != nil {
 		return nil, err
 	}
-	if ActionDeclaresDevice(action.Input) {
+	if action.DeclaresDevice() {
 		input["device"] = map[string]any{
 			"deviceId": device.DeviceID, "platform": device.Platform,
 			"kind": device.Kind, "appId": appID,
@@ -396,12 +379,22 @@ func (o *Orchestrator) resourceRead(ctx context.Context, c *cellRun, params map[
 	}}
 }
 
+// The native execute transport derives its budget from the context. Keep the
+// existing short step limit for direct inputs, app commands and DOM work.
+func (c *cellRun) inputContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	deadline := time.Now().Add(15 * time.Second)
+	if end, ok := c.execution.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	return context.WithDeadline(ctx, deadline)
+}
+
 func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation string, params map[string]any) stepOutcome {
 	inputID := getString(params, "inputId")
 	if inputID == "" {
 		return stepOutcome{Err: errors.New("INPUT_ID_REQUIRED")}
 	}
-	stepCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	stepCtx, cancel := c.inputContext(ctx)
 	defer cancel()
 	target := operationTarget(operation, params)
 	wire := map[string]any{"app": c.appID}
@@ -573,7 +566,7 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 	if expected := getString(params, "expectedApp"); expected != "" && expected != c.appID {
 		return stepOutcome{Err: errors.New("ATTEMPT_APP_MISMATCH")}
 	}
-	stepCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	stepCtx, cancel := c.inputContext(ctx)
 	defer cancel()
 	wire := map[string]any{"app": c.appID}
 	if operation != "terminate" {
@@ -657,25 +650,15 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 			return stepOutcome{Err: errors.New("APP_NOT_AUTHORIZED")}
 		}
 	}
-	timeout := durationParam(params, 30*time.Second)
 	wire, err := nativeActAction(action, params)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	sequence, err := c.nextSequence()
-	if err != nil {
-		return stepOutcome{Err: err}
-	}
 	request := map[string]any{
-		"protocolVersion": contracts.NativeProtocolVersion,
-		"actionId":        operationID,
-		"sessionId":       c.device.SessionID,
-		"sequence":        sequence,
-		"app":             app,
-		"target":          map[string]any{"selector": selector},
-		"action":          wire,
-		"timeoutMs":       timeout.Milliseconds(),
-		"capture":         "none",
+		"app":     app,
+		"target":  map[string]any{"selector": selector},
+		"action":  wire,
+		"capture": "none",
 	}
 	if verify, ok := params["verify"]; ok {
 		request["verify"] = verify
@@ -683,16 +666,7 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 	if capture, ok := params["capture"]; ok {
 		request["capture"] = capture
 	}
-	command := contracts.NativeCommand{
-		ProtocolVersion: contracts.NativeProtocolVersion,
-		RequestID:       operationID,
-		SessionID:       c.device.SessionID,
-		Sequence:        sequence,
-		Operation:       "act",
-		Params:          request,
-		TimeoutMs:       timeout.Milliseconds(),
-	}
-	return c.executeActCommand(ctx, command, operationID)
+	return c.executeActCommand(ctx, operationID, params, request)
 }
 
 // nativeScrollOperation scrolls the case until the target selector appears.
@@ -708,7 +682,6 @@ func (o *Orchestrator) nativeScrollOperation(ctx context.Context, c *cellRun, pa
 	} else if err := o.requireWorkspaceApp(c, app); err != nil {
 		return stepOutcome{Err: err}
 	}
-	timeout := durationParam(params, 30*time.Second)
 	direction := getString(params, "direction")
 	if direction == "" {
 		direction = "up"
@@ -717,33 +690,15 @@ func (o *Orchestrator) nativeScrollOperation(ctx context.Context, c *cellRun, pa
 	if value, ok := params["maxSwipes"]; ok {
 		wire["maxSwipes"] = value
 	}
-	sequence, err := c.nextSequence()
-	if err != nil {
-		return stepOutcome{Err: err}
-	}
 	request := map[string]any{
-		"protocolVersion": contracts.NativeProtocolVersion,
-		"actionId":        operationID,
-		"sessionId":       c.device.SessionID,
-		"sequence":        sequence,
-		"app":             app,
-		"action":          wire,
-		"timeoutMs":       timeout.Milliseconds(),
-		"capture":         "none",
+		"app":     app,
+		"action":  wire,
+		"capture": "none",
 	}
 	if container, ok := params["container"]; ok && container != nil {
 		request["target"] = map[string]any{"selector": container}
 	}
-	command := contracts.NativeCommand{
-		ProtocolVersion: contracts.NativeProtocolVersion,
-		RequestID:       operationID,
-		SessionID:       c.device.SessionID,
-		Sequence:        sequence,
-		Operation:       "act",
-		Params:          request,
-		TimeoutMs:       timeout.Milliseconds(),
-	}
-	return c.executeActCommand(ctx, command, operationID)
+	return c.executeActCommand(ctx, operationID, params, request)
 }
 
 func nativeActAction(action string, params map[string]any) (map[string]any, error) {
@@ -810,37 +765,121 @@ func nativeActAction(action string, params map[string]any) (map[string]any, erro
 // expires, and the owning operation turns it into the not_applied outcome.
 var errActTimeout = errors.New("TIMEOUT")
 
-// actOutcomeError keeps the device-settled action outcome on the error path,
-// so the worker still reads the exact failure code and effect from one shape.
-type actOutcomeError struct {
-	code    string
+// Preserve the failure code and any settlement facts across the worker RPC.
+type inputOutcomeError struct {
+	err     error
 	outcome map[string]any
 }
 
-func (e actOutcomeError) Error() string    { return e.code }
-func (e actOutcomeError) OutcomeData() any { return e.outcome }
+func (e inputOutcomeError) Error() string    { return e.err.Error() }
+func (e inputOutcomeError) Unwrap() error    { return e.err }
+func (e inputOutcomeError) OutcomeData() any { return e.outcome }
 
-func (c *cellRun) dispatchNative(ctx context.Context, command contracts.NativeCommand) (contracts.NativeExecutionReply, error) {
-	reply, err := c.provider.Execute(ctx, c.device, command)
-	var transport *providers.TransportError
-	if errors.As(err, &transport) && transport.Written && c.execution.Err() != nil {
-		c.unsettledInput.Store(true)
+// The device starts a relative timer on receipt. Charge time spent on
+// preparation and sequence allocation without cancelling an admitted act's
+// reply wait. Compare in milliseconds before any time.Duration conversion.
+func (c *cellRun) inputBudget(ctx context.Context, limitMs int64) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
 	}
-	return reply, err
+	deadline, bounded := ctx.Deadline()
+	expired := context.DeadlineExceeded
+	if c.execution != nil {
+		if err := c.execution.Err(); err != nil {
+			return 0, err
+		}
+		if end, ok := c.execution.Deadline(); ok && (!bounded || end.Before(deadline)) {
+			deadline, bounded, expired = end, true, workersup.ErrWorkerTimedOut
+		}
+	}
+	if bounded {
+		remaining := time.Until(deadline).Milliseconds()
+		if remaining < 1 {
+			return 0, expired
+		}
+		if limitMs == 0 || remaining < limitMs {
+			return remaining, nil
+		}
+	}
+	if limitMs == 0 {
+		return (30 * time.Second).Milliseconds(), nil
+	}
+	return limitMs, nil
 }
 
-func (c *cellRun) executeActCommand(ctx context.Context, command contracts.NativeCommand, operationID string) stepOutcome {
+func (c *cellRun) dispatchNative(ctx context.Context, command contracts.NativeCommand) (contracts.NativeExecutionReply, stepOutcome) {
+	budget, err := c.inputBudget(ctx, command.TimeoutMs)
+	if err != nil {
+		return contracts.NativeExecutionReply{}, stepOutcome{NativeEffect: "not_applied", Err: err}
+	}
+	command.TimeoutMs = budget
+	if command.Operation == "act" {
+		command.Params["timeoutMs"] = budget
+	}
+	reply, err := c.provider.Execute(ctx, c.device, command)
+	outcome := stepOutcome{Err: err, InputPartial: reply.Partial}
+	if err != nil {
+		var transport *providers.TransportError
+		var protocol *providers.ProtocolError
+		switch {
+		case errors.As(err, &transport):
+			if !transport.Written {
+				outcome.NativeEffect = "not_applied"
+				return reply, outcome
+			}
+			if c.execution != nil && c.execution.Err() != nil {
+				c.abandonedNative.Store(true)
+			}
+		case errors.As(err, &protocol), err.Error() == "NATIVE_EXECUTION_REPLY_INVALID":
+			// A malformed reply proves a write, but cannot settle its effect.
+		default:
+			return reply, outcome
+		}
+		outcome.NativeEffect = "unknown"
+	} else if reply.Act != nil {
+		outcome.NativeEffect = reply.Act.Effect
+	} else {
+		switch {
+		case reply.Status == "rejected" && !reply.Partial:
+			outcome.NativeEffect = "not_applied"
+		case reply.Partial, reply.Status == "interrupted", nativeCompletionCodeUnsettled(reply.Code):
+			outcome.NativeEffect = "unknown"
+		case reply.Status == "completed":
+			outcome.NativeEffect = "applied"
+		}
+	}
+	outcome.InputSent = true
+	if outcome.NativeEffect == "unknown" {
+		c.unsettledInput.Store(true)
+	}
+	return reply, outcome
+}
+
+func (c *cellRun) executeActCommand(ctx context.Context, operationID string, params, request map[string]any) stepOutcome {
+	sequence, err := c.nextSequence()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	request["protocolVersion"] = contracts.NativeProtocolVersion
+	request["actionId"] = operationID
+	request["sessionId"] = c.device.SessionID
+	request["sequence"] = sequence
+	timeoutMs, _ := contracts.JSONInteger(params["timeoutMs"])
+	command := contracts.NativeCommand{
+		ProtocolVersion: contracts.NativeProtocolVersion,
+		RequestID:       operationID,
+		SessionID:       c.device.SessionID,
+		Sequence:        sequence,
+		Operation:       "act",
+		Params:          request,
+		TimeoutMs:       timeoutMs,
+	}
 	if c.watchCaptureWarning() {
 		stopWatch := watchSystemDialogs(ctx, c.provider, c.device, false, "runId", c.runID)
 		defer stopWatch()
 	}
-	reply, err := c.dispatchNative(ctx, command)
-	if err != nil {
-		outcome := stepOutcome{Err: err}
-		var transport *providers.TransportError
-		if errors.As(err, &transport) && transport.Written {
-			outcome.NativeEffect = "unknown"
-		}
+	reply, outcome := c.dispatchNative(ctx, command)
+	if outcome.Err != nil {
 		return outcome
 	}
 	result := map[string]any{
@@ -849,11 +888,10 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 		"inputRefs":       []string{},
 		"evidenceRefs":    []string{},
 	}
-	outcome := stepOutcome{Value: result}
+	outcome.Value = result
 	if reply.Act != nil {
 		result["act"] = reply.Act
 		outcome.NativeTiming = &reply.Act.Timing
-		outcome.NativeEffect = reply.Act.Effect
 		// Keep only geometry returned by the executor. Selectors and input
 		// values can contain personal data, and the resolved point alone
 		// cannot identify the view that received the event.
@@ -880,7 +918,7 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 		}
 		result["status"] = "failed"
 		result["code"] = code
-		outcome.Err = actOutcomeError{code: code, outcome: result}
+		outcome.Err = inputOutcomeError{err: errors.New(code), outcome: result}
 		return outcome
 	case "interrupted":
 		if code == "" {
@@ -888,10 +926,11 @@ func (c *cellRun) executeActCommand(ctx context.Context, command contracts.Nativ
 		}
 		result["status"] = "interrupted"
 		result["code"] = code
-		outcome.Err = actOutcomeError{code: code, outcome: result}
+		outcome.Err = inputOutcomeError{err: errors.New(code), outcome: result}
 		return outcome
 	default:
-		return stepOutcome{Value: result, Err: errors.New("NATIVE_ACTION_FAILED")}
+		outcome.Err = errors.New("NATIVE_ACTION_FAILED")
+		return outcome
 	}
 }
 
@@ -919,6 +958,9 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 	// A delegated force-stop can leave Harmony's UiTest SDK call pending
 	// even after the app exits. Use the same HDC receipt as batch cleanup.
 	if command.Operation == "terminate" && c.device.Capabilities["terminate"].CertaintyMode == "verified_tool_receipt" {
+		if _, err := c.inputBudget(ctx, command.TimeoutMs); err != nil {
+			return stepOutcome{Target: target, NativeEffect: "not_applied", Err: err}
+		}
 		if err := terminateManagedApp(ctx, c.provider, c.device, c.appID); err != nil {
 			return stepOutcome{Target: target, Err: err}
 		}
@@ -932,59 +974,57 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 		}
 		return stepOutcome{Target: target, Value: input}
 	}
-	reply, err := c.dispatchNative(ctx, command)
-	if err != nil {
-		return stepOutcome{Target: target, Err: err}
+	reply, outcome := c.dispatchNative(ctx, command)
+	outcome.Target = target
+	if outcome.Err != nil {
+		return outcome
 	}
 	input.FinishedAt = store.Now()
 	input.CertaintyMode = "native_rpc"
 	input.Execution = reply
+	input.Partial = reply.Partial
 	switch reply.Status {
 	case "completed":
+		input.Settlement = "settled_ok"
 		if code := nativeCompletionInterruption(reply); code != "" {
 			input.Settlement = "interrupted"
 			input.Partial = true
 			input.ErrorCode = code
-			return stepOutcome{Target: target, Value: input, Err: errors.New(code)}
 		}
-		input.Settlement = "settled_ok"
-		return stepOutcome{Target: target, Value: input}
 	case "rejected":
 		code := reply.Code
 		if code == "" {
 			code = "NATIVE_ACTION_REJECTED"
 		}
 		input.Settlement = "rejected_before_effect"
-		input.Partial = reply.Partial
 		if reply.Partial {
 			input.Settlement = "interrupted"
 		}
 		input.ErrorCode = code
-		return stepOutcome{Target: target, Value: input, Err: errors.New(code)}
 	case "failed":
 		code := reply.Code
 		if code == "" {
 			code = "NATIVE_ACTION_FAILED"
 		}
 		input.Settlement = "settled_error"
-		input.Partial = reply.Partial
 		input.ErrorCode = code
-		return stepOutcome{Target: target, Value: input, Err: errors.New(code)}
 	case "interrupted":
 		code := reply.Code
 		if code == "" {
 			code = "NATIVE_ACTION_INTERRUPTED"
 		}
 		input.Settlement = "interrupted"
-		input.Partial = reply.Partial
 		input.ErrorCode = code
-		return stepOutcome{Target: target, Value: input, Err: errors.New(code)}
 	default:
 		input.Settlement = "settled_error"
-		input.Partial = reply.Partial
 		input.ErrorCode = "NATIVE_ACTION_FAILED"
-		return stepOutcome{Target: target, Value: input, Err: errors.New("NATIVE_ACTION_FAILED")}
 	}
+	if input.ErrorCode != "" {
+		outcome.Err = errors.New(input.ErrorCode)
+	}
+	outcome.InputPartial = input.Partial
+	outcome.Value = input
+	return outcome
 }
 
 // A device may report completed while still flagging an unconfirmed mutation
@@ -996,7 +1036,7 @@ func nativeCompletionInterruption(reply contracts.NativeExecutionReply) string {
 	if nativeCompletionCodeUnsettled(reply.Code) {
 		return reply.Code
 	}
-	if reply.Partial {
+	if reply.Partial || reply.Act != nil && reply.Act.Effect == "unknown" {
 		return "NATIVE_ACTION_INTERRUPTED"
 	}
 	return ""
@@ -1168,32 +1208,26 @@ func fixtureOperation(operation string, params map[string]any) stepOutcome {
 
 func (o *Orchestrator) artifactScreenshot(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	selector, ok := params["selector"]
+	observation, raw, err := c.observeCombined(ctx)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	if !ok {
-		_, raw, err := c.observeCombined(ctx)
-		if err != nil {
-			return stepOutcome{Err: err}
-		}
-		if len(raw.Screenshot) == 0 || o.Evidence == nil {
+		if len(raw.Screenshot) == 0 || observation.ScreenshotRef == "" {
 			return stepOutcome{Err: errors.New("SCREENSHOT_UNAVAILABLE")}
 		}
 		full, err := png.Decode(bytes.NewReader(raw.Screenshot))
 		if err != nil {
 			return stepOutcome{Err: errors.New("SCREENSHOT_UNAVAILABLE")}
 		}
-		item, err := c.putEvidence("screenshot", raw.Screenshot)
-		if err != nil {
-			return stepOutcome{Err: err}
-		}
 		frame := full.Bounds()
 		return stepOutcome{Value: map[string]any{
-			"evidenceId": item.EvidenceID,
-			"base64":     base64.StdEncoding.EncodeToString(raw.Screenshot),
-			"bounds":     []int{frame.Min.X, frame.Min.Y, frame.Max.X, frame.Max.Y},
+			"evidenceId":    observation.ScreenshotRef,
+			"observationId": observation.ObsID,
+			"physicalSize":  observation.Viewport["physicalSize"],
+			"base64":        base64.StdEncoding.EncodeToString(raw.Screenshot),
+			"bounds":        []int{frame.Min.X, frame.Min.Y, frame.Max.X, frame.Max.Y},
 		}}
-	}
-	observation, raw, err := c.observeCombined(ctx)
-	if err != nil {
-		return stepOutcome{Err: err}
 	}
 	nodes, err := resolveCapturedSelector(observation, selector)
 	if err != nil {

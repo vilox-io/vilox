@@ -17,9 +17,11 @@ import (
 )
 
 type Observation struct {
+	Platform      string
 	Screenshot    []byte
 	Tree          []contracts.UINode
-	TreeComplete  bool
+	TreeComplete  *bool
+	Viewport      map[string]any
 	AppID         string
 	Source        string
 	Stale         bool
@@ -35,6 +37,8 @@ type Observation struct {
 type RunObservation struct {
 	Screenshot    []byte
 	Tree          []contracts.UINode
+	TreeComplete  *bool
+	Viewport      map[string]any
 	AppID         string
 	CapturedAt    string
 	ObservationID string
@@ -121,7 +125,7 @@ func (a *Authority) ObserveProjection(ctx context.Context, id string, projection
 	}
 	native, device, err := a.nativeObserve(ctx, id, projection, action)
 	if err == nil {
-		return liveObservation(native), nil
+		return liveObservation(native, device.Platform), nil
 	}
 	// A run may have acquired between the first ownership check and the read
 	// acquisition inside nativeObserve. Its evidence is still the right answer;
@@ -149,11 +153,11 @@ func (a *Authority) ObserveProjection(ctx context.Context, id string, projection
 		return Observation{}, errors.Join(err, reprepareErr)
 	}
 	slog.InfoContext(ctx, "reprepare_succeeded", "deviceId", device.DeviceID, "stage", "observe")
-	native, _, retryErr := a.nativeObserve(ctx, id, projection, action)
+	native, device, retryErr := a.nativeObserve(ctx, id, projection, action)
 	if retryErr != nil {
 		return Observation{}, errors.Join(err, retryErr)
 	}
-	return liveObservation(native), nil
+	return liveObservation(native, device.Platform), nil
 }
 
 // nativeObserve performs one live device read while owning the executor's
@@ -184,7 +188,7 @@ func (a *Authority) nativeObserve(ctx context.Context, id string, projection con
 	return native, device, err
 }
 
-func liveObservation(native providers.RawObservation) Observation {
+func liveObservation(native providers.RawObservation, platform string) Observation {
 	screenshot := native.Screenshot
 	if len(screenshot) != 0 {
 		if image, decodeErr := png.Decode(bytes.NewReader(screenshot)); decodeErr == nil {
@@ -195,9 +199,9 @@ func liveObservation(native providers.RawObservation) Observation {
 		}
 	}
 	return Observation{
-		Screenshot: screenshot, Tree: native.Tree, AppID: native.AppContext,
-		TreeComplete: native.TreeComplete != nil && *native.TreeComplete,
-		Source:       "live", Stale: false, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		Platform: platform, Screenshot: screenshot, Tree: native.Tree, AppID: native.AppContext,
+		TreeComplete: native.TreeComplete, Viewport: native.Viewport,
+		Source: "live", Stale: false, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 }
 
@@ -206,7 +210,7 @@ func liveObservation(native providers.RawObservation) Observation {
 // are usable evidence. Only a missing frame is DEVICE_OBSERVATION_EXECUTING.
 func (a *Authority) runEvidence(deviceID string) (Observation, error) {
 	frame, ok := a.runObservation(deviceID)
-	if !ok || (len(frame.Screenshot) == 0 && len(frame.Tree) == 0) {
+	if !ok || (len(frame.Screenshot) == 0 && frame.Tree == nil) {
 		return Observation{}, errors.New("DEVICE_OBSERVATION_EXECUTING: device is executing a run and no observation evidence is available yet")
 	}
 	capturedAt := frame.CapturedAt
@@ -224,6 +228,7 @@ func (a *Authority) runEvidence(deviceID string) (Observation, error) {
 	}
 	return Observation{
 		Screenshot: screenshot, Tree: frame.Tree, AppID: frame.AppID,
+		TreeComplete: frame.TreeComplete, Viewport: frame.Viewport,
 		Source: "run-evidence", Stale: true, CapturedAt: capturedAt,
 		ObservationID: frame.ObservationID, RunID: frame.RunID, CasePath: frame.CasePath, CaseID: frame.CaseID,
 	}, nil
@@ -357,7 +362,6 @@ func (a *Authority) holdDeviceExecute(deviceID, owner string) (func(), error) {
 }
 
 var transportUnwritten = mobile.TransportUnwritten
-var recoveredInputError = mobile.RecoveredInputError
 
 func wirelessNetworkDevice(connection providers.WirelessDebugConnection, target string) (contracts.Device, bool) {
 	for _, device := range connection.Discovery.Devices {

@@ -1,35 +1,25 @@
 package agentloop
 
-import (
-	"sort"
+import "sort"
 
-	"github.com/vilox-io/vilox/engine/internal/model"
-)
-
-// ActionSchema describes the complete JSON envelope accepted by
-// agentloop.Action. Every field is required so strict structured output does
-// not drop method or params; non-tool actions represent unused fields with
-// empty strings and empty objects. Tool actions must still carry a non-empty
-// whitelisted method, which the Engine enforces on receipt.
-// The openai-responses strict wire cannot represent open objects, so the
-// model gateway encodes the dynamic params and result fields as JSON object
-// text on the wire only and decodes them back before returning. Keep this
-// envelope flat: dynamic objects nested deeper would not be decoded.
-func ActionSchema() map[string]any {
-	return actionEnvelope(nil)
-}
-
-func actionEnvelope(live *Session) map[string]any {
-	methods := []string{""}
+func (s Session) allowedMethods(capability string) []string {
+	methods := make([]string, 0, len(toolWhitelist))
 	for method := range toolWhitelist {
-		if live == nil || live.allowedTool(model.DecideCapability, method) {
+		if s.allowedTool(capability, method) {
 			methods = append(methods, method)
 		}
 	}
 	sort.Strings(methods)
-	params := map[string]any{"type": "object", "additionalProperties": true}
-	if live != nil {
-		params = liveActionParams(live.webToolsAllowed())
+	return methods
+}
+
+// Normal conversations use open tool arguments and result facts, including
+// after an observation hands control to decide. Only LiveOnly is restricted
+// to the closed device and Web shapes.
+func (s Session) actionSchema() map[string]any {
+	methods := s.allowedMethods(s.modelCapability())
+	if s.LiveOnly {
+		return liveActionEnvelope(s, methods)
 	}
 	return map[string]any{
 		"type": "object",
@@ -40,9 +30,9 @@ func actionEnvelope(live *Session) map[string]any {
 			},
 			"method": map[string]any{
 				"type": "string",
-				"enum": methods,
+				"enum": append([]string{""}, methods...),
 			},
-			"params": params,
+			"params": map[string]any{"type": "object", "additionalProperties": true},
 			"text":   map[string]any{"type": "string"},
 			"result": map[string]any{
 				"type":                 "object",
@@ -55,26 +45,10 @@ func actionEnvelope(live *Session) map[string]any {
 	}
 }
 
-// Live exploration only selects actions on a bound target. The host supplies
-// device, app and observation identities. Plugin and planning arguments stay open.
-func (s Session) actionSchema() map[string]any {
-	if s.LiveOnly {
-		return liveActionEnvelope(s)
-	}
-	return ActionSchema()
-}
-
 // A tool action and a terminal action cannot share one method enum. Strict
 // mode would otherwise accept type=tool with an empty method, and the engine
 // would reject it only after the provider had already spent the decision.
-func liveActionEnvelope(s Session) map[string]any {
-	methods := make([]string, 0)
-	for method := range toolWhitelist {
-		if s.allowedTool(model.DecideCapability, method) {
-			methods = append(methods, method)
-		}
-	}
-	sort.Strings(methods)
+func liveActionEnvelope(s Session, methods []string) map[string]any {
 	required := []string{"type", "method", "params", "text", "result", "reason"}
 	text := map[string]any{"type": "string"}
 	unusedResult := map[string]any{
@@ -83,10 +57,7 @@ func liveActionEnvelope(s Session) map[string]any {
 		"required":             []string{},
 		"additionalProperties": false,
 	}
-	// Done facts stay an object in the product contract. Tool actions do not
-	// carry them. The model is told to emit the object directly. The decoder
-	// accepts that native object when a strict provider rewrites this open
-	// field to text.
+	// Done facts are open. The gateway owns their protocol-specific encoding.
 	doneResult := map[string]any{"type": "object", "additionalProperties": true}
 	askResult := map[string]any{"anyOf": []any{
 		unusedResult,

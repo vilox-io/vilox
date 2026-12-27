@@ -240,13 +240,8 @@ func sanitizeCatalogSourceID(name string) (string, bool) {
 	return out.String(), true
 }
 
-// Add validates, upserts and persists one catalog source, then refreshes the
-// built catalog so the change is visible without an Engine restart. Missing
-// kind and ref default to repository and main; a missing sourceId comes from
-// the repository name. Auto-derived ids and duplicate repository/ref pairs are
-// rejected rather than replacing an existing source. The workspace case-source
-// bindings of a replaced or removed case source are dropped rather than left
-// pointing at a missing source.
+// Add persists an explicit replacement only if it preserves the configured
+// default publishing capability. Removing the source clears that choice.
 func (sources *CatalogSources) Add(spec catalogSourceSpec) error {
 	_, err := sources.add(spec)
 	return err
@@ -312,6 +307,11 @@ func (sources *CatalogSources) proposedSource(spec catalogSourceSpec) (catalogSo
 	if existing >= 0 && spec.ID == "" {
 		return catalogSourceConfig{}, extensions.GitSource{}, false, fmt.Errorf("CATALOG_SOURCE_DUPLICATE: %s", next.ID)
 	}
+	if next.ID == sources.config.CaseSourceID {
+		if err := validateCaseTarget(next); err != nil {
+			return catalogSourceConfig{}, extensions.GitSource{}, false, err
+		}
+	}
 	for index := range list {
 		if index == existing {
 			continue
@@ -322,7 +322,7 @@ func (sources *CatalogSources) proposedSource(spec catalogSourceSpec) (catalogSo
 		return catalogSourceConfig{}, extensions.GitSource{}, false, fmt.Errorf("CATALOG_SOURCE_DUPLICATE: %s#%s is already configured as %s", next.Repository, next.Ref, list[index].ID)
 	}
 	replaces := existing >= 0
-	if existing >= 0 {
+	if replaces {
 		list[existing] = next
 	} else {
 		list = append(list, next)
@@ -331,10 +331,7 @@ func (sources *CatalogSources) proposedSource(spec catalogSourceSpec) (catalogSo
 	if err := configureSources(sources.stateRoot, list); err != nil {
 		return catalogSourceConfig{}, extensions.GitSource{}, false, err
 	}
-	config := catalogSourceConfig{Sources: list}
-	if validCaseSourceBinding(list, sources.config.CaseSourceID) {
-		config.CaseSourceID = sources.config.CaseSourceID
-	}
+	config := catalogSourceConfig{Sources: list, CaseSourceID: sources.config.CaseSourceID}
 	return config, list[existing], replaces, nil
 }
 
@@ -353,6 +350,8 @@ func (sources *CatalogSources) add(spec catalogSourceSpec) (extensions.GitSource
 	return next, nil
 }
 
+// Older configurations can name a read-only case source. Keep them editable
+// and check publish capability when selecting, replacing or using a target.
 func validCaseSourceBinding(list []extensions.GitSource, sourceID string) bool {
 	for _, source := range list {
 		if source.ID == sourceID {
@@ -391,6 +390,16 @@ func (sources *CatalogSources) Remove(id string) (bool, error) {
 	return true, nil
 }
 
+func validateCaseTarget(source extensions.GitSource) error {
+	if !source.Supports("case") {
+		return errors.New("CATALOG_CASE_SOURCE_KIND_INVALID")
+	}
+	if source.Publish == "" {
+		return errors.New("PUBLISH_TARGET_SOURCE_READ_ONLY")
+	}
+	return nil
+}
+
 // SetCaseSource selects the default publishing destination for this workspace.
 func (sources *CatalogSources) SetCaseSource(sourceID string) error {
 	sources.mu.Lock()
@@ -399,8 +408,8 @@ func (sources *CatalogSources) SetCaseSource(sourceID string) error {
 		found := false
 		for _, source := range sources.config.Sources {
 			if source.ID == sourceID {
-				if !source.Supports("case") {
-					return errors.New("CATALOG_CASE_SOURCE_KIND_INVALID")
+				if err := validateCaseTarget(source); err != nil {
+					return err
 				}
 				found = true
 				break
@@ -805,6 +814,15 @@ func (s *workspaceCatalog) catalogCheck(ctx context.Context, r contracts.APIRequ
 			continue
 		}
 		if entryID != "" && entry.EntryID != entryID {
+			continue
+		}
+		// Direct installs use the version as their revision. Older local
+		// selections may also have a package hash in the source baseline.
+		if entry.Kind == "plugin" && entry.SourceID == "local" && entry.Revision == entry.Version {
+			out = append(out, map[string]any{
+				"entry": entry, "status": extensions.CatalogCheckUnreadable,
+				"reason": "本地安装的插件成品没有目录源码修订，来源待确认。可从目录选择同版插件核对成品。",
+			})
 			continue
 		}
 		spec, _ := s.sources.source(entry.SourceID)

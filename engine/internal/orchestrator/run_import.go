@@ -74,7 +74,8 @@ func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive str
 	if err != nil {
 		return nil, err
 	}
-	if err = rundir.StageInputsWorkspace(stage); err != nil {
+	manifest, err := rundir.ReadFrozenInputs(ctx, stage, nil)
+	if err != nil {
 		return nil, err
 	}
 	raw, err = os.ReadFile(rundir.InputsSnapshotPath(stage))
@@ -83,10 +84,6 @@ func (o *Orchestrator) ImportFileRun(ctx context.Context, workspace, archive str
 	}
 	bundle.App.Path = ""
 	record, err := rundir.Restore(stage, bundle.Record, result)
-	if err != nil {
-		return nil, err
-	}
-	manifest, err := rundir.ReadInputsManifest(stage)
 	if err != nil {
 		return nil, err
 	}

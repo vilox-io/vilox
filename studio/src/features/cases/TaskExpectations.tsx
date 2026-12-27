@@ -1,13 +1,14 @@
 import { Badge, Input } from "../../ui";
-import { taskCheckEffectiveDecision, type DisplayPlanCheck, type TaskCheckDecision } from "./api";
+import { taskCheckEffectiveDecision, taskCheckLocked, type DisplayPlanCheck, type TaskCheckDecision } from "./api";
 
 interface Props {
   value: string;
   confirmed: boolean;
+  disabled?: boolean;
   onChange: (value: string, confirmed: boolean) => void;
 }
 
-export function TaskExpectation({ value, confirmed, onChange }: Props) {
+export function TaskExpectation({ value, confirmed, disabled, onChange }: Props) {
   return (
     <div className="case-task-expectation">
       <label className="case-field">
@@ -15,6 +16,7 @@ export function TaskExpectation({ value, confirmed, onChange }: Props) {
         <Input
           size="sm"
           placeholder="描述操作后应看到的结果"
+          disabled={disabled}
           value={value}
           onChange={event => onChange(event.target.value, false)}
         />
@@ -22,7 +24,7 @@ export function TaskExpectation({ value, confirmed, onChange }: Props) {
       <label>
         <input
           type="checkbox"
-          disabled={!value.trim()}
+          disabled={disabled || !value.trim()}
           checked={confirmed}
           onChange={event => onChange(value, event.target.checked)}
         />
@@ -70,11 +72,13 @@ function shortRef(value: string) {
 export function TaskPlanChecksReview({
   checks,
   decisions,
+  disabled,
   onDecision,
   onEditExpected,
 }: {
   checks: DisplayPlanCheck[];
   decisions: Record<string, TaskCheckDecision>;
+  disabled?: boolean;
   onDecision: (checkId: string, accepted: boolean) => void;
   onEditExpected: (checkId: string, expected: string | boolean | undefined) => void;
 }) {
@@ -83,15 +87,17 @@ export function TaskPlanChecksReview({
     <div className="case-task-expectation">
       <div className="case-plan-head">
         <strong>模型建议检查</strong>
-        <Badge tone="muted">候选 · 未确认不执行</Badge>
+        <Badge tone="muted">{checks.every(taskCheckLocked) ? "已裁定" : "候选 · 未确认不执行"}</Badge>
       </div>
       <p className="case-muted-line">
-        以下是模型建议的候选检查，绑定探索观察中的节点或画面。仅接受的检查会进入生成的断言，已拒绝的不会执行；全部决定之后任务才能启动。接受时可以直接修改期望值，观察和节点绑定不变。
+        逐项决定后才能启动任务。首次接受时可以修改预期值。已保存的决定和预期已锁定，需要修改时请重新规划。
       </p>
       {checks.map((check, index) => {
         const checkId = check.checkId;
         const accepted = taskCheckEffectiveDecision(check, decisions[checkId]);
-        const editedExpected = decisions[checkId]?.expected;
+        const locked = taskCheckLocked(check);
+        const readOnly = disabled || locked;
+        const editedExpected = locked ? check.expected : decisions[checkId]?.expected;
         const condition: string = typeof check.condition === "string" ? check.condition : "text";
         const radioName = `task-check-${checkId}`;
         const reviewName = `task-check-review-${checkId}`;
@@ -130,7 +136,7 @@ export function TaskPlanChecksReview({
                 <Input
                   size="sm"
                   value={editedExpected !== undefined ? String(editedExpected) : String(check.expected ?? "")}
-                  disabled={editedExpected === ""}
+                  disabled={readOnly || editedExpected === ""}
                   placeholder={taskCheckExpectedPlaceholder(condition)}
                   aria-label={`候选检查 ${index + 1} 的预期值`}
                   autoComplete="off"
@@ -148,6 +154,7 @@ export function TaskPlanChecksReview({
                   <label style={{ display: "flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
                     <input
                       type="checkbox"
+                      disabled={readOnly}
                       checked={editedExpected === ""}
                       aria-label={`候选检查 ${index + 1} 的预期为空`}
                       onChange={event => onEditExpected(checkId, event.target.checked ? "" : undefined)}
@@ -167,6 +174,7 @@ export function TaskPlanChecksReview({
                   <input
                     type="radio"
                     name={reviewName}
+                    disabled={readOnly}
                     checked={(editedExpected !== undefined ? editedExpected : check.expected) === true}
                     onChange={() => onEditExpected(checkId, true)}
                   />
@@ -176,6 +184,7 @@ export function TaskPlanChecksReview({
                   <input
                     type="radio"
                     name={reviewName}
+                    disabled={readOnly}
                     checked={(editedExpected !== undefined ? editedExpected : check.expected) === false}
                     onChange={() => onEditExpected(checkId, false)}
                   />
@@ -192,6 +201,7 @@ export function TaskPlanChecksReview({
                 <input
                   type="radio"
                   name={radioName}
+                  disabled={readOnly}
                   checked={accepted === true}
                   onChange={() => onDecision(checkId, true)}
                 />
@@ -201,6 +211,7 @@ export function TaskPlanChecksReview({
                 <input
                   type="radio"
                   name={radioName}
+                  disabled={readOnly}
                   checked={accepted === false}
                   onChange={() => onDecision(checkId, false)}
                 />

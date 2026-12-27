@@ -6,8 +6,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
+
+	"github.com/vilox-io/vilox/engine/contracts"
 )
 
 const (
@@ -19,19 +22,12 @@ const (
 // RerunResolution is the display-only outcome of one rerunnable original run
 // after applying finished descendant reruns to the original case × device
 // slots.
-type RerunResolution struct {
-	OriginalFailures     int    `json:"originalFailures"`
-	RecoveredFailures    int    `json:"recoveredFailures"`
-	OriginalUnverified   int    `json:"originalUnverified"`
-	RecoveredUnverified  int    `json:"recoveredUnverified"`
-	UnresolvedUnverified int    `json:"unresolvedUnverified"`
-	RemainingUnverified  int    `json:"remainingUnverified"`
-	Status               string `json:"status"`
-}
+type RerunResolution = contracts.RunRerunResolution
 
 type rerunArchive struct {
 	record      Record
 	cells       []CellResult
+	passes      map[CellRef]map[int]bool
 	runOK       bool
 	resultRead  bool
 	resultValid bool
@@ -47,7 +43,7 @@ type rerunSlotState struct {
 
 type rerunResultScope struct {
 	archive rerunArchive
-	slots   map[CellRef]bool
+	slots   map[CellRef]string
 }
 
 type rerunEdge struct {
@@ -108,22 +104,20 @@ func ApplyRerunResolutions(workspaceRoot string, summaries []Summary, onlyRunID 
 		if !ok {
 			continue
 		}
-		originalFailures := rerunOriginalSlots(root)
-		originalUnverified := rerunOriginalUnverified(root)
-		if len(originalFailures) == 0 && len(originalUnverified) == 0 {
+		if !slices.ContainsFunc(root.cells, func(cell CellResult) bool { return NeedsRerun(cell.Status) }) {
 			continue
 		}
 
 		type pendingRerun struct {
 			id     string
 			parent string
-			slots  map[CellRef]bool
+			slots  map[CellRef]string
 		}
 		pending := []pendingRerun{}
 		// Descendants inherit the full original matrix. Restricting the scope to
 		// original failures would let a descendant regression on a cell that
 		// passed initially disappear behind a successful recovery elsewhere.
-		rootSlots := rerunCellSet(root.cells)
+		rootSlots := rerunCellSet(root)
 		for _, child := range children[summaries[i].RunID] {
 			pending = append(pending, pendingRerun{
 				id: child, parent: summaries[i].RunID, slots: rootSlots,
@@ -165,11 +159,7 @@ func ApplyRerunResolutions(workspaceRoot string, summaries []Summary, onlyRunID 
 			continue
 		}
 
-		if resolution := resolveRerunOutcome(
-			root, originalFailures, originalUnverified, relevant,
-		); resolution != nil {
-			summaries[i].RerunResolution = resolution
-		}
+		summaries[i].RerunResolution = resolveRerunOutcome(root, relevant)
 	}
 }
 
@@ -210,50 +200,31 @@ func readRerunResult(runsRoot string, archive rerunArchive) rerunArchive {
 	if result.RunID != "" && result.RunID != archive.record.RunID {
 		return archive
 	}
-	archive.cells = aggregatePlannedCells(archive.record.Plan, result.Cells)
+	plan := archive.record.Plan
+	apps := plan.CaseAppIDs()
+	archive.passes = make(map[CellRef]map[int]bool)
+	planned := make([]CellResult, 0, len(result.Cells))
+	for _, row := range result.Cells {
+		if !plan.HasCell(row.CaseID, row.DeviceID) {
+			continue
+		}
+		planned = append(planned, row)
+		if plan.RerunOf == "" || row.Status != StatusPassed || row.Attempt < 1 || row.Attempt > max(1, plan.Repeat) ||
+			(row.App != nil && row.App.AppID != apps[row.CaseID]) {
+			continue
+		}
+		cell := CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}
+		if archive.passes[cell] == nil {
+			archive.passes[cell] = map[int]bool{}
+		}
+		archive.passes[cell][row.Attempt] = true
+	}
+	archive.cells = AggregateCells(planned)
 	archive.resultValid = true
 	return archive
 }
 
-func aggregatePlannedCells(plan Plan, rows []CellResult) []CellResult {
-	planned := make([]CellResult, 0, len(rows))
-	for _, result := range rows {
-		if plan.HasCell(result.CaseID, result.DeviceID) {
-			planned = append(planned, result)
-		}
-	}
-	return AggregateCells(planned)
-}
-
-func rerunOriginalSlots(root rerunArchive) map[CellRef]CellResult {
-	failed := map[CellRef]CellResult{}
-	for _, result := range root.cells {
-		if result.Status == StatusUnverified || !NeedsRerun(result.Status) {
-			continue
-		}
-		failed[CellRef{
-			CaseID: result.CaseID, DeviceID: result.DeviceID,
-		}] = result
-	}
-	return failed
-}
-
-func rerunOriginalUnverified(root rerunArchive) map[CellRef]bool {
-	unverified := map[CellRef]bool{}
-	for _, result := range root.cells {
-		if result.Status == StatusUnverified {
-			unverified[CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}] = true
-		}
-	}
-	return unverified
-}
-
-func resolveRerunOutcome(
-	root rerunArchive,
-	originalFailures map[CellRef]CellResult,
-	originalUnverified map[CellRef]bool,
-	reruns []rerunResultScope,
-) *RerunResolution {
+func resolveRerunOutcome(root rerunArchive, reruns []rerunResultScope) *RerunResolution {
 	states := map[CellRef]rerunSlotState{}
 	for _, result := range root.cells {
 		cell := CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}
@@ -265,13 +236,13 @@ func resolveRerunOutcome(
 	for _, scope := range reruns {
 		for _, result := range scope.archive.cells {
 			cell := CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}
-			if _, exists := states[cell]; !exists || !scope.slots[cell] ||
+			if _, exists := states[cell]; !exists || scope.slots[cell] == "" ||
 				(!NeedsRerun(result.Status) && result.Status != StatusPassed) {
 				continue
 			}
 			attempted = true
 			if result.Status == StatusPassed &&
-				!rerunRecoveryTrusted(scope.archive, result) {
+				!rerunRecoveryTrusted(scope.archive, cell, result) {
 				continue
 			}
 			candidates[cell] = append(candidates[cell], rerunArchiveState(scope.archive, result))
@@ -298,46 +269,43 @@ func resolveRerunOutcome(
 		states[cell] = current
 	}
 
-	recoveredFailures, recoveredUnverified, unresolvedUnverified := 0, 0, 0
-	for cell := range originalFailures {
-		if states[cell].result.Status == StatusPassed {
-			recoveredFailures++
+	resolution := &RerunResolution{Status: RerunResolutionPassed}
+	for _, original := range root.cells {
+		cell := CellRef{CaseID: original.CaseID, DeviceID: original.DeviceID}
+		state := states[cell]
+		if state.result.Status == StatusUnverified {
+			resolution.RemainingUnverified++
+		} else if rerunRealFailure(state.result.Status) {
+			resolution.Status = RerunResolutionFailed
 		}
-	}
-	for cell := range originalUnverified {
-		switch states[cell].result.Status {
-		case StatusPassed:
-			recoveredUnverified++
-		case StatusUnverified:
-			unresolvedUnverified++
+		if !NeedsRerun(original.Status) {
+			continue
 		}
-	}
-	hasFailure := false
-	remainingUnverified := 0
-	for _, state := range states {
-		status := state.result.Status
-		if status == StatusUnverified {
-			remainingUnverified++
+		if original.Status == StatusUnverified {
+			resolution.OriginalUnverified++
+			if state.result.Status == StatusUnverified {
+				resolution.UnresolvedUnverified++
+			}
+		} else {
+			resolution.OriginalFailures++
 		}
-		if rerunRealFailure(status) {
-			hasFailure = true
+		if state.result.Status != StatusPassed {
+			continue
 		}
+		if original.Status == StatusUnverified {
+			resolution.RecoveredUnverified++
+		} else {
+			resolution.RecoveredFailures++
+		}
+		resolution.RecoveredCells = append(resolution.RecoveredCells, contracts.RunRecoveredCell{
+			CaseID: cell.CaseID, DeviceID: cell.DeviceID,
+			RunID: state.finishedRun, Attempt: int64(state.result.Attempt),
+		})
 	}
-	status := RerunResolutionPassed
-	if hasFailure {
-		status = RerunResolutionFailed
-	} else if remainingUnverified > 0 {
-		status = RerunResolutionUnverified
+	if resolution.Status == RerunResolutionPassed && resolution.RemainingUnverified > 0 {
+		resolution.Status = RerunResolutionUnverified
 	}
-	return &RerunResolution{
-		OriginalFailures:     len(originalFailures),
-		RecoveredFailures:    recoveredFailures,
-		OriginalUnverified:   len(originalUnverified),
-		RecoveredUnverified:  recoveredUnverified,
-		UnresolvedUnverified: unresolvedUnverified,
-		RemainingUnverified:  remainingUnverified,
-		Status:               status,
-	}
+	return resolution
 }
 
 func rerunRealFailure(status string) bool {
@@ -354,19 +322,16 @@ func rerunStatePreferred(candidate, current rerunSlotState) bool {
 	return rerunStateNewer(candidate, current)
 }
 
-func rerunRecoveryTrusted(archive rerunArchive, result CellResult) bool {
-	if result.EvidenceIncomplete {
+func rerunRecoveryTrusted(archive rerunArchive, cell CellRef, result CellResult) bool {
+	if result.EvidenceIncomplete || archive.record.ArchiveError != "" {
 		return false
 	}
 	if archive.record.Status == StatusInterrupted ||
 		archive.record.Status == StatusCancelled {
 		return false
 	}
-	repeat := archive.record.Repeat
-	if repeat < 1 {
-		repeat = 1
-	}
-	if result.PassedAttempts < repeat {
+	repeat := max(1, archive.record.Repeat)
+	if result.Attempts != repeat || len(archive.passes[cell]) != repeat {
 		return false
 	}
 	for _, cleanup := range archive.record.CleanupErrors {
@@ -400,21 +365,28 @@ func rerunStateNewer(candidate, current rerunSlotState) bool {
 	return candidate.finishedRun > current.finishedRun
 }
 
-func rerunCellSet(cells []CellResult) map[CellRef]bool {
-	selected := map[CellRef]bool{}
-	for _, result := range cells {
+func rerunCellSet(root rerunArchive) map[CellRef]string {
+	apps := root.record.CaseAppIDs()
+	selected := map[CellRef]string{}
+	for _, result := range root.cells {
+		if result.App != nil && result.App.AppID != apps[result.CaseID] {
+			continue
+		}
 		selected[CellRef{
 			CaseID: result.CaseID, DeviceID: result.DeviceID,
-		}] = true
+		}] = apps[result.CaseID]
 	}
 	return selected
 }
 
-func rerunScopeSlots(slots map[CellRef]bool, plan Plan) map[CellRef]bool {
-	selected := map[CellRef]bool{}
-	for cell := range slots {
-		if plan.HasCell(cell.CaseID, cell.DeviceID) {
-			selected[cell] = true
+func rerunScopeSlots(slots map[CellRef]string, plan Plan) map[CellRef]string {
+	// A current rerun resolves its own app. A different or unknown application
+	// breaks this cell's lineage, including for descendants of that rerun.
+	apps := plan.CaseAppIDs()
+	selected := map[CellRef]string{}
+	for cell, appID := range slots {
+		if appID != "" && apps[cell.CaseID] == appID && plan.HasCell(cell.CaseID, cell.DeviceID) {
+			selected[cell] = appID
 		}
 	}
 	return selected

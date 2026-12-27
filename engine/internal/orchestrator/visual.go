@@ -603,90 +603,17 @@ func hasPathSegment(value, segment string) bool {
 	return strings.Contains(clean, "/"+segment+"/")
 }
 
-func hasBaselineCandidateSegment(value string) bool {
-	return hasPathSegment(value, "__baseline-candidates__")
-}
-
-// resolveBaseline locates the read-only formal baseline image for this run.
-// It reads only inside root (the frozen inputsRoot in checkVisual). Candidate
-// directories are never readable as formal baselines.
-func resolveBaseline(root, baseline string, profile renderProfile) (baselineResolution, error) {
+// resolveBaseline reads only the manifest and exact profile frozen for this run.
+func resolveBaseline(root, casePath, baseline string, profile renderProfile) (baselineResolution, error) {
 	fail := baselineResolution{}
-	clean := filepath.Clean(filepath.FromSlash(baseline))
-	if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") || hasBaselineCandidateSegment(clean) {
-		return fail, errors.New("BASELINE_PATH_INVALID")
-	}
 	key := profile.key()
-	nonManifestError := func(resolved string) error {
-		return errors.New("BASELINE_MANIFEST_REQUIRED:" + filepath.Base(resolved))
+	manifest, err := casepkg.ResolveBaselineManifest(root, casePath, baseline)
+	if err != nil {
+		return fail, err
 	}
-	candidates := []string{filepath.Join(root, clean), filepath.Join(root, "cases", clean)}
-	if !strings.Contains(clean, "__baselines__") {
-		candidates = append(candidates, filepath.Join(root, "cases", "__baselines__", clean))
-	}
-	var resolved string
-	for _, candidate := range candidates {
-		if hasBaselineCandidateSegment(candidate) {
-			continue
-		}
-		if info, statErr := os.Stat(candidate); statErr == nil {
-			resolved = candidate
-			if !info.IsDir() {
-				return fail, nonManifestError(resolved)
-			}
-			break
-		}
-	}
-	if resolved == "" {
-		if visualComponentBaseline(baseline) || strings.Contains(filepath.ToSlash(clean), "/__baselines__/components/") {
-			return fail, errors.New("BASELINE_NOT_FOUND")
-		}
-		matches := []string{}
-		_ = filepath.WalkDir(filepath.Join(root, "cases"), func(path string, entry os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return nil
-			}
-			if entry.IsDir() && entry.Name() == "__baseline-candidates__" {
-				return filepath.SkipDir
-			}
-			if hasBaselineCandidateSegment(path) || !hasPathSegment(path, "__baselines__") {
-				return nil
-			}
-			if entry.IsDir() && filepath.Base(path) == filepath.Base(clean) {
-				matches = append(matches, path)
-				return filepath.SkipDir
-			}
-			if !entry.IsDir() && filepath.Base(path) == filepath.Base(clean) {
-				matches = append(matches, path)
-			}
-			return nil
-		})
-		if len(matches) == 1 {
-			resolved = matches[0]
-			if info, statErr := os.Stat(resolved); statErr == nil && !info.IsDir() {
-				return fail, nonManifestError(resolved)
-			}
-		} else if len(matches) > 1 {
-			return fail, errors.New("BASELINE_AMBIGUOUS")
-		} else {
-			return fail, errors.New("BASELINE_NOT_FOUND")
-		}
-	}
-	relative, relErr := filepath.Rel(root, resolved)
-	if relErr != nil {
-		return fail, errors.New("BASELINE_PATH_INVALID")
-	}
-	relative = filepath.ToSlash(relative)
-	if hasBaselineCandidateSegment(relative) {
-		return fail, errors.New("BASELINE_MANIFEST_UNPUBLISHED:" + filepath.Base(resolved))
-	}
-	formal := hasPathSegment(relative, "__baselines__") ||
-		strings.HasPrefix(relative, "components/") ||
-		strings.HasPrefix(relative, "cases/components/")
-	if !formal {
-		return fail, errors.New("BASELINE_MANIFEST_UNPUBLISHED:" + filepath.Base(resolved))
-	}
-	manifestBytes, err := os.ReadFile(filepath.Join(resolved, "baseline.json"))
+	manifestPath := filepath.Join(root, filepath.FromSlash(manifest))
+	resolved := filepath.Dir(manifestPath)
+	manifestBytes, err := os.ReadFile(manifestPath)
 	if err != nil {
 		return fail, errors.New("BASELINE_MANIFEST_MISSING:" + filepath.Base(resolved))
 	}
@@ -702,12 +629,11 @@ func resolveBaseline(root, baseline string, profile renderProfile) (baselineReso
 		return fail, errors.New("BASELINE_VARIANTS_EMPTY:" + filepath.Base(resolved))
 	}
 	parseVariant := func(variantKey, file string) (baselineResolution, error) {
-		cleanFile := filepath.Clean(filepath.FromSlash(file))
-		if cleanFile == "." || cleanFile == ".." || filepath.IsAbs(cleanFile) ||
-			strings.HasPrefix(cleanFile, "..") || hasBaselineCandidateSegment(cleanFile) {
-			return fail, errors.New("BASELINE_VARIANT_FILE_INVALID:" + file)
+		relative, err := casepkg.BaselineVariantPath(filepath.ToSlash(filepath.Dir(manifest)), file)
+		if err != nil {
+			return fail, err
 		}
-		imagePath := filepath.Join(resolved, cleanFile)
+		imagePath := filepath.Join(root, filepath.FromSlash(relative))
 		if info, statErr := os.Stat(imagePath); statErr != nil || info.IsDir() {
 			return fail, errors.New("BASELINE_NOT_FOUND:variant-file=" + file)
 		}
@@ -784,8 +710,7 @@ func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[s
 		updateFacts()
 		return stepOutcome{Target: target, Assertion: assertion, Value: typedCheckResult(c, id, "visual", "deterministic", "profile-skipped", "pass")}
 	}
-	input := casepkg.ComponentBaselineInput(c.inputsRoot, c.casePath, baseline)
-	resolution, err := resolveBaseline(c.inputsRoot, input, profile)
+	resolution, err := resolveBaseline(c.inputsRoot, c.casePath, baseline, profile)
 	if err != nil {
 		facts["error"] = err.Error()
 		updateFacts()

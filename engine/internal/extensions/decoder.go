@@ -3,9 +3,7 @@ package extensions
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -15,7 +13,7 @@ import (
 // version covers the entire process lifetime.
 // This is a local subprocess boundary, not an OS sandbox.
 func (m Manager) Decode(ctx context.Context, id, version, decoderID string, input, configuration []byte) (Installed, map[string]any, error) {
-	p, err := m.verifiedVersion(id, version)
+	p, err := m.VerifiedVersion(id, version)
 	if err != nil {
 		return Installed{}, nil, err
 	}
@@ -51,9 +49,7 @@ func (m Manager) Decode(ctx context.Context, id, version, decoderID string, inpu
 		return p, nil, err
 	}
 	var output map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(stdout))
-	decoder.UseNumber()
-	if err := decoder.Decode(&output); err != nil || output == nil || decoder.Decode(new(any)) != io.EOF {
+	if contracts.DecodeJSON(stdout, &output) != nil || output == nil {
 		return p, nil, errors.New("PLUGIN_DECODER_OUTPUT_INVALID")
 	}
 	if err := contracts.ValidateJSONSchema(schema, output); err != nil {

@@ -13,38 +13,35 @@ def go_module_path(manifest, cwd):
     return document['Module']['Path']
 
 
-def local_go_module(module, host_source, root, cache, *, source_root=None):
-    """A namespace alone is insufficient: require an actual in-tree replace and matching go.mod."""
-    replacement=module.get('Replace',{})
-    if not replacement or replacement.get('Version') or not replacement.get('Dir'):
-        return None
-    host_source=host_source.resolve();root=root.resolve();source_root=(source_root or root).resolve()
-    folder=Path(replacement['Dir']).resolve()
-    if not folder.is_relative_to(source_root):
-        return None
-    manifest=(folder/'go.mod').resolve()
-    if not manifest.is_file() or not manifest.is_relative_to(source_root):
-        return None
-    repository_manifest=source_root/'go.mod'
-    if not repository_manifest.is_file():
-        return None
-    declared=go_module_path(manifest,host_source)
-    repository_module=go_module_path(repository_manifest,host_source)
-    if declared!=module['Path'] or not (declared==repository_module or declared.startswith(repository_module+'/')):
-        return None
-    documents=[]
-    for name in ('LICENSE','NOTICE'):
-        for base in (source_root,root):
-            candidate=base/name
-            if candidate.is_file():
-                documents.append(candidate)
-                break
+def license_title(license_text, notice_text):
+    title = license_text.split('\n', 1)[0].strip()
+    if not title or title not in notice_text:
+        raise SystemExit('Repository LICENSE and NOTICE differ')
+    return title
+
+
+def repository_license(root):
+    license_file = root / 'LICENSE'
+    notice = root / 'NOTICE'
+    title = license_title(license_file.read_text(), notice.read_text())
+    return title, [license_file, notice]
+
+
+def local_go_module(module, host_source, source_root, cache):
+    """Engine's SDK must come from the root of the same frozen snapshot."""
+    source_root = source_root.resolve()
+    replacement = module.get('Replace', {})
+    manifest = (source_root / 'go.mod').resolve()
+    if (replacement.get('Path') != '..' or replacement.get('Version')
+            or Path(replacement['Dir']).resolve() != source_root
+            or not manifest.is_relative_to(source_root)
+            or go_module_path(manifest, host_source) != module['Path']):
+        raise SystemExit('Engine must build the root SDK from the same source snapshot')
+    license_name, documents = repository_license(source_root)
     notices=[];sources=[]
     for source in sorted(module.get('_sources',set())):
         source=Path(source).resolve()
-        if not source.is_relative_to(folder):
-            raise ValueError('Local Go source escaped its owning module')
-        record={'path':source.relative_to(source_root).as_posix(),'sha256':hashlib.sha256(source.read_bytes()).hexdigest()}
+        record = source_record(source, source_root)
         sources.append(record)
         # Preserve the actual complete MIT override embedded in a compiled
         # source header, together with the source pointer and its upstream note.
@@ -61,7 +58,7 @@ def local_go_module(module, host_source, root, cache, *, source_root=None):
         target.parent.mkdir(parents=True,exist_ok=True);target.write_text(terms)
         documents.append(target)
         notices.append({**record,'declaredLicense':'MIT','noticeSha256':hashlib.sha256(terms.encode()).hexdigest(),'sourceHeader':'\n'.join(header[:start]).strip()})
-    return {'kind':'first-party-go-module','declaredLicense':'Apache-2.0; source file notices apply','documents':documents,
+    return {'kind':'first-party-go-module','declaredLicense':license_name,'documents':documents,
             'sourceProvenance':{'ownership':'repository-source','localReplacement':replacement['Path'],
-                'moduleManifest':{'path':manifest.relative_to(source_root).as_posix(),'sha256':hashlib.sha256(manifest.read_bytes()).hexdigest()},
+                'moduleManifest':source_record(manifest, source_root),
                 'compiledSources':sources,'sourceNotices':notices}}

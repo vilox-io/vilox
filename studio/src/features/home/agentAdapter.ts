@@ -359,6 +359,9 @@ function approvalPreview(value: unknown): HomeApprovalPreview | undefined {
     package: textField(raw.package),
     impact: textField(raw.impact),
   };
+  if (typeof raw.durationMs === "number" && Number.isInteger(raw.durationMs) && raw.durationMs > 0) {
+    preview.durationMs = raw.durationMs;
+  }
   const surface = raw.surface;
   if (typeof surface === "object" && surface !== null && !Array.isArray(surface)) {
     const rawSurface = surface as Record<string, unknown>;
@@ -378,13 +381,13 @@ function approvalPreview(value: unknown): HomeApprovalPreview | undefined {
   if (typeof input === "object" && input !== null && !Array.isArray(input)) {
     const rawInput = input as Record<string, unknown>;
     const shaped: HomeApprovalPreviewInput = {};
+    if (typeof rawInput.replace === "boolean") shaped.replace = rawInput.replace;
     if (rawInput.present === true) shaped.present = true;
     if (typeof rawInput.length === "number" && Number.isFinite(rawInput.length) && rawInput.length >= 0) {
       shaped.length = rawInput.length;
     }
     if (rawInput.redacted === true) shaped.redacted = true;
-    const inputPreviewText = textField(rawInput.preview);
-    if (inputPreviewText) shaped.preview = inputPreviewText;
+    if (typeof rawInput.preview === "string" && !shaped.redacted) shaped.preview = rawInput.preview;
     if (shaped.present || shaped.length !== undefined || shaped.redacted || shaped.preview) {
       preview.input = shaped;
     }

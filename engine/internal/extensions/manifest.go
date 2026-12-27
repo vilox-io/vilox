@@ -176,9 +176,10 @@ type Installed struct {
 	SourceDigest  string `json:"-"`
 	PackageDigest string `json:"-"`
 	Manifest
-	Enabled   bool   `json:"enabled"`
-	Directory string `json:"directory"`
-	Problem   string `json:"problem,omitempty"`
+	EntryRef  contracts.CatalogEntryRef `json:"entryRef"`
+	Enabled   bool                      `json:"enabled"`
+	Directory string                    `json:"directory"`
+	Problem   string                    `json:"problem,omitempty"`
 }
 
 var identifier = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$`)
@@ -381,14 +382,14 @@ func validateActionsContract(m Manifest) error {
 			return errors.New("PLUGIN_ACTION_GUARD_INVALID")
 		}
 		if !declaredCommand(m.Commands, action.Command) {
-			return errors.New("PLUGIN_ACTION_COMMAND_INVALID")
+			return fmt.Errorf("PLUGIN_ACTION_COMMAND_INVALID: %s references %q", action.ID, action.Command)
 		}
 		for _, schema := range []json.RawMessage{action.Input, action.Output} {
 			if len(schema) == 0 {
 				continue
 			}
 			var document map[string]any
-			if json.Unmarshal(schema, &document) != nil || document == nil {
+			if contracts.DecodeJSON(schema, &document) != nil || document == nil {
 				return errors.New("PLUGIN_ACTION_SCHEMA_INVALID")
 			}
 		}
@@ -462,7 +463,7 @@ func ValidateActionValue(schema json.RawMessage, value any, code string) error {
 		return nil
 	}
 	var document map[string]any
-	if err := json.Unmarshal(schema, &document); err != nil {
+	if err := contracts.DecodeJSON(schema, &document); err != nil {
 		return errors.New("PLUGIN_ACTION_SCHEMA_INVALID")
 	}
 	if err := contracts.ValidateJSONSchema(document, value); err != nil {

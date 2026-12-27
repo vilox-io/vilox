@@ -96,7 +96,7 @@ import { RunImpactDialog } from "./RunImpact";
 import { PluginActions } from "./plugins/PluginActions";
 import { FlowInspector } from "./mock/FlowInspector";
 import type { CaptureFlowSummary } from "./mock/rpc";
-import { listWorkspaceApplications } from "./workspace-management/app-management";
+import { type RunAppOption, appOptionLabel, runAppOptions, runMatchesApp, workspaceAppOptions } from "./run-applications";
 import "../styles/runs.css";
 
 type DetailTab = "steps" | "screenshot" | "tree" | "logs" | "flows";
@@ -123,13 +123,6 @@ type MatrixGroup = {
   total: number;
 };
 
-type AppFilterOption = {
-  key: string;
-  appId: string;
-  appName: string;
-  packageIds: string[];
-};
-
 const EMPTY_CASE_INDEX = new Map<string, CaseSummary>();
 
 function runScopeKey(workspaceId: string, runId: string) {
@@ -142,31 +135,6 @@ function runIdentity(run: Pick<ApplicationRun, "workspaceId" | "runId">) {
 
 function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
   return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
-}
-
-function canonicalAppScope(facts: { appId?: string; appName?: string }, apps: readonly AppFilterOption[]) {
-  const ids = (facts.appId ?? "").split(",").map(value => value.trim()).filter(Boolean);
-  if (ids.length) {
-    const scopes = ids.map(id => {
-      const byId = apps.find(app => app.appId === id);
-      if (byId) return byId.key;
-      const byPackage = apps.filter(app => app.packageIds.includes(id));
-      return byPackage.length === 1 ? byPackage[0].key : `id:${id}`;
-    });
-    const unique = [...new Set(scopes)].sort();
-    return unique.length === 1 ? unique[0] : `ids:${unique.join(",")}`;
-  }
-  const name = (facts.appName ?? "").trim();
-  if (!name) return "";
-  const byName = apps.filter(app => app.appName === name);
-  return byName.length === 1 ? byName[0].key : `name:${name}`;
-}
-
-function runMatchesApp(run: ApplicationRun, app: AppFilterOption, apps: readonly AppFilterOption[]) {
-  const scopes = run.appIds?.length
-    ? run.appIds.map(appId => canonicalAppScope({ appId }, apps))
-    : (run.appName || "").split(" · ").filter(Boolean).map(appName => canonicalAppScope({ appName }, apps));
-  return scopes.includes(app.key);
 }
 
 function formatWhen(value?: string) {
@@ -198,12 +166,8 @@ function activityTime(run: RunSummary) {
   return Date.parse(run.finishedAt ?? run.startedAt ?? run.createdAt ?? "") || 0;
 }
 
-function rerunResolution(run: RunSummary) {
-  return run.rerunResolution;
-}
-
 function recoveredRerunLabel(run: RunSummary) {
-  const resolution = rerunResolution(run);
+  const resolution = run.rerunResolution;
   if (!resolution || !needsRerun(run.status)
     || resolution.recoveredFailures === 0
     || resolution.recoveredFailures === resolution.originalFailures) return "";
@@ -211,31 +175,31 @@ function recoveredRerunLabel(run: RunSummary) {
 }
 
 function originalFailureLabel(run: RunSummary) {
-  const resolution = rerunResolution(run);
+  const resolution = run.rerunResolution;
   if (!resolution || !needsRerun(run.status) || !resolution.originalFailures) return "";
   return `首跑异常 ${resolution.originalFailures}`;
 }
 
 function originalUnverifiedLabel(run: RunSummary) {
-  const resolution = rerunResolution(run);
+  const resolution = run.rerunResolution;
   if (!resolution || !resolution.originalUnverified) return "";
   return `原始无法判定 ${resolution.originalUnverified}`;
 }
 
 function recoveredUnverifiedLabel(run: RunSummary) {
-  const resolution = rerunResolution(run);
+  const resolution = run.rerunResolution;
   if (!resolution || !resolution.recoveredUnverified) return "";
   return `复跑后已验证 ${resolution.recoveredUnverified}/${resolution.originalUnverified}`;
 }
 
 function unresolvedUnverifiedLabel(run: RunSummary) {
-  const resolution = rerunResolution(run);
+  const resolution = run.rerunResolution;
   if (!resolution || !resolution.unresolvedUnverified) return "";
   return `复跑仍无法判定 ${resolution.unresolvedUnverified}/${resolution.originalUnverified}`;
 }
 
 function remainingUnverifiedLabel(run: RunSummary) {
-  const resolution = rerunResolution(run);
+  const resolution = run.rerunResolution;
   if (!resolution || !resolution.remainingUnverified) return "";
   return `仍无法判定 ${resolution.remainingUnverified}`;
 }
@@ -610,7 +574,7 @@ function RunHistory({
   setQuery: (value: string) => void;
   appFilter: string;
   setAppFilter: (value: string) => void;
-  appOptions: AppFilterOption[];
+  appOptions: RunAppOption[];
   onNew: () => void;
   canCreate: boolean;
   emptyDescription: string;
@@ -647,7 +611,7 @@ function RunHistory({
           >
             <option value="all">全部应用</option>
             {appOptions.map(item => (
-              <option key={item.key} value={item.key}>{item.appName}</option>
+              <option key={item.key} value={item.key}>{appOptionLabel(item, appOptions)}</option>
             ))}
           </select>
         )}
@@ -676,7 +640,7 @@ function RunHistory({
           const open = expanded.has(rootKey);
           const titles = runTitles(group.root, caseIndex);
           const children = group.children;
-          const resolution = rerunResolution(group.root);
+          const resolution = group.root.rerunResolution;
           const resolvedStatus = resolution?.status;
           const recoveredLabel = recoveredRerunLabel(group.root);
           const originalLabel = originalFailureLabel(group.root);
@@ -759,7 +723,7 @@ function RunHistory({
                     <CleanupMarker errors={child.cleanupErrors} />
                   </span>
                   <span className="s4-history-meta">
-                    {child.appName || group.root.appName || "未命名应用"}
+                    {child.appName || "未命名应用"}
                     {" · "}
                     {formatDuration(runDuration(child))}
                   </span>
@@ -1198,7 +1162,7 @@ function RunDetail({
   onAttempt,
   onShowSource,
   onExportCell,
-  exportBusy,
+  exportDisabledReason,
   onClose,
   onOpenDevice,
   open = true,
@@ -1217,7 +1181,7 @@ function RunDetail({
   onAttempt: (attempt: number) => void;
   onShowSource: (path: string) => void;
   onExportCell: () => void;
-  exportBusy: boolean;
+  exportDisabledReason?: string;
   onClose?: () => void;
   onOpenDevice: (deviceId: string) => void;
   open?: boolean;
@@ -1344,7 +1308,7 @@ function RunDetail({
                 size="sm"
                 variant="ghost"
                 icon={<Download size={16} strokeWidth={1.75} />}
-                disabled={exportBusy}
+                disabledReason={exportDisabledReason}
                 onClick={onExportCell}
               >
                 导出此格
@@ -1375,6 +1339,7 @@ function RunDetail({
           </div>
           <p>
             {appName ? `${appName} · ` : ""}
+            {cell.app?.packageId && `${cell.app.packageId} · `}
             {deviceName(cell.deviceId, devices)}
             {" · "}
             {cellDurationLabel(cell)}
@@ -1586,41 +1551,10 @@ export default function RunsPage() {
     () => sortedRuns.filter(run => !isRunActive(run.status)),
     [sortedRuns],
   );
-  const appOptions = useMemo(() => {
-    const apps = new Map<string, AppFilterOption>();
-    const add = (appId: string, appName: string, packageIds: string[] = []) => {
-      const key = appId ? `id:${appId}` : `name:${appName}`;
-      if (!apps.has(key)) {
-        apps.set(key, { key, appId, appName: appName || "未命名应用", packageIds });
-      }
-    };
-    if (workspaceInfo) {
-      for (const app of listWorkspaceApplications(workspaceInfo)) {
-        add(app.id, app.name, [...new Set(Object.values(app.targets).map(value => value.trim()).filter(Boolean))]);
-      }
-    }
-    for (const run of sortedRuns) {
-      const ids = (run.appIds ?? []).map(id => id.trim()).filter(Boolean);
-      const names = (run.appName || "").split(" · ").filter(Boolean);
-      if (ids.length) {
-        ids.forEach((id, index) => {
-          const existing = canonicalAppScope({ appId: id }, [...apps.values()]);
-          if (apps.has(existing)) return;
-          add(id, names.length === ids.length ? names[index] : names[0] || "未命名应用");
-        });
-      } else {
-        const fallbackNames = names.length ? names : [workspaceInfo?.name || "未命名应用"];
-        for (const fallbackName of fallbackNames) {
-          const existing = canonicalAppScope({ appName: fallbackName }, [...apps.values()]);
-          if (!apps.has(existing)) {
-            add("", fallbackName);
-          }
-        }
-      }
-    }
-    return [...apps.values()]
-      .sort((left, right) => left.appName.localeCompare(right.appName, "zh-Hans-CN"));
-  }, [workspaceInfo, sortedRuns]);
+  const appOptions = useMemo(
+    () => runAppOptions(workspaceAppOptions(workspaceInfo), sortedRuns),
+    [workspaceInfo, sortedRuns],
+  );
   const [caseIndexState, setCaseIndexState] = useState<{
     workspaceId: string;
     index: Map<string, CaseSummary>;
@@ -1646,7 +1580,7 @@ export default function RunsPage() {
     : EMPTY_CASE_INDEX;
   const detailWorkspaceInfo = workspaces.find(item => item.workspaceId === detailWorkspace)
     ?? (detailWorkspace === workspace ? workspaceInfo : undefined);
-  const detailAppName = selectedSummary?.appName || detailWorkspaceInfo?.name || "未命名应用";
+  const detailAppName = selectedSummary?.appName || "未命名应用";
   const [selection, setSelection] = useState<{
     workspaceId: string;
     runId: string;
@@ -1799,7 +1733,7 @@ export default function RunsPage() {
         setRuns(values.map(run => ({
           ...run,
           workspaceId: workspace,
-          appName: run.appName || workspaceInfo?.name || "",
+          appName: run.appName || "",
         })));
         setListReady(true);
       })
@@ -1812,7 +1746,7 @@ export default function RunsPage() {
     return () => {
       active = false;
     };
-  }, [online, workspace, workspaceInfo?.name, refreshKey]);
+  }, [online, workspace, refreshKey]);
 
   useEffect(() => {
     if (!sourcePath || !detailWorkspace || !online) return;
@@ -2100,7 +2034,7 @@ export default function RunsPage() {
     });
   }, [appScopedRuns, query, caseIndex]);
 
-  const selectedResolution = selectedSummary ? rerunResolution(selectedSummary) : selectedRun && loaded?.rerunResolution;
+  const selectedResolution = selectedSummary ? selectedSummary.rerunResolution : selectedRun && loaded?.rerunResolution;
   const attempts = selectedResult?.cells.filter(row =>
     row.caseId === selectedCell?.caseId && row.deviceId === selectedCell.deviceId,
   ) ?? [];
@@ -2121,6 +2055,7 @@ export default function RunsPage() {
     ? route.step
     : undefined;
   const active = isRunActive(selectedRun?.status);
+  const exportDisabledReason = active ? "整次运行结束后可导出" : exportBusy ? "正在导出" : undefined;
   const counts = countCells(matrix.cells);
   const notApplicableCount = matrix.cells.filter(isNotApplicableCell).length;
   const skippedOnlyCount = counts.skipped - notApplicableCount;
@@ -2303,7 +2238,7 @@ export default function RunsPage() {
 
   async function handleExport(cell?: RunCell) {
     const targetWorkspace = detailWorkspace || workspace;
-    if (!targetWorkspace || !selectedRunId || exportBusy) return;
+    if (!targetWorkspace || !selectedRunId || exportDisabledReason) return;
     setExportBusy(true);
     try {
       const result = await exportRun(targetWorkspace, {
@@ -2428,7 +2363,7 @@ export default function RunsPage() {
                 variant="secondary"
                 size="sm"
                 icon={<Download size={15} strokeWidth={1.75} />}
-                disabled={exportBusy}
+                disabledReason={exportDisabledReason}
                 onClick={() => void handleExport()}
               >
                 {exportBusy ? "导出中…" : "导出"}
@@ -2782,7 +2717,7 @@ export default function RunsPage() {
             attachments={selectedResult?.attachments?.[attemptPath(selectedCellWithTitle)] ?? []}
             onShowSource={showSource}
             onExportCell={() => void handleExport(selectedCellWithTitle)}
-            exportBusy={exportBusy}
+            exportDisabledReason={exportDisabledReason}
             onClose={() => setDetailHidden(true)}
             onOpenDevice={deviceId => navigate("devices", { workspaceId: detailWorkspace, deviceId })}
             open={!detailHidden}

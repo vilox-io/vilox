@@ -1,4 +1,5 @@
 import { call } from "../../bridge";
+import { workspaceExtensionState } from "../cases/market-data";
 import type {
   CatalogEntryRef,
   CatalogPlan,
@@ -9,7 +10,7 @@ import type {
 } from "../../generated/protocol";
 
 export type ResourceDataMode = "mock" | "engine";
-export type ResourceKind = "code" | "protocol" | "knowledge" | "protobuf-descriptor-set" | "mock-rules" | "dataset";
+export type ResourceKind = "unknown" | "code" | "protocol" | "knowledge" | "protobuf-descriptor-set" | "mock-rules" | "dataset";
 export type ResourceVersionPolicy = ResourceBinding["versionPolicy"];
 export type ResourceCheck = MethodResult<"catalog.check">[number];
 
@@ -38,6 +39,7 @@ export interface ResourceView {
   check?: ResourceCheck;
   references: ResourceReference[];
   entry: CatalogEntryRef;
+  installed?: CatalogEntryRef;
 }
 
 export interface ResourceSnapshot {
@@ -96,20 +98,11 @@ export async function loadResources(workspaceId: string): Promise<ResourceSnapsh
   }
   // catalog.check refreshes cached Git catalogs before entries and sources are read.
   const checks = await call("catalog.check", workspaceId, { kind: "resource" });
-  const [entries, sources, workspaces] = await Promise.all([
+  const [entries, sources] = await Promise.all([
     call("catalog.list", workspaceId, { kind: "resource" }),
     call("catalog.sources", workspaceId, {}),
-    call("workspace.list", "", {}) as Promise<Workspace[]>,
   ]);
-  const workspace = workspaces.find(item => item.workspaceId === workspaceId);
   const sourcesById = new Map(sources.map(source => [source.sourceId, source]));
-  const bindingsByEntry = new Map<string, ResourceBinding[]>();
-  for (const binding of workspaceBindings(workspace)) {
-    const key = entryKey(binding.entryRef.sourceId, binding.entryRef.entryId);
-    const rows = bindingsByEntry.get(key) ?? [];
-    rows.push(binding);
-    bindingsByEntry.set(key, rows);
-  }
   const checksByEntry = new Map(
     checks.map(check => [
       entryKey(check.entry.sourceId, check.entry.entryId),
@@ -118,12 +111,12 @@ export async function loadResources(workspaceId: string): Promise<ResourceSnapsh
   );
   return {
     workspaceId,
-    generatedFrom: "catalog.check+catalog.list+catalog.sources+workspace.list",
+    generatedFrom: "catalog.check+catalog.list+catalog.sources",
     resources: entries.map((entry) => {
       const metadata = entry.metadata ?? {};
       const first = entry.components[0];
       const catalogSource = sourcesById.get(entry.sourceId);
-      const key = entryKey(entry.sourceId, entry.entryId);
+      const check = checksByEntry.get(entryKey(entry.sourceId, entry.entryId));
       const inline = metadata.inline === true;
       const policy = inline
         ? "fixed"
@@ -141,13 +134,12 @@ export async function loadResources(workspaceId: string): Promise<ResourceSnapsh
             || (catalogSource ? resourceSourceDirectory(catalogSource) : ""),
           revision: entry.revision,
           branch: textValue(metadata.branch) || (inline ? catalogSource?.ref ?? "" : ""),
-          permission: "readable",
+          permission: !catalogSource || catalogSource.error || check?.status === "unreadable" || check?.status === "removed"
+            ? "unreadable" : "readable",
         },
         defaultVersionPolicy: policy,
-        bindings: (bindingsByEntry.get(key) ?? [])
-          .slice()
-          .sort((left, right) => left.input.localeCompare(right.input)),
-        check: checksByEntry.get(key),
+        bindings: [],
+        check,
         references: entry.components.map(component => ({
           path: component.path,
           title: component.name,
@@ -178,26 +170,46 @@ export async function loadResources(workspaceId: string): Promise<ResourceSnapsh
   };
 }
 
-// 已挂载资源写入当前工作区持久化的 extensionSelection 策略；
-// workspace.list 是读取它的现有接口。运行绑定也取自同一份数据。
-function workspaceBindings(workspace?: Workspace): ResourceBinding[] {
-  const selection = workspace?.policy?.extensionSelection;
-  if (!selection || typeof selection !== "object" || Array.isArray(selection)) return [];
-  const bindings = (selection as { bindings?: unknown }).bindings;
-  return Array.isArray(bindings) ? bindings.filter(isResourceBinding) : [];
-}
-
-function isResourceBinding(value: unknown): value is ResourceBinding {
-  if (!value || typeof value !== "object") return false;
-  const binding = value as Partial<ResourceBinding>;
-  return typeof binding.input === "string"
-    && binding.entryRef?.kind === "resource"
-    && typeof binding.entryRef.entryId === "string"
-    && (
-      binding.versionPolicy === "fixed"
-      || binding.versionPolicy === "track-branch"
-      || binding.versionPolicy === "follow-build"
-    );
+// Selection owns the installed revision. A catalog row may be newer or absent.
+export function resourceViews(snapshot: ResourceSnapshot, workspace?: Workspace): ResourceView[] {
+  if (workspace?.workspaceId !== snapshot.workspaceId) return [];
+  const selection = workspaceExtensionState(workspace);
+  const installed = new Map(selection.resources.map(ref => [entryKey(ref.sourceId, ref.entryId), ref]));
+  const bindings = new Map<string, ResourceBinding[]>();
+  for (const binding of selection.bindings) {
+    const ref = binding.entryRef;
+    const key = entryKey(ref.sourceId, ref.entryId);
+    if (!installed.has(key)) installed.set(key, ref);
+    const rows = bindings.get(key) ?? [];
+    rows.push(binding);
+    bindings.set(key, rows);
+  }
+  const rows = new Map(snapshot.resources.map(resource => [
+    entryKey(resource.entry.sourceId, resource.id), resource,
+  ]));
+  for (const [key, entry] of installed) {
+    const aliases = (bindings.get(key) ?? []).sort((a, b) => a.input.localeCompare(b.input));
+    const catalog = rows.get(key);
+    if (catalog) {
+      rows.set(key, { ...catalog, installed: entry, bindings: aliases });
+      continue;
+    }
+    rows.set(key, {
+      id: entry.entryId,
+      name: entry.displayName || entry.entryId,
+      kind: "unknown",
+      description: "目录中已无此条目，可从工作区移除已装版本。",
+      source: { repository: "", directory: "", branch: "", revision: entry.revision, permission: "unreadable" },
+      inline: aliases.some(binding => binding.resolvedRevision?.startsWith("sha256:")),
+      defaultVersionPolicy: aliases[0]?.versionPolicy ?? "fixed",
+      bindings: aliases,
+      check: snapshot.checks.find(check => entryKey(check.entry.sourceId, check.entry.entryId) === key),
+      references: [],
+      entry,
+      installed: entry,
+    });
+  }
+  return [...rows.values()];
 }
 
 export function resourceEntry(resource: ResourceView): CatalogEntryRef {
@@ -213,7 +225,7 @@ export function bindingAliases(bindings: ResourceBinding[]) {
 
 export function resourceAliases(resource: ResourceView) {
   const aliases = bindingAliases(resource.bindings);
-  return aliases.length > 0 ? aliases : [resource.id];
+  return aliases.length > 0 || resource.installed ? aliases : [resource.id];
 }
 
 function resourceKind(value?: string): ResourceKind {
@@ -269,14 +281,12 @@ export function resourcePlanBlockers(plan?: CatalogPlan) {
   ]))];
 }
 
-export function planUnmountResource(
+export async function planUnmountResource(
   workspace: string,
   resource: ResourceView,
 ): Promise<CatalogPlan> {
-  const installed = resource.bindings[0]?.entryRef;
-  const entry: CatalogEntryRef = installed
-    ? { ...installed, displayName: resource.name || installed.displayName }
-    : resourceEntry(resource);
+  const entry = resource.installed;
+  if (!entry) throw new Error("当前工作区未选用该资源");
   return call("catalog.plan", workspace, {
     items: [{ entry, action: "remove" }],
     bindings: [],
@@ -296,12 +306,19 @@ export async function mountResource(
   resource: ResourceView,
   bindings: ResourceBinding[],
 ): Promise<ResourceBinding[]> {
+  if (resource.source.permission !== "readable") throw new Error("资源来源不可用");
+  const changed = bindings.filter(binding => {
+    const old = resource.bindings.find(item => item.input === binding.input);
+    return !old || old.versionPolicy !== binding.versionPolicy
+      || (binding.versionPolicy === "fixed" && old.resolvedRevision !== binding.resolvedRevision);
+  });
   const plan: CatalogPlan = await call("catalog.plan", workspace, {
     items: [{
       entry: resourceEntry(resource),
-      action: resource.bindings.length > 0 ? "upgrade" : "mount",
+      action: resource.installed ? "upgrade" : "mount",
     }],
-    bindings,
+    bindings: changed.length && resource.installed?.revision === resource.entry.revision
+      ? changed : bindings,
   });
   const blockers = resourcePlanBlockers(plan);
   if (blockers.length > 0) throw new Error(blockers.join("；"));

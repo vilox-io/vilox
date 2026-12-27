@@ -62,13 +62,14 @@ func overriddenUpstream(requestURL *url.URL, scheme string, environment *network
 }
 
 func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, scheme string, ep *captureEndpoint,
-	flow *Flow, started time.Time, rule *Rule, environment *networkEnvironment) {
+	flow *Flow, started time.Time, environment *networkEnvironment) {
 	if !webSocketUpgrade(r) {
 		http.Error(w, "websocket upgrade required", http.StatusBadRequest)
 		return
 	}
 	address, serverName, authority := upstreamTarget(r.URL, scheme, environment)
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), tunnelHandshakeTimeout)
+	defer cancel()
 	upstream, err := dialTunnel(ctx, address)
 	if err != nil {
 		if flow != nil {
@@ -87,8 +88,10 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 	}
 	upstream = owned
 	defer owned.Close()
+	stop := context.AfterFunc(ctx, func() { _ = owned.Close() })
+	defer stop()
 	if scheme == "https" {
-		roots, err := upstreamTLSClientConfig(environment)
+		tlsConfig, err := upstreamTLSClientConfig(environment)
 		if err != nil {
 			if flow != nil {
 				flow.Error = "upstream_tls_config_error"
@@ -96,13 +99,12 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 			}
 			panic(http.ErrAbortHandler)
 		}
-		tlsConfig := roots.Clone()
 		tlsConfig.ServerName = serverName
 		tlsConfig.NextProtos = []string{"http/1.1"}
 		secure := tls.Client(upstream, tlsConfig)
 		if err := secure.HandshakeContext(ctx); err != nil {
 			if flow != nil {
-				flow.Error = "upstream_error"
+				flow.Error = upstreamFailure(err, true)
 				n.finishFlow(ep, flow, started, "")
 			}
 			panic(http.ErrAbortHandler)
@@ -110,20 +112,6 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 		upstream = secure
 	}
 	headers := r.Header.Clone()
-	if environment != nil && flow != nil {
-		// Workspace header overrides belong to intercepted traffic. An
-		// uncaptured upgrade only borrows the environment's route override,
-		// never its request mutation.
-		environment.applyHeaders(headers)
-	}
-	if rule != nil && (rule.Action == "requestHeaders" || len(rule.RequestHeaderOverrides) != 0) {
-		for name, values := range rule.RequestHeaderOverrides {
-			headers.Del(name)
-			for _, value := range values {
-				headers.Add(name, value)
-			}
-		}
-	}
 	headers.Del("Proxy-Connection")
 	headers.Del("Proxy-Authorization")
 	headers.Set("Host", authority)
@@ -136,7 +124,9 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 	}
 	reader := bufio.NewReader(upstream)
 	response, err := http.ReadResponse(reader, r)
-	if err != nil {
+	stopped := stop()
+	cancel()
+	if err != nil || !stopped {
 		if flow != nil {
 			flow.Error = "upstream_error"
 			n.finishFlow(ep, flow, started, "")
@@ -196,7 +186,7 @@ func (n *Netplane) tunnelWebSocket(w http.ResponseWriter, r *http.Request, schem
 	if flow != nil {
 		n.finishFlow(ep, flow, started, "")
 	}
-	relayTunnel(ctx, &bufferedConn{Conn: client, reader: buffered.Reader}, &bufferedConn{Conn: upstream, reader: reader})
+	relayTunnel(owned.ctx, &bufferedConn{Conn: client, reader: buffered.Reader}, &bufferedConn{Conn: upstream, reader: reader})
 }
 
 func writeWebSocketRequest(writer io.Writer, r *http.Request, headers http.Header, authority string) error {

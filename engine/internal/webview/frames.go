@@ -82,33 +82,36 @@ func projectFramePoint(ctx context.Context, frames []frameBoundary, box Box) (bo
 	}
 	return visible, uncovered, nil
 }
-func scrollFrameChain(ctx context.Context, frames []frameBoundary) (bool, error) {
+func scrollFrameChain(ctx context.Context, frames []frameBoundary) (scrolled, sent bool, err error) {
 	// Check every host before the first effect; a hidden ancestor cannot be
 	// repaired by scrolling. Every dispatched scroll belongs to this one input.
 	for _, frame := range frames {
 		raw, err := frameCall(ctx, frame, frameRenderedFunction, nil, false)
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		var rendered bool
 		if remoteValue(raw, &rendered) != nil || !rendered {
-			return false, errors.New("WEBVIEW_FRAME_NOT_RENDERED")
+			return false, false, errors.New("WEBVIEW_FRAME_NOT_RENDERED")
 		}
 	}
-	sent := false
 	for _, frame := range frames {
 		raw, err := frameCall(ctx, frame, frameScrollFunction, nil, true)
 		if err != nil {
-			return sent || WasSent(err), err
+			return scrolled, scrolled || WasSent(err), err
 		}
 		var result struct{ Phase, Reason string }
 		if err := remoteValue(raw, &result); err != nil {
-			return true, err
+			return scrolled, true, &DispatchError{Sent: true, Code: "WEBVIEW_FRAME_SCROLL_RESULT_UNAVAILABLE", Cause: err}
 		}
-		if result.Phase != "completed" {
-			return sent || result.Phase != "rejected", errors.New("webview frame scroll rejected: " + result.Reason)
+		switch result.Phase {
+		case "completed":
+			scrolled = true
+		case "rejected":
+			return scrolled, true, errors.New("webview frame scroll rejected: " + result.Reason)
+		default:
+			return scrolled, true, &DispatchError{Sent: true, Code: "WEBVIEW_FRAME_SCROLL_RESULT_UNAVAILABLE"}
 		}
-		sent = true
 	}
-	return sent, nil
+	return scrolled, scrolled, nil
 }

@@ -191,15 +191,6 @@ func buildAgentWebInput(command contracts.NativeCommand, device contracts.Device
 	return input, true
 }
 
-func webDispatchPartial(receipt contracts.Receipt, err error) bool {
-	partial := receipt.Partial
-	var dispatched *webview.DispatchError
-	if errors.As(err, &dispatched) && dispatched.Code == "WEBVIEW_SCROLL_PARTIALLY_COMPLETED" {
-		partial = true
-	}
-	return partial
-}
-
 func webInputErrorCode(err error) string {
 	var dispatched *webview.DispatchError
 	if errors.As(err, &dispatched) && dispatched.Code != "" {
@@ -248,36 +239,33 @@ func (s *Server) agentWebInput(ctx context.Context, manager *webview.Manager, de
 		TimeoutMs:       15000,
 	}
 	started := store.Now()
-	receipt, err := manager.Execute(actionCtx, device, command, anchor)
+	receipt, sent, err := manager.Execute(actionCtx, device, command, anchor)
+	partial := receipt.Partial
 	if err != nil {
-		sent := webview.WasSent(err)
 		outcome, status := webInputOutcome(receipt, sent, false)
-		partial := webDispatchPartial(receipt, err)
 		code := webInputErrorCode(err)
 		input, inputValid := buildAgentWebInput(command, device, owner, method, receipt, started, partial, outcome, sent, code)
 		return nil, webInputFailure(input, inputValid, receipt, outcome, status, partial, sent, code, err)
 	}
 	if err := validateAgentWebReceipt(receipt, command, device); err != nil {
-		outcome, status := webInputOutcome(receipt, true, false)
-		partial := receipt.Partial
-		input, inputValid := buildAgentWebInput(command, device, owner, method, receipt, started, partial, outcome, true, "WEB_INPUT_RECEIPT_INVALID")
-		return nil, webInputFailure(input, inputValid, receipt, outcome, status, partial, true, "WEB_INPUT_RECEIPT_INVALID", err)
+		outcome, status := webInputOutcome(receipt, sent, false)
+		input, inputValid := buildAgentWebInput(command, device, owner, method, receipt, started, partial, outcome, sent, "WEB_INPUT_RECEIPT_INVALID")
+		return nil, webInputFailure(input, inputValid, receipt, outcome, status, partial, sent, "WEB_INPUT_RECEIPT_INVALID", err)
 	}
-	outcome, status := webInputOutcome(receipt, true, true)
-	partial := receipt.Partial
+	outcome, status := webInputOutcome(receipt, sent, true)
 	errorCode := ""
 	if outcome == "rejected_before_effect" {
 		errorCode = "INPUT_REJECTED"
 	} else if outcome == "unknown" {
 		errorCode = "WEB_INPUT_OUTCOME_UNKNOWN"
 	}
-	input, inputValid := buildAgentWebInput(command, device, owner, method, receipt, started, partial, outcome, true, errorCode)
+	input, inputValid := buildAgentWebInput(command, device, owner, method, receipt, started, partial, outcome, sent, errorCode)
 	if !inputValid {
-		return nil, webInputFailure(input, false, receipt, outcome, status, partial, true, "WEB_INPUT_CONTRACT_INVALID", errors.New("WEB_INPUT_CONTRACT_INVALID"))
+		return nil, webInputFailure(input, false, receipt, outcome, status, partial, sent, "WEB_INPUT_CONTRACT_INVALID", errors.New("WEB_INPUT_CONTRACT_INVALID"))
 	}
-	facts := webInputFactMap(outcome, status, partial, "", errorCode, true)
+	facts := webInputFactMap(outcome, status, partial, "", errorCode, sent)
 	if outcome != "applied" {
-		return nil, webInputFailure(input, true, receipt, outcome, status, partial, true, errorCode, errors.New(errorCode))
+		return nil, webInputFailure(input, true, receipt, outcome, status, partial, sent, errorCode, errors.New(errorCode))
 	}
 	result := map[string]any{"ok": true, "input": input, "receipt": receipt}
 	for key, value := range facts {

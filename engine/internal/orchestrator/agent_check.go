@@ -19,9 +19,6 @@ import (
 // agentCheck is the only model judgment in execution. It reviews the current
 // settled frame against the author's expectation and is reported as such.
 func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
-	if c.cell.Run().Plan().Kind == "qualify" {
-		return stepOutcome{Err: errors.New("CASE_QUALIFY_MODEL_REVIEW_REQUIRED: use a regular run for explicit visual review")}
-	}
 	id, expectation := getString(params, "obligationId"), getString(params, "expectation")
 	if id == "" || expectation == "" {
 		return stepOutcome{Err: errors.New("AGENT_CHECK_REQUIRES_EXPECTATION_AND_OBLIGATION")}

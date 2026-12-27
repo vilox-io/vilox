@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "a02d18a8f20190b732864bf4f37de3db20f5af413b219bf7624b3ec43869f62e"
+const SchemaHash = "65bcc9e3054b209e8c1627c17cfd88320de5bcfca36bd518039e86405b11018c"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1059,13 +1059,14 @@ type CatalogPlan struct {
 	Bindings       []ResourceBinding `json:"bindings"`
 	PublishPreview PublishPreview    `json:"publishPreview,omitempty,omitzero"`
 }
+type CatalogPlanAction = string
 type CatalogPlanItem struct {
-	Entry              CatalogEntryRef  `json:"entry"`
-	FromRevision       string           `json:"fromRevision,omitempty,omitzero"`
-	ToRevision         string           `json:"toRevision,omitempty,omitzero"`
-	Action             string           `json:"action"`
-	Conflicts          []map[string]any `json:"conflicts"`
-	MissingPermissions []string         `json:"missingPermissions"`
+	Entry              CatalogEntryRef   `json:"entry"`
+	FromRevision       string            `json:"fromRevision,omitempty,omitzero"`
+	ToRevision         string            `json:"toRevision,omitempty,omitzero"`
+	Action             CatalogPlanAction `json:"action"`
+	Conflicts          []map[string]any  `json:"conflicts"`
+	MissingPermissions []string          `json:"missingPermissions"`
 }
 type CatalogSource struct {
 	SourceID     string `json:"sourceId"`
@@ -1154,6 +1155,8 @@ type DeviceLogsTicket struct {
 type DeviceObservation struct {
 	Screenshot    string   `json:"screenshot"`
 	Tree          []UINode `json:"tree,omitempty,omitzero"`
+	TreeComplete  bool     `json:"treeComplete,omitempty,omitzero"`
+	PhysicalSize  []int64  `json:"physicalSize,omitempty,omitzero"`
 	AppID         string   `json:"appId"`
 	Source        string   `json:"source"`
 	Stale         bool     `json:"stale"`
@@ -1211,15 +1214,17 @@ type DeviceTiming struct {
 	DurationMs   int64          `json:"durationMs"`
 }
 type DiagnosisGroup struct {
-	Category      string          `json:"category"`
-	Code          string          `json:"code"`
-	Action        string          `json:"action"`
-	AssertionKind string          `json:"assertionKind"`
-	Step          int64           `json:"step"`
-	Gaps          []string        `json:"gaps"`
-	Members       []RunCell       `json:"members"`
-	NextCheck     string          `json:"nextCheck"`
-	Comparison    TraceDifference `json:"comparison"`
+	Category      string                `json:"category"`
+	Code          string                `json:"code"`
+	Action        string                `json:"action"`
+	AssertionKind string                `json:"assertionKind"`
+	Step          int64                 `json:"step"`
+	Gaps          []string              `json:"gaps"`
+	AuthorFailure *TraceAuthorFailure   `json:"authorFailure,omitempty,omitzero"`
+	Evidence      FailureTriageEvidence `json:"evidence,omitempty,omitzero"`
+	Members       []RunCell             `json:"members"`
+	NextCheck     string                `json:"nextCheck"`
+	Comparison    TraceDifference       `json:"comparison"`
 }
 type DiscoveryFailure struct {
 	Platform    string `json:"platform"`
@@ -1406,6 +1411,7 @@ type FailureTriageEvidence struct {
 type Flow struct {
 	FlowID               string            `json:"flowId"`
 	Seq                  int64             `json:"seq"`
+	FirstSeq             int64             `json:"firstSeq,omitempty,omitzero"`
 	DeviceID             string            `json:"deviceId,omitempty,omitzero"`
 	SourceLevel          string            `json:"sourceLevel"`
 	Method               string            `json:"method"`
@@ -1418,6 +1424,7 @@ type Flow struct {
 	ResponseHeaders      map[string]string `json:"responseHeaders,omitempty,omitzero"`
 	ResponseTrailers     map[string]string `json:"responseTrailers,omitempty,omitzero"`
 	RequestBody          string            `json:"requestBody,omitempty,omitzero"`
+	RequestBodySHA256    string            `json:"requestBodySHA256,omitempty,omitzero"`
 	RequestBodyBase64    bool              `json:"requestBodyBase64,omitempty,omitzero"`
 	ResponseBody         string            `json:"responseBody,omitempty,omitzero"`
 	ResponseBodyBase64   bool              `json:"responseBodyBase64,omitempty,omitzero"`
@@ -1506,6 +1513,7 @@ type InstalledPlugin struct {
 	Settings      []PluginSetting    `json:"settings,omitempty,omitzero"`
 	Actions       []PluginAction     `json:"actions,omitempty,omitzero"`
 	Requires      PluginRequirements `json:"requires,omitempty,omitzero"`
+	EntryRef      CatalogEntryRef    `json:"entryRef"`
 	Enabled       bool               `json:"enabled"`
 	Directory     string             `json:"directory"`
 	Problem       string             `json:"problem,omitempty,omitzero"`
@@ -1781,12 +1789,13 @@ type NetworkCaptureDecode struct {
 	SchemaDescriptorBase64 string            `json:"schemaDescriptorBase64,omitempty,omitzero"`
 }
 type NetworkCapturedRequest struct {
-	Flow         NetworkFlowFact     `json:"flow"`
-	Headers      map[string][]string `json:"headers"`
-	Query        map[string][]string `json:"query"`
-	BodyBase64   string              `json:"bodyBase64"`
-	Decoded      any                 `json:"decoded,omitempty,omitzero"`
-	EvidenceRefs []string            `json:"evidenceRefs"`
+	Flow              NetworkFlowFact     `json:"flow"`
+	Headers           map[string][]string `json:"headers"`
+	Query             map[string][]string `json:"query"`
+	BodyBase64        string              `json:"bodyBase64"`
+	RequestBodySHA256 string              `json:"requestBodySHA256,omitempty,omitzero"`
+	Decoded           any                 `json:"decoded,omitempty,omitzero"`
+	EvidenceRefs      []string            `json:"evidenceRefs"`
 }
 type NetworkEnvironment = types.NetworkEnvironment
 type NetworkEnvironmentOption struct {
@@ -1826,20 +1835,21 @@ type NetworkFieldsReadResult struct {
 type NetworkFlowDecodeResult struct {
 	Output FlowDecodeOutput `json:"output"`
 }
+type NetworkFlowError = string
 type NetworkFlowFact struct {
-	FlowID          string `json:"flowId"`
-	Method          string `json:"method"`
-	URL             string `json:"url"`
-	Status          int64  `json:"status"`
-	RuleID          string `json:"ruleId,omitempty,omitzero"`
-	Lifecycle       string `json:"lifecycle"`
-	Incomplete      bool   `json:"incomplete"`
-	Truncated       bool   `json:"truncated"`
-	Error           string `json:"error,omitempty,omitzero"`
-	RuleSnapshotID  string `json:"ruleSnapshotId,omitempty,omitzero"`
-	RequestComplete bool   `json:"requestComplete,omitempty,omitzero"`
-	AppIdentity     string `json:"appIdentity,omitempty,omitzero"`
-	SourceLevel     string `json:"sourceLevel,omitempty,omitzero"`
+	FlowID          string           `json:"flowId"`
+	Method          string           `json:"method"`
+	URL             string           `json:"url"`
+	Status          int64            `json:"status"`
+	RuleID          string           `json:"ruleId,omitempty,omitzero"`
+	Lifecycle       string           `json:"lifecycle"`
+	Incomplete      bool             `json:"incomplete"`
+	Truncated       bool             `json:"truncated"`
+	Error           NetworkFlowError `json:"error,omitempty,omitzero"`
+	RuleSnapshotID  string           `json:"ruleSnapshotId,omitempty,omitzero"`
+	RequestComplete bool             `json:"requestComplete,omitempty,omitzero"`
+	AppIdentity     string           `json:"appIdentity,omitempty,omitzero"`
+	SourceLevel     string           `json:"sourceLevel,omitempty,omitzero"`
 }
 type NetworkFlowFacts struct {
 	ReadAt   string            `json:"readAt"`
@@ -1851,6 +1861,7 @@ type NetworkFlowSummary struct {
 	FlowID              string                   `json:"flowId"`
 	RunCell             *RunFlowCell             `json:"runCell,omitempty,omitzero"`
 	Seq                 int64                    `json:"seq,omitempty,omitzero"`
+	FirstSeq            int64                    `json:"firstSeq,omitempty,omitzero"`
 	DeviceID            string                   `json:"deviceId,omitempty,omitzero"`
 	Status              int64                    `json:"status,omitempty,omitzero"`
 	SourceLevel         string                   `json:"sourceLevel"`
@@ -1993,9 +2004,10 @@ type NetworkTrace struct {
 	StoppedAt  string                  `json:"stoppedAt,omitempty,omitzero"`
 }
 type NetworkTraceCandidate struct {
-	FlowID    string `json:"flowId"`
-	Outcome   string `json:"outcome"`
-	Dimension string `json:"dimension,omitempty,omitzero"`
+	FlowID    string           `json:"flowId"`
+	Error     NetworkFlowError `json:"error,omitempty,omitzero"`
+	Outcome   string           `json:"outcome"`
+	Dimension string           `json:"dimension,omitempty,omitzero"`
 }
 type Obligation struct {
 	ObligationID   string `json:"obligationId"`
@@ -2319,6 +2331,7 @@ type RunCase struct {
 type RunCell struct {
 	AiTiming           *ReviewTiming `json:"aiTiming,omitempty,omitzero"`
 	AutomationMs       *int64        `json:"automationMs,omitempty,omitzero"`
+	App                *RunCellApp   `json:"app,omitempty,omitzero"`
 	CaseID             string        `json:"caseId"`
 	CasePath           string        `json:"casePath,omitempty,omitzero"`
 	TestID             string        `json:"testId,omitempty,omitzero"`
@@ -2336,6 +2349,11 @@ type RunCell struct {
 	Attempts           int64         `json:"attempts,omitempty,omitzero"`
 	PassedAttempts     int64         `json:"passedAttempts,omitempty,omitzero"`
 	EvidenceIncomplete bool          `json:"evidenceIncomplete,omitempty,omitzero"`
+}
+type RunCellApp struct {
+	AppID            string `json:"appId,omitempty,omitzero"`
+	PackageID        string `json:"packageId"`
+	DeclaredArtifact string `json:"declaredArtifact,omitempty,omitzero"`
 }
 type RunCellRef struct {
 	CaseID   string `json:"caseId"`
@@ -2364,13 +2382,12 @@ type RunDetails struct {
 	DeviceStats       []DeviceRunStats   `json:"deviceStats,omitempty,omitzero"`
 }
 type RunDeviceSnapshot struct {
-	DeviceID   string         `json:"deviceId"`
-	Platform   string         `json:"platform"`
-	Kind       string         `json:"kind"`
-	Model      string         `json:"model,omitempty,omitzero"`
-	OSVersion  string         `json:"osVersion,omitempty,omitzero"`
-	Connection string         `json:"connection,omitempty,omitzero"`
-	App        map[string]any `json:"app,omitempty,omitzero"`
+	DeviceID   string `json:"deviceId"`
+	Platform   string `json:"platform"`
+	Kind       string `json:"kind"`
+	Model      string `json:"model,omitempty,omitzero"`
+	OSVersion  string `json:"osVersion,omitempty,omitzero"`
+	Connection string `json:"connection,omitempty,omitzero"`
 }
 type RunDiagnosis struct {
 	RunID     string                     `json:"runId"`
@@ -2432,14 +2449,21 @@ type RunQuality struct {
 	Assets      []QualityAsset   `json:"assets"`
 	Unavailable []string         `json:"unavailable"`
 }
+type RunRecoveredCell struct {
+	CaseID   string `json:"caseId"`
+	DeviceID string `json:"deviceId"`
+	RunID    string `json:"runId"`
+	Attempt  int64  `json:"attempt"`
+}
 type RunRerunResolution struct {
-	OriginalFailures     int64  `json:"originalFailures"`
-	RecoveredFailures    int64  `json:"recoveredFailures"`
-	OriginalUnverified   int64  `json:"originalUnverified"`
-	RecoveredUnverified  int64  `json:"recoveredUnverified"`
-	UnresolvedUnverified int64  `json:"unresolvedUnverified"`
-	RemainingUnverified  int64  `json:"remainingUnverified"`
-	Status               string `json:"status"`
+	OriginalFailures     int64              `json:"originalFailures"`
+	RecoveredFailures    int64              `json:"recoveredFailures"`
+	OriginalUnverified   int64              `json:"originalUnverified"`
+	RecoveredUnverified  int64              `json:"recoveredUnverified"`
+	UnresolvedUnverified int64              `json:"unresolvedUnverified"`
+	RemainingUnverified  int64              `json:"remainingUnverified"`
+	RecoveredCells       []RunRecoveredCell `json:"recoveredCells,omitempty,omitzero"`
+	Status               string             `json:"status"`
 }
 type RunResult struct {
 	Running            []RunCell         `json:"running,omitempty,omitzero"`
@@ -2799,7 +2823,7 @@ var Methods = map[string]MethodInfo{
 	"device.rename":          {"device.manage", true, false, "optional", "device rename", "vilox_device", "device", "Rename a device.", "rpc", false},
 	"device.observe":         {"control.manual", false, false, "required", "device observe", "vilox_device", "device", "Capture a screenshot and optionally the interface tree. While a run occupies the device this returns the run's latest validated evidence frame instead of contending for the device's single UI read slot, marked source=run-evidence and stale=true; a frame may carry only pixels or only a tree. When the run has not produced any evidence yet it fails with DEVICE_OBSERVATION_EXECUTING. Live reads (source=live, stale=false) are available whenever no run occupies the device.", "rpc", false},
 	"device.act":             {"control.manual", true, false, "required", "device act", "vilox_device", "device", "Perform one native action on a device.", "rpc", false},
-	"device.screen":          {"control.manual", false, false, "required", "device screen", "vilox_device", "device", "Return the live MJPEG URL for a device.", "rpc", false},
+	"device.screen":          {"control.manual", false, false, "required", "device screen", "vilox_device", "device", "Return the live H.264 or JPEG WebSocket URL for a device.", "rpc", false},
 	"device.logs":            {"control.manual", false, false, "required", "device logs", "vilox_device", "device", "Return the device log SSE URL.", "rpc", false},
 	"app.list":               {"device.manage", false, false, "required", "app list", "vilox_app", "device", "List installed apps on a device.", "rpc", false},
 	"app.install":            {"device.manage", true, false, "required", "app install", "vilox_app", "device", "Install an app package on a device.", "rpc", false},
@@ -2823,7 +2847,7 @@ var Methods = map[string]MethodInfo{
 	"run.cancel":             {"run", true, false, "optional", "run cancel", "vilox_run", "run", "Cancel a run.", "rpc", false},
 	"run.rerun":              {"run", true, false, "optional", "run rerun", "vilox_run", "run", "Reproduce selected cells or all failed, unstable, unverified, interrupted and blocked cells.", "rpc", false},
 	"run.triage":             {"view", false, false, "optional", "run triage", "vilox_run", "view", "Explain one caseId/deviceId attempt with cited steps, bounded network decisions, evidence gaps and the first verifiable difference from a comparable previous pass. Preceding observations alone do not establish causality.", "rpc", false},
-	"run.export":             {"view", false, false, "optional", "run export", "vilox_run", "view", "Export a reproduction zip for a run.", "rpc", false},
+	"run.export":             {"view", false, false, "optional", "run export", "vilox_run", "view", "Export a reproduction zip after the run finishes. A cell selection includes all attempts for the selected cells and reports their combined verdict.", "rpc", false},
 	"run.import":             {"run", true, false, "required", "run import", "vilox_run", "run", "Restore an archived run under a new local run ID without executing the imported case. Use run.rerun explicitly to reproduce it.", "rpc", false},
 	"capture.start":          {"network.manual", true, false, "required", "capture start", "vilox_capture", "network", "Start capture on a device and return its proxy address.", "rpc", false},
 	"capture.stop":           {"network.manual", true, false, "required", "capture stop", "vilox_capture", "network", "Stop capture on a device.", "rpc", false},
@@ -2892,7 +2916,7 @@ var Methods = map[string]MethodInfo{
 	"engine.storageSet":      {"view", true, false, "optional", "engine storage-set", "vilox_engine", "view", "Update the Engine-local run artifact retention policy. Omitted fields keep their current values; defaults are 7 days and 10 GiB.", "rpc", false},
 	"engine.storageCleanup":  {"view", true, false, "optional", "engine storage-cleanup", "vilox_engine", "view", "Run retention cleanup now: delete finished run directories exceeding the age or capacity policy and return the refreshed storage state.", "rpc", true},
 	"engine.status":          {"view", false, false, "optional", "engine status", "vilox_engine", "view", "Read Engine status.", "rpc", false},
-	"engine.stop":            {"view", true, false, "optional", "engine stop", "vilox_engine", "view", "Stop the Engine.", "rpc", false},
+	"engine.stop":            {"view", true, false, "optional", "engine stop", "vilox_engine", "view", "Stop the Engine and cancel active runs. To let them finish, wait for a terminal run.get status first. The drain option waits for in-flight requests.", "rpc", false},
 	"engine.update":          {"view", true, false, "optional", "engine update", "vilox_engine", "view", "Ask the running Engine to re-evaluate the payload selected by active.json for handover. The vilox update CLI downloads, verifies, stages and publishes releases before sending this request.", "rpc", false},
 	"engine.updateStatus":    {"view", false, false, "optional", "engine update-status", "vilox_engine", "view", "Read the self-update state machine, including a ready update waiting for sessions to finish.", "rpc", false},
 	"service.install":        {"view", true, false, "optional", "service install", "", "", "Install the launchd login-resident Engine service.", "rpc", false},

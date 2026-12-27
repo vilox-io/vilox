@@ -2,6 +2,7 @@ package authority
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -105,21 +106,45 @@ func (m *Media) Ticket(ctx context.Context, deviceID string, fps, maxSide int, s
 // starts it; when the last watcher disconnects the producer stops, so devices
 // without viewers never capture.
 type screenSource struct {
-	deviceID string
-	platform string
-	done     <-chan struct{}
-	close    context.CancelFunc
-	watchers int
-	frames   chan sourceFrame
-	errMu    sync.Mutex
-	err      error
+	cancel   context.CancelFunc
 	finished chan struct{}
+	err      error // published by closing each watcher's queue
+
+	// Media.mu protects membership, the current H.264 configuration and
+	// all queue writes. A socket only reads its own queue.
+	watchers map[*screenWatcher]struct{}
+	config   []byte
 }
 
-type sourceFrame struct {
-	binary bool
-	packet providers.VideoPacket
-	jpeg   []byte
+type screenWatcher struct {
+	source *screenSource
+	frames chan []byte
+	synced bool
+}
+
+func (w *screenWatcher) discardPending() {
+	for {
+		select {
+		case <-w.frames:
+		default:
+			return
+		}
+	}
+}
+
+// One immutable wire message per packet, shared by every watcher. Keep
+// VideoPacket.Data out of JSON: it is the binary tail of this message.
+type screenHeader struct {
+	InputWidth  int    `json:"inputWidth"`
+	InputHeight int    `json:"inputHeight"`
+	Codec       string `json:"codec"`
+	Seq         string `json:"seq,omitempty"`
+	Width       int    `json:"width,omitempty"`
+	Height      int    `json:"height,omitempty"`
+	PTS         string `json:"pts,omitempty"`
+	Session     bool   `json:"session,omitempty"`
+	Config      bool   `json:"config,omitempty"`
+	Key         bool   `json:"key,omitempty"`
 }
 
 func (m *Media) ServeVideo(w http.ResponseWriter, r *http.Request) {
@@ -147,12 +172,12 @@ func (m *Media) ServeVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 
-	source, err := m.attach(device, fps, maxSide)
+	watcher, err := m.attach(r.Context(), device, fps, maxSide)
 	if err != nil {
 		_ = conn.WriteJSON(map[string]any{"kind": "error", "error": err.Error()})
 		return
 	}
-	defer m.detach(source)
+	defer m.detach(watcher)
 
 	// WebSocket reads surface client disconnects; watchers never send
 	// payloads, so every received frame is discarded.
@@ -168,84 +193,80 @@ func (m *Media) ServeVideo(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	meta := map[string]any{"kind": "mode", "mode": "screenshots"}
-	if source.platform == "android" {
+	if device.Platform == "android" {
 		meta["mode"] = "h264"
 	}
 	if err := conn.WriteJSON(meta); err != nil {
 		return
 	}
-	writeBinary := func(payload []byte) bool {
-		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		return conn.WriteMessage(websocket.BinaryMessage, payload) == nil
-	}
 	for {
 		select {
-		case frame, ok := <-source.frames:
+		case payload, ok := <-watcher.frames:
 			if !ok {
-				source.errMu.Lock()
-				producerErr := source.err
-				source.errMu.Unlock()
-				if producerErr != nil {
-					_ = conn.WriteJSON(map[string]any{"kind": "error", "error": producerErr.Error()})
+				if err := watcher.source.err; err != nil {
+					_ = conn.WriteJSON(map[string]any{"kind": "error", "error": err.Error()})
 				}
 				return
 			}
-			if frame.binary {
-				head, err := json.Marshal(frame.packet)
-				if err != nil {
-					return
-				}
-				payload := make([]byte, 4+len(head)+len(frame.packet.Data))
-				payload[0] = byte(len(head) >> 24)
-				payload[1] = byte(len(head) >> 16)
-				payload[2] = byte(len(head) >> 8)
-				payload[3] = byte(len(head))
-				copy(payload[4:], head)
-				copy(payload[4+len(head):], frame.packet.Data)
-				if !writeBinary(payload) {
-					return
-				}
-			} else if !writeBinary(frame.jpeg) {
+			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := conn.WriteMessage(websocket.BinaryMessage, payload); err != nil {
 				return
 			}
 		case <-readDone:
-			return
-		case <-source.finished:
 			return
 		}
 	}
 }
 
-// attach registers one watcher and starts the device producer on the first
-// registration. detach stops the producer when the count reaches zero.
-func (m *Media) attach(device contracts.Device, fps, maxSide int) (*screenSource, error) {
+func (m *Media) attach(ctx context.Context, device contracts.Device, fps, maxSide int) (*screenWatcher, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if source, ok := m.sources[device.DeviceID]; ok {
-		source.watchers++
-		return source, nil
+	source := m.sources[device.DeviceID]
+	// A reconnect can race the last detach. Wait for that producer to
+	// release its native stream before opening the same device again.
+	for source != nil && len(source.watchers) == 0 {
+		m.mu.Unlock()
+		select {
+		case <-source.finished:
+		case <-ctx.Done():
+		}
+		m.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		source = m.sources[device.DeviceID]
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	source := &screenSource{
-		deviceID: device.DeviceID,
-		platform: device.Platform,
-		done:     ctx.Done(),
-		close:    cancel,
-		watchers: 1,
-		frames:   make(chan sourceFrame, 4),
-		finished: make(chan struct{}),
+	if m.sources == nil {
+		return nil, errors.New("DEVICE_PREVIEW_CLOSED")
 	}
-	go m.produce(ctx, device, fps, maxSide, source)
-	m.sources[device.DeviceID] = source
-	return source, nil
+	if source == nil {
+		producerCtx, cancel := context.WithCancel(context.Background())
+		source = &screenSource{
+			cancel: cancel, finished: make(chan struct{}),
+			watchers: make(map[*screenWatcher]struct{}),
+		}
+		m.sources[device.DeviceID] = source
+		go m.produce(producerCtx, device, fps, maxSide, source)
+	}
+	capacity := 1
+	if device.Platform == "android" {
+		capacity = 4
+	}
+	watcher := &screenWatcher{source: source, frames: make(chan []byte, capacity)}
+	if source.config != nil {
+		watcher.frames <- source.config
+	}
+	source.watchers[watcher] = struct{}{}
+	return watcher, nil
 }
 
-func (m *Media) detach(source *screenSource) {
+func (m *Media) detach(watcher *screenWatcher) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	source.watchers--
-	if source.watchers <= 0 {
-		source.close()
+	source := watcher.source
+	delete(source.watchers, watcher)
+	if len(source.watchers) == 0 {
+		source.cancel()
 	}
 }
 
@@ -256,16 +277,60 @@ func (m *Media) produce(ctx context.Context, device contracts.Device, fps, maxSi
 	} else {
 		err = m.streamJPEG(ctx, device, fps, maxSide, source)
 	}
-	source.errMu.Lock()
-	source.err = err
-	source.errMu.Unlock()
-	close(source.frames)
+	source.cancel()
 	m.mu.Lock()
-	if current, ok := m.sources[source.deviceID]; ok && current == source {
-		delete(m.sources, source.deviceID)
+	defer m.mu.Unlock()
+	source.err = err
+	for watcher := range source.watchers {
+		watcher.discardPending()
+		close(watcher.frames)
 	}
-	m.mu.Unlock()
+	delete(m.sources, device.DeviceID)
 	close(source.finished)
+}
+
+func (m *Media) publish(source *screenSource, header screenHeader, data []byte) error {
+	head, err := json.Marshal(header)
+	if err != nil {
+		return err
+	}
+	payload := make([]byte, 4+len(head)+len(data))
+	binary.BigEndian.PutUint32(payload, uint32(len(head)))
+	copy(payload[4:], head)
+	copy(payload[4+len(head):], data)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if header.Session {
+		source.config = nil
+	} else if header.Config {
+		source.config = payload
+	}
+	for watcher := range source.watchers {
+		if header.Codec == "jpeg" || header.Config || header.Session {
+			watcher.discardPending()
+			watcher.synced = false
+			watcher.frames <- payload
+			continue
+		}
+		if source.config == nil {
+			continue
+		}
+		// Losing any dependent packet breaks this watcher's decode chain.
+		// A reset also invalidates the last touchable frame in Studio.
+		if len(watcher.frames) == cap(watcher.frames) {
+			watcher.discardPending()
+			watcher.synced = false
+			watcher.frames <- source.config
+		}
+		if header.Key {
+			watcher.synced = true
+		}
+		if watcher.synced {
+			watcher.frames <- payload
+		}
+	}
+	return nil
 }
 
 func (m *Media) streamH264(ctx context.Context, device contracts.Device, source *screenSource) error {
@@ -285,13 +350,14 @@ func (m *Media) streamH264(ctx context.Context, device contracts.Device, source 
 		if err != nil {
 			return err
 		}
-		if packet.Session {
-			continue
+		header := screenHeader{
+			Codec: packet.Codec, Seq: packet.Seq, PTS: packet.PTS,
+			Width: packet.Width, Height: packet.Height,
+			InputWidth: packet.InputWidth, InputHeight: packet.InputHeight,
+			Session: packet.Session, Config: packet.Config, Key: packet.Key,
 		}
-		select {
-		case source.frames <- sourceFrame{binary: true, packet: packet}:
-		case <-source.done:
-			return nil
+		if err := m.publish(source, header, packet.Data); err != nil {
+			return err
 		}
 	}
 }
@@ -325,10 +391,10 @@ func (m *Media) streamJPEG(ctx context.Context, device contracts.Device, fps, ma
 		if len(frame) == 0 {
 			continue
 		}
-		select {
-		case source.frames <- sourceFrame{jpeg: frame}:
-		case <-source.done:
-			return nil
+		width, _ := strconv.Atoi(part.Header.Get("X-Vilox-Input-Width"))
+		height, _ := strconv.Atoi(part.Header.Get("X-Vilox-Input-Height"))
+		if err := m.publish(source, screenHeader{Codec: "jpeg", InputWidth: width, InputHeight: height}, frame); err != nil {
+			return err
 		}
 	}
 }
@@ -338,10 +404,10 @@ func (m *Media) Close() {
 		return
 	}
 	m.mu.Lock()
-	for id, source := range m.sources {
-		source.close()
-		delete(m.sources, id)
+	for _, source := range m.sources {
+		source.cancel()
 	}
+	m.sources = nil
 	m.mu.Unlock()
 	if m.server != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

@@ -40,7 +40,12 @@ func servicePlistPath() (string, error) {
 	return filepath.Join(home, "Library", "LaunchAgents", ServiceLabel+".plist"), nil
 }
 
-func servicePlistData(root, executable string) []byte {
+func servicePlistData(launch Launch, executable string) []byte {
+	root := launch.Paths.Root
+	var arguments strings.Builder
+	for _, arg := range append([]string{executable}, launch.EngineArgs("")...) {
+		arguments.WriteString("\t\t<string>" + plistText(arg) + "</string>\n")
+	}
 	// KeepAlive on abnormal exit only: an explicit vilox engine stop exits
 	// cleanly and must not resurrect. The program is the stable-path real
 	// executable so macOS privacy consent survives payload replacement. It
@@ -56,8 +61,9 @@ func servicePlistData(root, executable string) []byte {
 	<string>` + ServiceLabel + `</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>` + plistText(executable) + `</string>
-	</array>
+` + arguments.String() + `	</array>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>dev.vilox.studio</string>
 	<key>WorkingDirectory</key>
 	<string>` + plistText(root) + `</string>
 	<key>RunAtLoad</key>
@@ -120,29 +126,21 @@ func serviceExtraEnv() string {
 // ServiceInstall publishes the stable-path executable as a login-resident
 // launchd agent. The executable path is the one publishExecutable owns, so the
 // registered program survives payload replacement without plist edits.
-func (p Paths) ServiceInstall(ctx context.Context) (ServiceState, error) {
+func (l Launch) ServiceInstall(ctx context.Context) (ServiceState, error) {
+	p := l.Paths
+	if err := p.Prepare(l.State); err != nil {
+		return ServiceState{Label: ServiceLabel}, err
+	}
 	lock, err := p.Lock(ctx, "bootstrap", true)
 	if err != nil {
 		return ServiceState{Label: ServiceLabel}, err
 	}
 	defer lock.Close()
-	executable := filepath.Join(p.Root, "Vilox Engine")
-	info, err := os.Lstat(executable)
-	if os.IsNotExist(err) {
-		var active Installed
-		if err = p.Read("active", &active); os.IsNotExist(err) {
-			return ServiceState{Label: ServiceLabel}, errors.New("RUNTIME_NOT_INSTALLED")
-		} else if err != nil {
-			return ServiceState{Label: ServiceLabel}, err
-		}
-		executable, err = p.publishPayloadExecutable(ctx, active.Manifest)
-		if err != nil {
-			return ServiceState{Label: ServiceLabel}, err
-		}
-	} else if err != nil {
+	// Register only the stable path and target. Publishing now also upgrades
+	// a pre-launcher executable left by an earlier demand start.
+	selected := l
+	if err = selected.publishActive(ctx); err != nil {
 		return ServiceState{Label: ServiceLabel}, err
-	} else if !info.Mode().IsRegular() {
-		return ServiceState{Label: ServiceLabel}, errors.New("RUNTIME_EXECUTABLE_TYPE_INVALID")
 	}
 	path, err := servicePlistPath()
 	if err != nil {
@@ -151,7 +149,7 @@ func (p Paths) ServiceInstall(ctx context.Context) (ServiceState, error) {
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return ServiceState{Label: ServiceLabel}, err
 	}
-	if err = os.WriteFile(path, servicePlistData(p.Root, executable), 0600); err != nil {
+	if err = os.WriteFile(path, servicePlistData(l, selected.Binary), 0600); err != nil {
 		return ServiceState{Label: ServiceLabel}, err
 	}
 	domain := "gui/" + strconv.Itoa(os.Getuid())

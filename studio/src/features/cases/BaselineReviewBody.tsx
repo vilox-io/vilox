@@ -2,7 +2,7 @@ import { Image as ImageIcon, RefreshCw } from "lucide-react";
 import { Badge, Button, Field, Skeleton } from "../../ui";
 import { useEngineFile } from "../RunTrace";
 import type { BaselineCandidate } from "./api";
-import { baselineCandidateId, baselineDiffText, baselinePublishTargetError, baselineSourcePreviewPath, baselineStatusView } from "./baseline-review";
+import { baselineCandidateId, baselineDiffText, baselinePublishTargetError, baselineStatusView } from "./baseline-review";
 import type { BaselineReview } from "./useBaselineReview";
 
 function BaselinePreview({ workspace, path, caption }: { workspace: string; path: string; caption: string }) {
@@ -20,7 +20,7 @@ function BaselinePreview({ workspace, path, caption }: { workspace: string; path
 }
 
 function CandidateThumb({ workspace, candidate }: { workspace: string; candidate: BaselineCandidate }) {
-  const file = useEngineFile(workspace, baselineSourcePreviewPath(candidate), "blob");
+  const file = useEngineFile(workspace, candidate.imagePath, "blob");
   return (
     <span className="baseline-thumb" aria-hidden="true">
       {file.url ? <img src={file.url} alt="" /> : <ImageIcon size={16} strokeWidth={1.75} />}
@@ -44,12 +44,12 @@ export function BaselineReviewBody({ review }: { review: BaselineReview }) {
     <div className="baseline-review">
       <div className="baseline-summary">
         <p className="case-muted-line">用例 <code>{review.path}</code></p>
-        <p className="case-muted-line">运行 {review.runId || "无"} · 步骤 {review.step || "—"} · 设备 {review.deviceText}</p>
+        <p className="case-muted-line">{review.sourceText}</p>
         <p className="case-muted-line">{review.selected ? `候选档位 ${review.profileText}` : review.profileText}</p>
         <p className="case-muted-line">候选截图仅保存到暂存区，审核发布后才会参与回归比对。</p>
       </div>
       <BaselinePreview workspace={review.workspace} path={review.previewPath} caption={review.previewCaption} />
-      {review.cropNote && <p className="case-muted-line">组件候选发布的是裁切区域，这里预览运行步骤的完整截图。</p>}
+      {review.cropNote && <p className="case-muted-line">已按组件范围裁切，发布时使用上图。</p>}
       {review.error && <p className="case-error-text" role="alert">{review.error}</p>}
 
       <section className="baseline-section">
@@ -119,6 +119,7 @@ export function BaselineReviewBody({ review }: { review: BaselineReview }) {
                 type="button"
                 role="option"
                 aria-selected={selectedRow}
+                disabled={Boolean(review.busy)}
                 className={"ui-list-row baseline-candidate" + (selectedRow ? " is-selected" : "")}
                 onClick={() => review.selectCandidate(id)}
               >
@@ -128,7 +129,7 @@ export function BaselineReviewBody({ review }: { review: BaselineReview }) {
                     <Badge tone={status.tone}>{status.label}</Badge>
                     <code>{candidate.profileKey || "无档位"}</code>
                   </span>
-                  <span>步骤 {candidate.source?.step ?? "—"} · {candidate.source?.deviceId || "未知设备"}</span>
+                  <span>{candidate.source?.runId} · 步骤 {candidate.source?.step ?? "—"} · {candidate.source?.deviceId || "未知设备"}</span>
                   <span>{baselineDiffText(candidate.diff)}</span>
                   <code>{candidate.baselineRef || candidate.baselineDir || "默认位置"}</code>
                 </span>

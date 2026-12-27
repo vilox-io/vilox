@@ -77,6 +77,12 @@ vilox --workspace WORKSPACE_ID plugin invoke --json '{
 
 插件通过 `actions[].ui` 使用宿主提供的界面。用户可在插件列表打开独立页，将常用页面固定到左侧栏。固定状态按浏览器和工作区保存。多个操作共用一个插件菜单，安装插件不会自动新增导航项。上下文动作在用户当前页面打开表单。
 
+`vilox plugin check .` 保留原清单，`check` 中的 `productVersion`、`sdkRequirement`、`protocolVersion`、`protocolCompatible` 分别来自当前 CLI、可选的 go.mod 根模块依赖、宿主协议及其与 `minProtocol` 的兼容判断。插件独立维护 `version`。共享包变化时按实际导入更新受影响插件的 vendor，逐个检查差异并升版。同版异包仍会产生冲突。
+
+按动作 ID 查看 `check.actions` 下的 `authorFields`、`requiredAuthorFields`、`hostFields` 和 `output`。完整输入约束见原动作的 `input`。把下游必读的结果键写进 `output.properties` 与 `output.required`。省略输出 schema 时仍须返回一个 JSON 对象。声明检查能发现缺少命令引用，实际处理函数和结果还需调用验证。
+
+宿主在输入校验前填入已声明的 `device` 和已绑定的 protobuf 资源 `descriptorBase64`。设备端点在动作的 `deviceEndpoints` 中声明，例如 `[{"name":"service","protocol":"tcp","port":8080}]`。直接调用时在顶层提供 `deviceId`、`appId`，用例沿用运行时的设备与冻结绑定。宿主移除调用者提供的 `endpoints`，校验通过后再注入实际端点。处理函数用 `plugin.EndpointAddress(input, "service")` 读取当次地址，调用结束时由宿主释放。
+
 以下是一个动作声明。对应命令 `hello` 需要在清单的 `commands` 中声明。
 
 ```json
@@ -172,32 +178,22 @@ vilox --workspace WORKSPACE_ID plugin invoke --json '{
 
 ```go
 func main() {
-    if len(os.Args) > 1 && os.Args[1] == "descriptor" {
-        if err := runDescriptor(os.Args[2:]); err != nil {
-            reportError(err)
+    commands := plugin.Commands{"echo": echo, "greet user": greetUser}
+    plugin.Main(func(ctx context.Context) error {
+        args := os.Args[1:]
+        if len(args) > 0 && args[0] == "descriptor" {
+            return runDescriptor(args[1:])
         }
-        return
-    }
-    plugin.Commands{
-        "echo":       echo,
-        "greet user": greetUser,
-    }.Main()
-}
-
-func reportError(err error) {
-    var code plugin.ErrorCode
-    if errors.As(err, &code) {
-        fmt.Fprintln(os.Stderr, "VILOX_PLUGIN_ERROR="+string(code))
-    } else {
-        fmt.Fprintln(os.Stderr, err)
-    }
-    os.Exit(1)
+        return commands.Run(ctx, args, os.Stdin, os.Stdout)
+    })
 }
 ```
 
 `runDescriptor` 自行解析 `--commit <sha>`，把对应描述符文件的 Engine 可读路径作为 `{"file":"<path>"}` 写到 stdout。多词 `descriptor` 命令先按顺序匹配全部声明词再解析选项。完整可运行示例见 [sdk/plugin/README.md](../sdk/plugin/README.md)。
 
-插件 handler 返回 `plugin.ErrorCode("<CODE>")` 或包裹它的错误时，`Commands.Main` 会向 stderr 写出唯一一行 `VILOX_PLUGIN_ERROR=<CODE>` 并以状态 1 退出，普通错误则写出错误文本。Engine 会在插件进程以非零状态退出时检查捕获的 stderr，只有在完整 stderr 完全匹配 `^VILOX_PLUGIN_ERROR=([A-Z][A-Z0-9_]{1,95})\n?$` 时才识别该插件代码。代码需以大写字母开头，仅含大写字母、数字和下划线，长度 2 到 96 个字符。处理 `ErrorCode` 时不要写出其他 stderr 输出。匹配成功后，Engine 的公开错误码仍是通用子进程失败码（例如 `PLUGIN_COMMAND_EXECUTION_FAILED`），插件代码作为其详情返回。出现任何额外 stderr 字节（包括额外诊断行）时 Engine 不会识别该代码，只报告通用执行失败码，stderr 超出 64 KiB 捕获上限时则报告截断错误码。自定义的 `descriptor` 或 JSONL 分发若需报告 `ErrorCode`，必须自行写出同样的唯一 stderr 行并以非零状态退出。
+普通命令可用 `plugin.CheckFields(input, "name")` 严格检查顶层键名，字段类型与必填值由处理函数校验。需要更小的限额时调用 `commands.RunWithLimits(ctx, args, os.Stdin, os.Stdout, plugin.Limits{InputBytes: 4 << 20})`。限额为零时使用协议上限，输出计入行尾换行符。
+
+`Commands.Main` 和 `plugin.Main` 共用信号取消、退出状态和错误处理。处理函数应响应 `ctx.Done()`，JSONL 循环写出终态后立即退出。返回 `plugin.ErrorCode("<CODE>")` 或包裹它的错误时，SDK 向 stderr 写出唯一一行 `VILOX_PLUGIN_ERROR=<CODE>` 并以状态 1 退出，普通错误则写出错误文本。Engine 会在插件进程以非零状态退出时检查捕获的 stderr，只有在完整 stderr 完全匹配 `^VILOX_PLUGIN_ERROR=([A-Z][A-Z0-9_]{1,95})\n?$` 时才识别该插件代码。代码需以大写字母开头，仅含大写字母、数字和下划线，长度 2 到 96 个字符。匹配成功后，Engine 的公开错误码仍是通用子进程失败码（例如 `PLUGIN_COMMAND_EXECUTION_FAILED`），插件代码作为其详情返回。出现任何额外 stderr 字节（包括额外诊断行）时 Engine 只报告通用执行失败码，stderr 超出 64 KiB 捕获上限时则报告截断错误码。
 
 ### `sources[]`
 

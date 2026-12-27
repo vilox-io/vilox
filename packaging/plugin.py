@@ -7,7 +7,6 @@ from pathlib import Path
 import argparse
 import asyncio
 import ctypes
-import hashlib
 import importlib.util
 import json
 import os
@@ -17,12 +16,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from device_runtime import integrate, device_root
 import uuid
-from plugin_licenses import supplement_license
+
+from device_runtime import integrate, select_device
 from local_signing import (cli_signing_subject, require_idle, require_local_update, require_signature_update,
                            runtime_signing, sign_binaries, signing_selection, verify_binaries)
-from source_licenses import local_go_module
+from sbom import COMMANDS, inventory, read_json, verify_inventory
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location('vilox_sources', ROOT / 'scripts/source-manifest.py')
@@ -40,105 +39,13 @@ if sys.platform == 'darwin':
                  'native/harmony/entry-default-unsigned.hap', 'native/harmony/entry-ohosTest-unsigned.hap')
 
 
-
-
-def digest(path):
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
-
-
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
 
 
-def read_json(path):
-    def unique_object(pairs):
-        value = {}
-        for key, item in pairs:
-            if key in value:
-                raise SystemExit('Duplicate JSON key in plugin material')
-            value[key] = item
-        return value
-    return json.loads(path.read_text(), object_pairs_hook=unique_object)
-
-
 def run(command, **kwargs):
     subprocess.run([str(item) for item in command], check=True, **kwargs)
-
-
-def inventory(runtime, host_source, frontend, source_root):
-    """Inventory the actual Go and production npm inputs bundled by this command."""
-    compliance = runtime / 'compliance'
-    licenses = compliance / 'licenses'
-    licenses.mkdir(parents=True)
-    components, unresolved = [], []
-
-    def observe(name, version, source, kind, declared='unknown', documents=None):
-        texts = []
-        candidates = documents if documents is not None else [source] if source.is_file() else sorted(source.iterdir()) if source.is_dir() else []
-        for path in candidates:
-            if path.is_file() and (documents is not None or source.is_file() or path.name.lower().startswith(('license', 'licence', 'copying', 'notice'))):
-                identity = digest(path)
-                if not (licenses / identity).exists():
-                    shutil.copy2(path, licenses / identity)
-                texts.append({'name': path.name, 'sha256': identity, 'path': 'licenses/' + identity})
-        supplement_error = None
-        if not texts:
-            try:
-                supplement = supplement_license(name, version, ROOT / '.checks/plugin-delivery-license-cache')
-                if supplement is not None:
-                    path, provenance = supplement
-                    identity = provenance['sha256']
-                    if not (licenses / identity).exists(): shutil.copy2(path, licenses / identity)
-                    texts.append({'name': 'upstream LICENSE', 'sha256': identity,
-                                  'path': 'licenses/' + identity, 'provenance': provenance})
-            except Exception as error:
-                supplement_error = type(error).__name__
-        if not texts:
-            unresolved.append({'name': name, 'version': version, 'reason': 'no verified license text',
-                               'supplementError': supplement_error})
-        components.append({'name': name, 'version': version, 'kind': kind,
-                           'declaredLicense': declared, 'observedLicenseFiles': texts})
-
-    raw = subprocess.check_output(['go', 'list', '-deps', '-json', './cmd/vilox-engine', './cmd/vilox', './cmd/vilox-ios-webinspector'], cwd=host_source, text=True)
-    decoder, offset, modules = json.JSONDecoder(), 0, {}
-    while offset < len(raw):
-        while offset < len(raw) and raw[offset].isspace():
-            offset += 1
-        if offset == len(raw):
-            break
-        package, offset = decoder.raw_decode(raw, offset)
-        module = package.get('Module')
-        if module and not module.get('Main'):
-            selected = modules.setdefault(module['Path'], module)
-            selected.setdefault('_sources', set()).update(str(Path(package['Dir']) / name) for name in package.get('GoFiles', []) + package.get('CgoFiles', []))
-    for name, module in sorted(modules.items()):
-        owned = local_go_module(module, host_source, ROOT, ROOT / '.checks/plugin-delivery-license-cache',
-                                source_root=source_root)
-        if owned:
-            observe(name, module.get('Version', ''), Path(module['Dir']), owned['kind'], owned['declaredLicense'], owned['documents'])
-            components[-1]['sourceProvenance'] = owned['sourceProvenance']
-        else:
-            observe(name, module.get('Version', ''), Path(module.get('Dir', '/__missing_module__')), 'go-module')
-    for root, kind in [(runtime / 'worker', 'npm-production'), (frontend, 'npm-web')]:
-        lock = read_json(root / 'package-lock.json')
-        for relative, metadata in sorted(lock['packages'].items()):
-            if not relative.startswith('node_modules/') or metadata.get('dev'):
-                continue
-            path = root / relative
-            if metadata.get('optional') and not (path / 'package.json').is_file():
-                continue
-            package = read_json(path / 'package.json')
-            observe(package['name'], package['version'], path, kind, package.get('license', 'unknown'))
-    observe('node', json.loads((ROOT / 'packaging/node-runtime.lock.json').read_text())['version'], runtime / 'node', 'bundled-node')
-    observe('scrcpy-server', '5.0.1', ROOT / 'third_party/scrcpy', 'source-built-preview', 'Apache-2.0')
-    observe('ios-event-bridge', 'pinned source adaptation', ROOT / 'third_party/ios-events.LICENSE', 'source-template', 'BSD-3-Clause')
-    write_json(compliance / 'sbom.json', {'format': 'Vilox plugin component inventory 1.0',
-               'components': components, 'unresolved': unresolved, 'redistributionApproved': False,
-               'notes': ['Observed license texts and locked versions; no legal clearance is inferred.',
-                         'Source native templates and the exact preview/Android artifacts are listed in the runtime manifest.']})
-    (compliance / 'NOTICE.txt').write_text((ROOT / 'NOTICE').read_text() + '\nSee sbom.json and licenses/ for the actual plugin runtime dependencies.\n')
 
 
 def candidate_identity(output):
@@ -169,7 +76,7 @@ def candidate_identity(output):
         version, build_id, installation_id = runtime_identity(manifest)
         if (not isinstance(receipt, dict) or receipt.get('status') != 'built'
                 or receipt.get('developmentSigningPerformed', False) is not signed
-                or receipt.get('plugin') != str(plugin) or receipt.get('buildId') != build_id
+                or receipt.get('plugin') != os.path.abspath(plugin) or receipt.get('buildId') != build_id
                 or receipt.get('version') != version or installation_id
                 or not isinstance(metadata, dict) or metadata.get('name') != 'vilox'
                 or metadata.get('version') != version):
@@ -198,7 +105,10 @@ def publish_candidate(stage, output, previous):
         raise OSError(code, os.strerror(code), output)
 
 
-def build(output, sign_identity=None, unsigned=False, without_ios_physical=False):
+def build(output, sign_identity=None, unsigned=False, without_ios_physical=False, release=False):
+    if release and without_ios_physical:
+        raise SystemExit('Release builds require the physical iOS Runner')
+    device = select_device(release=release)
     selection = signing_selection(sign_identity, unsigned)
     output = output.absolute()
     previous = candidate_identity(output)
@@ -209,13 +119,13 @@ def build(output, sign_identity=None, unsigned=False, without_ios_physical=False
         run(['python3', ROOT / 'contracts/generate.py', '--check'], cwd=ROOT)
         with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as work:
             verified, receipt = _build_plugin(stage, Path(work), uuid.uuid4().hex, selection,
-                                              sign_identity, without_ios_physical, output / 'plugin')
+                                              sign_identity, without_ios_physical, output / 'plugin', device)
         publish_candidate(stage, output, previous)
     print(json.dumps(verified))
     print(json.dumps(receipt))
 
 
-def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_physical, destination):
+def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_physical, destination, device):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     plugin.mkdir()
@@ -235,13 +145,15 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     shutil.copy2(ROOT / 'NOTICE', work / 'NOTICE')
     host = work / 'engine'
     shutil.copytree(ROOT / 'engine', host, ignore=IGNORED)
-    harmony_template = integrate(work, host, runtime, without_ios_physical)
+    source, _ = device
+    harmony_template = integrate(work, host, runtime, without_ios_physical, device)
     (runtime / 'bin').mkdir(parents=True)
-    for name in ['vilox-engine', 'vilox'] + (['vilox-ios-webinspector'] if sys.platform == 'darwin' else []):
+    for name in COMMANDS:
         command = ['go', 'build', '-trimpath']
         if name == 'vilox':
             command += ['-ldflags', '-X main.buildVersion=' + version]
-        run(command + ['-o', runtime / 'bin' / name, './cmd/' + name], cwd=host)
+        run(command + ['-o', runtime / 'bin' / name, './cmd/' + name], cwd=host,
+            env=dict(os.environ, GOWORK='off'))
     if sign_identity:
         signed = sign_binaries(runtime / 'bin', sign_identity)
         for item in signed:
@@ -282,15 +194,15 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     for name in ['package.json', 'package-lock.json']:
         shutil.copy2(worker / name, runtime / 'worker' / name)
     shutil.copy2(harmony_template, runtime / 'web/vilox-harmony.zip')
-    inventory(runtime, host, frontend, work)
+    inventory(runtime / 'compliance', work, runtime / 'worker', frontend, runtime / 'node', source, runtime)
     files = {p.relative_to(runtime).as_posix(): {'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file() and p.name != '.DS_Store'}
     write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'], 'buildId': build_id,
                'development': True, 'nodeVersion': node_version,
                'missing': [], 'files': files})
     configure_entry(plugin, runtime)
-    executor_version = dict(line.split('=', 1) for line in (device_root() / 'device/android/app/executor-version.properties').read_text().splitlines())
-    verified = verify(plugin, emit=False)
+    executor_version = dict(line.split('=', 1) for line in (source / 'device/android/app/executor-version.properties').read_text().splitlines())
+    verified = verify(plugin, staged=True)
     # Verification executes the staged CLI. Only the published paths belong
     # in the MCP entry, installation record and both build receipts.
     command = configure_entry(plugin, runtime, published_runtime=destination / 'runtime')
@@ -392,7 +304,7 @@ async def probe_mcp(command, cwd):
     return responses
 
 
-def verify(plugin, *, emit=True):
+def verify(plugin, *, staged=False):
     if plugin.is_symlink() or (plugin / 'runtime').is_symlink():
         raise SystemExit('Plugin root/runtime must not be a symlink')
     plugin = plugin.resolve()
@@ -405,6 +317,8 @@ def verify(plugin, *, emit=True):
         raise SystemExit('Plugin/runtime metadata mismatch')
     bundled_runtime = plugin / 'runtime'
     verify_runtime(bundled_runtime, manifest)
+    if not staged:
+        verify_inventory(lambda name: (bundled_runtime / name).read_bytes(), plugin)
     # Installation validates one immutable artifact, even while another source
     # revision is being developed in this checkout.
     bundled_schema_path = bundled_runtime / 'worker/dist/generated/schema.json'
@@ -452,7 +366,7 @@ def verify(plugin, *, emit=True):
                'runtimeFiles': len(manifest['files']),
                'mcp': command, 'bootstrapTools': sorted(tools), 'localSigning': signing,
                'studioStarted': False}
-    if emit:
+    if not staged:
         print(json.dumps(receipt))
     return receipt
 
@@ -568,6 +482,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     item = sub.add_parser('build'); item.add_argument('--output', type=Path, required=True)
+    item.add_argument('--release', action='store_true', help='require GOWORK=off and the pinned signed Device Runtime')
     signing = item.add_mutually_exclusive_group(required=True)
     signing.add_argument('--sign-identity', help='explicit local Apple signing identity; no account changes or notarization')
     signing.add_argument('--unsigned', action='store_true', help='explicit unsigned development candidate; cannot replace an existing certificate-backed identity')
@@ -581,7 +496,7 @@ def main():
     args = parser.parse_args()
     if args.action == 'build':
         build(args.output, args.sign_identity, unsigned=args.unsigned,
-              without_ios_physical=args.without_ios_physical)
+              without_ios_physical=args.without_ios_physical, release=args.release)
     elif args.action == 'verify': verify(args.plugin)
     elif args.action == 'install': install(args.plugin, args.destination)
     elif args.action == 'install-cli': install_cli(args.plugin, args.destination)

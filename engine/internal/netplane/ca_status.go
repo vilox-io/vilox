@@ -1,23 +1,18 @@
 package netplane
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/store"
 
 	_ "modernc.org/sqlite"
 )
-
-const androidUserCAStore = "/data/misc/user/0/cacerts-added"
 
 // CAReadiness reports whether the device trust store holds the Vilox CA.
 //
@@ -36,7 +31,20 @@ func (n *Netplane) CAReadiness(ctx context.Context, device contracts.Device) con
 	}
 	switch device.Platform {
 	case "android":
-		return androidCAReadiness(ctx, device, ca)
+		probe, ok := n.proxyProvider(device.Platform).(interface {
+			DeviceCAInstalled(context.Context, contracts.Device, []byte) (bool, error)
+		})
+		if !ok {
+			return caReadiness("unknown", "ANDROID_CA_STORE_NOT_READABLE: platform probe unavailable")
+		}
+		installed, err := probe.DeviceCAInstalled(ctx, device, ca.PEM)
+		if err != nil {
+			return caReadiness("unknown", "ANDROID_CA_STORE_NOT_READABLE: "+err.Error())
+		}
+		if !installed {
+			return caReadiness("needs_setup", "CA_NOT_INSTALLED: current Android user does not trust the Vilox CA")
+		}
+		return caReadiness("ready", "CA_INSTALLED: current Android user's store contains the Vilox CA")
 	case "ios":
 		if device.Kind == "simulator" {
 			return iosSimulatorCAReadiness(ctx, device, ca)
@@ -46,39 +54,6 @@ func (n *Netplane) CAReadiness(ctx context.Context, device contracts.Device) con
 		return caReadiness("unknown", "HARMONY_TRUST_STORE_NOT_QUERYABLE: cert manager query is system-only")
 	}
 	return caReadiness("unknown", "PLATFORM_TRUST_STORE_NOT_QUERYABLE")
-}
-
-func androidCAReadiness(ctx context.Context, device contracts.Device, ca *CA) contracts.Readiness {
-	if device.DebugTarget == "" {
-		return caReadiness("unknown", "ANDROID_DEBUG_TARGET_UNAVAILABLE")
-	}
-	identity, err := adbOutput(ctx, device.DebugTarget, "shell", "id")
-	if err != nil || !strings.HasPrefix(strings.TrimSpace(string(identity)), "uid=0") {
-		return caReadiness("unknown", "ANDROID_CA_STORE_NOT_READABLE: adb shell is not root")
-	}
-	name := androidCAName(ca.Cert)
-	script := "if [ -d " + androidUserCAStore + " ]; then ls -1 " + androidUserCAStore + " || echo __UNREADABLE__; else echo __MISSING__; fi"
-	listing, err := adbOutput(ctx, device.DebugTarget, "shell", script)
-	if err != nil {
-		return caReadiness("unknown", "ANDROID_CA_STORE_NOT_READABLE: "+err.Error())
-	}
-	entries := strings.Fields(string(listing))
-	switch {
-	case slices.Contains(entries, "__MISSING__"):
-		return caReadiness("needs_setup", "CA_NOT_INSTALLED: Android user CA store does not exist")
-	case slices.Contains(entries, "__UNREADABLE__"):
-		return caReadiness("unknown", "ANDROID_CA_STORE_NOT_READABLE: user CA store listing failed")
-	case !slices.Contains(entries, name):
-		return caReadiness("needs_setup", "CA_NOT_INSTALLED: no certificate at "+name)
-	}
-	content, err := adbOutput(ctx, device.DebugTarget, "shell", "cat", androidUserCAStore+"/"+name)
-	if err != nil {
-		return caReadiness("unknown", "ANDROID_CA_STORE_NOT_READABLE: "+err.Error())
-	}
-	if !bytes.Equal(content, ca.PEM) {
-		return caReadiness("needs_setup", "CA_NOT_INSTALLED: "+name+" holds a different certificate")
-	}
-	return caReadiness("ready", "CA_INSTALLED: "+androidUserCAStore+"/"+name)
 }
 
 func iosSimulatorCAReadiness(ctx context.Context, device contracts.Device, ca *CA) contracts.Readiness {

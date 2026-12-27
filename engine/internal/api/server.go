@@ -53,8 +53,6 @@ type Server struct {
 	// paths never close between the two processes. Nil on a cold start.
 	Inherited         *InheritedListeners
 	notAccepting      atomic.Bool
-	handoverMu        sync.Mutex
-	handoverOpen      bool
 	captureSessionsMu sync.Mutex
 	captureSessions   map[string]string
 	listenersMu       sync.Mutex
@@ -95,41 +93,18 @@ func (s *Server) HandOff() {
 
 func (s *Server) HandedOff() bool { return s.notAccepting.Load() }
 
-// FreezeAdmission refuses new process-owned device and execution state while
-// one handover attempt proves its successor. Without this the quiet check is
-// only a snapshot: a run admitted during the spawn would be cut by the drain
-// it never consented to. Reads and unrelated settings stay admitted; runtime
-// operations stay admitted so status and stop remain observable. A failed
-// attempt must thaw admission exactly once.
-func (s *Server) FreezeAdmission() {
-	s.handoverMu.Lock()
-	s.handoverOpen = true
-	s.handoverMu.Unlock()
-}
-
-func (s *Server) ThawAdmission() {
-	s.handoverMu.Lock()
-	s.handoverOpen = false
-	s.handoverMu.Unlock()
-}
-
-func (s *Server) AdmissionFrozen() bool {
-	s.handoverMu.Lock()
-	defer s.handoverMu.Unlock()
-	return s.handoverOpen
-}
-
-// blocksHandover is the narrow set of methods whose success would create
-// process-owned device or execution state that cannot migrate. Configuration
-// writes do not block: they are durable state the successor reads too.
-func blocksHandover(method string) bool {
-	switch method {
-	case "device.prepare", "device.act", "capture.start", "case.record.start", "capture.ca", "app.install", "app.uninstall", "run.start", "run.rerun", "run.import", "task.start", "plugin.invoke":
-		return true
-	case "agent.create", "agent.message", "agent.demonstrate", "agent.localInput", "agent.step", "agent.approve":
-		return true
+// RPCs and Agent tools reject new process-owned work while the successor
+// starts. StartFiles also checks the freeze when reserving the workspace.
+func (s *Server) blocksHandover(method string) bool {
+	if s.Orchestrator == nil {
+		return false
 	}
-	return false
+	switch method {
+	case "device.prepare", "device.act", "capture.start", "case.record.start", "capture.ca", "app.install", "app.uninstall",
+		"run.start", "run.rerun", "case.qualify", "run.import", "task.start", "plugin.invoke":
+		return s.Orchestrator.AdmissionFrozen()
+	}
+	return backgroundAgentTurn(method) && s.Orchestrator.AdmissionFrozen()
 }
 
 // Listener is the serving socket — restricted, or the operator one when

@@ -310,7 +310,7 @@ func (n *Netplane) enableMacSystemProxy(ctx context.Context, device *captureDevi
 	if err != nil {
 		return err
 	}
-	return n.prepareMacBypassLocked(ctx, device, nil)
+	return n.prepareMacBypassLocked(ctx, device, "", nil)
 }
 
 // A disabled setting is not in effect, so its leftover endpoint (networksetup
@@ -486,5 +486,6 @@ func ownedUpstream() (systemProxyPolicy, bool) {
 		socks:              socks,
 		ownedSocksSnapshot: socks != nil,
 		exceptions:         macProxyOwned.snapshot.Exceptions,
+		bypass:             macProxyOwned.snapshot.Bypass,
 	}, true
 }

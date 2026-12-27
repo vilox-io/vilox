@@ -334,17 +334,7 @@ func inferWorkspaceFromCases(ctx context.Context, c *client.Client, paths []stri
 }
 
 func methodRequiresWorkspace(method string) bool {
-	info, exists := contracts.Methods[method]
-	if !exists {
-		return true
-	}
-	if strings.HasPrefix(method, "plugin.account.") && method != "plugin.account.bind" {
-		return false
-	}
-	if strings.HasPrefix(method, "catalog.") || strings.HasPrefix(method, "plugin.") || strings.HasPrefix(method, "model.") {
-		return true
-	}
-	return info.Workspace == "required"
+	return method == "exec" || contracts.Methods[method].Workspace == "required"
 }
 
 func methodUsesCasePaths(method string) bool {

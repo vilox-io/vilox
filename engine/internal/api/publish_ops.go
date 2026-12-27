@@ -16,14 +16,14 @@ import (
 )
 
 func (s *workspaceCatalog) publishPreview(ctx context.Context, workspace string, ref contracts.CatalogEntryRef, targetID, localPath string, reviewed *contracts.PublishPreview) (publish.Preview, error) {
-	if ref.Kind == "case" && targetID == "" {
-		targetID = s.sources.caseSource()
+	if targetID == "" {
+		targetID = ref.SourceID
+		if ref.Kind == "case" {
+			targetID = s.sources.caseSource()
+		}
 		if targetID == "" {
 			return publish.Preview{}, errors.New("PUBLISH_TARGET_SOURCE_REQUIRED")
 		}
-	}
-	if targetID == "" {
-		targetID = ref.SourceID
 	}
 	source, exists := s.sources.source(targetID)
 	if !exists {
@@ -102,7 +102,7 @@ func (s *workspaceCatalog) packagePublishInput(ctx context.Context, ref contract
 		}
 		switch entry.Kind {
 		case "plugin":
-			return publish.PluginDirectoryInput(entry.EntryID, entry.PackageRoot)
+			return publish.PluginDirectoryInput(ctx, entry)
 		case "resource":
 			return publish.ResourceInput(entry.EntryID, entry.Asset)
 		default:
@@ -139,6 +139,9 @@ func (s *workspaceCatalog) workspaceCasePublishInput(ctx context.Context, worksp
 		ID:           entryID,
 		App:          manifest.App,
 		Dependencies: manifest.Dependencies,
+		InspectReplay: func(file string, source []byte) (contracts.ReplayInputs, error) {
+			return s.Orchestrator.Workers.InspectReplay(ctx, file, source)
+		},
 	})
 	if err != nil {
 		return publish.Input{}, nil, err

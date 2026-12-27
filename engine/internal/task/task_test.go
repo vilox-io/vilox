@@ -282,7 +282,7 @@ func TestResolvePlanChecksRetainsRejectedCandidates(t *testing.T) {
 	}
 }
 
-func TestResolvePlanChecksIgnoresRepeatDecisionsForAdjudicatedCandidates(t *testing.T) {
+func TestResolvePlanChecksRequiresMatchingRepeatDecisions(t *testing.T) {
 	decided := PlanCheck{CheckID: "p1.c1", ObservationID: "obs-native", NodeRef: 1, Condition: "text", Expected: "已定", Status: "accepted"}
 	rejected := PlanCheck{CheckID: "p1.c2", ObservationID: "obs-native", NodeRef: 3, Condition: "checked", Expected: false, Status: "rejected"}
 	point := &Point{ID: "p1", Checks: []PlanCheck{decided, rejected}}
@@ -303,8 +303,8 @@ func TestResolvePlanChecksIgnoresRepeatDecisionsForAdjudicatedCandidates(t *test
 	}
 	// A contradictory retry does not rewrite the persisted adjudication either.
 	err = resolvePlanChecks(point, pointConfirmation{RejectedChecks: []string{"p1.c1"}})
-	if err != nil {
-		t.Fatalf("contradictory retry rejected: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "TASK_CHECK_CONFIRMATION_CONFLICT") {
+		t.Fatalf("expected conflicting decision to fail: %v", err)
 	}
 	if point.Checks[0].Status != "accepted" {
 		t.Fatalf("contradictory decision mutated status: %#v", point.Checks[0])
@@ -520,11 +520,12 @@ func probeTask() Task {
 		Status:  StatusPlanned,
 		Devices: []string{"dev1"},
 		Points: []Point{{
-			ID:    "p1",
-			Text:  "点",
-			Basis: &Basis{Type: "knowledge", Ref: "kb-1"},
-			Cases: []string{"cases/probe.vilox.ts"},
-			New:   true,
+			ID:       "p1",
+			Text:     "点",
+			Basis:    &Basis{Type: "knowledge", Ref: "kb-1", Excerpt: "订单创建成功"},
+			Expected: "订单创建成功",
+			Cases:    []string{"cases/probe.vilox.ts"},
+			New:      true,
 		}},
 	}
 }

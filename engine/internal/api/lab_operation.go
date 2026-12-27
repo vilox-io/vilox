@@ -241,7 +241,7 @@ func (s *Server) labInstall(ctx context.Context, p authz.Principal, r contracts.
 
 func labInstallResult(workspace contracts.Workspace, entries map[string]labInstalledPlatform, version, tag string) contracts.LabInstallResult {
 	return contracts.LabInstallResult{
-		Workspace: workspace,
+		Workspace: workspaceObjects(workspace),
 		Version:   version,
 		Tag:       tag,
 		Platforms: canonicalLabPlatforms(entries),

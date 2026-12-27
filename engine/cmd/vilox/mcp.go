@@ -17,16 +17,17 @@ import (
 	"github.com/vilox-io/vilox-device/errs"
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/mcpserver"
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
-func mcpCommand(input io.Reader, output io.Writer, root, socket string, stateExplicit bool, args []string) int {
+func mcpCommand(input io.Reader, output io.Writer, launch runtimecontrol.Launch, args []string) int {
 	if len(args) != 0 {
 		return usageError("vilox mcp (stdio MCP server, no arguments)")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return serveMCPContext(ctx, input, output, func(ctx context.Context) (*client.Client, error) {
-		engine, err := connectEngineContext(ctx, root, socket, stateExplicit, true)
+		engine, err := connectEngineContext(ctx, launch, true)
 		if err != nil {
 			return nil, err
 		}

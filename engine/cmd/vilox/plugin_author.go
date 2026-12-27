@@ -15,6 +15,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"golang.org/x/mod/modfile"
 )
 
 const (
@@ -42,7 +43,14 @@ func main() {
 }
 
 func hello(_ context.Context, input plugin.Object) (plugin.Object, error) {
-	name, _ := input["name"].(string)
+	if err := plugin.CheckFields(input, "name"); err != nil {
+		return nil, err
+	}
+	raw, present := input["name"]
+	name, ok := raw.(string)
+	if present && !ok {
+		return nil, plugin.ErrorCode("PLUGIN_COMMAND_INPUT_INVALID")
+	}
 	if name == "" {
 		name = "Vilox"
 	}
@@ -55,7 +63,7 @@ var pluginAuthorHelpEntries = []struct {
 	text string
 }{
 	{"plugin create", pluginAuthorCreateUsage + "\n  Create a Go plugin scaffold with plugin.json, go.mod, and main.go. Runs locally; never starts the Engine.\n"},
-	{"plugin check", pluginAuthorCheckUsage + "\n  Validate a Go plugin source package manifest before compilation. Runs locally; never starts the Engine.\n"},
+	{"plugin check", pluginAuthorCheckUsage + "\n  Validate a source manifest and show versions, caller fields, host injection and result schemas. Runs locally; never starts the Engine.\n"},
 	{"plugin build", pluginAuthorBuildUsage + "\n  Compile a vendored Go plugin with GOWORK=off and print the installable package directory. Runs locally; never starts the Engine.\n"},
 }
 
@@ -73,11 +81,20 @@ type pluginCreateOptions struct {
 }
 
 type pluginAuthorResult struct {
-	Root    string   `json:"root"`
-	Files   []string `json:"files,omitempty"`
-	Next    string   `json:"next,omitempty"`
-	Package string   `json:"package,omitempty"`
+	Root    string             `json:"root"`
+	Files   []string           `json:"files,omitempty"`
+	Next    string             `json:"next,omitempty"`
+	Package string             `json:"package,omitempty"`
+	Check   *pluginSourceCheck `json:"check,omitempty"`
 	extensions.Manifest
+}
+
+type pluginSourceCheck struct {
+	ProductVersion     string                               `json:"productVersion"`
+	SDKRequirement     string                               `json:"sdkRequirement,omitempty"`
+	ProtocolVersion    string                               `json:"protocolVersion"`
+	ProtocolCompatible bool                                 `json:"protocolCompatible"`
+	Actions            map[string]extensions.ActionContract `json:"actions"`
 }
 
 func pluginAuthorSubcommand(name string) bool {
@@ -293,7 +310,35 @@ func pluginCheckCommand(args []string) int {
 	if err != nil {
 		return pluginAuthorFailure(err)
 	}
-	return writePluginAuthorResult(pluginAuthorResult{Root: root, Manifest: manifest})
+	check := &pluginSourceCheck{
+		ProductVersion:     buildVersion,
+		ProtocolVersion:    contracts.ProtocolVersion,
+		ProtocolCompatible: extensions.ProtocolCompatible(contracts.ProtocolVersion, manifest.MinProtocol),
+		Actions:            make(map[string]extensions.ActionContract, len(manifest.Actions)),
+	}
+	for _, action := range manifest.Actions {
+		contract, err := action.Contract()
+		if err != nil {
+			return pluginAuthorFailure(fmt.Errorf("%w: %s", err, action.ID))
+		}
+		check.Actions[action.ID] = contract
+	}
+	// A manifest can also describe a standalone executable with no Go module.
+	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err == nil {
+		module, err := modfile.ParseLax("go.mod", data, nil)
+		if err != nil {
+			return pluginAuthorFailure(fmt.Errorf("PLUGIN_GO_MOD_INVALID: %w", err))
+		}
+		for _, dependency := range module.Require {
+			if dependency.Mod.Path == "github.com/vilox-io/vilox" {
+				check.SDKRequirement = dependency.Mod.Version
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return pluginAuthorFailure(err)
+	}
+	return writePluginAuthorResult(pluginAuthorResult{Root: root, Manifest: manifest, Check: check})
 }
 
 func pluginBuildCommand(root string, args []string) int {
