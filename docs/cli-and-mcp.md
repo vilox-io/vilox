@@ -118,7 +118,7 @@ MCP 在 `vilox_run` 工具中选择 `preflight` 或 `triage`，参数放入 `par
 {"action":"triage","workspaceId":"WORKSPACE_ID","params":{"runId":"RUN_ID","cellId":"CASE_ID/DEVICE_ID","attempt":1}}
 ```
 
-历史对照要求同一用例和设备、相同应用来源和已记录的构建或提交、相同运行时及环境配置，并且参照格每次执行都通过。缺少依据时，`comparison.reason` 会说明原因。结构化事实中仅保留简短数字、布尔值和标准计数，详细内容可查看归档步骤。
+历史对照要求同一用例和设备、相同的归档输入清单与文件摘要、相同应用来源和已记录的构建或提交、相同运行时及环境配置，并且参照格每次执行都通过。缺少依据时，`comparison.reason` 会说明原因。结构化事实中仅保留简短数字、布尔值和标准计数，详细内容可查看归档步骤。
 
 ### 诊断运行耗时
 

@@ -22,37 +22,52 @@ func (o *Orchestrator) DiagnoseFileRun(ctx context.Context, workspace, runID str
 	return diagnoseRun(ctx, w.Root, run)
 }
 
-// A group is scoped to one frozen run. A shared symptom does not establish
-// a common cause. With no step evidence, keep unrelated cases separate.
+// Group only within one immutable run. The same observed target and verdict
+// can occur in different files. Keep ungrounded failures local to their case.
 type diagnosisKey struct {
-	status, category, code, action, assertion, expected, actual   string
-	step                                                          int64
-	source, summary, gaps, effect, previousAction, previousEffect string
-	author                                                        contracts.TraceAuthorFailure
-	difference                                                    contracts.TraceDifference
-	conditions                                                    string
-	matched, uncertain                                            int64
+	app, status, category, code, action, assertion       string
+	target, matcher, expected, actual                    string
+	negated                                              bool
+	step                                                 int64
+	caseID, gaps, effect, previousAction, previousEffect string
+	author                                               contracts.TraceAuthorFailure
+	difference                                           contracts.TraceDifference
+	conditions, relation, observationGap                 string
+	matched, uncertain                                   int64
 }
 
-func observedKey(cell rundir.CellResult, detail contracts.FailureTriage) diagnosisKey {
+func observedKey(app string, cell rundir.CellResult, detail inspectedAttempt) diagnosisKey {
 	facts := detail.Facts
+	network := facts.Network
+	if facts.Observations.Count > 0 {
+		network = facts.Observations.Network
+	}
 	key := diagnosisKey{
-		status: cell.Status, category: facts.Category, code: facts.Code, action: facts.Action,
-		assertion: facts.AssertionKind, step: facts.Step, expected: facts.Expected, actual: facts.Actual,
+		app: app, status: cell.Status, category: facts.Category, code: facts.Code,
+		action: facts.Action, assertion: facts.AssertionKind, step: facts.Step,
 		effect: facts.NativeEffect, gaps: strings.Join(facts.Gaps, "\x00"), difference: detail.Comparison,
-		conditions: strings.Join(facts.Network.Conditions, "\x00"),
-		matched:    facts.Network.Matched, uncertain: facts.Network.Uncertain,
-		source: cell.CasePath, summary: detail.Summary,
+		conditions: strings.Join(network.Conditions, "\x00"),
+		matched:    network.Matched, uncertain: network.Uncertain,
+		relation: facts.Observations.Relation, observationGap: facts.Observations.AggregationGap,
 	}
 	if facts.PrecedingInput != nil {
 		key.previousAction = facts.PrecedingInput.Action
 		key.previousEffect = facts.PrecedingInput.Effect
 	}
+	if step := detail.failed; step != nil {
+		key.target = step.Target
+		if check := step.Assertion; check != nil {
+			key.matcher, key.negated = check.Matcher, check.Negated
+			key.expected, key.actual = check.Expected, check.Actual
+		}
+	}
 	if facts.AuthorFailure != nil {
 		key.author = *facts.AuthorFailure
 	}
-	if facts.Step == 0 || facts.Source == "" || facts.Action == "" || cell.EvidenceIncomplete {
-		key.source = cell.CaseID
+	hasTarget := key.target != "" || key.expected != "" || key.conditions != ""
+	hasCauseCode := key.author.MessageCode != "" || key.author.CauseCode != ""
+	if (!hasTarget && !hasCauseCode) || cell.EvidenceIncomplete || facts.Code == "" || app == "" {
+		key.caseID = cell.CaseID
 	}
 	return key
 }
@@ -73,6 +88,10 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 	if record.Snapshot != nil {
 		result.Devices = append(result.Devices, record.Snapshot.Devices...)
 	}
+	apps := map[string]string{}
+	for _, item := range record.Cases {
+		apps[item.CaseID] = item.AppID
+	}
 	history := newTraceHistory(root)
 	indices := map[diagnosisKey]int{}
 	for _, cell := range rundir.Matrix(record, run.Results()) {
@@ -84,7 +103,7 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 		}
 		detail := history.diagnoseCell(run, cell)
 		facts := detail.Facts
-		key := observedKey(cell, detail)
+		key := observedKey(apps[cell.CaseID], cell, detail)
 		index, exists := indices[key]
 		if !exists {
 			index = len(result.Groups)
@@ -110,7 +129,7 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 	return result, nil
 }
 
-func (h *traceHistory) diagnoseCell(run *rundir.Run, cell rundir.CellResult) contracts.FailureTriage {
+func (h *traceHistory) diagnoseCell(run *rundir.Run, cell rundir.CellResult) inspectedAttempt {
 	if cell.Status == rundir.StatusUnstable {
 		// Matrix selects the failed attempt while preserving the mixed verdict.
 		cell.Status = rundir.StatusFailed
@@ -121,8 +140,8 @@ func (h *traceHistory) diagnoseCell(run *rundir.Run, cell rundir.CellResult) con
 	}
 	facts := failureFacts(run.Record(), cell, nil, -1, contracts.FailureTriageEvidence{})
 	facts.Gaps = append(facts.Gaps, "ATTEMPT_UNREADABLE")
-	return contracts.FailureTriage{
+	return inspectedAttempt{FailureTriage: contracts.FailureTriage{
 		Facts:      facts,
 		Comparison: contracts.TraceDifference{Status: "unavailable", Reason: "无法读取该次尝试的证据"},
-	}
+	}}
 }

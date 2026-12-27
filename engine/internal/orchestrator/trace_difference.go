@@ -13,15 +13,38 @@ import (
 
 // Reuse the same archive view across all cells in one diagnosis request.
 type traceHistory struct {
-	list func() ([]rundir.Summary, error)
-	runs map[string]*rundir.Run
+	list   func() ([]rundir.Summary, error)
+	runs   map[string]*rundir.Run
+	inputs map[string]map[string]string
 }
 
 func newTraceHistory(root string) *traceHistory {
 	return &traceHistory{
-		list: sync.OnceValues(func() ([]rundir.Summary, error) { return rundir.List(root) }),
-		runs: make(map[string]*rundir.Run),
+		list:   sync.OnceValues(func() ([]rundir.Summary, error) { return rundir.List(root) }),
+		runs:   make(map[string]*rundir.Run),
+		inputs: make(map[string]map[string]string),
 	}
+}
+
+// Runtime and app identity alone cannot establish that two attempts
+// executed the same code. Compare recorded inputs without reading live files.
+func (h *traceHistory) frozenInputs(run *rundir.Run) map[string]string {
+	if inputs, ok := h.inputs[run.ID()]; ok {
+		return inputs
+	}
+	manifest, err := rundir.ReadInputsManifest(run.Dir())
+	if err != nil || len(manifest.Files) == 0 {
+		return nil
+	}
+	inputs := make(map[string]string, len(manifest.Files))
+	for _, file := range manifest.Files {
+		if len(file.SHA256) != 64 || inputs[file.Path] != "" {
+			return nil
+		}
+		inputs[file.Path] = file.SHA256
+	}
+	h.inputs[run.ID()] = inputs
+	return inputs
 }
 
 // compareTrace finds the first verifiable step difference between the current
@@ -74,6 +97,10 @@ func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult,
 		row, reason := comparableCell(current, candidate, cell)
 		if reason != "" {
 			return unavailable(reason)
+		}
+		inputs := h.frozenInputs(current)
+		if inputs[cell.CasePath] == "" || !maps.Equal(inputs, h.frozenInputs(candidate)) {
+			return unavailable("两次运行的归档输入清单不同或缺失，无法确认用例版本一致")
 		}
 		previous, err := readAttemptSteps(candidate, row)
 		if err != nil || !continuousTrace(previous) {

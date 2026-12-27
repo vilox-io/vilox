@@ -69,14 +69,21 @@ func triageAttempt(run *rundir.Run, cell rundir.CellResult, compareRunID string)
 	}, nil
 }
 
-func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, compareRunID string) (contracts.FailureTriage, error) {
+// Preserve the raw failed step only for equality checks within this request.
+// The public diagnosis contains the bounded facts and the original cell ID.
+type inspectedAttempt struct {
+	contracts.FailureTriage
+	failed *rundir.Step
+}
+
+func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, compareRunID string) (inspectedAttempt, error) {
 	steps, err := readAttemptSteps(run, cell)
 	if err != nil {
-		return contracts.FailureTriage{}, err
+		return inspectedAttempt{}, err
 	}
 	root, err := openAttempt(run, cell)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return contracts.FailureTriage{}, err
+		return inspectedAttempt{}, err
 	}
 	if root != nil {
 		defer root.Close()
@@ -163,10 +170,14 @@ func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, c
 			dir.Close()
 		}
 	}
-	return contracts.FailureTriage{
+	detail := inspectedAttempt{FailureTriage: contracts.FailureTriage{
 		Summary: summary, FailedStep: int64(failedStep), Attempt: int64(cell.Attempt), Evidence: evidence,
 		Facts: facts, Comparison: h.compareTrace(run, cell, steps, compareRunID),
-	}, nil
+	}}
+	if at >= 0 {
+		detail.failed = &steps[at]
+	}
+	return detail, nil
 }
 
 // Only short numeric, boolean and standard count verdicts belong in the
