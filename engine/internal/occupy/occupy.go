@@ -24,7 +24,7 @@ var ErrBusy = lock.ErrBusy
 type Kind int
 
 const (
-	// Execute is a run or preparation writing the device. Observation beside
+	// Execute is a run or preparation writing the device. Live media beside
 	// it is fine; another writer or a manual operation is not.
 	Execute Kind = iota
 	// Operate is manual input or app management from Studio. It conflicts
@@ -32,8 +32,7 @@ const (
 	// the gesture's duration.
 	Operate
 	// NativeObserve is a device-executor UI observation. It is read-only but
-	// mutually exclusive with Execute because both consume the same device-side
-	// UI slot.
+	// exclusive with other native reads and all writes.
 	NativeObserve
 )
 
@@ -45,13 +44,13 @@ type Table struct {
 }
 
 type deviceHolds struct {
-	lease         *lock.Lease
 	writeOwner    string
 	writeKind     Kind
 	writeOwnerID  string
 	writeCaseID   string
 	writeCasePath string
-	nativeReads   map[*hold]string
+	finish        func()
+	finishOwner   string
 }
 
 // WriteOwner is the structured identity of the write hold exposed in device
@@ -64,77 +63,59 @@ type WriteOwner struct {
 	CaseID   string
 }
 
-type hold struct {
-	owner string
-	kind  Kind
-	read  bool
-}
-
 func New() *Table {
 	return &Table{owners: map[string]*deviceHolds{}}
 }
 
-// The cross-process device mutex lives in vilox-device/lock so every local
-// Vilox process excludes each other, including older Engines.
-func (t *Table) acquireDevice(deviceID string) (*deviceHolds, error) {
+// Native UI observation and all writers use the same exclusive slot. A read
+// leaves writeOwner empty so it never appears as a run in device.list.
+func (t *Table) acquire(deviceID, owner string, kind Kind, finish func()) (func(), error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if held := t.owners[deviceID]; held != nil {
-		return held, nil
+		if finish != nil && held.finish == nil {
+			held.finish = finish
+			held.finishOwner = owner
+			return nil, nil
+		}
+		return nil, ErrBusy
 	}
 	lease, err := lock.Acquire(deviceID)
 	if err != nil {
 		return nil, err
 	}
-	held := &deviceHolds{lease: lease, nativeReads: make(map[*hold]string)}
+	held := &deviceHolds{writeOwner: owner, writeKind: kind}
 	t.owners[deviceID] = held
-	return held, nil
-}
-
-func (t *Table) releaseIdle(deviceID string, held *deviceHolds) {
-	if held.writeOwner == "" && len(held.nativeReads) == 0 {
+	return sync.OnceFunc(func() {
+		t.mu.Lock()
+		if cleanup := held.finish; cleanup != nil {
+			*held = deviceHolds{writeOwner: held.finishOwner, writeKind: Operate}
+			t.mu.Unlock()
+			cleanup()
+			t.mu.Lock()
+		}
+		defer t.mu.Unlock()
 		delete(t.owners, deviceID)
-		held.lease.Close()
-	}
+		lease.Close()
+	}), nil
 }
 
-// Acquire takes a write hold of the given kind. It returns DEVICE_BUSY while
-// any conflicting hold exists: another writer always conflicts, and execution
-// or preparation conflicts with an in-flight native UI read. Live media
-// streaming does not participate in occupancy because it does not consume the
-// executor UI slot. The returned release is idempotent and only removes this
-// acquisition.
 func (t *Table) Acquire(deviceID, owner string, kind Kind) (func(), error) {
 	if kind == NativeObserve {
 		return nil, errors.New("OCCUPY_KIND_INVALID")
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	holds, err := t.acquireDevice(deviceID)
-	if err != nil {
-		return nil, err
-	}
-	if holds.writeOwner != "" || (kind == Execute && len(holds.nativeReads) != 0) {
-		return nil, ErrBusy
-	}
-	holds.writeOwner = owner
-	holds.writeKind = kind
-	holds.writeOwnerID = ""
-	holds.writeCaseID = ""
-	holds.writeCasePath = ""
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			t.mu.Lock()
-			defer t.mu.Unlock()
-			current := t.owners[deviceID]
-			if current != nil && current.writeOwner == owner && current.writeKind == kind {
-				current.writeOwner = ""
-				current.writeOwnerID = ""
-				current.writeCaseID = ""
-				current.writeCasePath = ""
-				t.releaseIdle(deviceID, current)
-			}
-		})
-	}, nil
+	return t.acquire(deviceID, owner, kind, nil)
+}
+
+func (t *Table) AcquireNativeRead(deviceID string) (func(), error) {
+	return t.acquire(deviceID, "", NativeObserve, nil)
+}
+
+// A page can disconnect in the middle of a local action. Transfer its
+// teardown to the end of that action without waiting under capture locks or
+// dropping the cross-process lease. A foreign hold still returns ErrBusy.
+func (t *Table) AcquireCleanup(deviceID, owner string, finish func()) (func(), error) {
+	return t.acquire(deviceID, owner, Operate, finish)
 }
 
 // DescribeWrite annotates the current write hold without taking a new hold.
@@ -175,36 +156,6 @@ func (t *Table) WriteOwners() map[string]WriteOwner {
 		}
 	}
 	return out
-}
-
-// AcquireNativeRead takes the device executor UI observation slot. It never
-// waits: an executing run or another native observation makes this call fail
-// immediately, and execution cannot start while this read is in flight.
-func (t *Table) AcquireNativeRead(deviceID, owner string) (func(), error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	holds, err := t.acquireDevice(deviceID)
-	if err != nil {
-		return nil, err
-	}
-	if holds.writeOwner != "" || len(holds.nativeReads) != 0 {
-		return nil, ErrBusy
-	}
-	acquired := &hold{owner: owner, kind: NativeObserve, read: true}
-	holds.nativeReads[acquired] = owner
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			t.mu.Lock()
-			defer t.mu.Unlock()
-			current := t.owners[deviceID]
-			if current == nil {
-				return
-			}
-			delete(current.nativeReads, acquired)
-			t.releaseIdle(deviceID, current)
-		})
-	}, nil
 }
 
 // Owner is the writer holding the device, or the empty string. Observation

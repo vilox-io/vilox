@@ -1,12 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { call, type EngineEvent } from "./bridge";
+import type { MethodParams, MethodResult } from "./generated/protocol";
 
 export type CaseRecordingState = "preparing" | "recording" | "failed";
-
-export interface CaseRecordingSkip {
-  action: string;
-  reason: string;
-}
 
 export interface CaseRecordingSession {
   recordingId: string;
@@ -20,11 +16,7 @@ export interface CaseRecordingSession {
   error?: string;
 }
 
-export interface CaseRecordingStop {
-  path: string;
-  source: string;
-  skipped: CaseRecordingSkip[];
-}
+export type CaseRecordingStop = MethodResult<"case.record.stop">;
 
 const EMPTY_RECORDINGS: readonly CaseRecordingSession[] = [];
 let recordings: readonly CaseRecordingSession[] = EMPTY_RECORDINGS;
@@ -130,14 +122,12 @@ export function applyCaseRecordingEvent(event: EngineEvent) {
 
 export async function startCaseRecording(
   workspace: string,
-  params: { deviceId: string; path?: string; fromStep?: number; appId?: string },
-): Promise<{ recordingId: string; state: "preparing" | "recording" }> {
+  params: MethodParams<"case.record.start">,
+): Promise<MethodResult<"case.record.start">> {
   const appId = params.appId?.trim();
   const result = await call("case.record.start", workspace, {
-    deviceId: params.deviceId,
-    ...(params.path ? { path: params.path } : {}),
-    ...(params.fromStep === undefined ? {} : { fromStep: params.fromStep }),
-    ...(appId ? { appId } : {}),
+    ...params,
+    appId: appId || undefined,
   });
   const pending = pendingUpdates.get(result.recordingId);
   const session: CaseRecordingSession = {
@@ -166,23 +156,31 @@ export async function startCaseRecording(
   return result;
 }
 
+// A late unmount can follow a successful stop or a failed file commit. Only
+// discard a session the client still owns and has not already stopped.
+export function discardCaseRecording(workspace: string, recordingId: string) {
+  if (!recordings.some(item => item.workspaceId === workspace && item.recordingId === recordingId && !item.stopping)) return;
+  void stopCaseRecording(workspace, recordingId, "discard").catch(() => {});
+}
+
 export function stopCaseRecording(
   workspace: string,
   recordingId: string,
+  action: "save" | "discard",
 ): Promise<CaseRecordingStop> {
   const pending = pendingStops.get(recordingId);
   if (pending) return pending;
   updateSession(recordingId, session =>
     session.stopping ? session : { ...session, stopping: true, error: undefined },
   );
-  const stop = call("case.record.stop", workspace, { recordingId }).then(
+  const stop = call("case.record.stop", workspace, { recordingId, discard: action === "discard" }).then(
     result => {
       removeSession(recordingId);
       return result;
     },
     cause => {
       const code = (cause as { code?: unknown } | null)?.code;
-      if (code === "RECORDING_NOT_FOUND") {
+      if (code === "RECORDING_NOT_FOUND" || cause?.data?.recordingStopped === true) {
         removeSession(recordingId);
         throw cause;
       }

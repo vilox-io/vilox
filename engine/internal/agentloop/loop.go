@@ -931,6 +931,7 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 			approval := &Approval{
 				ID:        store.ID("approval"),
 				Kind:      ApprovalAppAction,
+				Risk:      "high",
 				Reason:    stringValue(preview["impact"]),
 				Method:    method,
 				Params:    encoded,
@@ -954,7 +955,7 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 			encoded = encode(params)
 			reason = pluginReview.Summary
 		}
-		approval := &Approval{ID: store.ID("approval"), Kind: kind, Reason: reason, Method: method, Params: encoded, CreatedAt: store.Now()}
+		approval := &Approval{ID: store.ID("approval"), Kind: kind, Risk: approvalRisk(method, params), Reason: reason, Method: method, Params: encoded, CreatedAt: store.Now()}
 		session.Pending = approval
 		session.Status = StatusWaitingUser
 		s.appendMessage(&session, MessageAssistant, firstNonEmpty(reply.Text, "需要用户确认后才能继续。"), map[string]any{"approval": approval})
@@ -1118,8 +1119,11 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 				check = nil
 			}
 			method = "device.observe"
-			params = map[string]any{"deviceId": params["deviceId"], "tree": true, "beforeInput": true, "change": change}
-			s.appendMessage(&session, MessageSystem, screenChangedMessage(change), map[string]any{"change": change})
+			params = map[string]any{"deviceId": params["deviceId"], "tree": true, "beforeInput": true}
+			if change != nil {
+				params["change"] = change
+				s.appendMessage(&session, MessageSystem, screenChangedMessage(change), map[string]any{"change": change})
+			}
 		}
 	}
 	changed, saveErr := s.acceptInputs(ctx, &session)
@@ -1199,8 +1203,8 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			callCtx, launchWatch = context.WithCancel(ctx)
 			defer launchWatch()
 		}
-		if method == "lab.install" {
-			callCtx = withToolSession(callCtx, session.ID)
+		if method == "lab.install" || method == "run.rerun" {
+			callCtx = withToolSession(callCtx, &session)
 		}
 		result, err = s.callTool(s.recordCalls(callCtx, &session, session.Step, call.ID), session, method, dispatchParams)
 		finishReadback()
@@ -1223,6 +1227,17 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		}
 	}
 	if err != nil {
+		if method == "device.observe" && result != nil {
+			// Apply the normal protection policy without promoting a different
+			// app's screen to the session's next decision or draft.
+			snapshot := session
+			snapshot.projectNativeObservation(&ToolCall{Params: call.Params}, result)
+			_, refs, saveErr := s.preserveObservation(ctx, session.WorkspaceID, method, result)
+			call.Evidence = refs
+			if saveErr != nil {
+				err = fmt.Errorf("%w: AGENT_EVIDENCE_SAVE_FAILED", err)
+			}
+		}
 		facts := errorOutcomeData(err)
 		if settlementGated {
 			if call.Outcome == "" {
@@ -1242,7 +1257,7 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		}
 		s.updateCall(&session, call)
 		if !localInput && occupancyConflict(err) {
-			approval := &Approval{ID: store.ID("approval"), Kind: ApprovalOccupancyConflict, Reason: "设备正被其他执行或手动操作占用；需要你确认是否继续等待/改用当前设备。", CreatedAt: store.Now()}
+			approval := &Approval{ID: store.ID("approval"), Kind: ApprovalOccupancyConflict, Risk: "high", Reason: "设备正被其他执行或手动操作占用；需要你确认是否继续等待/改用当前设备。", CreatedAt: store.Now()}
 			session.Pending = approval
 			session.Status = StatusWaitingUser
 			s.appendMessage(&session, MessageTool, "设备占用冲突，等待用户决策。", map[string]any{"toolCallId": call.ID, "method": call.Method, "error": err.Error(), "approval": approval})
@@ -1508,6 +1523,7 @@ func firstLine(text string) string {
 	if index := strings.IndexByte(text, '\n'); index >= 0 {
 		text = text[:index]
 	}
+	text = redactSensitiveText(text)
 	if len([]rune(text)) > 80 {
 		return string([]rune(text)[:80])
 	}

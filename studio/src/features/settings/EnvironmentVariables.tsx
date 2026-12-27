@@ -19,12 +19,7 @@ function keyProblem(value: string) {
   return "";
 }
 
-interface VariableRow {
-  key: string;
-  secret: boolean;
-  length?: number;
-  updatedAt?: string;
-}
+type VariableRow = EnvVarValues["values"][string] & { key: string };
 
 export function EnvironmentVariables() {
   const { workspace } = useStudio();
@@ -33,33 +28,27 @@ export function EnvironmentVariables() {
 
 function ApplicationVariables() {
   const { online, workspace, workspaces, chooseWorkspace, setError } = useStudio();
-  const [values, setValues] = useState<Record<string, { secret: boolean; length?: number; updatedAt?: string }>>({});
+  const [values, setValues] = useState<EnvVarValues["values"]>({});
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [key, setKey] = useState("");
   const [value, setValue] = useState("");
+  const [publishOrigin, setPublishOrigin] = useState("");
   const [secret, setSecret] = useState(true);
   const [editing, setEditing] = useState(false);
 
   const rows = useMemo<VariableRow[]>(() => Object.entries(values)
-    .map(([name, item]) => ({ key: name, secret: item.secret, length: item.length, updatedAt: item.updatedAt }))
+    .filter(([, item]) => item.set)
+    .map(([key, item]) => ({ key, ...item }))
     .sort((left, right) => left.key.localeCompare(right.key)), [values]);
   const problem = keyProblem(key);
-
-  function show(result: EnvVarValues) {
-    const next: Record<string, { secret: boolean; length?: number; updatedAt?: string }> = {};
-    for (const [name, item] of Object.entries(result.values ?? {})) {
-      if (item.set) next[name] = { secret: item.secret, length: item.length, updatedAt: item.updatedAt };
-    }
-    setValues(next);
-  }
 
   async function read() {
     if (!online || !workspace) return;
     setLoading(true);
     setError("");
     try {
-      show(await call("env.vars.get", workspace, {}));
+      setValues((await call("env.vars.get", workspace, {})).values);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -71,6 +60,7 @@ function ApplicationVariables() {
     setValues({});
     setKey("");
     setValue("");
+    setPublishOrigin("");
     setEditing(false);
     if (online && workspace) void read();
   }, [online, workspace]);
@@ -81,9 +71,16 @@ function ApplicationVariables() {
     setError("");
     try {
       const name = key.trim();
-      show(await call("env.vars.set", workspace, { values: { [name]: { value, secret } } }));
+      const entry = {
+        value,
+        secret,
+        ...(name === "GITLAB_TOKEN" && publishOrigin.trim() ? { publishOrigin: publishOrigin.trim() } : {}),
+      };
+      const result = await call("env.vars.set", workspace, { values: { [name]: entry } });
+      setValues(result.values);
       setKey("");
       setValue("");
+      setPublishOrigin("");
       setSecret(true);
       setEditing(false);
       toast("环境变量已保存", "ok");
@@ -99,7 +96,7 @@ function ApplicationVariables() {
     setSaving(true);
     setError("");
     try {
-      show(await call("env.vars.set", workspace, { remove: [name] }));
+      setValues((await call("env.vars.set", workspace, { remove: [name] })).values);
       toast("环境变量已删除", "ok");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
@@ -111,6 +108,7 @@ function ApplicationVariables() {
   function edit(row: VariableRow) {
     setKey(row.key);
     setValue("");
+    setPublishOrigin(row.publishOrigin ?? "");
     setSecret(row.secret);
     setEditing(true);
   }
@@ -192,11 +190,19 @@ function ApplicationVariables() {
             {editing && (
               <div className="settings-form envvar-editor">
                 <Field label="Key" hint="例如 API_HOST；VILOX_、代理和 Node/loader 覆盖变量不可用。" error={problem || undefined}>
-                  <Input value={key} disabled={saving} placeholder="API_HOST" autoComplete="off" onChange={event => setKey(event.target.value)} />
+                  <Input value={key} disabled={saving} placeholder="API_HOST" autoComplete="off" onChange={event => {
+                    setKey(event.target.value);
+                    setPublishOrigin("");
+                  }} />
                 </Field>
                 <Field label="Value" hint="保存后不回显；编辑同名 key 会覆盖旧值。">
                   <Input value={value} disabled={saving} type={secret ? "password" : "text"} autoComplete="off" placeholder="输入值" onChange={event => setValue(event.target.value)} />
                 </Field>
+                {key.trim() === "GITLAB_TOKEN" && (
+                  <Field label="允许发布到" hint="填写 HTTPS 主机和端口，默认端口为 443。留空时该变量无法用于发布。">
+                    <Input value={publishOrigin} disabled={saving} placeholder="https://git.example.org:8443" autoComplete="off" onChange={event => setPublishOrigin(event.target.value)} />
+                  </Field>
+                )}
                 <div className="envvar-secret">
                   <Switch checked={secret} onChange={setSecret} label="按 secret 保存" />
                 </div>
@@ -204,7 +210,7 @@ function ApplicationVariables() {
                   <Button variant="primary" disabled={saving || !key.trim() || Boolean(problem)} onClick={() => void save()}>
                     {saving ? "..." : "保存"}
                   </Button>
-                  <Button variant="secondary" disabled={saving} onClick={() => { setEditing(false); setKey(""); setValue(""); }}>
+                  <Button variant="secondary" disabled={saving} onClick={() => { setEditing(false); setKey(""); setValue(""); setPublishOrigin(""); }}>
                     取消
                   </Button>
                 </div>

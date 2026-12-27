@@ -20,7 +20,7 @@
 安装器需要 **OpenSSL 3** 或更新版本，先在 `PATH` 中查找，再探测 Homebrew 的 `openssl@3` 安装位置。
 两者都没有时，先从 [brew.sh](https://brew.sh) 安装 Homebrew，再执行下面第一条命令。已有 OpenSSL 3 时从 `curl` 开始。
 
-本文适用于 Vilox 0.6.4。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
+本文适用于 Vilox 0.6.5。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
 
 
 ```sh
@@ -98,11 +98,11 @@ vilox workspace update --apps '{"android":"com.example.app"}'
 vilox device prepare --device-id DEVICE_ID
 ```
 
-要在同一工作区内添加另一个逻辑应用，请先替换下方示例中的应用标识、名称和包名，再传入完整的 `applications` 列表。`workspace update` 会整体替换该列表，需要保留的其他附加应用也要一并传入。
+通过 `applicationChange.after` 在当前工作区添加一个逻辑应用。编辑时同时用 `before` 传入从 `workspace list` 核对的原应用，移除时只传 `before`。引擎会核对原标识、名称和平台映射。
 
 ```sh
 vilox --workspace WORKSPACE_ID workspace update \
-  --applications '[{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}]'
+  --application-change '{"after":{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}}'
 ```
 
 准备结果为 `"ok": true` 后，用工作区目录内的相对路径安装 APK。

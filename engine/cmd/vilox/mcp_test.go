@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/agentloop"
 	"github.com/vilox-io/vilox/engine/internal/client"
 	"github.com/vilox-io/vilox/engine/internal/store"
@@ -73,8 +74,20 @@ func TestMCPDirectAgentApproveDoesNotForward(t *testing.T) {
 	if !ok || details["code"] != -32602 || details["message"] != "Unknown tool action" {
 		t.Fatalf("direct approve error = %#v, want Unknown tool action", rpcErr)
 	}
+	for method, info := range contracts.Methods {
+		if info.MCP != "" {
+			continue
+		}
+		result, rpcErr := connection.handle(t.Context(), mcpRequest{
+			Method: "tools/call",
+			Params: map[string]any{"arguments": map[string]any{"action": method}},
+		})
+		if result != nil || rpcErr == nil {
+			t.Fatalf("method outside the MCP catalog was accepted: %s", method)
+		}
+	}
 	if bootstrapped {
-		t.Fatal("direct approve forwarded to Engine bootstrap")
+		t.Fatal("unmapped action forwarded to Engine bootstrap")
 	}
 }
 
@@ -98,7 +111,7 @@ func newLocalApprovalService(t *testing.T) *agentloop.Service {
 func createPendingCaseSave(t *testing.T, service *agentloop.Service, workspace string) agentloop.Session {
 	t.Helper()
 	service.Generate = func(context.Context, string, string, string, string, map[string]any) ([]byte, error) {
-		return []byte(`{"type":"tool","method":"case.save","params":{"path":"cases/demo.vilox.ts","source":"export default {}\n"}}`), nil
+		return []byte(`{"type":"tool","method":"case.save","params":{"path":"cases/demo.vilox.ts","createOnly":true,"source":"export default {}\n"}}`), nil
 	}
 	session, err := service.Create(context.Background(), workspace, map[string]any{"text": "save demo case"})
 	if err != nil {

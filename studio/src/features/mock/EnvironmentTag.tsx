@@ -6,7 +6,7 @@ import { envGet, envSet } from "./rpc";
 
 function visibleMessage(reason: unknown, fallback: string) {
   const raw = reason instanceof Error ? reason.message : fallback;
-  return raw.replace(/workspace_[0-9a-z]{8,}/gi, "当前应用").replaceAll("工作区", "应用");
+  return raw.replace(/workspace_[0-9a-z]{8,}/gi, "当前工作区");
 }
 
 export function EnvironmentTag({
@@ -104,10 +104,10 @@ export function EnvironmentTag({
         <ChevronDown size={13} strokeWidth={1.75} />
       </button>
       {open && (
-        <div className="mock-env-popover" role="dialog" aria-label={`${appName || "应用"}的网络环境`}>
+        <div className="mock-env-popover" role="dialog" aria-label={`${appName || "工作区"}的网络环境`}>
           <header>
             <strong>网络环境</strong>
-            <span>{appName ? `「${appName}」· ` : ""}切换后热生效到正在抓包的设备</span>
+            <span>{appName ? `工作区「${appName}」· ` : ""}切换后热生效到正在抓包的设备</span>
           </header>
           {error ? (
             <p className="mock-inline-error">{error}</p>

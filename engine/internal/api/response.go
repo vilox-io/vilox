@@ -83,6 +83,8 @@ func publicMessage(code string) string {
 	messages["DEVICE_OBSERVATION_EXECUTING"] = "设备正在执行用例，当前还没有可展示的执行证据快照；界面树和截图会在执行产生校验证据后恢复可读。"
 	messages["ANDROID_WEBVIEW_DEBUGGABLE_APP_REQUIRED"] = "当前 Android 包未开启应用调试，无法确认 WebView 调试连接的归属。请安装开启 debuggable 的验收包后重试。"
 	messages["REVISION_CONFLICT"] = "草稿已被修改，请重新读取并核对本地编辑后再提交。"
+	messages["CASE_VERSION_REQUIRED"] = "编辑前请先读取用例并传入 expectedVersion，新建文件请指定 createOnly。"
+	messages["CASE_VERSION_CONFLICT"] = "用例已被修改或移除，请保留本地编辑，重新读取并核对后再保存。"
 	messages["UNSCOPED_MOCK_RULES_UNSUPPORTED"] = "Mock 规则必须放在具名 scope 中；项目配置和 MockSet 不支持顶层 rules。"
 	messages["INVALID_MOCK_SCOPES"] = "Mock scopes 必须是具名规则数组组成的对象，规则必须是对象。"
 	messages["INVALID_MOCK_CONFIG"] = "项目和请求配置必须是对象。"

@@ -6,6 +6,7 @@ No command starts/stops an Engine, edits old Vilox state or rewrites Codex cache
 from pathlib import Path
 import argparse
 import asyncio
+import ctypes
 import hashlib
 import importlib.util
 import json
@@ -140,41 +141,81 @@ def inventory(runtime, host_source, frontend, source_root):
     (compliance / 'NOTICE.txt').write_text((ROOT / 'NOTICE').read_text() + '\nSee sbom.json and licenses/ for the actual plugin runtime dependencies.\n')
 
 
-def trash_replace(path):
-    """Replace a stale build output directory by moving it to the Trash.
+def candidate_identity(output):
+    """Recognize a previous build by its own receipt and bundled identities."""
+    if output.is_symlink() or any(parent.is_symlink() for parent in output.parents):
+        raise SystemExit('Refusing a candidate output symlink: ' + str(output))
+    if not output.exists():
+        return None
+    if not output.is_dir():
+        raise SystemExit('Candidate output must be a directory: ' + str(output))
+    info = output.lstat()
+    entries = {item.name: item for item in output.iterdir()}
+    if entries:
+        plugin = output / 'plugin'
+        signed = 'development-signing.json' in entries
+        markers = (output / 'build-receipt.json', plugin / '.codex-plugin/plugin.json',
+                   plugin / 'runtime/manifest.json')
+        if (entries.keys() - {'plugin', 'build-receipt.json', 'development-signing.json'}
+                or any(item.is_symlink() for item in entries.values())
+                or signed and not entries['development-signing.json'].is_file()
+                or (plugin / '.codex-plugin').is_symlink() or (plugin / 'runtime').is_symlink()
+                or any(path.is_symlink() or not path.is_file() for path in markers)):
+            raise SystemExit('Refusing unrecognized nonempty candidate output: ' + str(output))
+        try:
+            receipt, metadata, manifest = map(read_json, markers)
+        except ValueError as error:
+            raise SystemExit('Invalid candidate metadata: ' + str(output)) from error
+        version, build_id, installation_id = runtime_identity(manifest)
+        if (not isinstance(receipt, dict) or receipt.get('status') != 'built'
+                or receipt.get('developmentSigningPerformed', False) is not signed
+                or receipt.get('plugin') != str(plugin) or receipt.get('buildId') != build_id
+                or receipt.get('version') != version or installation_id
+                or not isinstance(metadata, dict) or metadata.get('name') != 'vilox'
+                or metadata.get('version') != version):
+            raise SystemExit('Existing Vilox candidate identity differs: ' + str(output))
+    return info.st_dev, info.st_ino, info.st_mtime_ns
 
-    Build outputs are disposable intermediate artifacts; the deliverables are
-    the installed product host and the managed runtime. Refusing to rebuild
-    over them only accumulated orphaned copies on disk, so an existing output
-    is moved aside recoverably instead of blocking the build.
-    """
-    trash = Path.home() / '.Trash'
-    if not trash.is_dir():
-        shutil.rmtree(path)
+
+def publish_candidate(stage, output, previous):
+    if candidate_identity(output) != previous:
+        raise SystemExit('Candidate output changed during build: ' + str(output))
+    if previous is None:
+        stage.rename(output)
         return
-    destination = trash / (path.name + '-' + uuid.uuid4().hex[:8])
-    shutil.move(str(path), str(destination))
+    # Exchange directories in one operation. On failure the old candidate
+    # stays at output. On success the temporary directory owns the old tree.
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == 'darwin':
+        result = libc.renamex_np(os.fsencode(stage), os.fsencode(output), 2)  # RENAME_SWAP
+    elif sys.platform == 'linux':
+        at_fdcwd = -100
+        result = libc.renameat2(at_fdcwd, os.fsencode(stage), at_fdcwd, os.fsencode(output), 2)  # RENAME_EXCHANGE
+    else:
+        raise SystemExit('Atomic candidate exchange is unavailable on this platform')
+    if result:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), output)
 
 
 def build(output, sign_identity=None, unsigned=False, without_ios_physical=False):
     selection = signing_selection(sign_identity, unsigned)
-    output = output.resolve()
-    if output.exists():
-        trash_replace(output)
-    output.mkdir(parents=True)
-    try:
-        build_id = uuid.uuid4().hex
+    output = output.absolute()
+    previous = candidate_identity(output)
+    output = Path(os.path.abspath(output))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='.vilox-candidate-', dir=output.parent) as temporary:
+        stage = Path(temporary)
         run(['python3', ROOT / 'contracts/generate.py', '--check'], cwd=ROOT)
-        # Frozen compile inputs and intermediate outputs belong to this build only;
-        # final payloads, logs and provenance stay in the caller's candidate root.
-        with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as temporary:
-            _build_plugin(output, Path(temporary), build_id, selection, sign_identity, without_ios_physical)
-    except BaseException as error:
-        write_json(output / 'build-error.json', {'errorType': type(error).__name__, 'installable': False})
-        raise
+        with tempfile.TemporaryDirectory(prefix='vilox-plugin-build-') as work:
+            verified, receipt = _build_plugin(stage, Path(work), uuid.uuid4().hex, selection,
+                                              sign_identity, without_ios_physical, output / 'plugin')
+        publish_candidate(stage, output, previous)
+    print(json.dumps(verified))
+    print(json.dumps(receipt))
 
 
-def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_physical):
+def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_physical, destination):
     plugin = output / 'plugin'
     runtime = plugin / 'runtime'
     plugin.mkdir()
@@ -202,7 +243,10 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
             command += ['-ldflags', '-X main.buildVersion=' + version]
         run(command + ['-o', runtime / 'bin' / name, './cmd/' + name], cwd=host)
     if sign_identity:
-        write_json(output / 'development-signing.json', sign_binaries(runtime / 'bin', sign_identity))
+        signed = sign_binaries(runtime / 'bin', sign_identity)
+        for item in signed:
+            item['path'] = str(destination / Path(item['path']).relative_to(plugin))
+        write_json(output / 'development-signing.json', signed)
     signing = verify_binaries(runtime / 'bin', selection)
     # Keep explicit provenance inside the immutable runtime so Go's copy/install
     # retains it without extending or rewriting the runtime manifest contract.
@@ -246,14 +290,20 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
                'missing': [], 'files': files})
     configure_entry(plugin, runtime)
     executor_version = dict(line.split('=', 1) for line in (device_root() / 'device/android/app/executor-version.properties').read_text().splitlines())
-    receipt = {'status': 'built', 'plugin': str(plugin), 'version': version, 'buildId': build_id,
+    verified = verify(plugin, emit=False)
+    # Verification executes the staged CLI. Only the published paths belong
+    # in the MCP entry, installation record and both build receipts.
+    command = configure_entry(plugin, runtime, published_runtime=destination / 'runtime')
+    signing['paths'] = [str(destination / Path(path).relative_to(plugin)) for path in signing['paths']]
+    signing['path'] = signing['paths'][0]
+    verified.update(plugin=str(destination), mcp=command, localSigning=signing)
+    receipt = {'status': 'built', 'plugin': str(destination), 'version': version, 'buildId': build_id,
                'nativeQualificationAccepted': False, 'productionSigned': False,
                'developmentSigningPerformed': bool(sign_identity), 'localSigning': signing,
                'androidExecutorVersionCode': int(executor_version['versionCode']),
                'androidExecutorSigned': False}
-    verify(plugin)
     write_json(output / 'build-receipt.json', receipt)
-    print(json.dumps(receipt))
+    return verified, receipt
 
 
 def runtime_identity(manifest):
@@ -271,13 +321,15 @@ def runtime_identity(manifest):
     return version, build_id, installation_id
 
 
-def configure_entry(plugin, runtime):
+def configure_entry(plugin, runtime, *, published_runtime=None):
     runtime = runtime.resolve()
     _, build_id, installation_id = runtime_identity(read_json(runtime / 'manifest.json'))
-    write_json(plugin / '.mcp.json', {'mcpServers': {'vilox': {
-        'command': str(runtime / 'bin/vilox'), 'args': ['mcp']}}})
+    target = published_runtime or runtime
+    command = {'command': str(target / 'bin/vilox'), 'args': ['mcp']}
+    write_json(plugin / '.mcp.json', {'mcpServers': {'vilox': command}})
     write_json(plugin / '.codex-plugin/installation.json', {
-        'runtime': str(runtime), 'buildId': build_id, 'installationId': installation_id})
+        'runtime': str(target), 'buildId': build_id, 'installationId': installation_id})
+    return command
 
 
 def verify_runtime(runtime, manifest):

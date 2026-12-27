@@ -78,8 +78,11 @@ GOWORK=off python3 packaging/plugin.py build --output .checks/plugin-candidate -
 python3 packaging/plugin.py verify --plugin .checks/plugin-candidate/plugin
 ```
 
-`--output` selects the candidate directory. A new build replaces the previous candidate
-at that path. The candidate includes the CLI and Engine in `runtime/bin/`, browser files
+`--output` accepts a new or empty directory or a previous Vilox candidate whose
+build receipt matches its path, plugin and bundled runtime. Keep unrelated files
+outside this directory. The builder rejects symlinks and unrecognized nonempty
+outputs. It builds and verifies in a sibling directory before exchanging the
+directories atomically. The candidate includes the CLI and Engine in `runtime/bin/`, browser files
 in `runtime/web/`, Node, the Worker, device executors, and the file inventory.
 The candidate includes the iOS Simulator executor, the unsigned physical iOS Runner,
 and both unsigned HarmonyOS HAPs. `--without-ios-physical` omits the physical Runner
@@ -109,7 +112,11 @@ material on the Mac that runs the Engine.
 
 - For a first install, run `bin/vilox engine install --runtime DIR` from the candidate
   payload. `DIR` is the runtime directory containing `manifest.json`. The Engine starts on demand.
+- Concurrent `vilox update` downloads use private staging directories. Under the
+  publication lock, the CLI selects a feed download only if it is newer than the
+  active runtime. A superseded download reports `current: true`.
 - Run `vilox update --runtime DIR` with a locally built or independently verified payload.
+  This explicit selection can also switch to an older version.
   The local install path validates the manifest and file inventory. The CLI then publishes
   the runtime and tells a running Engine to reread `active.json`. A stopped Engine picks up
   the runtime at its next start.
@@ -247,13 +254,13 @@ preparation. Coordinate access to shared simulators before starting the Engine.
 
 The default scope requires a simulator and a physical device for each platform.
 A version-specific scope listed in `ACCEPTANCE_SCOPES` selects the approved
-matrix for that version. For example, Vilox 0.6.4 accepts one Android, one iOS
+matrix for that version. For example, Vilox 0.6.5 accepts one Android, one iOS
 and one HarmonyOS simulator. All 195 cells must pass together.
 
 ```sh
 python3 packaging/acceptance.py qualify --stage "$STAGE" --lab "$LAB_ROOT" \
   --runtime "$VILOX_RUNTIME" --vilox "$STAGE/candidate-cli" \
-  --workspace "$LAB_WORKSPACE" --scope simulators-v0.6.4 \
+  --workspace "$LAB_WORKSPACE" --scope simulators-v0.6.5 \
   --device "$ANDROID_ID" --device "$IOS_ID" --device "$HARMONY_ID"
 ```
 

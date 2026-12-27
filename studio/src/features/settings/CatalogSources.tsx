@@ -565,7 +565,7 @@ export function CatalogSources() {
                     <Field label="目录" hint="默认 .，即仓库根目录；也可指定仓库内的自定义根目录。">
                       <Input value={form.directory} disabled={saving} placeholder="." autoComplete="off" onChange={event => update({ directory: event.target.value })} />
                     </Field>
-                    <Field label="发布权限" hint="只读用于浏览和安装；GitLab 发布需要 HTTPS 仓库地址。">
+                    <Field label="发布权限" hint="GitLab 发布需要 HTTPS 仓库地址。请在环境变量中为 GITLAB_TOKEN 指定允许发布的主机和端口。">
                       <Select value={form.publish} disabled={saving} onChange={event => update({ publish: event.target.value as SourceForm["publish"] })} aria-label="发布权限">
                         <option value="">只读</option>
                         <option value="gitlab">GitLab 直推</option>

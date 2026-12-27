@@ -115,6 +115,9 @@ func compactScreen(call ToolCall, object map[string]any) *liveScreen {
 	if redactSensitiveEditors(roots) {
 		screen.ValuesRedacted = true
 		object["tree"] = roots
+	}
+	// The pixels can contain editors missing from an incomplete tree.
+	if screen.ValuesRedacted || len(roots) == 0 || object["treeComplete"] == false {
 		delete(object, "screenshot")
 	}
 	var visit func([]contracts.UINode, []any, int)

@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide covers Vilox 0.6.4. Check your installed version with `vilox version` and use the
+This guide covers Vilox 0.6.5. Check your installed version with `vilox version` and use the
 matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
@@ -91,14 +91,14 @@ vilox device list
 
 `--app-id demo` sets the primary application's logical ID. It is stored separately from the platform package IDs.
 
-To add another logical application to the same workspace, replace the sample
-ID, name, and package ID below and pass the complete `applications` list. The
-update replaces that list, so include any other additional applications you
-want to keep.
+Add one logical application to the current workspace with `applicationChange.after`.
+For an edit, also supply the original entry from `workspace list` as `before`.
+To remove it, supply only `before`. The Engine checks the reviewed ID, name
+and platform mappings before saving.
 
 ```sh
 vilox --workspace WORKSPACE_ID workspace update \
-  --applications '[{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}]'
+  --application-change '{"after":{"id":"demo-admin","name":"Demo Admin","targets":{"android":"com.example.demo.admin"}}}'
 ```
 
 ### Prepare the device and install the APK

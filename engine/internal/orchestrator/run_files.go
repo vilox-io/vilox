@@ -1134,7 +1134,10 @@ func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID strin
 	return errors.New("RUN_NOT_OWNED")
 }
 
-func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef, mode string, deviceMap map[string]string) (string, error) {
+func (o *Orchestrator) RerunFileRun(
+	ctx context.Context, workspace, runID string, cells []RunCellRef,
+	mode string, deviceMap map[string]string, fixedDeviceID string,
+) (string, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return "", err
@@ -1154,30 +1157,34 @@ func (o *Orchestrator) RerunFileRun(ctx context.Context, workspace, runID string
 	if len(paths) == 0 || len(devices) == 0 {
 		return "", errors.New("RUN_RERUN_EMPTY")
 	}
-	if len(deviceMap) > 0 {
-		if err := o.remapRunDevices(ctx, plan, devices, selected, deviceMap); err != nil {
-			return "", err
+	if err := o.remapRunDevices(ctx, plan, devices, selected, deviceMap); err != nil {
+		return "", err
+	}
+	// Implicit selections and partial maps can leave original devices in the run.
+	if fixedDeviceID != "" {
+		for _, deviceID := range devices {
+			if deviceID != fixedDeviceID {
+				return "", errors.New("AGENT_DEVICE_SWITCH_DENIED")
+			}
 		}
 	}
-	if mode == "current" {
-		return o.StartFiles(ctx, workspace, RunRequest{
-			Cases: paths, Devices: devices, Cells: selected, Kind: plan.Kind, Repeat: plan.Repeat,
-			Order: plan.Order, Seed: plan.Seed,
-			RerunOf: runID, Mode: mode,
-		})
-	}
-	if err = rundir.StageInputsWorkspace(run.Dir()); err != nil {
-		return "", errors.New("RUN_REPRODUCE_INPUTS_UNAVAILABLE: " + err.Error())
-	}
-	return o.StartFiles(ctx, workspace, RunRequest{
+	request := RunRequest{
 		Cases: paths, Devices: devices, Cells: selected, Kind: plan.Kind, Repeat: plan.Repeat,
-		Order: plan.Order, Seed: plan.Seed,
-		App: RunApp{
+		Order: plan.Order, Seed: plan.Seed, RerunOf: runID, Mode: mode,
+	}
+	if mode == "reproduce" {
+		if err = rundir.StageInputsWorkspace(run.Dir()); err != nil {
+			return "", errors.New("RUN_REPRODUCE_INPUTS_UNAVAILABLE: " + err.Error())
+		}
+		request.App = RunApp{
 			Platform: plan.App.Platform, Source: plan.App.Source,
 			Build: plan.App.Build, Commit: plan.App.Commit, Path: plan.App.Path,
-		},
-		Commits: plan.Commits, Scene: plan.Scene, Environment: plan.Environment, RerunOf: runID,
-	})
+		}
+		request.Commits = plan.Commits
+		request.Scene = plan.Scene
+		request.Environment = plan.Environment
+	}
+	return o.StartFiles(ctx, workspace, request)
 }
 
 type RunCellRef struct {
@@ -1199,10 +1206,10 @@ func rerunSelection(run *rundir.Run, cells []RunCellRef) ([]string, []string, []
 			if cell.DeviceID == "" {
 				return nil, nil, nil, errors.New("RUN_CELLS_INVALID")
 			}
-			item, ok := byCase[cell.CaseID]
-			if !ok {
+			if !plan.HasCell(cell.CaseID, cell.DeviceID) {
 				return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
 			}
+			item := byCase[cell.CaseID]
 			selector := runCaseSelector(item)
 			if !caseSeen[selector] {
 				caseSeen[selector] = true

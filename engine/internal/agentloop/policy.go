@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/model"
 )
 
@@ -31,7 +32,7 @@ var toolWhitelist = map[string]string{
 	"catalog.sources": "", "catalog.plan": "", "catalog.apply": "应用扩展变更计划",
 	"model.get": "", "model.set": "调整当前工作区的模型绑定",
 	"engine.status": "", "engine.storageStatus": "", "engine.storageSet": "修改本机存储保留策略",
-	"engine.storageCleanup": "清理已达到保留期限的运行记录", "engine.updateStatus": "",
+	"engine.storageCleanup": "按时间与容量限制删除运行记录和相关证据", "engine.updateStatus": "",
 	"workspace.list": "", "workspace.preview": "", "workspace.create": "创建托管工作区并配置应用",
 	"workspace.update": "修改当前工作区与应用",
 	"lab.install":      "安装 Lab 示例并准备多平台应用",
@@ -52,6 +53,25 @@ var decideOnlyTools = map[string]bool{
 	"task.start": true,
 }
 
+// The agent may update a single binding from the settings it read.
+func modelBinding(params map[string]any) (role, id string, ok bool) {
+	revision, valid := contracts.JSONInteger(params["expectedRevision"])
+	if len(params) != 2 || !valid || revision < 0 {
+		return "", "", false
+	}
+	for field, capability := range map[string]string{
+		"bindGenerate": model.GenerateCapability,
+		"bindDecide":   model.DecideCapability,
+		"bindVision":   model.VisionCapability,
+	} {
+		if value, found := params[field].(string); found {
+			id = strings.TrimSpace(value)
+			return capability, id, capability != model.GenerateCapability || id != ""
+		}
+	}
+	return "", "", false
+}
+
 func ValidateToolParams(method string, params map[string]any) error {
 	switch method {
 	case "device.act":
@@ -59,14 +79,9 @@ func ValidateToolParams(method string, params map[string]any) error {
 			return errors.New("AGENT_PROTECTED_INPUT")
 		}
 	case "model.set":
-		if len(params) == 1 {
-			for _, key := range []string{"bindGenerate", "bindDecide", "bindVision"} {
-				if value, ok := params[key].(string); ok && (key != "bindGenerate" || strings.TrimSpace(value) != "") {
-					return nil
-				}
-			}
+		if _, _, ok := modelBinding(params); !ok {
+			return errors.New("AGENT_MODEL_BINDING_REQUIRED")
 		}
-		return errors.New("AGENT_MODEL_BINDING_REQUIRED")
 	case "workspace.create":
 		if _, ok := params["root"]; ok {
 			return errors.New("AGENT_MANAGED_WORKSPACE_REQUIRED")
@@ -79,7 +94,9 @@ func ValidateToolParams(method string, params map[string]any) error {
 			}
 		}
 	case "catalog.plan", "catalog.apply":
-		if _, ok := params["publishLocalPath"]; ok {
+		plan, _ := params["plan"].(map[string]any)
+		preview, _ := plan["publishPreview"].(map[string]any)
+		if params["publishLocalPath"] != nil || preview["localPath"] != nil {
 			return errors.New("AGENT_LOCAL_PATH_NOT_ALLOWED")
 		}
 	case "env.set":
@@ -93,7 +110,7 @@ func ValidateToolParams(method string, params map[string]any) error {
 	case "workspace.update":
 		for key := range params {
 			switch key {
-			case "name", "workspaceId", "appId", "apps", "applications":
+			case "name", "workspaceId", "appId", "apps", "applicationChange", "expectedPrimary":
 			default:
 				return errors.New("AGENT_WORKSPACE_FORM_REQUIRED")
 			}
@@ -183,6 +200,26 @@ func (s Session) allowedTool(capability, method string) bool {
 	return true
 }
 
+// The operator sees the impact of the actual pending action. The contract
+// marks run.manage as destructive for the group, but pinning only changes
+// retention metadata.
+func approvalRisk(method string, params map[string]any) string {
+	switch method {
+	case "device.rename":
+		return "low"
+	case "run.manage":
+		if params["action"] != "delete" {
+			return "medium"
+		}
+	case "app.install", "device.prepare", "capture.ca", "engine.storageSet":
+		return "high"
+	}
+	if contracts.Methods[method].Destructive {
+		return "high"
+	}
+	return "medium"
+}
+
 func RiskApproval(method string, params json.RawMessage) (kind, reason string) {
 	if description := toolWhitelist[method]; description != "" {
 		return "change", description
@@ -194,7 +231,16 @@ func RiskApproval(method string, params json.RawMessage) (kind, reason string) {
 			return "change", "修改设备分组"
 		}
 	case "run.manage":
-		if stringValue(values["action"]) != "list" {
+		switch stringValue(values["action"]) {
+		case "delete":
+			return "change", "删除所选运行及其步骤、截图、日志和抓包记录"
+		case "pin":
+			return "change", "固定所选运行，防止自动清理"
+		case "unpin":
+			return "change", "取消固定所选运行，恢复自动清理策略"
+		case "list":
+			return "", ""
+		default:
 			return "change", "修改运行记录"
 		}
 	case "env.hosts":

@@ -15,27 +15,28 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 )
 
-func (input Input) WithTarget(source extensions.GitSource) (Input, error) {
-	kind := string(input.Kind)
-	if !source.Supports(kind) || source.Publish == "" {
-		return Input{}, errors.New("PUBLISH_TARGET_KIND_INVALID")
+func TargetSource(source extensions.GitSource, ref contracts.CatalogEntryRef) (contracts.CatalogSource, error) {
+	if !source.Supports(ref.Kind) || source.Publish == "" {
+		return contracts.CatalogSource{}, errors.New("PUBLISH_TARGET_SOURCE_NOT_FOUND")
 	}
-	if !entryIDPattern.MatchString(input.EntryID) {
-		return Input{}, errors.New("PUBLISH_ENTRY_ID_INVALID")
+	if !entryIDPattern.MatchString(ref.EntryID) {
+		return contracts.CatalogSource{}, errors.New("PUBLISH_ENTRY_ID_INVALID")
 	}
-	manifestPath := extensions.CatalogManifestPath(kind, source.DirectoryFor(kind), input.EntryID)
-	input.TargetSource = contracts.CatalogSource{
-		SourceID: source.ID, Kind: string(input.Kind), Repository: source.Repository,
-		Branch: source.Ref, ManifestPath: manifestPath, Enabled: true,
-	}
-	input.ForceMergeRequest = source.Publish == "gitlab-mr"
+	return contracts.CatalogSource{
+		SourceID: source.ID, Kind: ref.Kind, Repository: source.Repository,
+		Branch: source.Ref, Publish: source.Publish, Enabled: true,
+		ManifestPath: extensions.CatalogManifestPath(ref.Kind, source.DirectoryFor(ref.Kind), ref.EntryID),
+	}, nil
+}
+
+func (input Input) withTarget(target contracts.CatalogSource) (Input, error) {
 	input.Files = append([]File(nil), input.Files...)
 	for index := range input.Files {
 		filePath, err := cleanPath(input.Files[index].Path)
 		if err != nil {
 			return Input{}, err
 		}
-		input.Files[index].Path = path.Join(path.Dir(manifestPath), filePath)
+		input.Files[index].Path = path.Join(path.Dir(target.ManifestPath), filePath)
 	}
 	return input, nil
 }

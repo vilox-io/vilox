@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"os"
 	"path"
 	"strings"
 
@@ -81,22 +80,26 @@ func (s *Server) caseRecordStart(ctx context.Context, r contracts.APIRequest) (a
 	if s.Authority != nil {
 		recording.Default.SetEmit(s.Authority.Emit)
 	}
-	if fromStep >= 0 {
-		if file == "" {
-			return nil, errors.New("RECORDING_CASE_REQUIRED")
+	target := recording.Target{Path: file, FromStep: fromStep, Version: str(r.Params, "expectedVersion")}
+	createOnly := boolean(r.Params, "createOnly")
+	if target.Version != "" && createOnly {
+		return nil, errors.New("CASE_WRITE_CONDITIONS_EXCLUSIVE")
+	}
+	if file == "" && (fromStep >= 0 || target.Version != "") || createOnly && fromStep >= 0 {
+		return nil, errors.New("RECORDING_CASE_REQUIRED")
+	}
+	var prefix string
+	if file != "" && !createOnly {
+		if target.Version == "" {
+			return nil, errors.New("CASE_VERSION_REQUIRED")
 		}
-		view, err := s.Orchestrator.ReadCase(ctx, r.WorkspaceID, file)
+		var err error
+		prefix, err = s.Orchestrator.PrepareRecording(ctx, r.WorkspaceID, &target)
 		if err != nil {
 			return nil, err
 		}
-		if !view.Editable {
-			return nil, errors.New("CASE_NOT_LINEAR")
-		}
-		if fromStep >= len(view.Steps) {
-			return nil, errors.New("RECORDING_FROM_STEP_INVALID")
-		}
 	}
-	session, prefixCtx, err := recording.Default.Start(r.WorkspaceID, deviceID, file, appID, fromStep)
+	session, prefixCtx, err := recording.Default.Start(r.WorkspaceID, deviceID, appID, target)
 	if err != nil {
 		return nil, err
 	}
@@ -106,12 +109,21 @@ func (s *Server) caseRecordStart(ctx context.Context, r contracts.APIRequest) (a
 		go func() {
 			err := prefixCtx.Err()
 			if err == nil {
-				err = s.Orchestrator.ExecuteRecordingPrefix(prefixCtx, workspaceID, file, deviceID, session.AppID, fromStep)
+				err = s.Orchestrator.ExecuteRecordingPrefix(prefixCtx, session, prefix)
 			}
 			recording.Default.FinishPreparation(workspaceID, recordingID, err)
 		}()
 	}
 	return map[string]any{"recordingId": session.RecordingID, "state": session.State}, nil
+}
+
+// The recorder has already released the device when saving fails. Tell Studio
+// to drop that session even on a version conflict or diagnostic error.
+type recordingSaveError struct{ error }
+
+func (e recordingSaveError) Unwrap() error { return e.error }
+func (e recordingSaveError) OutcomeData() any {
+	return map[string]any{"recordingStopped": true}
 }
 
 func (s *Server) caseRecordStop(ctx context.Context, r contracts.APIRequest) (any, error) {
@@ -120,81 +132,44 @@ func (s *Server) caseRecordStop(ctx context.Context, r contracts.APIRequest) (an
 	if err != nil {
 		return nil, err
 	}
-	specificApp := session.AppID != ""
-	fallback := path.Join("cases", "recorded-"+strings.TrimPrefix(session.RecordingID, "recording-")+".vilox.ts")
+	if boolean(r.Params, "discard") || session.State != recording.StateRecording || len(session.Steps) == 0 {
+		return map[string]any{"saved": false, "path": session.Path, "source": session.Source, "skipped": session.Skipped}, nil
+	}
+	view, err := s.saveRecording(ctx, session)
+	if err != nil {
+		return nil, recordingSaveError{err}
+	}
+	return map[string]any{"saved": true, "path": view.Path, "source": view.Source, "skipped": session.Skipped}, nil
+}
+
+func (s *Server) saveRecording(ctx context.Context, session recording.Session) (orchestrator.CaseView, error) {
 	file := session.Path
-	if file == "" {
+	edit := orchestrator.CaseWrite{
+		Recording: true, FromStep: session.FromStep, ExpectedVersion: session.Version, Steps: session.Steps,
+	}
+	if session.Version == "" {
+		if file == "" {
+			file = path.Join("cases", "recorded-"+strings.TrimPrefix(session.RecordingID, "recording-")+".vilox.ts")
+		}
 		var packages []string
-		if specificApp {
-			workspace, err := s.workspace(ctx, r.WorkspaceID)
+		if session.AppID != "" {
+			workspace, err := s.workspace(ctx, session.WorkspaceID)
 			if err != nil {
-				return nil, err
+				return orchestrator.CaseView{}, err
 			}
 			targets, found := workspaceApplicationTargets(workspace, session.AppID)
 			if !found {
-				return nil, errors.New("APPLICATION_NOT_FOUND")
+				return orchestrator.CaseView{}, errors.New("APPLICATION_NOT_FOUND")
 			}
 			for _, target := range targets {
 				packages = append(packages, target)
 			}
 		}
-		source, err := recording.ApplicationSource(strings.TrimSuffix(path.Base(fallback), ".vilox.ts"), session.AppID, session.Steps, packages...)
+		source, err := recording.ApplicationSource(strings.TrimSuffix(path.Base(file), ".vilox.ts"), session.AppID, session.Steps, packages...)
 		if err != nil {
-			return nil, err
+			return orchestrator.CaseView{}, err
 		}
-		view, err := s.Orchestrator.SaveCase(ctx, r.WorkspaceID, fallback, &source, nil, true)
-		if err != nil {
-			return nil, err
-		}
-		return recordedCase(view, session.Skipped), nil
+		edit = orchestrator.CaseWrite{Recording: true, CreateOnly: true, Source: &source}
 	}
-	steps := append([]recording.Step{}, session.Steps...)
-	if session.FromStep >= 0 {
-		existing, readErr := s.Orchestrator.ReadCase(ctx, r.WorkspaceID, file)
-		if readErr == nil {
-			if !existing.Editable {
-				if specificApp {
-					return nil, errors.New("CASE_NOT_LINEAR")
-				}
-				return s.saveRecordedCase(ctx, r.WorkspaceID, fallback, steps, session.Skipped)
-			}
-			at := session.FromStep + 1
-			if at > len(existing.Steps) {
-				at = len(existing.Steps)
-			}
-			merged := make([]recording.Step, 0, len(existing.Steps)+len(steps))
-			merged = append(merged, existing.Steps[:at]...)
-			merged = append(merged, steps...)
-			merged = append(merged, existing.Steps[at:]...)
-			steps = merged
-		} else if !errors.Is(readErr, os.ErrNotExist) {
-			if specificApp {
-				return nil, readErr
-			}
-			return s.saveRecordedCase(ctx, r.WorkspaceID, fallback, steps, session.Skipped)
-		}
-	}
-	view, err := s.Orchestrator.SaveCase(ctx, r.WorkspaceID, file, nil, steps, false)
-	if err != nil {
-		if file == fallback || specificApp {
-			return nil, err
-		}
-		return s.saveRecordedCase(ctx, r.WorkspaceID, fallback, steps, session.Skipped)
-	}
-	return recordedCase(view, session.Skipped), nil
-}
-
-func (s *Server) saveRecordedCase(ctx context.Context, workspace, file string, steps []recording.Step, skipped []recording.Skip) (any, error) {
-	view, err := s.Orchestrator.SaveCase(ctx, workspace, file, nil, steps, false)
-	if err != nil {
-		return nil, err
-	}
-	return recordedCase(view, skipped), nil
-}
-
-func recordedCase(view orchestrator.CaseView, skipped []recording.Skip) map[string]any {
-	if skipped == nil {
-		skipped = []recording.Skip{}
-	}
-	return map[string]any{"path": view.Path, "source": view.Source, "skipped": skipped}
+	return s.Orchestrator.SaveCase(ctx, session.WorkspaceID, file, edit)
 }

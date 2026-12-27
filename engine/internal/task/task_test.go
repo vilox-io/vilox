@@ -415,7 +415,7 @@ func TestCasePromptProjectsAcceptedChecksIntoFreshSlices(t *testing.T) {
 	checks := []PlanCheck{accepted, rejected}
 	point := Point{ID: "p1", Text: "点", Checks: checks, Cases: []string{"cases/x.vilox.ts"}}
 	task := Task{ID: "task_x", Title: "t"}
-	prompt := casePrompt(task, "cases/x.vilox.ts", []Point{point}, nil, nil, nil)
+	prompt := casePrompt(task, "cases/x.vilox.ts", []Point{point}, nil, nil)
 	if strings.Contains(prompt, "被拒绝不应出现") {
 		t.Fatal("rejected candidate projected into the case prompt")
 	}

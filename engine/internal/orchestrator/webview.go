@@ -225,6 +225,8 @@ func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[stri
 		}
 		view, _ := inspection.Value.(contracts.WebInspection)
 		fact := webMatch(view, matcher, expected, negated)
+		// Polling consumes this capture in place. No caller receives its ref.
+		o.Evidence.Delete(view.EvidenceRef)
 		assertion.Actual = fact.actual
 		if fact.known && fact.matched {
 			return stepOutcome{Assertion: assertion, Value: typedCheckResult(c, id, "ui", "deterministic", "dom-tree", "pass")}

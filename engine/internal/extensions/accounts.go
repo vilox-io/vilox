@@ -19,8 +19,8 @@ type pluginAccountsDocument struct {
 }
 
 type pluginAccountRecord struct {
-	Name   string            `json:"name"`
-	Values map[string]string `json:"values"`
+	Name   string         `json:"name"`
+	Values storedSettings `json:"values"`
 }
 
 func validAccountID(id string) bool {
@@ -108,29 +108,6 @@ func accountWorkspaceNames(bindings map[string]string, workspaces map[string]str
 	return workspaceNames
 }
 
-func accountSettingValues(declared []Setting, stored map[string]string) []SettingValue {
-	result := make([]SettingValue, 0, len(declared))
-	for _, setting := range declared {
-		value := stored[setting.Key]
-		set := value != ""
-		item := SettingValue{Key: setting.Key, Set: set}
-		if set && !setting.Secret {
-			item.Value = value
-		}
-		result = append(result, item)
-	}
-	return result
-}
-
-func accountContractValues(declared []Setting, stored map[string]string) []contracts.PluginSettingValue {
-	settings := accountSettingValues(declared, stored)
-	result := make([]contracts.PluginSettingValue, len(settings))
-	for index, item := range settings {
-		result[index] = contracts.PluginSettingValue{Key: item.Key, Set: item.Set, Value: item.Value}
-	}
-	return result
-}
-
 func (m Manager) workspaceAccount(ctx context.Context, pluginID, workspaceID string) (string, pluginAccountRecord, bool, error) {
 	if strings.TrimSpace(workspaceID) == "" {
 		return "", pluginAccountRecord{}, false, errors.New("WORKSPACE_REQUIRED")
@@ -173,7 +150,7 @@ func (m Manager) Accounts(ctx context.Context, workspaceID, pluginID string) ([]
 			AccountID:      accountID,
 			PluginID:       plugin.ID,
 			Name:           record.Name,
-			Values:         accountContractValues(plugin.Settings, record.Values),
+			Values:         record.Values.project(plugin.Settings),
 			WorkspaceNames: accountWorkspaceNames(doc.Bindings, workspaces, accountID),
 		})
 	}
@@ -194,14 +171,9 @@ func (m Manager) SaveAccount(ctx context.Context, workspaceID, pluginID, account
 	if err != nil {
 		return contracts.PluginAccount{}, err
 	}
-	declared := make(map[string]bool, len(plugin.Settings))
-	for _, setting := range plugin.Settings {
-		declared[setting.Key] = true
-	}
-	for key := range values {
-		if !declared[key] {
-			return contracts.PluginAccount{}, errors.New("PLUGIN_SETTING_UNKNOWN")
-		}
+	changes, err := settingChanges(plugin.Settings, values)
+	if err != nil {
+		return contracts.PluginAccount{}, err
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -228,19 +200,8 @@ func (m Manager) SaveAccount(ctx context.Context, workspaceID, pluginID, account
 			return contracts.PluginAccount{}, errors.New("PLUGIN_ACCOUNT_NOT_FOUND")
 		}
 	}
-	merged := make(map[string]string, len(record.Values)+len(values))
-	for key, value := range record.Values {
-		merged[key] = value
-	}
-	for key, value := range values {
-		if value == "" {
-			delete(merged, key)
-			continue
-		}
-		merged[key] = value
-	}
 	record.Name = name
-	record.Values = merged
+	record.Values = record.Values.apply(changes)
 	doc.Accounts[accountID] = record
 	if err := m.saveAccounts(ctx, plugin.ID, doc, revision); err != nil {
 		return contracts.PluginAccount{}, err
@@ -249,54 +210,54 @@ func (m Manager) SaveAccount(ctx context.Context, workspaceID, pluginID, account
 		AccountID:      accountID,
 		PluginID:       plugin.ID,
 		Name:           record.Name,
-		Values:         accountContractValues(plugin.Settings, record.Values),
+		Values:         record.Values.project(plugin.Settings),
 		WorkspaceNames: accountWorkspaceNames(doc.Bindings, workspaces, accountID),
 	}, nil
 }
 
 // BindAccount selects an account for one workspace's plugin settings. An
 // empty accountID unbinds and restores the workspace's private settings.
-func (m Manager) BindAccount(ctx context.Context, workspaceID, pluginID, accountID string) (Settings, error) {
+func (m Manager) BindAccount(ctx context.Context, workspaceID, pluginID, accountID string) (contracts.PluginSettings, error) {
 	if strings.TrimSpace(workspaceID) == "" {
-		return Settings{}, errors.New("WORKSPACE_REQUIRED")
+		return contracts.PluginSettings{}, errors.New("WORKSPACE_REQUIRED")
 	}
 	plugin, err := m.declaredSettingsPlugin(ctx, workspaceID, pluginID)
 	if err != nil {
-		return Settings{}, err
+		return contracts.PluginSettings{}, err
 	}
 	if accountID != "" && !validAccountID(accountID) {
-		return Settings{}, errors.New("PLUGIN_ACCOUNT_ID_INVALID")
+		return contracts.PluginSettings{}, errors.New("PLUGIN_ACCOUNT_ID_INVALID")
 	}
 	doc, revision, err := m.readAccounts(ctx, plugin.ID)
 	if err != nil {
-		return Settings{}, err
+		return contracts.PluginSettings{}, err
 	}
 	if accountID == "" {
-		stored, _, err := m.readSettings(ctx, workspaceID, plugin)
+		stored, _, err := m.readPrivateSettings(ctx, workspaceID, plugin)
 		if err != nil {
-			return Settings{}, err
+			return contracts.PluginSettings{}, err
 		}
 		if _, bound := doc.Bindings[workspaceID]; bound {
 			delete(doc.Bindings, workspaceID)
 			if err := m.saveAccounts(ctx, plugin.ID, doc, revision); err != nil {
-				return Settings{}, err
+				return contracts.PluginSettings{}, err
 			}
 		}
-		return settingValues(plugin.Settings, stored), nil
+		return contracts.PluginSettings{Values: stored.project(plugin.Settings)}, nil
 	}
 	record, exists := doc.Accounts[accountID]
 	if !exists {
-		return Settings{}, errors.New("PLUGIN_ACCOUNT_NOT_FOUND")
+		return contracts.PluginSettings{}, errors.New("PLUGIN_ACCOUNT_NOT_FOUND")
 	}
 	if doc.Bindings[workspaceID] != accountID {
 		doc.Bindings[workspaceID] = accountID
 		if err := m.saveAccounts(ctx, plugin.ID, doc, revision); err != nil {
-			return Settings{}, err
+			return contracts.PluginSettings{}, err
 		}
 	}
-	return Settings{
+	return contracts.PluginSettings{
 		AccountID: accountID,
-		Values:    accountSettingValues(plugin.Settings, record.Values),
+		Values:    record.Values.project(plugin.Settings),
 	}, nil
 }
 

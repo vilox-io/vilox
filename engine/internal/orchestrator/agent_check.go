@@ -12,6 +12,7 @@ import (
 	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/model"
+	"github.com/vilox-io/vilox/engine/internal/redact"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
@@ -28,7 +29,7 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	if err := contracts.Validate("AttemptAgentCheckParams", params); err != nil {
 		return stepOutcome{Err: errors.New("AGENT_CHECK_PARAMETERS_REQUIRED")}
 	}
-	assertion := rundirAssertionWithModel(id, expectation)
+	assertion := rundirAssertionWithModel(id, redact.RedactText(expectation))
 	var refs []model.ReviewReference
 	var goal string
 	var observed contracts.Observation
@@ -38,23 +39,23 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		if err != nil {
 			switch errs.CodeOf(err) {
 			case "AGENT_PROTECTED_SCREEN":
-				return protectedAgentCheck(c, assertion, id, "protected input", err.Error())
+				return unverifiedAgentCheck(c, assertion, id, "protected input", err.Error())
 			case "AGENT_OBSERVATION_SCREENSHOT_UNAVAILABLE":
 				return unverifiedAgentCheck(c, assertion, id, "screenshot unavailable", err.Error())
 			}
 			assertion.Actual = err.Error()
-			return stepOutcome{Assertion: assertion, Target: id, Err: err}
+			return stepOutcome{Assertion: assertion, Target: id, Err: err, SkipEvidence: true}
 		}
 	} else {
 		started := time.Now()
 		raw, err := c.readFrame(ctx, contracts.ObserveCombined, providers.CaptureOptions{})
 		// Refuse protected or unclassified editable content before validation,
 		// publishing, or storing any captured pixels/tree.
-		if contracts.HasProtectedInput(raw.Tree) {
-			return protectedAgentCheck(c, assertion, id, "protected input", "AGENT_PROTECTED_SCREEN")
-		}
-		if err != nil {
+		if err != nil && !contracts.HasProtectedInput(raw.Tree) {
 			return unverifiedAgentCheck(c, assertion, id, "screen unavailable", "SCREENSHOT_UNAVAILABLE: "+err.Error())
+		}
+		if reviewScreenBlocked(raw.Projection, raw.Tree, raw.TreeComplete) {
+			return unverifiedAgentCheck(c, assertion, id, "protected input", "AGENT_PROTECTED_SCREEN")
 		}
 		observed, err = c.recordObservation(raw, started)
 		if err != nil {
@@ -148,15 +149,6 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	return outcome
 }
 
-// protectedAgentCheck marks the policy refusal so recordStep neither captures
-// the protected screen again nor reports the intentional omission as an
-// evidence error.
-func protectedAgentCheck(c *cellRun, assertion *rundir.Assertion, target, actual, reason string) stepOutcome {
-	outcome := unverifiedAgentCheck(c, assertion, target, actual, reason)
-	outcome.SkipEvidence = true
-	return outcome
-}
-
 // failedCheckResultError keeps the typed failed CheckResult on the operation
 // error path, so the API and Worker error envelope can carry it while
 // ASSERTION_FAILED remains the canonical rejection code.
@@ -169,13 +161,16 @@ func (e failedCheckResultError) Error() string    { return e.err.Error() }
 func (e failedCheckResultError) Unwrap() error    { return e.err }
 func (e failedCheckResultError) OutcomeData() any { return e.result }
 
+// No reviewable frame was admitted. A later capture would be a different
+// screen whose protection status was never checked.
 func unverifiedAgentCheck(c *cellRun, assertion *rundir.Assertion, target, actual, reason string) stepOutcome {
 	assertion.Actual = actual
 	return stepOutcome{
-		Assertion:  assertion,
-		Target:     target,
-		Value:      typedCheckResult(c, assertion.ID, "visual", "model_review", "model-review", "unverified"),
-		Unverified: reason,
+		Assertion:    assertion,
+		Target:       target,
+		Value:        typedCheckResult(c, assertion.ID, "visual", "model_review", "model-review", "unverified"),
+		Unverified:   reason,
+		SkipEvidence: true,
 	}
 }
 
@@ -302,13 +297,20 @@ func (c *cellRun) agentObservation(id string) (contracts.Observation, error) {
 	if err != nil {
 		return contracts.Observation{}, errors.New("AGENT_OBSERVATION_UNKNOWN: " + id)
 	}
-	if contracts.HasProtectedInput(observation.Tree) {
-		return contracts.Observation{}, errors.New("AGENT_PROTECTED_SCREEN")
-	}
 	if observation.ScreenshotRef == "" {
 		return contracts.Observation{}, errors.New("AGENT_OBSERVATION_SCREENSHOT_UNAVAILABLE: " + id)
 	}
+	if reviewScreenBlocked(observation.Projection, observation.Tree, observation.TreeComplete) {
+		return contracts.Observation{}, errors.New("AGENT_PROTECTED_SCREEN")
+	}
 	return observation, nil
+}
+
+// Only the tree captured together with these pixels can clear them for review.
+// An explicitly incomplete tree can hide an editor outside the returned nodes.
+func reviewScreenBlocked(projection contracts.ObservationProjection, tree []contracts.UINode, complete *bool) bool {
+	return projection != contracts.ObserveCombined || len(tree) == 0 ||
+		(complete != nil && !*complete) || contracts.HasProtectedInput(tree)
 }
 
 func agentObservationEvidence(observation contracts.Observation) contracts.ExecutedAgentObservationEvidence {

@@ -27,14 +27,21 @@ type Netplane struct {
 	Descriptors     DescriptorProvider
 	AppCommit       func(deviceID string) string
 	Descriptor      func(ctx context.Context, workspace, appCommit string) (string, error)
-	LiveDevice      func(ctx context.Context, deviceID string) (contracts.Device, error)
-	AcquireDevice   func(deviceID, owner string) (func(), error)
-	NativeSequence  func(deviceID string) (string, error)
+	Authority       CaptureAuthority
 	ProxyPlatforms  map[string]providers.Provider
 	descriptorMu    sync.Mutex
 	descriptorCache map[string]string
 	ruleMemory      *captureMemory
 	capture         *capturePlane
+}
+
+// CaptureAuthority supplies the same live target and operation slot used by
+// device controls. Netplane owns proxy lifetime, not device discovery.
+type CaptureAuthority interface {
+	AcquireOperation(deviceID, owner string) (func(), error)
+	AcquireDeviceCleanup(deviceID, owner string, finish func()) (func(), error)
+	LiveDevice(context.Context, string) (contracts.Device, error)
+	NextNativeSequence(deviceID string) (string, error)
 }
 
 type DescriptorProvider interface {
@@ -57,10 +64,10 @@ func (n *Netplane) proxyProvider(platform string) providers.Provider {
 }
 
 func (n *Netplane) nextNativeSequence(deviceID string) (string, error) {
-	if n.NativeSequence == nil {
+	if n.Authority == nil {
 		return "", errors.New("NATIVE_SEQUENCE_ALLOCATOR_UNAVAILABLE")
 	}
-	return n.NativeSequence(deviceID)
+	return n.Authority.NextNativeSequence(deviceID)
 }
 
 func ValidateRules(ctx context.Context, rules []Rule) error {

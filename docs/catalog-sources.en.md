@@ -150,7 +150,7 @@ CLI commands output JSON. MCP provides the corresponding operations through the 
 | List entries | `vilox catalog list` | `list` |
 | Read entry details | `vilox catalog get` | `get` |
 | Check installed entries for updates | `vilox catalog check` | `check` |
-| Generate an install or upgrade plan | `vilox catalog plan` | `plan` |
+| Generate an install, upgrade or standalone publication plan | `vilox catalog plan` | `plan` |
 | Apply a plan | `vilox catalog apply` | `apply` |
 
 Add and inspect the community source.
@@ -234,8 +234,29 @@ For `list`, `get`, `check`, `plan`, and `apply`, `params` uses the same JSON par
 
 - Cloning and fetching use the credentials already configured for local Git, such as SSH keys and credential helpers. Vilox does not store a separate set of read credentials.
 - A source without `publish` is read-only. `gitlab` pushes directly when allowed and `gitlab-mr` always opens a merge request.
-- GitLab publishing credentials come from the current workspace's `GITLAB_TOKEN` environment variable or the Engine process environment. They are not written to the source configuration.
+- In Studio's environment variables, edit `GITLAB_TOKEN` and save its value with **允许发布到** (allowed publishing origin), for example `https://git.example.org:8443`. CLI and MCP callers of `env.vars.set` supply `publishOrigin` alongside `value` and `secret` under `values.GITLAB_TOKEN`. Existing values remain stored. Save the pair before using an older credential for publication. Replacing the value without an origin clears its publishing permission.
+- When the workspace has no nonempty value, Engine uses the process environment pair `GITLAB_TOKEN` and `GITLAB_PUBLISH_ORIGIN`. Each credential takes its origin from the same scope. Specify an HTTPS host and optional port, defaulting to 443. Multiple projects can share this origin. Source edits cannot grant a new origin.
 - Sources that allow publishing list their publishable entry kinds in `publishes`. Read-only sources do not expose publishing permissions.
+
+### Review and submit
+
+Use a single `publish` item with empty `bindings`. Plan local installation, mounting, removal and upgrades separately. Use this object with `vilox catalog plan --workspace WORKSPACE_ID --json @publish.json` or as the `params` of the MCP `vilox_catalog` action `plan`.
+
+```json
+{
+  "items": [
+    {"action": "publish", "entry": {"kind": "case", "sourceId": "", "entryId": "sample", "revision": ""}}
+  ],
+  "bindings": [],
+  "publishTargetSourceId": "team-cases"
+}
+```
+
+Omitting `publishTargetSourceId` selects the default case destination or the catalog plugin or resource's own source. For a first publication from local files, specify the destination and absolute `publishLocalPath`. Review the project, writer, target and commit branches, direct or MR mode, base commit, per-file last commits and SHA-256 digests of outgoing bytes. Resolve any `authorConfirmations` in the indicated files and manifest before planning again.
+
+Pass the complete returned object as `catalog.apply`'s `plan`, including any local path already recorded in the preview. Engine rechecks the plan and submits those checked bytes. Updates and deletes carry the original `lastCommitId` for GitLab to verify. Creates require an absent path. The returned `plan.publishPreview` identifies the destination. Check `publishResult` for the actual branch, commit and any MR number.
+
+When `publishResult.status` is `partial`, inspect the recorded `branch` and any `commit` in the repository. Review `failedAction` and `error` to identify the unconfirmed step. If the commit succeeded and MR creation failed, continue from that branch. Studio displays the receipt and Engine skips automatic replay.
 
 ## Troubleshooting
 
@@ -249,6 +270,9 @@ For `list`, `get`, `check`, `plan`, and `apply`, `params` uses the same JSON par
 | `CATALOG_CASE_SOURCE_NOT_FOUND` | The default publishing target refers to a source that is not configured in the current workspace. Check the source ID, or pass an empty `sourceId` to clear the default. |
 | `PUBLISH_TARGET_SOURCE_REQUIRED` | No explicit target was selected and the current workspace has no default publishing target. Choose a source that allows case publishing. |
 | `PUBLISH_TARGET_SOURCE_NOT_FOUND` | The publishing target does not exist, does not support case publishing, or does not allow publishing. |
+| `PUBLISH_CREDENTIAL_ORIGIN_REQUIRED`, `PUBLISH_CREDENTIAL_ORIGIN_INVALID` or `PUBLISH_CREDENTIAL_ORIGIN_MISMATCH` | Check the HTTPS host and effective port bound to the credential. |
+| `PUBLISH_SEPARATE_PLAN_REQUIRED` | Plan a single publication with no other actions or bindings. |
+| `PUBLISH_PLAN_STALE` or `PUBLISH_COMMIT_CONFLICT` | Verify source, author, branches and files, then review a fresh plan. |
 | `CATALOG_CASE_APP_MISMATCH` | The case package's `app` declaration does not match the current workspace's logical applications. Configure the matching `appId` and platform package IDs under **设置 → 工作区与应用**, or use a case package that matches the workspace. |
 | `CATALOG_PLAN_STALE` or `CATALOG_PLAN_INCOMPLETE` | The source or the current workspace's selection changed after preview, or the submitted plan is missing resolved dependencies. Generate a new plan and apply it again. |
 | `CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE` | A dependency change affects another selected case in the workspace that needs a new catalog revision. Include that case update in the plan. |

@@ -55,8 +55,8 @@ func (s *Service) preserveObservation(ctx context.Context, workspace, method str
 // preserveWebSnapshot archives the DOM snapshot web.inspect captured into the
 // transient lane. The raw capture carries form values and raw URLs, so it can
 // never be copied verbatim: the durable record is the de-valued projection
-// built here from one read of the transient bytes. Once the archive exists,
-// the transient original is destroyed; nothing in the engine reads it again.
+// built here from one read of the transient bytes. Once ownership is
+// established, even a decode or archive failure consumes the original.
 func (s *Service) preserveWebSnapshot(ctx context.Context, workspace string, object map[string]any, refs []EvidenceRef) (any, []EvidenceRef, error) {
 	id, ok := object["evidenceId"].(string)
 	if !ok || id == "" {
@@ -66,9 +66,9 @@ func (s *Service) preserveWebSnapshot(ctx context.Context, workspace string, obj
 	if err != nil {
 		return nil, nil, err
 	}
+	defer s.Evidence.Delete(id)
 	var capture contracts.WebInspection
 	if err := json.Unmarshal(body, &capture); err != nil {
-		s.Evidence.Delete(id)
 		return nil, nil, errors.New("EVIDENCE_ARCHIVE_INVALID")
 	}
 	archived, err := json.Marshal(archiveWebInspection(capture))
@@ -81,15 +81,6 @@ func (s *Service) preserveWebSnapshot(ctx context.Context, workspace string, obj
 	}
 	object["evidenceId"] = stored.EvidenceID
 	refs = append(refs, EvidenceRef{Kind: "evidence", Ref: stored.EvidenceID})
-	// The session record now references only the de-valued durable copy, so
-	// the raw transient capture must not survive the archival point. Only the
-	// exact id this observe read is destroyed; durable rows and other owners'
-	// transient items are never touched. A repeated observe of an unchanged
-	// page dedupes into the same durable row, in which case the ids coincide
-	// and the row is durable, so deletion stays a no-op by construction.
-	if stored.EvidenceID != id {
-		s.Evidence.Delete(id)
-	}
 	return object, refs, nil
 }
 
@@ -211,17 +202,15 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 	}
 	var transition *liveScreen
 	appMismatch := false
-	// The last evaluated frame's foreground facts: they decide which terminal
-	// verdict an exhausted budget reports and which frame is worth archiving.
-	lastApp := ""
-	lastSystemForeground := false
 	var lastFrame map[string]any
 	terminal := func(err error) (any, error) {
 		if ctx.Err() != context.DeadlineExceeded || parent.Err() != nil {
 			return nil, err
 		}
 		if appMismatch {
-			return nil, s.foregroundFailure(ctx, session.WorkspaceID, lastApp, lastSystemForeground, lastFrame)
+			// Return the last evaluated frame to the caller. Only the parent
+			// context can still save evidence and settle the failed call.
+			return lastFrame, foregroundFailure(lastFrame)
 		}
 		// An agent wait asks for a change, not an assertion. Keep the last
 		// complete observation and report that no change was observed.
@@ -253,8 +242,6 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 		// normally no matter how long it was absent.
 		appMismatch = targetApp != "" && stringValue(view["appId"]) != targetApp
 		if appMismatch {
-			lastApp = stringValue(view["appId"])
-			lastSystemForeground, _ = view["systemForeground"].(bool)
 			lastFrame = view
 		}
 		switch {
@@ -302,40 +289,15 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 	}
 }
 
-// foregroundFailure is the terminal verdict for a convergence budget that
-// expired with the target app still out of the foreground. An undeclared
-// system-owned foreground is its own failure class: the session cannot act
-// there and nothing declared it answerable, so the audit must be able to tell
-// it apart from the target being replaced by another application. Either way
-// the last mismatched frame is archived as durable evidence — the failure
-// record so far carried only a bare error code with no proof of what the
-// device actually showed.
-func (s *Service) foregroundFailure(ctx context.Context, workspace, foreground string, system bool, frame map[string]any) error {
-	evidence := ""
-	if frame != nil && s.Evidence != nil {
-		if _, refs, err := s.preserveObservation(ctx, workspace, "device.observe", frame); err == nil {
-			for _, ref := range refs {
-				if ref.Kind == "tree" {
-					evidence = ref.Ref
-					break
-				}
-			}
-			if evidence == "" && len(refs) > 0 {
-				evidence = refs[0].Ref
-			}
-		}
+func foregroundFailure(frame map[string]any) error {
+	code := "AGENT_APP_CHANGED"
+	if frame["systemForeground"] == true {
+		code = "AGENT_SYSTEM_DIALOG_UNHANDLED"
 	}
-	detail := ""
-	if foreground != "" {
-		detail = fmt.Sprintf(": foreground %s", foreground)
+	if foreground := stringValue(frame["appId"]); foreground != "" {
+		return fmt.Errorf("%s: foreground %s", code, foreground)
 	}
-	if evidence != "" {
-		detail += fmt.Sprintf(", evidence %s", evidence)
-	}
-	if system {
-		return fmt.Errorf("AGENT_SYSTEM_DIALOG_UNHANDLED%s", detail)
-	}
-	return fmt.Errorf("AGENT_APP_CHANGED%s", detail)
+	return errors.New(code)
 }
 
 // A model decision can outlive the screen it addressed. Revalidate the input
@@ -360,7 +322,7 @@ func (s *Service) checkActionScreen(ctx context.Context, session Session, params
 	observe := map[string]any{"deviceId": session.Screen.DeviceID, "tree": true}
 	result, err := s.callTool(ctx, session, "device.observe", observe)
 	if err != nil {
-		return nil, nil, err
+		return result, nil, err
 	}
 	view, _ := result.(map[string]any)
 	current := compactScreen(ToolCall{Params: encode(observe)}, view)

@@ -66,6 +66,15 @@ func rewriteDataScopeWorkspace(t *testing.T, server *Server, workspaceID string,
 	return workspace
 }
 
+func reviewedScopes(w contracts.Workspace, ids ...string) []map[string]string {
+	var reviewed []map[string]string
+	for _, id := range ids {
+		snapshot, _ := workspaceDataScopeSnapshot(w, id)
+		reviewed = append(reviewed, map[string]string{"appId": id, "fingerprint": dataScopeFingerprint(snapshot)})
+	}
+	return reviewed
+}
+
 func callSetDataScope(server *Server, principal authz.Principal, workspaceID string, params map[string]any) (any, error) {
 	return server.workspaceOperation(context.Background(), principal, contracts.APIRequest{
 		Method:      "workspace.setDataScope",
@@ -102,7 +111,7 @@ func TestWorkspaceSetDataScopeComputesSnapshot(t *testing.T) {
 	workspace := seedDataScopeWorkspace(t, server, nil)
 
 	raw, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{
-		"appIds": []any{"reader", "shop"},
+		"applications": reviewedScopes(workspace, "reader", "shop"),
 	})
 	if err != nil {
 		t.Fatalf("workspace.setDataScope: %v", err)
@@ -158,7 +167,7 @@ func TestWorkspaceSetDataScopeEnvironmentDigest(t *testing.T) {
 	})
 
 	raw, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{
-		"appIds": []any{"reader"},
+		"applications": reviewedScopes(workspace, "reader"),
 	})
 	if err != nil {
 		t.Fatalf("workspace.setDataScope: %v", err)
@@ -186,7 +195,7 @@ func TestWorkspaceSetDataScopeEnvironmentDigest(t *testing.T) {
 		t.Fatalf("resolve changed environment = found %v matched %v err %v, want mismatch", found, matched, err)
 	}
 
-	rewriteDataScopeWorkspace(t, server, workspace.WorkspaceID, func(w *contracts.Workspace) {
+	workspace = rewriteDataScopeWorkspace(t, server, workspace.WorkspaceID, func(w *contracts.Workspace) {
 		w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{
 			PluginID:    "local-env",
 			Environment: "reader",
@@ -194,7 +203,7 @@ func TestWorkspaceSetDataScopeEnvironmentDigest(t *testing.T) {
 	})
 
 	raw, err = callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{
-		"appIds": []any{"reader"},
+		"applications": reviewedScopes(workspace, "reader"),
 	})
 	if err != nil {
 		t.Fatalf("workspace.setDataScope plugin environment: %v", err)
@@ -224,7 +233,7 @@ func TestWorkspaceSetDataScopeHumanRequired(t *testing.T) {
 		authz.Client("program"),
 		authz.Worker("attempt-1"),
 	} {
-		if _, err := callSetDataScope(server, principal, workspace.WorkspaceID, map[string]any{"appIds": []any{"reader"}}); err == nil || !strings.Contains(err.Error(), "HUMAN_REQUIRED") {
+		if _, err := callSetDataScope(server, principal, workspace.WorkspaceID, map[string]any{"applications": reviewedScopes(workspace, "reader")}); err == nil || !strings.Contains(err.Error(), "HUMAN_REQUIRED") {
 			t.Fatalf("principal %q error = %v, want HUMAN_REQUIRED", principal.Kind, err)
 		}
 	}
@@ -241,11 +250,11 @@ func TestWorkspaceSetDataScopeRejectsForgedSnapshots(t *testing.T) {
 	server := newDataScopeServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
 	forged := []map[string]any{
-		{"appIds": []any{"reader"}, "packages": map[string]any{"android": "com.fake"}},
-		{"appIds": []any{"reader"}, "backendOrigins": []any{"http://attacker.example"}},
-		{"appIds": []any{"reader"}, "networkEnvironmentDigest": "sha256:" + strings.Repeat("0", 64)},
-		{"appIds": []any{"reader"}, "resettableTest": []any{}},
-		{"appIds": []any{"reader"}, "dataScope": map[string]any{}},
+		{"applications": reviewedScopes(workspace, "reader"), "packages": map[string]any{"android": "com.fake"}},
+		{"applications": reviewedScopes(workspace, "reader"), "backendOrigins": []any{"http://attacker.example"}},
+		{"applications": reviewedScopes(workspace, "reader"), "networkEnvironmentDigest": "sha256:" + strings.Repeat("0", 64)},
+		{"applications": reviewedScopes(workspace, "reader"), "resettableTest": []any{}},
+		{"applications": reviewedScopes(workspace, "reader"), "dataScope": map[string]any{}},
 	}
 	for _, params := range forged {
 		_, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, params)
@@ -267,12 +276,12 @@ func TestWorkspaceSetDataScopeParamShape(t *testing.T) {
 	workspace := seedDataScopeWorkspace(t, server, nil)
 	cases := []map[string]any{
 		{},
-		{"appIds": []any{"reader"}, "clear": true},
+		{"applications": reviewedScopes(workspace, "reader"), "clear": true},
 		{"clear": false},
 		{"clear": "yes"},
-		{"appIds": []any{}},
-		{"appIds": "reader"},
-		{"appIds": nil},
+		{"applications": []any{}},
+		{"applications": "reader"},
+		{"applications": nil},
 	}
 	for _, params := range cases {
 		_, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, params)
@@ -285,10 +294,10 @@ func TestWorkspaceSetDataScopeParamShape(t *testing.T) {
 func TestWorkspaceSetDataScopeDuplicateAndUnknownApp(t *testing.T) {
 	server := newDataScopeServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"appIds": []any{"reader", "reader"}}); err == nil || !strings.Contains(err.Error(), "APPLICATION_DUPLICATE") {
+	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"applications": reviewedScopes(workspace, "reader", "reader")}); err == nil || !strings.Contains(err.Error(), "APPLICATION_DUPLICATE") {
 		t.Fatalf("duplicate appIds error = %v, want APPLICATION_DUPLICATE", err)
 	}
-	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"appIds": []any{"ghost"}}); err == nil || !strings.Contains(err.Error(), "APPLICATION_NOT_FOUND") {
+	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"applications": reviewedScopes(workspace, "ghost")}); err == nil || !strings.Contains(err.Error(), "APPLICATION_NOT_FOUND") {
 		t.Fatalf("unknown appIds error = %v, want APPLICATION_NOT_FOUND", err)
 	}
 }
@@ -296,7 +305,7 @@ func TestWorkspaceSetDataScopeDuplicateAndUnknownApp(t *testing.T) {
 func TestWorkspaceSetDataScopeClear(t *testing.T) {
 	server := newDataScopeServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"appIds": []any{"reader"}}); err != nil {
+	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"applications": reviewedScopes(workspace, "reader")}); err != nil {
 		t.Fatalf("set scope: %v", err)
 	}
 	raw, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"clear": true})
@@ -325,7 +334,7 @@ func TestWorkspaceSetDataScopeClear(t *testing.T) {
 func TestResolveWorkspaceDataScopeMismatchOnDrift(t *testing.T) {
 	server := newDataScopeServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"appIds": []any{"shop"}}); err != nil {
+	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"applications": reviewedScopes(workspace, "shop")}); err != nil {
 		t.Fatalf("set scope: %v", err)
 	}
 
@@ -455,7 +464,7 @@ func TestValidateWorkspaceDataScopeStrictShape(t *testing.T) {
 func TestWorkspaceUpdateIgnoresPolicyParam(t *testing.T) {
 	server := newDataScopeServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"appIds": []any{"reader"}}); err != nil {
+	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"applications": reviewedScopes(workspace, "reader")}); err != nil {
 		t.Fatalf("set scope: %v", err)
 	}
 	raw, err := server.workspaceOperation(context.Background(), authz.Operator(), contracts.APIRequest{
@@ -520,7 +529,7 @@ func TestWorkspaceCreateDropsDataScopePolicy(t *testing.T) {
 func TestWorkspaceExportImportDropsDataScope(t *testing.T) {
 	server := newDataScopeServer(t)
 	workspace := seedDataScopeWorkspace(t, server, nil)
-	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"appIds": []any{"reader"}}); err != nil {
+	if _, err := callSetDataScope(server, authz.Operator(), workspace.WorkspaceID, map[string]any{"applications": reviewedScopes(workspace, "reader")}); err != nil {
 		t.Fatalf("set scope: %v", err)
 	}
 	granted, err := server.workspace(context.Background(), workspace.WorkspaceID)

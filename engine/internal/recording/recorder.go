@@ -14,16 +14,23 @@ import (
 )
 
 type Session struct {
+	Target
 	AppID       string `json:"appId,omitempty"`
 	RecordingID string `json:"recordingId"`
 	WorkspaceID string `json:"workspaceId"`
 	DeviceID    string `json:"deviceId"`
-	Path        string `json:"path,omitempty"`
-	FromStep    int    `json:"fromStep,omitempty"`
 	StartedAt   string `json:"startedAt"`
 	State       string `json:"state"`
 	Steps       []Step `json:"steps"`
 	Skipped     []Skip `json:"skipped"`
+}
+
+// An existing recording target is the exact file the caller reviewed.
+type Target struct {
+	Path     string `json:"path,omitempty"`
+	FromStep int    `json:"fromStep,omitempty"`
+	Version  string `json:"-"`
+	Source   string `json:"-"`
 }
 
 type Skip struct {
@@ -76,11 +83,11 @@ func newRecordingID() (string, error) {
 	return "recording-" + hex.EncodeToString(suffix[:]), nil
 }
 
-func (m *Manager) Start(workspace, device, path, appID string, fromStep int) (Session, context.Context, error) {
+func (m *Manager) Start(workspace, device, appID string, target Target) (Session, context.Context, error) {
 	if workspace == "" || device == "" {
 		return Session{}, nil, errors.New("RECORDING_DEVICE_REQUIRED")
 	}
-	if fromStep < -1 {
+	if target.FromStep < -1 {
 		return Session{}, nil, errors.New("RECORDING_FROM_STEP_INVALID")
 	}
 	m.mu.Lock()
@@ -94,16 +101,16 @@ func (m *Manager) Start(workspace, device, path, appID string, fromStep int) (Se
 	}
 	state := StateRecording
 	ctx := context.Background()
-	if fromStep >= 0 {
+	if target.FromStep >= 0 {
 		state = StatePreparing
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithCancel(context.Background())
 		m.preparations[id] = &preparation{cancel: cancel, done: make(chan struct{})}
 	}
 	session := Session{
-		RecordingID: id, WorkspaceID: workspace, DeviceID: device, Path: path, AppID: appID,
-		FromStep: fromStep, StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		State: state, Steps: []Step{}, Skipped: []Skip{},
+		RecordingID: id, WorkspaceID: workspace, DeviceID: device, Target: target, AppID: appID,
+		StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		State:     state, Steps: []Step{}, Skipped: []Skip{},
 	}
 	m.sessions[id] = session
 	m.active[activeKey(workspace, device)] = id

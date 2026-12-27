@@ -1042,12 +1042,15 @@ export function Resources() {
   }, []);
 
   useEffect(() => {
+    setPublishOpen(false);
+  }, [workspace]);
+
+  useEffect(() => {
     loadSeq.current++;
     setQuery("");
     setDetailId("");
     setMountId("");
     setUnmountId("");
-    setPublishOpen(false);
     setError("");
     if (!online || !workspace) {
       setLoading(false);
@@ -1294,17 +1297,20 @@ export function Resources() {
         onClose={() => setUnmountId("")}
         onRefresh={() => void load()}
       />
-      <PublishWizard
-        open={publishOpen}
-        workspace={workspace}
-        online={online}
-        onClose={() => setPublishOpen(false)}
-        onPublished={() => {
-          setPublishOpen(false);
-          toast("发布已提交", "ok");
-          void load();
-        }}
-      />
+      {publishOpen && (
+        <PublishWizard
+          key={workspace}
+          workspace={workspace}
+          online={online}
+          onClose={() => setPublishOpen(false)}
+          onPublished={receipt => {
+            setPublishOpen(false);
+            const reference = receipt.mergeRequest ? "MR !" + receipt.mergeRequest : receipt.commit?.slice(0, 10);
+            toast("发布已提交 · " + reference, "ok");
+            void load();
+          }}
+        />
+      )}
     </>
   );
 }

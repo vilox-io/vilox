@@ -146,7 +146,7 @@ CLI 命令输出 JSON。MCP 通过同一个 `vilox_catalog` 工具提供对应�
 | 浏览条目 | `vilox catalog list` | `list` |
 | 查看条目详情 | `vilox catalog get` | `get` |
 | 检查已安装条目更新 | `vilox catalog check` | `check` |
-| 生成安装或升级计划 | `vilox catalog plan` | `plan` |
+| 生成安装、升级或独立发布计划 | `vilox catalog plan` | `plan` |
 | 应用计划 | `vilox catalog apply` | `apply` |
 
 添加并查看社区源。
@@ -230,8 +230,29 @@ MCP 的 `source.add` 调用参数如下。
 
 - 克隆和拉取使用本机 Git 已配置的凭据，例如 SSH key 和 credential helper。Vilox 不额外保存拉取凭据。
 - 未设置 `publish` 的源为只读。`gitlab` 在权限允许时直接推送，`gitlab-mr` 始终创建合并请求。
-- GitLab 发布凭据来自当前工作区的 `GITLAB_TOKEN` 环境变量或 Engine 进程环境，不写入源配置。
+- 在 Studio 的环境变量中编辑 `GITLAB_TOKEN`，同时填写值和「允许发布到」，例如 `https://git.example.org:8443`。CLI 和 MCP 的 `env.vars.set` 把 `publishOrigin` 与 `value`、`secret` 一起放在 `values.GITLAB_TOKEN` 下。旧值保留，首次发布前需重新保存这对设置。覆盖值时省略地址会清除发布授权。
+- 工作区没有非空值时，Engine 使用进程环境中的 `GITLAB_TOKEN` 和 `GITLAB_PUBLISH_ORIGIN`。两项必须来自同一处。地址只包含 HTTPS 主机和可选端口，省略端口等效于 443。同一地址可发布多个项目。变更目录源不会改变允许的地址。
 - 允许发布的源通过 `publishes` 列出可发布的条目类别。只读源不提供发布权限。
+
+### 审阅和提交
+
+发布计划只含一个 `publish` 动作，`bindings` 为空。安装、挂载、移除和升级另行规划。以下参数可用于 CLI 的 `vilox catalog plan --workspace WORKSPACE_ID --json @publish.json` 或 MCP 的 `vilox_catalog` 动作 `plan` 的 `params`。
+
+```json
+{
+  "items": [
+    {"action": "publish", "entry": {"kind": "case", "sourceId": "", "entryId": "sample", "revision": ""}}
+  ],
+  "bindings": [],
+  "publishTargetSourceId": "team-cases"
+}
+```
+
+省略 `publishTargetSourceId` 时，用例取默认发布目标，目录插件和资源取条目所在源。本机插件或资源首发需指定目标及 `publishLocalPath` 绝对路径。预览列出实际项目、写入者、目标分支、提交分支、直推或 MR、分支基线、文件原提交及待发字节的 SHA-256。若有 `authorConfirmations`，请按文件和行号处理代码与清单后重新预览。
+
+把完整返回值放入 `catalog.apply` 的 `plan` 字段，首发路径已在预览内。Engine 复核后提交同一批内容。更新或删除文件时将原 `lastCommitId` 交给 GitLab 校验，新增文件要求路径仍为空。返回的 `plan.publishPreview` 标识实际目标，`publishResult` 记录已写分支、提交和已创建的 MR 编号。
+
+收到 `publishResult.status = partial` 时，按 `branch` 与已有的 `commit` 到仓库核对。`failedAction` 表示未确认完成的步骤，`error` 说明原因。若提交已成功、创建 MR 失败，请从现有分支继续处理。Studio 显示回执，Engine 不会自动重发。
 
 ## 排错
 
@@ -245,6 +266,9 @@ MCP 的 `source.add` 调用参数如下。
 | `CATALOG_CASE_SOURCE_NOT_FOUND` | 默认发布目标指向当前工作区中不存在的源。先确认源 ID，或传入空 `sourceId` 清除默认值。 |
 | `PUBLISH_TARGET_SOURCE_REQUIRED` | 发布时没有显式目标，当前工作区也未设置默认发布目标。先选择允许发布用例的源。 |
 | `PUBLISH_TARGET_SOURCE_NOT_FOUND` | 发布目标不存在、不支持用例发布或未启用发布权限。 |
+| `PUBLISH_CREDENTIAL_ORIGIN_REQUIRED`、`PUBLISH_CREDENTIAL_ORIGIN_INVALID` 或 `PUBLISH_CREDENTIAL_ORIGIN_MISMATCH` | 检查凭据绑定的 HTTPS 主机和端口。 |
+| `PUBLISH_SEPARATE_PLAN_REQUIRED` | 将发布动作单独提交，移除本次计划中的其他动作和绑定。 |
+| `PUBLISH_PLAN_STALE` 或 `PUBLISH_COMMIT_CONFLICT` | 核对来源、作者、分支与文件，重新生成并审阅计划。 |
 | `CATALOG_CASE_APP_MISMATCH` | 用例包的 `app` 声明不匹配当前工作区的逻辑应用。在 **设置 → 工作区与应用** 配置对应的 `appId` 和平台包名，或改用匹配当前工作区的用例包。 |
 | `CATALOG_PLAN_STALE` 或 `CATALOG_PLAN_INCOMPLETE` | 预览后源或当前工作区的选用状态发生变化，或提交的计划缺少已解析依赖。重新生成计划后再应用。 |
 | `CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE` | 依赖变更影响同一工作区里的其他已选用例，且该用例需要新的目录修订。在计划中一并更新该用例。 |

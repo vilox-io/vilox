@@ -66,6 +66,10 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, e, 403)
 		return
 	}
+	if principal.Kind == "mcp" && info.MCP == "" {
+		s.write(w, nil, errors.New("FORBIDDEN: method is not available through MCP"), 403)
+		return
+	}
 	if request.WorkspaceID != "" {
 		var ws contracts.Workspace
 		if _, e = s.Store.Get(r.Context(), "workspace", request.WorkspaceID, &ws); e != nil {

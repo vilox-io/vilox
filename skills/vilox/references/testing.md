@@ -7,24 +7,27 @@
 ```sh
 vilox case list
 vilox case read --path cases/pause.vilox.ts
-vilox case save --path cases/pause.vilox.ts --source "$(cat cases/pause.vilox.ts)"
+vilox case save --path cases/pause.vilox.ts --expected-version VERSION --source "$(cat cases/pause.vilox.ts)"
+vilox case save --path cases/new.vilox.ts --create-only true --source "$(cat new.vilox.ts)"
 vilox case check --path cases/pause.vilox.ts
 ```
 
-`case.read` 返回 `{path, source, editable}`,只对顶层线性 `await` 调用附加
+`case.read` 返回 `{path, source, version, editable}`,只对顶层线性 `await` 调用附加
 `steps`;含循环、条件或公共函数时 `editable=false`,走代码视图。`case.save`
 接受完整 `source`,或接受 `steps`(线性步骤数组,保留文件头和测试标题重新生成
-测试体),两者互斥。`case.check` 做类型检查并返回 `{ok, errors}`。
+测试体),两者互斥。新建传 `createOnly: true`。编辑时把所依据的 `case.read` 或上次保存结果的
+`version` 作为 `expectedVersion`，冲突后先保留本地修改，重读并核对差异。`case.check` 做类型检查并返回 `{ok, errors}`。
 
 录制真实设备操作生成用例:
 
 ```sh
 vilox case record start --device DEVICE_ID            # 返回 {recordingId, state}
-vilox case record stop --recording-id RECORDING_ID    # 返回 {path, source, skipped}
+vilox case record stop --recording-id RECORDING_ID    # 返回 {saved, path, source, skipped}
 ```
 
-`case record start` 可传 `path` 写入既有用例,或传 `fromStep` 先回放到某一步再接着录。
-`case record stop` 的 `skipped` 列出未能转成步骤的动作及原因。
+`case record start` 指定新路径时传 `createOnly: true`。已有文件传 `path` 和 `expectedVersion`，默认追加。
+指定从 0 开始的 `fromStep` 时先回放至该步，再从该步之后插入。
+`case record stop` 传 `discard: true` 取消。只有 `saved: true` 表示已写入，`skipped` 列出未能转成步骤的动作及原因。
 
 `case.qualify --path ... --device-ids '["ID"]'` 是一次 `kind=qualify, repeat=2`
 的运行,不调用模型,返回 `{runId}`;验证结论以运行结果为准,不另存验证状态。

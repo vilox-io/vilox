@@ -21,7 +21,7 @@ type AppLaunch struct {
 	AbilityName string
 }
 
-type AppLaunchDialogWatch func(context.Context, contracts.Device, providers.Provider)
+type AppLaunchDialogWatch func(context.Context, contracts.Device, providers.Provider) func()
 
 type appLaunchDialogWatchKey struct{}
 
@@ -50,7 +50,7 @@ func (a *Authority) LaunchApp(ctx context.Context, id, appID string, launch AppL
 }
 
 func (a *Authority) runApp(ctx context.Context, id, action, appID, path string, launch AppLaunch) (AppResult, error) {
-	release, err := a.holdDevice(id, "studio")
+	release, err := a.AcquireOperation(id, "studio")
 	if err != nil {
 		return AppResult{}, err
 	}
@@ -61,7 +61,9 @@ func (a *Authority) runApp(ctx context.Context, id, action, appID, path string, 
 	}
 	if action == "launch" {
 		if watch, ok := ctx.Value(appLaunchDialogWatchKey{}).(AppLaunchDialogWatch); ok && watch != nil {
-			watch(ctx, target, a.providers[target.Platform])
+			if stop := watch(ctx, target, a.providers[target.Platform]); stop != nil {
+				defer stop()
+			}
 		}
 	}
 	request := providers.AppRequest{Action: action, AppID: appID, Artifact: path}

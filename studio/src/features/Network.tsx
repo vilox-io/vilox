@@ -9,7 +9,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import type { MockRule } from "../generated/protocol";
+import type { CaptureOwner, MockRule } from "../generated/protocol";
 import type { DeviceView, WorkspaceView } from "../studio-state";
 import { deviceName } from "../device-display";
 import { useStudio } from "../StudioContext";
@@ -20,13 +20,10 @@ import { fileName } from "../report-download";
 import { DeviceScopePicker } from "./capture/DeviceScopePicker";
 import { askViloxPayload, flowRestoreFromHash } from "./capture/askVilox";
 import {
-  captureApplications,
   captureErrorMessage,
   clearErrorMessage,
-  conflictWorkspaceId,
   displayWorkspaceIds,
   workspaceLabels,
-  type CaptureOwner,
 } from "./capture/session";
 import { EnvironmentTag } from "./mock/EnvironmentTag";
 import { FlowInspector } from "./mock/FlowInspector";
@@ -112,7 +109,6 @@ export default function CapturePage({
   subscribeEngineEvents: ReturnType<typeof useStudio>["subscribeEngineEvents"];
 }) {
   const [mainTab, setMainTab] = useState<MainTab>("traffic");
-  const [selectedApplicationId, setSelectedApplicationId] = useState("");
   const [library, setLibrary] = useState<MockList | null>(null);
   const [libraryError, setLibraryError] = useState("");
   const [selectedRuleId, setSelectedRuleId] = useState("");
@@ -131,9 +127,7 @@ export default function CapturePage({
   const [editorEpoch, setEditorEpoch] = useState(0);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
-  const [captureOwners, setCaptureOwners] = useState<Record<string, CaptureOwner>>({});
-  const [externalOwners, setExternalOwners] = useState<Record<string, CaptureOwner>>({});
-  const [conflictOwners, setConflictOwners] = useState<Record<string, CaptureOwner>>({});
+  const [owners, setOwners] = useState<Record<string, CaptureOwner>>({});
   const [captureErrors, setCaptureErrors] = useState<Record<string, string>>({});
   const [lease, setLease] = useState("");
   const [captureBusy, setCaptureBusy] = useState("");
@@ -158,11 +152,7 @@ export default function CapturePage({
   const labels = useMemo(() => workspaceLabels(workspaces), [workspaces]);
   const labelsRef = useRef(labels);
   labelsRef.current = labels;
-  const applications = useMemo(() => captureApplications(workspaceInfo), [workspaceInfo]);
-  const targetApplication = applications.find(app => app.id === selectedApplicationId) ?? applications[0];
-  const targetAppName = targetApplication?.label
-    || workspaceInfo?.name?.trim()
-    || "当前应用";
+  const workspaceName = labels.get(workspace) || workspaceInfo?.name?.trim() || "当前工作区";
   const devicesByID = useMemo(() => new Map(devices.map(device => [device.deviceId, device])), [devices]);
 
   const rows = devices.map(device => ({
@@ -183,59 +173,13 @@ export default function CapturePage({
   const clearScope = filter ? rows.find(row => row.key === filter) : null;
   const clearDevice = filter ? devicesByID.get(filter) : undefined;
 
-  const inferredOwners = useMemo(() => {
-    const result: Record<string, CaptureOwner> = {};
-    for (const flow of flows) {
-      if (flow.lifecycle !== "open" || !flow.deviceId) continue;
-      if (result[flow.deviceId]) continue;
-      result[flow.deviceId] = {
-        deviceId: flow.deviceId,
-        workspaceId: workspace,
-        sessionId: "",
-        proxy: devicesByID.get(flow.deviceId)?.proxy?.address ?? "",
-        appName: targetAppName,
-        source: "flows",
-      };
-    }
-    return result;
-  }, [devicesByID, flows, targetAppName, workspace]);
-
-  const localOwners = useMemo(() => {
-    const result: Record<string, CaptureOwner> = {};
-    for (const [id, owner] of Object.entries(captureOwners)) {
-      if (owner.workspaceId !== workspace || owner.sessionId !== lease) continue;
-      result[id] = { ...owner, appName: targetAppName };
-    }
-    return result;
-  }, [captureOwners, lease, targetAppName, workspace]);
-
-  const owners = useMemo<Record<string, CaptureOwner>>(() => {
-    const external: Record<string, CaptureOwner> = {};
-    for (const [id, owner] of Object.entries(externalOwners)) {
-      external[id] = {
-        ...owner,
-        proxy: owner.proxy || devicesByID.get(id)?.proxy?.address || "",
-      };
-    }
-    return {
-      ...inferredOwners,
-      ...external,
-      ...conflictOwners,
-      ...localOwners,
-    };
-  }, [conflictOwners, devicesByID, externalOwners, inferredOwners, localOwners]);
-
-  const localActiveDeviceIds = Object.keys(localOwners);
+  const stoppableIds = Object.keys(owners).filter(id => owners[id].canStop);
   const startableRows = onlineRows.filter(row => !owners[row.key]);
   const captureLease = Boolean(lease);
-  const currentOwnerCount = new Set(
-    Object.values(owners)
-      .filter(owner => owner.workspaceId === workspace)
-      .map(owner => owner.deviceId),
-  ).size;
+  const currentOwnerCount = Object.values(owners)
+    .filter(owner => owner.workspaceId === workspace && !owner.pending).length;
   const externalOwnerCount = Object.values(owners)
-    .filter(owner => owner.workspaceId !== workspace)
-    .length;
+    .filter(owner => owner.workspaceId !== workspace).length;
   const restoreTarget =
     clearScope &&
     clearScope.online &&
@@ -246,7 +190,6 @@ export default function CapturePage({
       : "";
 
   function closeStream(current: EventSource) {
-    current.onopen = null;
     current.onerror = null;
     current.close();
   }
@@ -254,7 +197,7 @@ export default function CapturePage({
   useEffect(() => {
     if (!workspace || !online) {
       setLease("");
-      setCaptureOwners(current => (Object.keys(current).length ? {} : current));
+      setOwners({});
       return;
     }
     const sessionId = crypto.randomUUID();
@@ -263,18 +206,19 @@ export default function CapturePage({
     );
     stream.current = { stream: current, sessionId };
     setLease("");
-    setCaptureOwners(currentOwners => (Object.keys(currentOwners).length ? {} : currentOwners));
+    setOwners({});
     setCaptureErrors(currentErrors => (Object.keys(currentErrors).length ? {} : currentErrors));
-    current.onopen = () => {
+    current.addEventListener("capture.owners", event => {
       if (stream.current?.stream !== current) return;
+      setOwners(JSON.parse((event as MessageEvent<string>).data) as Record<string, CaptureOwner>);
       setLease(sessionId);
-    };
+    });
     current.onerror = () => {
       if (stream.current?.stream !== current) return;
       closeStream(current);
       stream.current = null;
       setLease("");
-      setCaptureOwners(currentOwners => (Object.keys(currentOwners).length ? {} : currentOwners));
+      setOwners({});
       toast("抓包连接已断开，请重新进入抓包页", "err");
     };
     return () => {
@@ -411,54 +355,6 @@ export default function CapturePage({
   }, [activeQuery, flowRevision, includeArchive, online, subscribeEngineEvents, workspace]);
 
   useEffect(() => {
-    if (!workspace || !online) {
-      setExternalOwners(current => (Object.keys(current).length ? {} : current));
-      return;
-    }
-    const others = workspaces.filter(app => app.workspaceId && app.workspaceId !== workspace);
-    if (!others.length) {
-      setExternalOwners(current => (Object.keys(current).length ? {} : current));
-      return;
-    }
-    let cancelled = false;
-    const currentLabels = workspaceLabels(workspaces);
-    void Promise.allSettled(
-      others.map(async app => ({
-        workspaceId: app.workspaceId,
-        flows: await captureFlows(app.workspaceId, "", false),
-      })),
-    ).then(results => {
-      if (cancelled) return;
-      const next: Record<string, CaptureOwner> = {};
-      results.forEach((result, index) => {
-        if (result.status !== "fulfilled") return;
-        const workspaceId = others[index].workspaceId;
-        const ordered = result.value.flows
-          .filter(flow => flow.lifecycle === "open" && flow.deviceId)
-          .sort((left, right) =>
-            (right.seq ?? 0) - (left.seq ?? 0) || right.at.localeCompare(left.at),
-          );
-        for (const flow of ordered) {
-          const id = flow.deviceId!;
-          if (next[id]) continue;
-          next[id] = {
-            deviceId: id,
-            workspaceId,
-            sessionId: "",
-            proxy: "",
-            appName: currentLabels.get(workspaceId) ?? "其他应用",
-            source: "flows",
-          };
-        }
-      });
-      setExternalOwners(next);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [flowRevision, online, workspace, workspaces]);
-
-  useEffect(() => {
     function refreshOnFocus() {
       setFlowRevision(value => value + 1);
     }
@@ -493,30 +389,14 @@ export default function CapturePage({
   }
 
   async function startDevices(deviceIds: string[]) {
-    if (!workspace || !online || !targetApplication || !lease || !deviceIds.length) return;
+    if (!workspace || !online || !lease) return;
     const sessionId = lease;
-    const targetName = targetAppName;
-    const blocked: Record<string, string> = {};
-    const eligible = deviceIds.filter(id => {
-      const owner = owners[id];
-      if (!owner || owner.source === "conflict") return true;
-      blocked[id] = owner.workspaceId !== workspace
-        ? `设备由「${owner.appName}」占用，请切换到对应工作区停止抓包`
-        : "这台设备正由当前应用的其他会话或运行占用";
-      return false;
-    });
-    if (Object.keys(blocked).length) {
-      setCaptureErrors(current => ({ ...current, ...blocked }));
-    }
-    if (!eligible.length) {
-      if (Object.keys(blocked).length) {
-        toast("设备正在由其他应用或会话抓包，未启动抓包", "err");
-      }
-      return;
-    }
+    const eligible = deviceIds.filter(id => !owners[id]);
+    if (!eligible.length) return;
     setCaptureBusy(eligible.slice().sort().join("\n"));
     try {
       await (pendingCapture = pendingCapture.then(async () => {
+        if (stream.current?.sessionId !== sessionId) return;
         setCaptureErrors(current => {
           const next = { ...current };
           for (const id of eligible) delete next[id];
@@ -525,22 +405,11 @@ export default function CapturePage({
         const results = await Promise.allSettled(
           eligible.map(id => captureStart(workspace, id, sessionId)),
         );
-        const started: Record<string, CaptureOwner> = {};
-        const conflicts: Record<string, CaptureOwner> = {};
+        if (stream.current?.sessionId !== sessionId) return;
         const errors: Record<string, string> = {};
         results.forEach((result, index) => {
+          if (result.status === "fulfilled") return;
           const id = eligible[index];
-          if (result.status === "fulfilled") {
-            started[id] = {
-              deviceId: id,
-              workspaceId: workspace,
-              sessionId,
-              proxy: result.value.proxy,
-              appName: targetName,
-              source: "studio",
-            };
-            return;
-          }
           errors[id] = captureErrorMessage(
             result.reason,
             devicesByID.get(id),
@@ -549,31 +418,8 @@ export default function CapturePage({
             "抓包启动失败",
             workspace,
           );
-          const ownerId = conflictWorkspaceId(result.reason, workspaces);
-          if (ownerId) {
-            conflicts[id] = {
-              deviceId: id,
-              workspaceId: ownerId,
-              sessionId: "",
-              proxy: "",
-              appName: ownerId === workspace ? targetName : labels.get(ownerId) ?? "其他应用",
-              source: "conflict",
-            };
-          }
         });
-        if (Object.keys(started).length) {
-          setCaptureOwners(current => ({ ...current, ...started }));
-        }
-        setConflictOwners(current => {
-          const next = { ...current };
-          for (const id of eligible) delete next[id];
-          return { ...next, ...conflicts };
-        });
-        setCaptureErrors(current => {
-          const next = { ...current, ...errors };
-          for (const id of Object.keys(started)) delete next[id];
-          return next;
-        });
+        setCaptureErrors(current => ({ ...current, ...errors }));
       }));
     } finally {
       setCaptureBusy("");
@@ -587,13 +433,13 @@ export default function CapturePage({
     const targets: string[] = [];
     const failures: string[] = [];
     for (const id of deviceIds) {
-      if (localOwners[id]) {
+      if (owners[id]?.canStop) {
         targets.push(id);
         continue;
       }
       const owner = owners[id];
       if (owner) {
-        failures.push(`${deviceName(devicesByID.get(id))} · 由「${owner.appName}」占用，本页不能停止`);
+        failures.push(`${deviceName(devicesByID.get(id))} · 由「${labels.get(owner.workspaceId) ?? "其他工作区"}」占用，本页不能停止`);
         continue;
       }
       if (restore) targets.push(id);
@@ -605,22 +451,19 @@ export default function CapturePage({
     setCaptureBusy(targets.slice().sort().join("\n"));
     try {
       await (pendingCapture = pendingCapture.then(async () => {
+        if (stream.current?.sessionId !== sessionId) return;
         await Promise.all(targets.map(async id => {
           try {
             await captureStop(workspace, id, sessionId);
+            if (stream.current?.sessionId !== sessionId) return;
             setCaptureErrors(current => {
               if (!(id in current)) return current;
               const next = { ...current };
               delete next[id];
               return next;
             });
-            setCaptureOwners(current => {
-              if (current[id]?.sessionId !== sessionId) return current;
-              const next = { ...current };
-              delete next[id];
-              return next;
-            });
           } catch (reason) {
+            if (stream.current?.sessionId !== sessionId) return;
             const device = devicesByID.get(id);
             const message = captureErrorMessage(
               reason,
@@ -638,6 +481,7 @@ export default function CapturePage({
     } finally {
       setCaptureBusy("");
     }
+    if (stream.current?.sessionId !== sessionId) return;
     if (failures.length) {
       toast(`${failureLabel} ${failures.join("；")}`, "err");
     } else {
@@ -783,9 +627,9 @@ export default function CapturePage({
   function handleRuleAction(rule: MockRule, action: RuleAction) {
     if (action === "duplicate") void duplicateResponse(rule);
     else if (action === "delete") {
-      setDialog({ kind: "rule-delete", rule, appName: targetAppName });
+      setDialog({ kind: "rule-delete", rule, appName: workspaceName });
     } else {
-      setDialog({ kind: "rule-rename", value: rule.name ?? "", rule, appName: targetAppName });
+      setDialog({ kind: "rule-rename", value: rule.name ?? "", rule, appName: workspaceName });
     }
   }
 
@@ -944,50 +788,37 @@ export default function CapturePage({
                     label={currentOwnerCount ? `${currentOwnerCount} 台抓包中` : "未抓包"}
                   />
                 </span>
-                <label
+                <span
                   className="mock-env"
-                  title="手动抓包、网络环境和 Mock 场景使用的当前工作区应用"
-                  style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--text-muted)", fontSize: 11 }}
+                  title={`工作区「${workspaceName}」的全部应用共用抓包、网络环境和 Mock 规则`}
+                  style={{ maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-muted)", fontSize: 11 }}
                 >
-                  <span>目标应用</span>
-                  <select
-                    aria-label="目标应用"
-                    value={targetApplication?.id ?? ""}
-                    disabled={!applications.length}
-                    onChange={event => setSelectedApplicationId(event.target.value)}
-                  >
-                    {!applications.length && <option value="">未配置应用</option>}
-                    {applications.map(app => (
-                      <option key={app.id} value={app.id}>
-                        {app.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  工作区 · {workspaceName}
+                </span>
                 {startableRows.length > 0 && (
                   <Button
                     size="sm"
                     variant="secondary"
-                    title={`为「${targetAppName}」在空闲设备上开始抓包`}
-                    disabled={!onlineRows.length || Boolean(captureBusy) || !captureLease || !targetApplication}
+                    title={`为「${workspaceName}」在空闲设备上开始抓包`}
+                    disabled={!onlineRows.length || Boolean(captureBusy) || !captureLease}
                     onClick={() => void startDevices(startableRows.map(row => row.key))}
                   >
                     全部开始抓包
                   </Button>
                 )}
-                {localActiveDeviceIds.length > 0 && (
+                {stoppableIds.length > 0 && (
                   <Button
                     size="sm"
                     variant="secondary"
-                    title="停止本页启动的全部抓包，不影响其他工作区"
+                    title="停止本页可管理的抓包并恢复待清理代理"
                     disabled={Boolean(captureBusy)}
-                    onClick={() => void stopDevices(localActiveDeviceIds)}
+                    onClick={() => void stopDevices(stoppableIds)}
                   >
                     全部停止
                   </Button>
                 )}
                 {libraryError && <span className="mock-inline-error">{libraryError}</span>}
-                <EnvironmentTag workspace={workspace} appName={targetAppName} online={online} />
+                <EnvironmentTag workspace={workspace} appName={workspaceName} online={online} />
                 <Menu
                   ariaLabel="抓包辅助"
                   trigger={
@@ -1038,8 +869,9 @@ export default function CapturePage({
                       selectedId={filter}
                       errors={captureErrors}
                       busyDeviceIds={captureBusy ? captureBusy.split("\n") : []}
-                      captureReady={captureLease && Boolean(targetApplication)}
-                      targetAppName={targetAppName}
+                      captureReady={captureLease}
+                      workspaceName={workspaceName}
+                      labels={labels}
                       onSelect={setDeviceFilter}
                       onStart={deviceIds => void startDevices(deviceIds)}
                       onStop={deviceIds => void stopDevices(deviceIds)}
@@ -1048,7 +880,7 @@ export default function CapturePage({
                       <button
                         type="button"
                         className="mock-text-button"
-                        title={`按「${targetAppName}」检查并恢复当前网络上由 Vilox 设置的代理`}
+                        title={`按「${workspaceName}」检查并恢复当前网络上由 Vilox 设置的代理`}
                         aria-label="恢复代理"
                         disabled={Boolean(captureBusy) || !captureLease}
                         onClick={() => void stopDevices([restoreTarget], true)}
@@ -1075,7 +907,7 @@ export default function CapturePage({
                       type="button"
                       className="mock-text-button"
                       title={clearScope && clearDevice
-                        ? `清空 ${deviceName(clearDevice)} 在当前应用中的实时流量；运行归档保留`
+                        ? `清空 ${deviceName(clearDevice)} 在当前工作区中的实时流量；运行归档保留`
                         : "清空当前工作区的实时流量，保留运行归档"}
                       aria-label={clearScope ? "清空本设备实时流量" : "清空全部实时流量"}
                       disabled={clearingFlows || !visibleFlows.some(flow => !flow.runCell)}
@@ -1198,8 +1030,8 @@ export default function CapturePage({
                             : currentOwnerCount
                               ? "设备上的请求会自动出现在这里,不需要手动刷新。"
                               : externalOwnerCount
-                                ? "其他工作区正在占用部分设备；选择空闲设备为当前应用开始抓包。"
-                                : `在设备范围里选择空闲设备,点「开始」为「${targetAppName}」抓包。`}
+                                ? "其他工作区正在占用部分设备；选择空闲设备为当前工作区开始抓包。"
+                                : `在设备范围里选择空闲设备,点「开始」为「${workspaceName}」抓包。`}
                         </span>
                       </div>
                     )}
@@ -1220,7 +1052,7 @@ export default function CapturePage({
                     <>
                       <MockSceneBar
                         library={library}
-                        appName={targetAppName}
+                        appName={workspaceName}
                         query={ruleQuery}
                         onlyEnabled={onlyEnabled}
                         onQuery={setRuleQuery}
@@ -1230,14 +1062,14 @@ export default function CapturePage({
                           setDialog({
                             kind: "scene-new",
                             value: `场景 ${(library.scenes.length || 0) + 1}`,
-                            appName: targetAppName,
+                            appName: workspaceName,
                           })
                         }
                         onDelete={name =>
                           setDialog({
                             kind: "scene-delete",
                             value: name,
-                            appName: targetAppName,
+                            appName: workspaceName,
                           })
                         }
                         onPauseAll={() => void pauseOrResumeAll()}
@@ -1264,7 +1096,7 @@ export default function CapturePage({
                     <div className="mock-flow-empty">
                       <FileJson size={28} strokeWidth={1.5} />
                       <strong>{libraryError ? "Mock 规则读取失败" : "正在读取 Mock 规则"}</strong>
-                      <span>{libraryError || "规则来自当前应用的 mocks/ 目录。"}</span>
+                      <span>{libraryError || "规则来自当前工作区的 mocks/ 目录。"}</span>
                     </div>
                   )}
                 </>
@@ -1391,9 +1223,9 @@ export default function CapturePage({
         }
       >
         {dialog?.kind === "rule-delete" ? (
-          <p>删除「{dialog.appName}」的规则“{dialog.rule.name || dialog.rule.match.path}”及它的全部响应?此操作会立即生效。</p>
+          <p>删除工作区「{dialog.appName}」的规则“{dialog.rule.name || dialog.rule.match.path}”及它的全部响应?此操作会立即生效。</p>
         ) : dialog?.kind === "scene-delete" ? (
-          <p>删除「{dialog.appName}」的场景“{dialog.value}”?当前规则和响应不会被删除。</p>
+          <p>删除工作区「{dialog.appName}」的场景“{dialog.value}”?当前规则和响应不会被删除。</p>
         ) : (
           <label className="mock-dialog-field">
             <span>{dialog?.kind === "scene-new" ? "场景名称" : "规则名称"}</span>
