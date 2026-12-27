@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` 应指向安装器放在 `$VILOX_BIN` 或 `$HOME/.local/bin` 中的受管启动器。
 `vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
-本指南适用于 Vilox 0.6.3。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
+本指南适用于 Vilox 0.6.4。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
 
 首次运行的 Lab 示例由 Studio 按所选平台下载官方 [Vilox Lab](https://github.com/vilox-io/vilox-lab) release 资产，并合并安装到受管的 Lab 工作区；Vilox 运行时不预置 Lab App、用例或 Lab 工作区。完整的源码 Lab 及其验收套件仍在独立的 `vilox-lab` 仓库中。
 
@@ -232,7 +232,7 @@ Studio 的 **「扩展」** 页包含 **「插件」**、**「用例包」**、*
 - `json-tools` 在 **「扩展 → 插件 → 插件市场」** 中安装到当前工作区。`sample-users` 也可以在 **「扩展 → 资源」** 中查看，或挂载到当前工作区。
 - 默认发布目标按工作区保存。`catalog.caseSource.get/set`（CLI 为 `vilox catalog case-source get/set`）只读写当前工作区的这个默认目标，可在 **「扩展 → 来源 → 用例发布」** 设置或清除，不决定浏览和安装。发布用例时，可显式选择当前工作区中其他允许发布用例的源。
 
-同样的接入可以通过 CLI 完成。下面的 `--kind repository` 会同时扫描一个仓库或本机路径中的插件、用例和资源。把 `WORKSPACE_ID` 换成目标工作区的 `workspaceId`（可由 `vilox workspace list` 查看）。这条命令只修改该工作区，且不会修改默认发布目标。
+同样的接入可以通过 CLI 完成。保存前可用相同参数执行 `vilox catalog source preview`，查看提交、条目数和扫描问题。下面的 `--kind repository` 会同时扫描一个仓库或本机路径中的插件、用例和资源。把 `WORKSPACE_ID` 换成目标工作区的 `workspaceId`（可由 `vilox workspace list` 查看）。这条命令只修改该工作区，且不会修改默认发布目标。
 
 ```sh
 vilox catalog source add --workspace WORKSPACE_ID \

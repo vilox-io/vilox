@@ -13,17 +13,31 @@ import (
 
 // Reuse the same archive view across all cells in one diagnosis request.
 type traceHistory struct {
-	list   func() ([]rundir.Summary, error)
-	runs   map[string]*rundir.Run
-	inputs map[string]map[string]string
+	list          func() ([]rundir.Summary, error)
+	runs          map[string]*rundir.Run
+	inputs        map[string]map[string]string
+	registrations map[string]*registrationIndex
 }
 
 func newTraceHistory(root string) *traceHistory {
 	return &traceHistory{
-		list:   sync.OnceValues(func() ([]rundir.Summary, error) { return rundir.List(root) }),
-		runs:   make(map[string]*rundir.Run),
-		inputs: make(map[string]map[string]string),
+		list:          sync.OnceValues(func() ([]rundir.Summary, error) { return rundir.List(root) }),
+		runs:          make(map[string]*rundir.Run),
+		inputs:        make(map[string]map[string]string),
+		registrations: make(map[string]*registrationIndex),
 	}
+}
+
+func (h *traceHistory) registration(run *rundir.Run) *registrationIndex {
+	if reg, found := h.registrations[run.ID()]; found {
+		return reg
+	}
+	reg, err := archivedRegistration(run)
+	if err != nil {
+		reg = nil
+	}
+	h.registrations[run.ID()] = reg
+	return reg
 }
 
 // Runtime and app identity alone cannot establish that two attempts
@@ -94,7 +108,7 @@ func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult,
 		if !rundir.Terminal(ref.Status) || !earlier(ref.CreatedAt) {
 			return unavailable("请选择此前已结束的运行")
 		}
-		row, reason := comparableCell(current, candidate, cell)
+		row, reason := h.comparableCell(current, candidate, cell)
 		if reason != "" {
 			return unavailable(reason)
 		}
@@ -144,7 +158,7 @@ func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult,
 // Rows with mixed or non-passing outcomes, incomplete evidence or unverifiable
 // provenance are refused: a comparison against them would explain nothing
 // about the current failure.
-func comparableCell(current, candidate *rundir.Run, cell rundir.CellResult) (rundir.CellResult, string) {
+func (h *traceHistory) comparableCell(current, candidate *rundir.Run, cell rundir.CellResult) (rundir.CellResult, string) {
 	record := candidate.Record()
 	if record.SourceRunID != "" {
 		return rundir.CellResult{}, "记录是导入归档，来源不可核实"
@@ -162,7 +176,8 @@ func comparableCell(current, candidate *rundir.Run, cell rundir.CellResult) (run
 		}
 		return ""
 	}
-	if id := appID(plan); id == "" || id != appID(currentPlan) {
+	id := appID(plan)
+	if id == "" || id != appID(currentPlan) {
 		return rundir.CellResult{}, "目标应用不同或未记录"
 	}
 
@@ -210,6 +225,10 @@ func comparableCell(current, candidate *rundir.Run, cell rundir.CellResult) (run
 	}
 	if row.Attempt == 0 {
 		return rundir.CellResult{}, "该格没有通过尝试"
+	}
+	target := contracts.Device{Platform: device.Platform, Kind: device.Kind}
+	if !h.registration(current).sameOptions(h.registration(candidate), cell.CaseID, id, target) {
+		return rundir.CellResult{}, "两次运行的项目、应用或测试选项不同，或归档缺少收集记录"
 	}
 	if row.Attempt != max(1, plan.Repeat) || len(attempts) != row.Attempt {
 		return rundir.CellResult{}, "通过尝试记录不完整"

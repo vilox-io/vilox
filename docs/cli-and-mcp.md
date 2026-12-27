@@ -101,9 +101,11 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 
 在原工作区执行 `vilox --workspace WORKSPACE_ID run impact --run-id RUN_ID`，或调用 MCP 的 `vilox_run`，action 为 `impact`。预览会收集当前 TypeScript 用例。默认只检查原文件，添加 `--include-workspace true` 可查找同一应用的新文件。
 
-逐格查看 `items` 的选择原因和变更路径。正文或依赖变化、上次待排查、未核实及新增的适用格会入选。移除和平台不适用的格只列出说明。参照运行只包含部分用例时，已知的未选同文件用例仍在原范围之外。
+逐格查看 `items` 的选择原因和变更路径。正文、依赖或生效配置变化、上次待排查、未核实及新增的适用格会入选。移除和平台不适用的格只列出说明。参照运行只包含部分用例时，已知的未选同文件用例仍在原范围之外。
 
-当 `cells` 非空时，将返回的 `cases`、`deviceIds`、`cells` 和非空的 `appId`、`app`、`scene` 交给 `run preflight`，核对后用相同参数 `run start`。省略 `cells` 会展开整个矩阵，显式空列表会报错。实际执行使用当前工作区内容，输入有改动时应重新预览。
+`options` 表示生效配置有变化，例如所选项目的默认超时、断言预算、测试引用的网络规则或当前设备的应用包。活动场景与显式指定的场景均按实际启用的响应比较。按名称调用 `net.mock` 时，单独检查用例选择的响应。
+
+当 `cells` 非空时，将返回的 `cases`、`deviceIds`、`cells` 和非空的 `appId`、`app`、`scene`、`project` 交给 `run preflight`，核对后用相同参数 `run start`。省略 `cells` 会展开整个矩阵，显式空列表会报错。项目来自原始收集快照。原项目被删除或注册清单不可读时，修正输入或显式新建运行。实际执行使用当前工作区内容，输入有改动时应重新预览。
 
 ### 运行诊断
 
@@ -241,6 +243,8 @@ export async function apply(context: TestContext) {
 
 `task.plan` 的 `text`、`issue` 和 `mr` 当前都只是文本输入，会作为检索查询和模型提示文本使用。Vilox 不会读取需求单、拉取 MR、读取变更文件或绑定提交；传入编号或链接字符串也不代表已读取对应来源。需要让计划参考需求或 MR 内容时，请粘贴相关原文。Studio 的「AI 修改」当前只通过 `text` 提交输入。
 
+计划引入新用例或 Mock 规则时，核对计划后向 `task.start` 提交 `confirm: true`。在 `confirmations` 中按 `pointId` 为缺少依据或依据为 `user` 的新测试点提供 `expected`。每个仍为 `suggested` 的检查必须恰好出现在 `acceptedChecks` 或 `rejectedChecks` 之一。修改接受项的期望值时用 `checkReviews`，保留原观察、节点与条件。
+
 ## MCP
 
 启动方式：
@@ -251,13 +255,15 @@ vilox mcp
 
 在宿主中看 `tools/list` 返回的工具与参数。`vilox_device` 负责设备准备和观察，`vilox_case` 管理用例，`vilox_run` 运行用例和读取证据，`vilox_capture` 和 `vilox_mock` 负责抓包与 Mock。`vilox_catalog` 用于浏览和安装目录条目，`vilox_plugin` 用于调用已安装插件的动作。完整映射见[操作目录](../contracts/generated/operations.md)。
 
+`agent.approve` 和 `workspace.setDataScope` 由本机操作员在 Studio 或 CLI 完成。会话代填 `agent.localInput` 通过 Studio 提交。MCP 宿主遇到等待确认或代填的会话时，应交给用户处理。
+
 每个工具的调用参数形如：
 
 ```json
 {"action": "list", "workspaceId": "WORKSPACE_ID", "params": {}}
 ```
 
-`action` 是方法去掉资源前缀后的名字（如 `vilox_case` 的 `record.start`）；`workspaceId` 和 `application` 只对当次调用生效，不会跨调用记忆，每次调用都要重新传入。每个工具输入 schema 里的 `oneOf` 按 action 给出各自的参数契约。
+`action` 通常是方法去掉资源前缀后的名字（如 `vilox_case` 的 `record.start`）。`lab.install` 在 `vilox_workspace` 下使用 `install-lab`；`workspaceId` 和 `application` 只对当次调用生效，不会跨调用记忆，每次调用都要重新传入。每个工具输入 schema 里的 `oneOf` 按 action 给出各自的参数契约。
 
 MCP 遇到设备动作失败时返回 isError=true。通过 structuredContent 读取与 CLI 一致的错误详情。设备准备失败或录制结束后缺少有效路径时，structuredContent 保留原始结果。
 
@@ -284,4 +290,4 @@ MCP 遇到设备动作失败时返回 isError=true。通过 structuredContent �
 
 ### 排障
 
-MCP 调用失败时先用同一参数在 CLI 下重放，错误 JSON 会给出相同的 `code`：MCP 错误码 `-32000` 的 `data` 里携带与 CLI 一致的结构化错误。
+工具调用先查 `isError`、`structuredContent` 和 `content`。JSON-RPC 请求错误查看 `error.code` 和可用的 `error.data`。输入、安装等操作的派发结果未知时，先查会话、设备状态和已有证据，避免重复执行。

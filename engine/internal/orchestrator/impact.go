@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"reflect"
+	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -34,6 +36,11 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 	if record.SourceRunID != "" {
 		return out, errors.New("RUN_IMPACT_REQUIRES_LOCAL_RUN")
 	}
+	before, err := archivedRegistration(run)
+	if err != nil {
+		return out, err
+	}
+	out.Project = before.project
 	out.App = contracts.RunApp(record.App)
 	out.Scene, _ = record.Scene["name"].(string)
 	paths := []string{}
@@ -89,7 +96,7 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 		if err != nil {
 			return out, err
 		}
-		definition, err = o.Collect(ctx, workspace, files, nil, "")
+		definition, err = o.Collect(ctx, workspace, files, nil, out.Project)
 		if err != nil {
 			return out, err
 		}
@@ -99,25 +106,95 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 			return out, err
 		}
 	}
-	return planImpact(out, run, current, definition.Manifest, inputs), nil
+	after, err := indexRegistration(definition)
+	if err != nil {
+		return out, err
+	}
+	return planImpact(out, run, current, before, after, inputs), nil
 }
 
-// A previous run may have selected a single test in a larger file. The frozen
-// Worker manifest distinguishes pre-existing siblings from new registrations.
-func registeredBefore(run *rundir.Run) map[string]bool {
+// Worker applies project defaults before emitting the manifest. Compare
+// effective options per test so a local override can stay unchanged.
+type registrationIndex struct {
+	project   string
+	workspace WorkspaceSnapshot
+	assertion time.Duration
+	scopes    map[string]any
+	tests     map[string]workersup.ManifestTest
+}
+
+func indexRegistration(def workersup.Definition) (*registrationIndex, error) {
+	index := &registrationIndex{tests: make(map[string]workersup.ManifestTest, len(def.Manifest))}
+	if len(def.Manifest) == 0 {
+		return index, nil
+	}
+	project, err := definitionProject(def)
+	if err != nil {
+		return nil, err
+	}
+	if project != nil {
+		index.project = project.Name
+	}
+	index.workspace = definitionWorkspaceSnapshot(def)
+	// The Worker materializes the test budget in Options, but the assertion
+	// budget and scope definitions remain in the frozen configuration.
+	run, _ := def.Config["run"].(map[string]any)
+	timeouts, _ := run["timeouts"].(map[string]any)
+	assertion, _ := timeouts["assertion"].(string)
+	index.assertion, err = time.ParseDuration(assertion)
+	if err != nil || index.assertion <= 0 {
+		return nil, errors.New("RUN_IMPACT_INPUTS_UNAVAILABLE")
+	}
+	index.scopes, err = declaredMockScopes(def.Config)
+	if err != nil {
+		return nil, err
+	}
+	for _, test := range def.Manifest {
+		id := test.File + "#" + test.TestID
+		if _, duplicate := index.tests[id]; duplicate || test.File == "" || test.TestID == "" {
+			return nil, errors.New("RUN_IMPACT_INPUTS_UNAVAILABLE")
+		}
+		index.tests[id] = test
+	}
+	return index, nil
+}
+
+func archivedRegistration(run *rundir.Run) (*registrationIndex, error) {
 	raw, err := os.ReadFile(rundir.InputsSnapshotPath(run.Dir()))
 	var snapshot workersup.Snapshot
-	if err != nil || json.Unmarshal(raw, &snapshot) != nil {
-		return nil
+	if err != nil || json.Unmarshal(raw, &snapshot) != nil || len(snapshot.Manifest) == 0 {
+		return nil, errors.New("RUN_IMPACT_INPUTS_UNAVAILABLE")
 	}
-	known := map[string]bool{}
-	for _, test := range snapshot.Manifest {
-		known[test.File+"#"+test.TestID] = true
-	}
-	return known
+	return indexRegistration(workersup.Definition{Manifest: snapshot.Manifest, Config: snapshot.Config})
 }
 
-func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case, tests []workersup.ManifestTest, inputs map[string]contracts.InputComparison) contracts.RunImpact {
+func (before *registrationIndex) sameOptions(after *registrationIndex, caseID, appID string, device contracts.Device) bool {
+	if before == nil || after == nil || before.project != after.project || before.assertion != after.assertion {
+		return false
+	}
+	old, had := before.tests[caseID]
+	current, has := after.tests[caseID]
+	if !had || !has || before.packageID(appID, device) != after.packageID(appID, device) {
+		return false
+	}
+	// A project's app and reset policy can change on just one platform.
+	if old.Options.Reset[device.Platform] != current.Options.Reset[device.Platform] {
+		return false
+	}
+	old.Options.Reset, current.Options.Reset = nil, nil
+	if !reflect.DeepEqual(old.Options, current.Options) {
+		return false
+	}
+	scope := old.Options.Network.Scope
+	return scope == "" || (before.scopes[scope] != nil && reflect.DeepEqual(before.scopes[scope], after.scopes[scope]))
+}
+
+func (index *registrationIndex) packageID(appID string, device contracts.Device) string {
+	targets, _ := index.workspace.appTargets(appID)
+	return contracts.AppID(targets, device.Platform, device.Kind)
+}
+
+func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case, before, after *registrationIndex, inputs map[string]contracts.InputComparison) contracts.RunImpact {
 	record := run.Record()
 	matrix := rundir.Matrix(record, run.Results())
 	previous := map[rundir.CellRef]rundir.CellResult{}
@@ -125,11 +202,6 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 	for _, row := range matrix {
 		previous[rundir.CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}] = row
 		selectedBefore[row.CaseID] = true
-	}
-	registered := registeredBefore(run)
-	manifest := map[string]workersup.ManifestTest{}
-	for _, test := range tests {
-		manifest[test.TestID] = test
 	}
 	available := map[string]bool{}
 	chosenDevices := map[string]bool{}
@@ -139,7 +211,8 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 		}
 		available[item.CaseID] = true
 		chosenCase := false
-		if !selectedBefore[item.CaseID] && registered[item.CaseID] {
+		_, registered := before.tests[item.CaseID]
+		if !selectedBefore[item.CaseID] && registered {
 			continue
 		}
 		for _, id := range record.Devices {
@@ -152,10 +225,13 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 			device, known := snapshotDevice(record.Plan, id)
 			deviceKnown := known && device.Kind != "" && device.Kind != "unknown" && device.Platform != ""
 			target := contracts.Device{Platform: device.Platform, Kind: device.Kind}
-			if deviceKnown && !runTestApplies(manifest[item.TestID], target) {
+			if deviceKnown && !runTestApplies(after.tests[item.CaseID], target) {
 				choice.Reasons = []string{"notApplicable"}
 			} else {
-				markImpact(&choice, row, exists, inputs[item.Path], deviceKnown)
+				if registered && deviceKnown && !before.sameOptions(after, item.CaseID, out.AppID, target) {
+					choice.Reasons = append(choice.Reasons, "options")
+				}
+				markImpact(&choice, row, exists, inputs[item.Path], deviceKnown && registered)
 			}
 			out.Items = append(out.Items, choice)
 			if choice.Selected {
@@ -179,7 +255,7 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 	return out
 }
 
-func markImpact(choice *contracts.ImpactItem, row rundir.CellResult, exists bool, inputs contracts.InputComparison, deviceKnown bool) {
+func markImpact(choice *contracts.ImpactItem, row rundir.CellResult, exists bool, inputs contracts.InputComparison, baselineKnown bool) {
 	if !exists {
 		choice.Reasons = append(choice.Reasons, "added")
 	} else {
@@ -196,7 +272,7 @@ func markImpact(choice *contracts.ImpactItem, row rundir.CellResult, exists bool
 		}
 		missingInput := inputs.Source == "" || inputs.Source == "unknown" || inputs.Dependencies == "unknown" || len(inputs.UnknownPaths) > 0
 		missingVerdict := row.EvidenceIncomplete || row.Status == rundir.StatusUnverified || row.Status == rundir.StatusCancelled || row.Status == rundir.StatusSkipped
-		if !deviceKnown || missingInput || missingVerdict {
+		if !baselineKnown || missingInput || missingVerdict {
 			choice.Reasons = append(choice.Reasons, "unverified")
 		}
 	}

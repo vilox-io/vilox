@@ -25,42 +25,38 @@ type storageCleanupState struct {
 	FreedBytes  int64  `json:"freedBytes"`
 }
 
-func defaultRetentionSettings() rundir.RetentionSettings {
-	return rundir.RetentionSettings{RetentionDays: defaultStorageRetentionDays, MaxBytes: defaultStorageMaxBytes}
-}
-
-func validateStorageSettings(settings rundir.RetentionSettings) error {
-	if settings.RetentionDays < 1 || settings.RetentionDays > 3650 {
-		return errors.New("STORAGE_RETENTION_DAYS_INVALID")
-	}
-	if settings.MaxBytes < 1<<20 {
-		return errors.New("STORAGE_MAX_BYTES_INVALID")
-	}
-	return nil
-}
-
-func (s *Server) storageSettings(ctx context.Context) (rundir.RetentionSettings, error) {
-	settings := defaultRetentionSettings()
-	var stored rundir.RetentionSettings
-	_, err := s.Store.Get(ctx, storageSettingsKind, storageSettingsID, &stored)
+func storageSettings(ctx context.Context, db *store.Store) (rundir.RetentionSettings, error) {
+	var values map[string]any
+	_, err := db.Get(ctx, storageSettingsKind, storageSettingsID, &values)
 	if errors.Is(err, store.ErrNotFound) {
-		return settings, nil
+		return rundir.RetentionSettings{RetentionDays: defaultStorageRetentionDays, MaxBytes: defaultStorageMaxBytes}, nil
 	}
 	if err != nil {
-		return settings, err
+		return rundir.RetentionSettings{}, err
 	}
-	if stored.RetentionDays != 0 {
-		settings.RetentionDays = stored.RetentionDays
+	// Only a missing limit can use its default. An empty record, explicit
+	// null or zero must never authorize deletion under a different policy.
+	_, hasDays := values["retentionDays"]
+	_, hasLimit := values["maxBytes"]
+	if !hasDays && !hasLimit {
+		return rundir.RetentionSettings{}, errors.New("STORAGE_RETENTION_DAYS_INVALID")
 	}
-	if stored.MaxBytes != 0 {
-		settings.MaxBytes = stored.MaxBytes
+	if !hasDays {
+		values["retentionDays"] = defaultStorageRetentionDays
 	}
-	settings.UpdatedAt = stored.UpdatedAt
-	return settings, validateStorageSettings(settings)
+	if !hasLimit {
+		values["maxBytes"] = defaultStorageMaxBytes
+	}
+	settings, err := decodeParams[rundir.RetentionSettings](values)
+	if err != nil {
+		return rundir.RetentionSettings{}, err
+	}
+	return settings, settings.Validate()
 }
 
-func (s *Server) storageWorkspaces(ctx context.Context) ([]rundir.WorkspaceRef, error) {
-	rows, err := s.Store.List(ctx, "workspace", "")
+// StorageWorkspaces lists the registered roots for retention and interrupted runs.
+func StorageWorkspaces(ctx context.Context, db *store.Store) ([]rundir.WorkspaceRef, error) {
+	rows, err := db.List(ctx, "workspace", "")
 	if err != nil {
 		return nil, err
 	}
@@ -101,36 +97,45 @@ func storageStatus(settings rundir.RetentionSettings, report rundir.RetentionRep
 	}
 }
 
-func (s *Server) storageCleanupState(ctx context.Context) (storageCleanupState, error) {
+func readStorageCleanupState(ctx context.Context, db *store.Store) (storageCleanupState, error) {
 	var state storageCleanupState
-	_, err := s.Store.Get(ctx, storageCleanupKind, storageCleanupID, &state)
+	_, err := db.Get(ctx, storageCleanupKind, storageCleanupID, &state)
 	if errors.Is(err, store.ErrNotFound) {
 		return storageCleanupState{}, nil
 	}
 	return state, err
 }
 
+// CleanupStorage serializes scheduled and manual deletion with policy changes.
+// A saved limit must not be followed by a removal based on an older limit.
+func (s *Server) CleanupStorage(ctx context.Context) (contracts.StorageStatus, error) {
+	s.mutation.Lock()
+	defer s.mutation.Unlock()
+	return s.evaluateStorage(ctx, true)
+}
+
 func (s *Server) evaluateStorage(ctx context.Context, apply bool) (contracts.StorageStatus, error) {
-	settings, err := s.storageSettings(ctx)
+	db := s.Store
+	settings, err := storageSettings(ctx, db)
 	if err != nil {
 		return contracts.StorageStatus{}, err
 	}
-	workspaces, err := s.storageWorkspaces(ctx)
+	workspaces, err := StorageWorkspaces(ctx, db)
 	if err != nil {
 		return contracts.StorageStatus{}, err
 	}
-	report, err := rundir.EvaluateRetention(workspaces, settings, time.Now().UTC(), apply)
+	report, err := rundir.EvaluateRetention(ctx, workspaces, settings, time.Now().UTC(), apply)
 	if err != nil {
 		return contracts.StorageStatus{}, err
 	}
 	state := storageCleanupState{}
 	if apply {
 		state = storageCleanupState{At: report.EvaluatedAt, RemovedRuns: report.RemovedRuns, FreedBytes: report.FreedBytes}
-		if err = s.Store.Put(ctx, storageCleanupKind, storageCleanupID, "", state); err != nil {
+		if err = db.Put(ctx, storageCleanupKind, storageCleanupID, "", state); err != nil {
 			return contracts.StorageStatus{}, err
 		}
 	} else {
-		state, err = s.storageCleanupState(ctx)
+		state, err = readStorageCleanupState(ctx, db)
 		if err != nil {
 			return contracts.StorageStatus{}, err
 		}
@@ -143,38 +148,38 @@ func (s *Server) storageOperation(ctx context.Context, r contracts.APIRequest) (
 	case "engine.storageStatus":
 		return s.evaluateStorage(ctx, false)
 	case "engine.storageSet":
-		settings, err := s.storageSettings(ctx)
+		s.mutation.Lock()
+		defer s.mutation.Unlock()
+		settings, err := decodeParams[rundir.RetentionSettings](r.Params)
 		if err != nil {
 			return nil, err
 		}
-		if raw := r.Params["retentionDays"]; raw != nil {
-			value, err := decodeParams[int64](raw)
+		// A complete replacement can repair a corrupt record. Partial edits
+		// must read the previous policy successfully under the same lock.
+		_, days := r.Params["retentionDays"]
+		_, limit := r.Params["maxBytes"]
+		if !days || !limit {
+			current, err := storageSettings(ctx, s.Store)
 			if err != nil {
 				return nil, err
 			}
-			settings.RetentionDays = value
-		}
-		if raw := r.Params["maxBytes"]; raw != nil {
-			value, err := decodeParams[int64](raw)
-			if err != nil {
-				return nil, err
+			if !days {
+				settings.RetentionDays = current.RetentionDays
 			}
-			settings.MaxBytes = value
+			if !limit {
+				settings.MaxBytes = current.MaxBytes
+			}
 		}
-		if err = validateStorageSettings(settings); err != nil {
+		if err = settings.Validate(); err != nil {
 			return nil, err
 		}
 		settings.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		s.mutation.Lock()
-		defer s.mutation.Unlock()
 		if err = s.Store.Put(ctx, storageSettingsKind, storageSettingsID, "", settings); err != nil {
 			return nil, err
 		}
 		return s.evaluateStorage(ctx, false)
 	case "engine.storageCleanup":
-		s.mutation.Lock()
-		defer s.mutation.Unlock()
-		return s.evaluateStorage(ctx, true)
+		return s.CleanupStorage(ctx)
 	}
 	return nil, errors.New("UNKNOWN_METHOD")
 }

@@ -20,7 +20,7 @@
 安装器需要 **OpenSSL 3** 或更新版本，先在 `PATH` 中查找，再探测 Homebrew 的 `openssl@3` 安装位置。
 两者都没有时，先从 [brew.sh](https://brew.sh) 安装 Homebrew，再执行下面第一条命令。已有 OpenSSL 3 时从 `curl` 开始。
 
-本文适用于 Vilox 0.6.3。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
+本文适用于 Vilox 0.6.4。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
 
 
 ```sh
@@ -241,6 +241,7 @@ Runtime 更新后，在每台设备下次运行前重新准备设备。重启已
 设备执行器和设备锁也以独立的 [`vilox-device`](https://github.com/vilox-io/vilox-device) 模块发布，供 Go 程序和本地 stdio MCP 客户端直接做设备自动化。需要工作区、用例、运行、抓包和 Studio 时使用本仓库的 Vilox；程序只需要列设备、准备、观察和操作时，使用 `vilox-device`。
 
 ```sh
+export GOWORK=off
 go -C engine mod download github.com/vilox-io/vilox-device
 python3 scripts/prepare-node.py
 ```

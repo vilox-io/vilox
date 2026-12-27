@@ -1,13 +1,17 @@
-.PHONY: generate check engine worker studio verify clean
+.PHONY: generate check regression engine worker studio verify clean
 generate:
 	python3 scripts/sync-branding.py
 	python3 contracts/generate.py
-check:
+check: regression
 	python3 scripts/sync-branding.py --check
 	python3 contracts/generate.py --check
 	cd engine && go vet ./...
 	cd worker && npm run check
 	cd studio && npm run check
+regression:
+	cd worker && npm run -s build
+	cd engine && GOWORK=off go test -count=1 -p=2 ./...
+	cd studio && node --test tests/*.test.mjs
 engine:
 	mkdir -p dist
 	cd engine && go build -trimpath -o ../dist/vilox-engine ./cmd/vilox-engine && go build -trimpath -o ../dist/vilox ./cmd/vilox

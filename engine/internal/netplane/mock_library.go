@@ -98,34 +98,53 @@ func (n *Netplane) mockRoot(ctx context.Context, workspace string) (string, erro
 	return filepath.Join(ws.Root, "mocks"), nil
 }
 
+// DecodeMockRule returns the rule used for execution. The library adds its
+// edit hash separately; whitespace and hit counts are not rule inputs.
+func DecodeMockRule(filePath string, raw []byte) (contracts.MockRule, error) {
+	var rule contracts.MockRule
+	if err := json.Unmarshal(raw, &rule); err != nil {
+		return contracts.MockRule{}, fmt.Errorf("MOCK_RULE_FILE_INVALID: %s: %w", filePath, err)
+	}
+	if rule.Name == "" {
+		rule.Name = strings.TrimSuffix(filepath.Base(filePath), mockRuleSuffix)
+	}
+	rule.Hash, rule.Hits = "", 0
+	normalizeMockRule(&rule)
+	return rule, nil
+}
+
 func readMockLibrary(root string) (*mockLibraryState, error) {
+	// The library may be read from a saved run. Keep rule and scene reads
+	// inside that input tree even when a file is a symlink.
+	workspace, err := os.OpenRoot(filepath.Dir(root))
+	if err != nil {
+		return nil, err
+	}
+	defer workspace.Close()
 	state := &mockLibraryState{
 		Library:    emptyMockLibrary(),
 		RuleFiles:  map[string]string{},
 		RuleHashes: map[string]string{},
 		ScenesPath: filepath.Join(root, mockScenesFileName),
 	}
-	if err := filepath.WalkDir(root, func(filePath string, entry fs.DirEntry, walkErr error) error {
+	dir := filepath.Base(root)
+	if err := fs.WalkDir(workspace.FS(), dir, func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), mockRuleSuffix) {
 			return nil
 		}
-		raw, err := os.ReadFile(filePath)
+		raw, err := workspace.ReadFile(filepath.FromSlash(name))
 		if err != nil {
 			return err
 		}
-		var rule contracts.MockRule
-		if err := json.Unmarshal(raw, &rule); err != nil {
-			return fmt.Errorf("MOCK_RULE_FILE_INVALID: %s: %w", filePath, err)
-		}
-		if rule.Name == "" {
-			rule.Name = strings.TrimSuffix(entry.Name(), mockRuleSuffix)
+		filePath := filepath.Join(workspace.Name(), filepath.FromSlash(name))
+		rule, err := DecodeMockRule(filePath, raw)
+		if err != nil {
+			return err
 		}
 		rule.Hash = digest.Hash(raw)
-		rule.Hits = 0
-		normalizeMockRule(&rule)
 		if _, duplicate := state.RuleFiles[rule.RuleID]; duplicate {
 			return fmt.Errorf("MOCK_RULE_DUPLICATE_ID: %s", rule.RuleID)
 		}
@@ -136,7 +155,7 @@ func readMockLibrary(root string) (*mockLibraryState, error) {
 	}); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	rawScenes, err := os.ReadFile(state.ScenesPath)
+	rawScenes, err := workspace.ReadFile(filepath.Join(dir, mockScenesFileName))
 	if err == nil {
 		var document mockScenesDocument
 		if err := json.Unmarshal(rawScenes, &document); err != nil {
@@ -214,11 +233,40 @@ func selectedRunScene(ctx context.Context, root, name string) (*mockLibraryState
 // PreviewRunScene compiles the same selection RunSceneInputs would freeze
 // without activating it in the workspace.
 func PreviewRunScene(ctx context.Context, root, name string) ([]Rule, error) {
+	preview, err := InspectRunScene(ctx, root, name)
+	return preview.Rules, err
+}
+
+// ScenePreview retains the provenance of the actual rules installed by the
+// proxy. Paused rules and other responses can still be used by named mocks.
+type ScenePreview struct {
+	Rules   []Rule
+	Sources map[string]SceneSource
+}
+
+type SceneSource struct {
+	Path       string
+	ResponseID string
+}
+
+func InspectRunScene(ctx context.Context, root, name string) (ScenePreview, error) {
 	state, scene, err := selectedRunScene(ctx, root, name)
 	if err != nil {
-		return nil, err
+		return ScenePreview{}, err
 	}
-	return compileMockScene(ctx, state.Library, scene.Selections)
+	rules, err := compileMockScene(ctx, state.Library, scene.Selections)
+	if err != nil {
+		return ScenePreview{}, err
+	}
+	preview := ScenePreview{Rules: rules, Sources: make(map[string]SceneSource, len(rules))}
+	for _, rule := range rules {
+		relative, err := filepath.Rel(root, state.RuleFiles[rule.ID])
+		if err != nil {
+			return ScenePreview{}, err
+		}
+		preview.Sources[rule.ID] = SceneSource{Path: filepath.ToSlash(relative), ResponseID: scene.Selections[rule.ID].(string)}
+	}
+	return preview, nil
 }
 
 // RunSceneInputs freezes just the selected scene and its referenced rules.

@@ -57,10 +57,11 @@ type Manifest struct {
 }
 
 type CollectedFile struct {
-	Path   string `json:"path"`
-	Target string `json:"target"`
-	Kind   string `json:"kind"`
-	Source string `json:"-"`
+	Path          string   `json:"path"`
+	Target        string   `json:"target"`
+	Kind          string   `json:"kind"`
+	Source        string   `json:"-"`
+	MockResponses []string `json:"-"`
 }
 
 type Collection struct {
