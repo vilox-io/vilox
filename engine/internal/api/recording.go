@@ -106,7 +106,7 @@ func (s *Server) caseRecordStart(ctx context.Context, r contracts.APIRequest) (a
 		go func() {
 			err := prefixCtx.Err()
 			if err == nil {
-				err = s.Orchestrator.ExecuteRecordingPrefix(prefixCtx, workspaceID, file, deviceID, fromStep)
+				err = s.Orchestrator.ExecuteRecordingPrefix(prefixCtx, workspaceID, file, deviceID, session.AppID, fromStep)
 			}
 			recording.Default.FinishPreparation(workspaceID, recordingID, err)
 		}()

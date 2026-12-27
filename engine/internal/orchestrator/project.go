@@ -116,11 +116,11 @@ func definitionWorkspaceSnapshot(def workersup.Definition) WorkspaceSnapshot {
 	return snapshot
 }
 
-func workspaceDefaultApp(snapshot WorkspaceSnapshot, device contracts.Device) (string, error) {
-	if app := contracts.AppID(snapshot.Apps, device.Platform, device.Kind); app != "" {
-		return app, nil
+func (snapshot WorkspaceSnapshot) appTargets(appID string) (map[string]string, bool) {
+	if appID == "" {
+		return snapshot.Apps, true
 	}
-	return "", errors.New("WORKSPACE_APP_NOT_DECLARED")
+	return contracts.ApplicationTargets(snapshot.Applications, snapshot.AppID, snapshot.Apps, appID)
 }
 
 // resolveRunApp selects the platform package for one cell. A packaged case
@@ -130,10 +130,7 @@ func workspaceDefaultApp(snapshot WorkspaceSnapshot, device contracts.Device) (s
 // the workspace default selection.
 func resolveRunApp(def workersup.Definition, device contracts.Device, caseAppID string) (string, error) {
 	snapshot := definitionWorkspaceSnapshot(def)
-	if caseAppID == "" {
-		return workspaceDefaultApp(snapshot, device)
-	}
-	targets, found := contracts.ApplicationTargets(snapshot.Applications, snapshot.AppID, snapshot.Apps, caseAppID)
+	targets, found := snapshot.appTargets(caseAppID)
 	if !found {
 		return "", errors.New("APP_NOT_AUTHORIZED")
 	}

@@ -241,7 +241,6 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	gateway := model.New(db, ev)
 	defer gateway.Close()
 	orch.SetModel(gateway)
-	go serveRetention(ctx, db)
 	media, e := authority.NewMedia(a, c.scrcpy)
 	if e != nil {
 		return e
@@ -253,6 +252,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	}
 	defer logs.Close()
 	server := &api.Server{Media: media, Logs: logs, Store: db, Evidence: ev, Authority: a, Orchestrator: orch, Net: n, Model: gateway, Protocol: protocolSources, Resources: resourceManager, CatalogSources: catalogSources, Socket: c.socket, OperatorSocket: client.OperatorSocket(c.socket)}
+	go serveRetention(ctx, server)
 	var inheritedStudio *net.TCPListener
 	if taken != nil {
 		server.Inherited = &api.InheritedListeners{Restricted: taken.Restricted, Operator: taken.Operator}

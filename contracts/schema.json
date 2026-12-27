@@ -17117,6 +17117,7 @@
       "enum": [
        "source",
        "dependency",
+       "options",
        "unverified",
        "previousFailure",
        "added",
@@ -17181,6 +17182,10 @@
     },
     "scene": {
      "type": "string"
+    },
+    "project": {
+     "type": "string",
+     "description": "Project selected in the frozen Worker snapshot. Pass it unchanged to preflight and start."
     }
    },
    "required": [
@@ -22312,7 +22317,7 @@
    "workspace": "required",
    "cli": "run impact",
    "mcp": "vilox_run",
-   "description": "Evaluate current TypeScript tests against the frozen run and preview affected cells on its devices. Pass nonempty cases, deviceIds and cells with the app settings to run.preflight before run.start. This preview never dispatches a run.",
+   "description": "Collect current registrations with the archived project and preview affected cells. Submit the returned cases, deviceIds, nonempty cells, project, scene and application settings together to preflight and start.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/RunImpact"

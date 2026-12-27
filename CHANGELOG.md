@@ -2,6 +2,9 @@
 
 ## 0.6.4
 
+- Resolve the recording target from the original case and application before resetting or launching a device app.
+- Use the same validated storage policy for manual and scheduled cleanup. Recheck each selected archive before removal.
+- Preserve the selected project in regression plans. Compare effective test options and the selected Mock scene with their frozen inputs.
 - Add an implementation guide for maintainers and AI assistants, including call paths, ownership and verification commands.
 - Run all Engine packages and Studio regressions in CI. Replay frozen Worker inputs and verify stable case identity and registration diagnostics.
 - Check module boundaries using resolved Go imports and align setup, extension, approval and evidence guides with the shipped code.
