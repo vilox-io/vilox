@@ -66,10 +66,9 @@ jobs:
           go vet ./...
       - name: Check independent SDK consumption
         run: python3 scripts/check-sdk-consumer.py
-      - run: npm ci && npm run -s check && npm run -s build
+      - run: npm ci && npm run -s check
         working-directory: worker
-      - name: Exercise device integration
-        working-directory: engine
-        run: go test ./internal/authority ./internal/api ./internal/orchestrator ./internal/mcpserver ./internal/agentloop
       - run: npm ci && npm run -s build
         working-directory: studio
+      - name: Build Worker and run Engine and Studio regressions
+        run: make regression

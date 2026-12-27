@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "794271238b58de071d2fb335fac84d38b8cf8c8d98192e67b19e31e15bdfbfaf"
+const SchemaHash = "b56bce89c7e6d529f179e1dbaf7ee631e69d2344bc627fd1806ddee2f553ac5d"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2367,6 +2367,7 @@ type RunImpact struct {
 	AppID     string       `json:"appId"`
 	App       RunApp       `json:"app"`
 	Scene     string       `json:"scene"`
+	Project   string       `json:"project,omitempty,omitzero"`
 }
 type RunPlan struct {
 	Kind        string               `json:"kind"`
@@ -2876,7 +2877,7 @@ var Methods = map[string]MethodInfo{
 	"workspace.setDataScope": {"control.manual", true, true, "required", "workspace set-data-scope", "", "", "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.", "rpc", false},
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 	"run.diagnose":           {"view", false, false, "optional", "run diagnose", "vilox_run", "view", "Compare frozen case inputs with the workspace and group unresolved matrix cells by observed failure signals. The first member is representative. Use run.triage for its evidence. Groups do not establish common causes.", "rpc", false},
-	"run.impact":             {"view", false, false, "required", "run impact", "vilox_run", "view", "Evaluate current TypeScript tests against the frozen run and preview affected cells on its devices. Pass nonempty cases, deviceIds and cells with the app settings to run.preflight before run.start. This preview never dispatches a run.", "rpc", false},
+	"run.impact":             {"view", false, false, "required", "run impact", "vilox_run", "view", "Collect current registrations with the archived project and preview affected cells. Submit the returned cases, deviceIds, nonempty cells, project, scene and application settings together to preflight and start.", "rpc", false},
 	"run.quality":            {"view", false, false, "required", "run quality", "vilox_run", "view", "Review recent version trends and case assets in a workspace. Build and commit are declared values. Unknown versions stay separate. Incomplete evidence is a separate count. Use run.get or run.impact on a representative run.", "rpc", false},
 	"catalog.source.preview": {"view", false, false, "required", "catalog source preview", "vilox_catalog", "view", "Fetch the proposed Git source into the local catalog cache and inspect its revision, valid entries and problems without saving configuration or installing packages.", "rpc", false},
 }

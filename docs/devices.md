@@ -143,7 +143,7 @@ vilox device act --device DEVICE_ID --action key --key enter
 vilox device rename --device DEVICE_ID --name '我的 Pixel'
 ```
 
-`device act` 的 action 有 `tap`/`swipe`/`type`/`key`/`longPress`/`back`/`home`；可以给 `--selector`（先匹配 testTag/accessibilityId，再匹配可见文本）或 `x,y` 坐标。这些是单次手动操作，用例编写请走 [writing-cases.md](writing-cases.md) 的作者 API。
+`device act` 的 action 有 `tap`/`scroll`/`swipe`/`type`/`key`/`longPress`/`back`/`home`；可以给 `--selector`（先匹配 testTag/accessibilityId，再匹配可见文本）或 `x,y` 坐标。`scroll` 用容器 `--selector` 和手指方向 `--direction up|down|left|right`。这些是单次手动操作，用例编写请走 [writing-cases.md](writing-cases.md) 的作者 API。
 
 ## App 管理
 
@@ -157,7 +157,7 @@ vilox app uninstall --device DEVICE_ID --app com.example.app
 
 ## 占用
 
-一台设备同一时间只属一个属主：运行中的用例会占住设备，手动操作遇 `DEVICE_BUSY` 说明设备正被运行占用，等运行结束或用 `vilox run cancel` 取消。
+Engine 与独立的 Vilox Device 使用同一把跨进程设备锁。遇到 `DEVICE_BUSY` 时先核对占用来源，等待持有方释放。当前 Engine 的运行可用 `vilox run cancel --run-id RUN_ID` 取消。
 
 `device list` 会在本 Engine 进程内如实标出运行占用：`occupiedRun` 是持有设备的 run，`occupiedCase` 是当前执行到的工作区用例，`ready` 表示这台设备在本进程里已经装好执行器并有存活执行会话。`device prepare` 调用本身需要在工作区上下文中发起，但准备出的状态按设备持有、跨工作区复用，换个工作区不需要重新准备；自动化用例的 App 授权仍由工作区的 `apps`/`allowedApps` 在每次分发前校验。
 

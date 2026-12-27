@@ -38,7 +38,7 @@ Studio、CLI 和 MCP 通过同一套 Engine 契约读写工作区和运行数据
 
 `workspace.import({path, name?})` 校验清单、路径、文件大小、额外文件和符号链接，总是创建一个新的托管工作区，源工作区保持原状。未指定名称时使用清单名称。导入不覆盖已有工作区，不自动安装或运行 App，也不建立代理会话。
 
-工作区迁移不携带运行历史、插件选择、完整环境变量、允许 App、设备映射、资源绑定和设备准备状态。依赖发现通过源码字符串引用的正则扫描完成，覆盖常见 `import`、`require`、`asset`、`data.json`、`data.csv` 和 `context.net.replay` 用法。运行复现包使用独立的 `run.export` 和 `run.import`，与工作区迁移是两条链路。
+工作区迁移不携带运行历史、插件选择、完整环境变量、允许 App、设备映射、资源绑定、自主探索授权和设备准备状态。依赖发现通过源码字符串引用的正则扫描完成，覆盖常见 `import`、`require`、`asset`、`data.json`、`data.csv` 和 `context.net.replay` 用法。运行复现包使用独立的 `run.export` 和 `run.import`，与工作区迁移是两条链路。
 
 ## 设备组合
 
@@ -85,7 +85,7 @@ Studio、CLI 和 MCP 通过同一套 Engine 契约读写工作区和运行数据
 
 同一行的运行按连续环境段切分。环境键包含设备平台、设备类型、系统版本、连接方式、App ID、声明制品、运行的 App、环境、场景和 Runtime 快照。缺少设备快照时，每条运行成为独立环境段。
 
-平均耗时取当前环境段内已完成 attempt 的 `durationMs` 算术平均。已完成状态为 `passed`、`failed` 和 `unstable`。趋势标记还显示格状态、通过 attempt 数、证据不完整标记和复跑来源。
+平均耗时取当前环境段内已完成 attempt 的 `durationMs` 算术平均。用于计时的状态为 `passed`、`failed`、`unverified` 和 `unstable`。其中 `unverified` 单独计数。趋势标记还显示格状态、通过 attempt 数、证据不完整标记和复跑来源。
 
 每次通过的耗时取该次运行该格已完成 attempt 的平均值。没有 attempt 样本时回退到矩阵代表格的 `durationMs`。
 
@@ -97,11 +97,13 @@ Studio、CLI 和 MCP 通过同一套 Engine 契约读写工作区和运行数据
 
 设备级 `cleanupErrors` 会应用到该设备在该运行中的所有格。清理错误独立于业务状态，趋势中的清理提示按设备和运行聚合。
 
+`run.quality` 按声明的应用、平台、构建和提交汇总版本趋势和用例资产。缺少版本标识时各次运行分开处理。用 `run.impact` 预览输入变化影响的格，把同一组非空 `cells`、用例、设备和配置交给 `run.preflight` 与 `run.start`。省略 `cells` 表示运行整个矩阵。
+
 ## 运行诊断
 
 `run.triage` 对指定运行的单个格生成确定性摘要。默认使用矩阵代表 attempt，也可用 `attempt` 指定一次执行。摘要在存在对应步骤时给出失败步骤、动作、目标和错误文本，并返回格标识、截图、界面树、设备日志和抓包的现有证据路径。除格标识外，文件不存在时对应路径为空。
 
-矩阵代表 attempt 按状态严重程度选择，顺序为 `running`、`failed`、`unstable`、`interrupted`、`blocked`、`cancelled`、`passed`、`skipped`。同一格既有通过又有失败时，聚合状态为 `unstable`，并保留 `passedAttempts`。
+矩阵代表 attempt 按状态严重程度选择，顺序为 `running`、`failed`、`unstable`、`unverified`、`interrupted`、`blocked`、`cancelled`、`passed`、`skipped`。同一格既有通过又有失败时，聚合状态为 `unstable`，并保留 `passedAttempts`。
 
 Studio 仅将本次尝试内由 `expect.rejection` 确认的错误标为预期，其他错误保留告警。同轮后续尝试和单独提交的复跑分别展示。
 
@@ -121,5 +123,5 @@ Studio 仅将本次尝试内由 `expect.rejection` 确认的错误标为预期�
 | 历史趋势 | 只统计当前已加载的最近运行，不提供全库统计。不同设备 ID 不会合并身份 |
 | 趋势平均与回退 | 平均值为 attempt 耗时的算术平均。回退提示只比较最近两次通过并使用固定阈值 |
 | 验收指标 | Studio 趋势尚未实现 P50、P95 等分位统计 |
-| 失败诊断 | 只解释已记录事实，不提供因果分析、置信度、自动根因或跨运行关联 |
+| 失败诊断 | `run.diagnose` 分组展示同次运行的症状。`run.triage` 可用 `compareRunId` 比较历史执行，差异需要结合原始证据判断 |
 | 清理归因 | 设备级清理错误会作用于该设备的全部格，不能据此定位到单次 attempt |

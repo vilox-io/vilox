@@ -1,6 +1,7 @@
 package rundir
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -554,7 +555,7 @@ func validRetentionTime(value time.Time, now time.Time) bool {
 	return !value.IsZero() && !value.After(now)
 }
 
-func validateRetentionSettings(settings RetentionSettings) error {
+func (settings RetentionSettings) Validate() error {
 	if settings.RetentionDays < 1 || settings.RetentionDays > 3650 {
 		return errors.New("STORAGE_RETENTION_DAYS_INVALID")
 	}
@@ -661,11 +662,42 @@ func storageRoots(workspaces []WorkspaceRef) ([]WorkspaceRef, error) {
 	return roots, nil
 }
 
+func processRetentionTarget(ctx context.Context, run retainedRun, apply bool) (err error) {
+	if validRunID(run.id) != nil {
+		return errors.New("STORAGE_DELETE_PATH_INVALID")
+	}
+	unlock := lockRunManagement(run.workspace.Root)
+	defer unlock()
+	root, err := openRunsRoot(run.workspace.Root)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := root.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	pins, err := readRunPins(root)
+	if err != nil {
+		return err
+	}
+	if err := validateRunDeletionTarget(root, run.id, pins); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if apply {
+		return removeRunDirectory(root, run.id)
+	}
+	return nil
+}
+
 // EvaluateRetention scans every workspace runs/ tree and, when apply is set, deletes
 // terminal runs whose age or the shared capacity limit makes them eligible.
 // Deletion is strictly confined to direct children of each workspace runs/.
-func EvaluateRetention(workspaces []WorkspaceRef, settings RetentionSettings, now time.Time, apply bool) (RetentionReport, error) {
-	if err := validateRetentionSettings(settings); err != nil {
+func EvaluateRetention(ctx context.Context, workspaces []WorkspaceRef, settings RetentionSettings, now time.Time, apply bool) (RetentionReport, error) {
+	if err := settings.Validate(); err != nil {
 		return RetentionReport{}, err
 	}
 	roots, err := storageRoots(workspaces)
@@ -675,6 +707,9 @@ func EvaluateRetention(workspaces []WorkspaceRef, settings RetentionSettings, no
 	report := RetentionReport{EvaluatedAt: now.UTC().Format(time.RFC3339Nano)}
 	candidates := []retainedRun{}
 	for _, workspace := range roots {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 		usage, runs, err := scanWorkspaceRuns(workspace, now)
 		if err != nil {
 			return report, err
@@ -745,45 +780,30 @@ func EvaluateRetention(workspaces []WorkspaceRef, settings RetentionSettings, no
 		}
 	}
 	if apply {
-		removedRuns := int64(0)
-		freedBytes := int64(0)
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 		keys := make([]string, 0, len(selected))
 		for key := range selected {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
+		// Validate the whole selection before the first removal. Each workspace
+		// lock is released between targets, so recheck under it before deleting.
 		for _, key := range keys {
-			run := selected[key]
-			if validRunID(run.id) != nil {
-				return report, errors.New("STORAGE_DELETE_PATH_INVALID")
-			}
-			unlock := lockRunManagement(run.workspace.Root)
-			root, err := openRunsRoot(run.workspace.Root)
-			if err == nil {
-				var pins map[string]bool
-				pins, err = readRunPins(root)
-				if err == nil {
-					if pins[run.id] {
-						err = errors.New("RUN_PINNED: " + run.id)
-					} else {
-						err = removeRunDirectory(root, run.id)
-					}
-				}
-				closeErr := root.Close()
-				if err == nil {
-					err = closeErr
-				}
-			}
-			unlock()
-			if err != nil {
+			if err := processRetentionTarget(ctx, selected[key], false); err != nil {
 				return report, err
 			}
-			removedRuns++
-			freedBytes += run.bytes
 		}
-		report.RemovedRuns = removedRuns
-		report.FreedBytes = freedBytes
-		if removedRuns != 0 {
+		for _, key := range keys {
+			run := selected[key]
+			if err := processRetentionTarget(ctx, run, true); err != nil {
+				return report, err
+			}
+			report.RemovedRuns++
+			report.FreedBytes += run.bytes
+		}
+		if report.RemovedRuns != 0 {
 			report.Usage = nil
 			report.TotalBytes = 0
 			report.RunCount = 0

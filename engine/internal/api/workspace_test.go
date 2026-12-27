@@ -2,11 +2,17 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authz"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 func TestWorkspaceCreateRejectsLegacyExampleParam(t *testing.T) {
@@ -156,5 +162,69 @@ func TestWorkspaceProjectionUsesInstallRecordVersion(t *testing.T) {
 	listed = listedWorkspace(t, listWorkspacesViaDispatch(t, server), workspace.WorkspaceID)
 	if listed.ExampleVersion != "1.2.3" {
 		t.Fatalf("workspace list after update = %q, want 1.2.3", listed.ExampleVersion)
+	}
+}
+
+// Exercise both storage entry points against the real store and disposable
+// run directories. A bad last target must not cause a partial first deletion.
+func TestWorkspaceRetentionIntegration(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	server := &Server{Store: db}
+	w := contracts.Workspace{WorkspaceID: "sample", Name: "Example", Root: t.TempDir()}
+	if err := db.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w); err != nil {
+		t.Fatal(err)
+	}
+	record := func(dir, id string) string {
+		t.Helper()
+		path := filepath.Join(w.Root, "runs", dir)
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(rundir.Record{RunID: id, Status: rundir.StatusPassed,
+			FinishedAt: time.Now().UTC().Add(-10 * 24 * time.Hour).Format(time.RFC3339Nano)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "run.json"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	first := record("a", "a")
+	if err := db.Put(ctx, storageSettingsKind, storageSettingsID, "", map[string]any{"maxBytes": nil}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.CleanupStorage(ctx); err == nil {
+		t.Fatal("invalid policy allowed scheduled cleanup")
+	}
+	const precise = 3<<29 + 17
+	set := func(params map[string]any) contracts.StorageStatus {
+		t.Helper()
+		result, err := server.dispatch(ctx, authz.Operator(), contracts.APIRequest{Method: "engine.storageSet", Params: params})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(contracts.StorageStatus)
+	}
+	set(map[string]any{"retentionDays": 30, "maxBytes": precise})
+	if got := set(map[string]any{"retentionDays": 7}); got.Settings.MaxBytes != precise {
+		t.Fatalf("partial update changed capacity to %d", got.Settings.MaxBytes)
+	}
+	record("b", "wrong")
+	if _, err := server.dispatch(ctx, authz.Operator(), contracts.APIRequest{Method: "engine.storageCleanup"}); err == nil || !strings.Contains(err.Error(), "RUN_ID_MISMATCH") {
+		t.Fatalf("cleanup did not reject mismatched record: %v", err)
+	}
+	if _, err := os.Stat(first); err != nil {
+		t.Fatalf("a valid archive was removed before validating b: %v", err)
+	}
+	record("b", "b")
+	status, err := server.CleanupStorage(ctx)
+	if err != nil || status.LastCleanupRemovedRuns != 2 || status.RunCount != 0 {
+		t.Fatalf("valid cleanup: %+v, %v", status, err)
 	}
 }

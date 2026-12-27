@@ -535,10 +535,28 @@ func (o *Orchestrator) saveCase(ctx context.Context, workspace, original string,
 	return o.ReadCase(ctx, workspace, name)
 }
 
+func recordingPrefixCase(w contracts.Workspace, name, appID string, definition workersup.Definition) (rundir.Case, error) {
+	if len(definition.Manifest) != 1 {
+		return rundir.Case{}, errors.New("RECORDING_PREFIX_TEST_REQUIRED")
+	}
+	// CollectSource registers a draft. Match the original package and file
+	// only for selection, keeping the Worker's execution snapshot intact.
+	test := definition.Manifest[0]
+	test.File = name
+	definition.Manifest = []workersup.ManifestTest{test}
+	request := RunRequest{AppID: appID}
+	selection := runCaseSelection{Path: name, Test: test.TestID}
+	cases, err := request.selectedCases(w.Root, w.Name, definition, []runCaseSelection{selection}, nil)
+	if err != nil {
+		return rundir.Case{}, err
+	}
+	return cases[0], nil
+}
+
 // ExecuteRecordingPrefix replays the selected step and everything before it
 // through the normal TypeScript executor. The temporary run lives below
 // .vilox so a recording gesture never becomes a visible run.
-func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, original, deviceID string, fromStep int) error {
+func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, original, deviceID, appID string, fromStep int) error {
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return err
@@ -568,11 +586,15 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 		return err
 	}
 	defer o.Workers.ReleaseDefinition(definition)
-	if len(definition.Manifest) != 1 {
-		return errors.New("RECORDING_PREFIX_TEST_REQUIRED")
+	item, err := recordingPrefixCase(w, name, appID, definition)
+	if err != nil {
+		return err
 	}
 	device, err := o.Authority.LiveDevice(ctx, deviceID)
 	if err != nil {
+		return err
+	}
+	if _, err := resolveRunApp(definition, device, item.AppID); err != nil {
 		return err
 	}
 	provider := o.Providers[device.Platform]
@@ -588,12 +610,10 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 		return err
 	}
 	defer os.RemoveAll(tempRoot)
-	test := definition.Manifest[0]
+	item.CaseID, item.Title = name, outline.Title
 	run, err := rundir.Create(tempRoot, rundir.Plan{
-		Kind: "recording",
-		Cases: []rundir.Case{{
-			CaseID: name, Path: name, Title: outline.Title, TestID: test.TestID,
-		}},
+		Kind:    "recording",
+		Cases:   []rundir.Case{item},
 		Devices: []string{deviceID},
 	})
 	if err != nil {
@@ -622,14 +642,14 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 			}
 		}()
 	}
-	cell := run.Cell(name, deviceID)
+	cell := run.Cell(item.CaseID, deviceID)
 	if err := o.ExecuteCell(ctx, CellJob{
-		Run: run, Cell: cell, Definition: definition, Test: test,
-		CasePath: name, WorkspaceID: workspace, Device: device, Provider: provider,
+		Run: run, Cell: cell, Definition: definition, Test: definition.Manifest[0],
+		CaseAppID: item.AppID, CasePath: item.Path, WorkspaceID: workspace, Device: device, Provider: provider,
 	}); err != nil {
 		return err
 	}
-	result := lastCellResult(run, name, deviceID)
+	result := lastCellResult(run, item.CaseID, deviceID)
 	if result.Status != rundir.StatusPassed {
 		if result.Reason != "" {
 			return fmt.Errorf("RECORDING_PREFIX_FAILED: %s", result.Reason)

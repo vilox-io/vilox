@@ -19,7 +19,7 @@ var (
 	requirePattern          = regexp.MustCompile(`require\s*\(\s*["']([^"']+)["']\s*\)`)
 	dynamicImportPattern    = regexp.MustCompile(`\bimport\s*\(\s*`)
 	dynamicMockPattern      = regexp.MustCompile(`(?:context\.net\.)?mock\s*\(\s*`)
-	mockPattern             = regexp.MustCompile(`(?:context\.net\.)?mock\s*\(\s*["']([^"']+)["']`)
+	mockPattern             = regexp.MustCompile(`(?:context\.net\.)?mock\s*\(\s*["']([^"']+)["'](?:\s*,\s*["']([^"'\\]+)["']\s*[,\)])?`)
 	assetPattern            = regexp.MustCompile(`(?:data\.(?:json|csv)|asset|context\.net\.replay)\s*\(\s*["']([^"']+)["']`)
 	dynamicAssetPattern     = regexp.MustCompile(`(?:\basset|data\.(?:json|csv)|context\.net\.replay)\s*\(\s*`)
 	visualPattern           = regexp.MustCompile(`expect\.visual(?:Component)?\s*\(\s*([^;]+?)\)\s*(?:\.\s*toMatch\s*\(|;|$)`)
@@ -64,7 +64,7 @@ func Collect(request CollectRequest) (Collection, error) {
 
 	visited := map[string]bool{}
 	sources := map[string]bool{}
-	mockNames := map[string]bool{}
+	mockResponses := map[string][]string{}
 	confirmations := []AuthorConfirmation{}
 
 	for len(queue) > 0 {
@@ -130,7 +130,9 @@ func Collect(request CollectRequest) (Collection, error) {
 			})
 		}
 		for _, match := range mockPattern.FindAllSubmatch(raw, -1) {
-			mockNames[string(match[1])] = true
+			// An empty response means the author computes it at runtime.
+			name := string(match[1])
+			mockResponses[name] = append(mockResponses[name], string(match[2]))
 		}
 		for _, match := range assetPattern.FindAllSubmatch(raw, -1) {
 			resolved, err := resolvePathLiteral(realRoot, relative, string(match[1]))
@@ -208,7 +210,8 @@ func Collect(request CollectRequest) (Collection, error) {
 		sources[relative] = true
 	}
 
-	for name := range mockNames {
+	external := []CollectedFile{}
+	for name, responses := range mockResponses {
 		matches, err := findMockFiles(realRoot, name)
 		if err != nil {
 			return Collection{}, err
@@ -220,6 +223,11 @@ func Collect(request CollectRequest) (Collection, error) {
 				Reason: "Mock " + name + " is not backed by a static .mock.json file",
 			})
 		case 1:
+			source := matches[0]
+			external = append(external, CollectedFile{
+				Path: "mocks/" + path.Base(source), Target: source, Kind: KindMock,
+				Source: filepath.Join(realRoot, filepath.FromSlash(source)), MockResponses: responses,
+			})
 		default:
 			confirmations = append(confirmations, AuthorConfirmation{
 				File: "mocks", Line: 1,
@@ -228,7 +236,6 @@ func Collect(request CollectRequest) (Collection, error) {
 		}
 	}
 
-	external := []CollectedFile{}
 	sourcePaths := make([]string, 0, len(sources))
 	for source := range sources {
 		if hasPathSegment(source, "__baseline-candidates__") {
@@ -238,7 +245,7 @@ func Collect(request CollectRequest) (Collection, error) {
 	}
 	slices.Sort(sourcePaths)
 	commonBase := commonDirectory(realRoot, sourcePaths)
-	files := make([]CollectedFile, 0, len(sourcePaths)+len(mockNames)+1)
+	files := make([]CollectedFile, 0, len(sourcePaths)+len(mockResponses)+1)
 	entries := []string{}
 	for _, source := range sourcePaths {
 		relative, err := filepath.Rel(commonBase, filepath.Join(realRoot, filepath.FromSlash(source)))
@@ -258,18 +265,7 @@ func Collect(request CollectRequest) (Collection, error) {
 			entries = append(entries, packagePath)
 		}
 	}
-	for name := range mockNames {
-		matches, _ := findMockFiles(realRoot, name)
-		if len(matches) != 1 {
-			continue
-		}
-		source := matches[0]
-		external = append(external, CollectedFile{
-			Path: "mocks/" + path.Base(source), Target: source, Kind: KindMock,
-			Source: filepath.Join(realRoot, filepath.FromSlash(source)),
-		})
-	}
-	if len(mockNames) > 0 {
+	if len(mockResponses) > 0 {
 		scenes := "mocks/scenes.json"
 		if _, err := os.Stat(filepath.Join(realRoot, filepath.FromSlash(scenes))); err == nil && !sources[scenes] {
 			external = append(external, CollectedFile{

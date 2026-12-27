@@ -9,7 +9,8 @@ The adapter was traced against OpenHarmony `testfwk_arkxtest` commit
 
 - `uitest/addon/extension_c_api.h` and `extension_executor.cpp` define official
   `startCapture("dumpLayout")` and `callThroughMessage({api,this,args})` APIs.
-  The retained Apache-2.0 header is under `device/harmony/uitest`. Vilox compiles
+  The retained Apache-2.0 header is in the `vilox-device` repository
+  under `device/harmony/uitest`. Vilox Device compiles
   its adapter for arm64 and x86_64 with the official installed NDK and packages
   both products in the main HAP. Setup selects one bridge binary and transfers
   it through the loopback forward. The bridge accepts only the executor's fixed
