@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "d853571312b3cb216367475cf5dcd7ea0a42ab8d8235f26691f88469ec21ca0e"
+const SchemaHash = "8becbdf073f44645e6116a9607cf5fa3592465d7ffbd720a84393669249a07af"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1339,19 +1339,21 @@ type ExplicitProxyFlowSource struct {
 	SourceStrength string `json:"sourceStrength"`
 }
 type FailureFacts struct {
-	Category      string            `json:"category"`
-	Code          string            `json:"code,omitempty,omitzero"`
-	Step          int64             `json:"step,omitempty,omitzero"`
-	Action        string            `json:"action,omitempty,omitzero"`
-	AssertionKind string            `json:"assertionKind,omitempty,omitzero"`
-	Expected      string            `json:"expected,omitempty,omitzero"`
-	Actual        string            `json:"actual,omitempty,omitzero"`
-	NativeEffect  string            `json:"nativeEffect,omitempty,omitzero"`
-	Source        string            `json:"source,omitempty,omitzero"`
-	Network       NetworkTrace      `json:"network,omitempty,omitzero"`
-	Observations  ObservationWindow `json:"observations,omitempty,omitzero"`
-	Gaps          []string          `json:"gaps"`
-	NextCheck     string            `json:"nextCheck"`
+	Category       string              `json:"category"`
+	Code           string              `json:"code,omitempty,omitzero"`
+	Step           int64               `json:"step,omitempty,omitzero"`
+	Action         string              `json:"action,omitempty,omitzero"`
+	AssertionKind  string              `json:"assertionKind,omitempty,omitzero"`
+	Expected       string              `json:"expected,omitempty,omitzero"`
+	Actual         string              `json:"actual,omitempty,omitzero"`
+	NativeEffect   string              `json:"nativeEffect,omitempty,omitzero"`
+	Source         string              `json:"source,omitempty,omitzero"`
+	Network        NetworkTrace        `json:"network,omitempty,omitzero"`
+	Observations   ObservationWindow   `json:"observations,omitempty,omitzero"`
+	Gaps           []string            `json:"gaps"`
+	NextCheck      string              `json:"nextCheck"`
+	AuthorFailure  *TraceAuthorFailure `json:"authorFailure,omitempty,omitzero"`
+	PrecedingInput *TraceInput         `json:"precedingInput,omitempty,omitzero"`
 }
 type FailureTriage struct {
 	Summary    string                `json:"summary"`
@@ -1368,6 +1370,7 @@ type FailureTriageEvidence struct {
 	DeviceLog       string `json:"deviceLog"`
 	DeviceLogStatus string `json:"deviceLogStatus,omitempty,omitzero"`
 	Flows           string `json:"flows"`
+	AuthorFailures  string `json:"authorFailures,omitempty,omitzero"`
 }
 type Flow struct {
 	FlowID               string            `json:"flowId"`
@@ -1985,13 +1988,16 @@ type Observation struct {
 type ObservationOrigin = device.ObservationOrigin
 type ObservationProjection = device.ObservationProjection
 type ObservationWindow struct {
-	FirstStep  int64        `json:"firstStep"`
-	LastStep   int64        `json:"lastStep"`
-	Count      int64        `json:"count"`
-	DurationMs int64        `json:"durationMs,omitempty,omitzero"`
-	Relation   string       `json:"relation"`
-	Steps      []int64      `json:"steps,omitempty,omitzero"`
-	Network    NetworkTrace `json:"network,omitempty,omitzero"`
+	FirstStep      int64         `json:"firstStep"`
+	LastStep       int64         `json:"lastStep"`
+	Count          int64         `json:"count"`
+	DurationMs     int64         `json:"durationMs,omitempty,omitzero"`
+	Relation       string        `json:"relation"`
+	Steps          []int64       `json:"steps,omitempty,omitzero"`
+	Network        NetworkTrace  `json:"network,omitempty,omitzero"`
+	AggregationGap string        `json:"aggregationGap,omitempty,omitzero"`
+	DetailStep     int64         `json:"detailStep,omitempty,omitzero"`
+	DetailNetwork  *NetworkTrace `json:"detailNetwork,omitempty,omitzero"`
 }
 type PlannedMock struct {
 	Name string         `json:"name"`
@@ -2481,6 +2487,14 @@ type TextContains = device.TextContains
 type TextLiteral = device.TextLiteral
 type TextMatch = device.TextMatch
 type TextRegex = device.TextRegex
+type TraceAuthorFailure struct {
+	Stage                string `json:"stage"`
+	Index                int64  `json:"index"`
+	Code                 string `json:"code"`
+	MessageCode          string `json:"messageCode,omitempty,omitzero"`
+	CauseCode            string `json:"causeCode,omitempty,omitzero"`
+	DiagnosticsTruncated bool   `json:"diagnosticsTruncated,omitempty,omitzero"`
+}
 type TraceDifference struct {
 	Status       string `json:"status"`
 	Reason       string `json:"reason"`
@@ -2491,6 +2505,14 @@ type TraceDifference struct {
 	Field        string `json:"field,omitempty,omitzero"`
 	Before       string `json:"before,omitempty,omitzero"`
 	After        string `json:"after,omitempty,omitzero"`
+}
+type TraceInput struct {
+	Step       int64     `json:"step"`
+	Action     string    `json:"action"`
+	Effect     string    `json:"effect,omitempty,omitzero"`
+	Bounds     []int64   `json:"bounds,omitempty,omitzero"`
+	Point      []float64 `json:"point,omitempty,omitzero"`
+	MatchCount int64     `json:"matchCount,omitempty,omitzero"`
 }
 type UINode = device.UINode
 type UpdateStatus struct {

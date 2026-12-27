@@ -3,7 +3,7 @@
 [简体中文](connecting-ai-model.md)
 
 An AI model connection lets Studio turn an exploration into a repeatable test.
-Model settings belong to the current workspace. This guide describes the 0.5.0
+Model settings belong to the current workspace. This guide describes the 0.5.1
 workflow.
 
 ## Prerequisites

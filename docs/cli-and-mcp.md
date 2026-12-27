@@ -89,7 +89,7 @@ vilox run get --run-id RUN_ID
 vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]'
 ```
 
-返回 `cells`（格数）和 `checks[]`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自格数相同的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检会枚举可归档的基线文件，动态依赖与实际设备的渲染配置仍需在运行时核实。
+返回 `cells`（格数）和 `checks[]`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检会枚举可归档的基线文件，动态依赖与实际设备的渲染配置仍需在运行时核实。
 
 `run triage` 解释运行中的一格，不调用模型、不改变结论。`cellId` 由完整 `caseId`（含 `#testId`）与 `deviceId` 用 `/` 拼接，`attempt` 从 1 起计数，默认读矩阵选中的代表记录。
 
@@ -101,8 +101,10 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --compare-run-id 
 `--compare-run-id` 指定同工作区中较早的一次运行作对照；省略时回看最近 20 次运行寻找可比对的成功执行。返回字段的含义：
 
 - `facts`：失败事实。`category` 分类为 `assertion`、`network`、`device`、`storage`、`execution`、`unverified` 或 `none`，`code` 是错误码，`step` 是引用步骤，`expected`/`actual` 是断言两侧的值，`nativeEffect` 标记该操作实际效果是否落到设备。
+- `facts.authorFailure`：当失败未关联到操作步骤时，读取归档失败清单中与判定同码的首条用例异常。`stage` 是用例阶段（`beforeEach`/`body`/`afterEach`/`fixture`/`operation`），`index` 是该阶段内从 0 起的序号，与失败步骤号不是同一编号体系。`messageCode` 只在错误文本开头给出与 `code` 不同的严格错误码时出现，错误文本和堆栈不进入事实。
+- `facts.precedingInput`：紧邻失败步之前一次原生输入的执行器回执。`step`、`action`、`effect` 记录执行侧交付事实，`bounds`、`point`、`matchCount` 是已解析目标的几何。仅当 `effect` 为 `applied` 时才有执行器完成输入的回执。接收方和页面变化需要另行验证。
 - `facts.network`：有界的网络判定。`conditions` 是请求使用的匹配维度，`examined`/`matched`/`uncertain` 是判定计数，`candidates[]` 逐个候选给出 `outcome`（`matched`/`uncertain`/`rejected`）和排除它的 `dimension`（host、path、method 等）。
-- `facts.observations`：折叠的观察窗口。`relation` 区分断言经 `toEqual` 的 `observations` 显式声明的引用（`declared`）与时间上排在失败之前但未声明的观察（`preceding`）。前序观察只表明时序，不构成原因。
+- `facts.observations`：折叠的观察窗口。`relation` 区分断言经 `toEqual` 的 `observations` 显式声明的引用（`declared`）与时间上排在失败之前但未声明的观察（`preceding`）。前序观察只表明时序，不构成原因。`aggregationGap` 说明窗口内各批次为什么不能相加（`missing`/`invalid`/`overlap`/`nonContiguous`/`differentConditions`）；`detailStep` 指向最近一条仍含候选证据的有效观察，否则是最近的有效空批次，其计数只描述那一步；`detailNetwork` 携带该单个原始批次的判定，重叠的批次不能累加。
 - `facts.gaps` 与 `facts.nextCheck`：证据缺口和下一步建议。
 - `comparison`：与对照执行的第一个可验证差异，`status` 为 `different`、`same` 或 `unavailable`，附带差异的 `field`、`before`、`after` 和步骤号。
 

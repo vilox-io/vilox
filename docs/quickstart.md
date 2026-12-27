@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` 应指向安装器放在 `$VILOX_BIN` 或 `$HOME/.local/bin` 中的受管启动器。
 `vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
-本指南适用于 Vilox 0.5.0。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
+本指南适用于 Vilox 0.5.1。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
 
 首次运行的 Lab 示例由 Studio 按所选平台下载官方 [Vilox Lab](https://github.com/vilox-io/vilox-lab) release 资产，并合并安装到受管的 Lab 工作区；Vilox 运行时不预置 Lab App、用例或 Lab 工作区。完整的源码 Lab 及其验收套件仍在独立的 `vilox-lab` 仓库中。
 
@@ -133,7 +133,7 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
-运行前检查也可以在 Studio 的「新建运行」中触发。参考用量来自相同格数的历史归档，实际用量随截图、日志和请求变化。磁盘写满或超出配额时，Engine 会停止派发该次运行的后续操作，保留已完成的结果。
+运行前检查也可以在 Studio 的「新建运行」中触发。参考用量来自相同用例设备组合和重复数的历史归档，实际用量随截图、日志和请求变化。磁盘写满或超出配额时，Engine 会停止派发该次运行的后续操作，保留已完成的结果。
 
 同一文件可以注册多个 `test()`。只传文件路径会运行其中所有已注册测试；要只跑一个测试，请先列出收集结果，再把返回的 `path` 与 `testId` 拼成 `path#testId`。`testId` 由 Worker 分配，报告、定位失败和复跑沿用同一个 `caseId`。
 
@@ -161,7 +161,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
 
-triage 返回结构化事实：`facts` 列出失败分类、引用步骤、断言的期望与实际值、网络判定和证据缺口 `gaps`。其中折叠的观察窗口区分断言显式声明的观察（`declared`）与时间上恰好排在失败之前的观察（`preceding`）；相邻出现只表示时序关系，不构成原因。`--compare-run-id RUN_ID` 指定同工作区中较早的一次运行作对照，返回第一个可验证的差异 `comparison`；省略时自动在最近 20 次运行中寻找可比对的通过记录。网络部分列出各匹配条件的排除维度（host、path、method 等）与候选结果，供判断请求为何不命中。
+triage 返回结构化事实：`facts` 列出失败分类、引用步骤、断言的期望与实际值、网络判定和证据缺口 `gaps`。其中折叠的观察窗口区分断言显式声明的观察（`declared`）与时间上恰好排在失败之前的观察（`preceding`）；相邻出现只表示时序关系，不构成原因。窗口无法聚合时 `aggregationGap` 给出原因，`detailStep` 与 `detailNetwork` 报告单个原始批次的判定，重叠批次不能累加。`authorFailure` 引用归档中同码的作者侧失败，`index` 是阶段内从 0 起的序号，与失败步骤号不同；`messageCode` 只保留开头的严格错误码。`precedingInput` 是前一步输入的执行器回执，只证明输入已下发，不推断命中对象。`--compare-run-id RUN_ID` 指定同工作区中较早的一次运行作对照，返回第一个可验证的差异 `comparison`；省略时自动在最近 20 次运行中寻找可比对的通过记录。网络部分列出各匹配条件的排除维度（host、path、method 等）与候选结果，供判断请求为何不命中。
 
 修复源码后可只复跑需要处理的格。默认 `reproduce` 使用原运行归档的源码和绑定，`current` 使用当前工作区中的用例文件与绑定。跨机复跑可用可选 `deviceMap` 将原设备 ID 显式映射为同平台、同设备类型的本机 ID，`cells` 仍按原设备 ID 选择。
 

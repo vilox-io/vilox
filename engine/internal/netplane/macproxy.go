@@ -34,13 +34,14 @@ type macProxySetting struct {
 }
 
 type macProxySnapshot struct {
-	Service    string          `json:"service"`
-	Port       int             `json:"port"`
-	Web        macProxySetting `json:"web"`
-	Secure     macProxySetting `json:"secure"`
-	Socks      macProxySetting `json:"socks"`
-	Exceptions []string        `json:"exceptions,omitempty"`
-	Uncertain  []string        `json:"uncertain,omitempty"`
+	Service    string           `json:"service"`
+	Port       int              `json:"port"`
+	Web        macProxySetting  `json:"web"`
+	Secure     macProxySetting  `json:"secure"`
+	Socks      macProxySetting  `json:"socks"`
+	Exceptions []string         `json:"exceptions,omitempty"`
+	Bypass     *macBypassChange `json:"bypass,omitempty"`
+	Uncertain  []string         `json:"uncertain,omitempty"`
 }
 
 var runMacCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -258,6 +259,16 @@ func applyMacProxySetting(ctx context.Context, service, kind string, setting mac
 	return err
 }
 
+func (n *Netplane) saveMacProxySnapshot(snapshot *macProxySnapshot) error {
+	if err := writeMacProxySnapshot(filepath.Join(n.DB.Root, macProxyFile), snapshot); err != nil {
+		return err
+	}
+	macProxyOwned.Lock()
+	macProxyOwned.snapshot = snapshot
+	macProxyOwned.Unlock()
+	return nil
+}
+
 func (n *Netplane) enableMacSystemProxy(ctx context.Context, device *captureDevice) error {
 	stateDir, port := n.DB.Root, device.Port
 	service, err := primaryNetworkService(ctx)
@@ -268,11 +279,6 @@ func (n *Netplane) enableMacSystemProxy(ctx context.Context, device *captureDevi
 	if err := snapshot.readSettings(ctx); err != nil {
 		return err
 	}
-	scutilOutput, err := runMacCommand(ctx, "/usr/sbin/scutil", "--proxy")
-	if err != nil {
-		return err
-	}
-	snapshot.Exceptions = parseSystemProxyExceptions(scutilOutput)
 	if macProxySettingIsVilox(snapshot.Web, port) || macProxySettingIsVilox(snapshot.Secure, port) || macProxySettingIsVilox(snapshot.Socks, port) {
 		if err := RestoreMacSystemProxy(ctx, stateDir); err != nil {
 			return err
@@ -280,13 +286,18 @@ func (n *Netplane) enableMacSystemProxy(ctx context.Context, device *captureDevi
 		if err := snapshot.readSettings(ctx); err != nil {
 			return err
 		}
+		if macProxySettingIsVilox(snapshot.Web, port) || macProxySettingIsVilox(snapshot.Secure, port) || macProxySettingIsVilox(snapshot.Socks, port) {
+			return errors.New("MAC_PROXY_RESTORE_PENDING")
+		}
 	}
-	if err := writeMacProxySnapshot(filepath.Join(stateDir, macProxyFile), &snapshot); err != nil {
+	scutilOutput, err := runMacCommand(ctx, "/usr/sbin/scutil", "--proxy")
+	if err != nil {
 		return err
 	}
-	macProxyOwned.Lock()
-	macProxyOwned.snapshot = &snapshot
-	macProxyOwned.Unlock()
+	snapshot.Exceptions = parseSystemProxyExceptions(scutilOutput)
+	if err := n.saveMacProxySnapshot(&snapshot); err != nil {
+		return err
+	}
 	own := macProxySetting{Enabled: true, Server: "127.0.0.1", Port: port}
 	for _, kind := range []string{"webproxy", "securewebproxy", "socksfirewallproxy"} {
 		if err = applyMacProxySetting(ctx, service, kind, own); err != nil {
@@ -296,7 +307,10 @@ func (n *Netplane) enableMacSystemProxy(ctx context.Context, device *captureDevi
 	n.capture.mu.Lock()
 	n.capture.macProxyOwner = device
 	n.capture.mu.Unlock()
-	return err
+	if err != nil {
+		return err
+	}
+	return n.prepareMacBypassLocked(ctx, device, nil)
 }
 
 // A disabled setting is not in effect, so its leftover endpoint (networksetup
@@ -352,7 +366,10 @@ func restoreMacSystemProxy(ctx context.Context, stateDir string) (released bool,
 		}
 	}
 	var uncertain []string
-	var restoreErr error
+	restoreErr := snapshot.restoreBypass(ctx)
+	if restoreErr != nil {
+		uncertain = append(uncertain, "proxybypassdomains")
+	}
 	for _, slot := range []struct {
 		kind     string
 		original macProxySetting

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 )
 
@@ -481,17 +482,10 @@ func layoutScopeFor(observation contracts.Observation, root any) (layoutScope, e
 func resolveScopedSelector(observation contracts.Observation, selector any, label string) ([]contracts.UINode, error) {
 	nodes, err := resolveCapturedSelector(observation, selector)
 	if err != nil {
-		if errors.Is(err, uiselectFactsUnavailable()) || strings.Contains(err.Error(), "SELECTOR_FACTS_UNAVAILABLE") {
-			return nil, fmt.Errorf("LAYOUT_FACT_UNAVAILABLE:%s:%v", label, err)
-		}
-		return nil, fmt.Errorf("LAYOUT_FACT_UNAVAILABLE:%s:%v", label, err)
+		return nil, fmt.Errorf("LAYOUT_FACT_UNAVAILABLE:%s:%w", label, err)
 	}
 	return nodes, nil
 }
-
-// Kept as a tiny indirection so this file does not need another import solely
-// for an error sentinel comparison; the string check above remains authoritative.
-func uiselectFactsUnavailable() error { return errors.New("SELECTOR_FACTS_UNAVAILABLE") }
 
 func resolveUniqueLayoutNode(scope layoutScope, selector any, label string) (contracts.UINode, error) {
 	nodes, err := resolveScopedSelector(scope.observation, selector, label)
@@ -1320,7 +1314,9 @@ func (o *Orchestrator) checkLayout(ctx context.Context, c *cellRun, params map[s
 		assertion.Actual = err.Error()
 		return stepOutcome{Target: target, Assertion: assertion, Err: err}
 	}
-	observation, err := c.observeTree(ctx)
+	// One frame feeds the deterministic check and the step evidence archive,
+	// matching check.ui: success and failure both record this exact capture.
+	observation, raw, err := c.observeUIFrame(ctx, providers.CaptureOptions{})
 	if err != nil {
 		err = fmt.Errorf("LAYOUT_OBSERVATION_UNAVAILABLE:%v", err)
 		assertion.Actual = err.Error()
@@ -1375,11 +1371,11 @@ func (o *Orchestrator) checkLayout(ctx context.Context, c *cellRun, params map[s
 		result := typedCheckResult(c, id, "layout", "deterministic", "logical-tree", "fail")
 		result.Message = evaluation.Err.Error()
 		result.EvidenceRefs = evidenceRefs
-		return stepOutcome{Target: target, Assertion: assertion, Err: failedCheckResultError{err: evaluation.Err, result: result}}
+		return stepOutcome{Target: target, Assertion: assertion, RawObservation: &raw, Err: failedCheckResultError{err: evaluation.Err, result: result}}
 	}
 	result := typedCheckResult(c, id, "layout", "deterministic", "logical-tree", "pass")
 	result.EvidenceRefs = evidenceRefs
-	return stepOutcome{Value: result, Target: target, Assertion: assertion}
+	return stepOutcome{Value: result, Target: target, Assertion: assertion, RawObservation: &raw}
 }
 
 func readLayoutSnapshotFile(c *cellRun, name string) ([]byte, error) {

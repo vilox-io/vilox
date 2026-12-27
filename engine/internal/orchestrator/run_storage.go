@@ -25,21 +25,21 @@ func diskCheck(code, label, path string) contracts.RunPreflightCheck {
 	return check
 }
 
-func (o *Orchestrator) storageChecks(workspaceRoot string, cells int64) []contracts.RunPreflightCheck {
+func (o *Orchestrator) storageChecks(workspaceRoot string, cells []rundir.CellRef, repeat int64) []contracts.RunPreflightCheck {
 	archive := diskCheck("RUN_ARCHIVE_SPACE", "运行归档", filepath.Join(workspaceRoot, "runs"))
 	state := diskCheck("ENGINE_STATE_SPACE", "Engine 状态目录", o.Store.Root)
-	if archive.Level == "ok" && cells > 0 {
-		ref, err := rundir.ReferenceUsage(workspaceRoot, cells)
+	if archive.Level == "ok" && len(cells) > 0 {
+		ref, err := rundir.ReferenceUsage(workspaceRoot, cells, repeat)
 		switch {
 		case err != nil:
 			archive.Level, archive.Message = "unknown", "无法读取历史归档用量，请核对运行目录权限和记录"
 		case ref.RunID == "":
-			archive.Message += "，暂无同等格数的完整通过记录"
+			archive.Message += "，暂无与本请求相同用例/设备组合且完整通过的历史归档"
 		default:
 			archive.ReferenceRunID, archive.ReferenceBytes = ref.RunID, ref.Bytes
-			archive.Message += "，参考同等格数的历史归档，实际用量取决于截图、请求和日志"
+			archive.Message += "，参考相同用例/设备组合的历史归档，实际用量取决于截图、请求和日志"
 			if ref.Bytes > *archive.AvailableBytes {
-				archive.Level, archive.Message = "warning", "可用空间少于同等格数的历史归档，建议先释放空间"
+				archive.Level, archive.Message = "warning", "可用空间少于相同组合的历史归档用量，建议先释放空间"
 			}
 		}
 	}

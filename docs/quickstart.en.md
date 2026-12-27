@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide covers Vilox 0.5.0. Check your installed version with `vilox version` and use the
+This guide covers Vilox 0.5.1. Check your installed version with `vilox version` and use the
 matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
@@ -142,7 +142,7 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
-Studio also offers this check in the run launcher. The disk reference measures a previous archive with the same number of cells. Screenshots, logs and captured requests change actual usage. If the host runs out of space or quota, the Engine stops dispatching work for this run and retains completed verdicts.
+Studio also offers this check in the run launcher. The disk reference measures the most recent passing archive that ran the same case/device combinations at the same repeat count. Screenshots, logs and captured requests change actual usage. If the host runs out of space or quota, the Engine stops dispatching work for this run and retains completed verdicts.
 
 A file can register multiple `test()` blocks. Passing the file path runs every
 registered test. To select one, list the collected tests and combine their
@@ -173,7 +173,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
 
-Triage returns structured facts: `facts` lists the failure category, cited steps, the assertion's expected and actual values, network decisions, and evidence gaps. The collapsed observation window distinguishes observations a check declared (`declared`) from observations that merely preceded the failure (`preceding`); adjacency shows timing, not causality. `--compare-run-id RUN_ID` names an earlier run from the same workspace and `comparison` reports the first verifiable difference; without it, triage looks back at up to 20 recent runs for a comparable passing attempt. The network section lists the exclusion dimension per condition (host, path, method and so on) and each candidate's outcome, which shows why a request did not match.
+Triage returns structured facts: `facts` lists the failure category, cited steps, the assertion's expected and actual values, network decisions, and evidence gaps. The collapsed observation window distinguishes observations a check declared (`declared`) from observations that merely preceded the failure (`preceding`); adjacency shows timing, not causality. When the window's batches cannot be added together, `aggregationGap` says why, while `detailStep` and `detailNetwork` report one original batch, and overlapping batches cannot be summed. `authorFailure` cites the archived author-side failure with the same code, and its `index` counts from 0 within the stage rather than numbering the failed step; `messageCode` keeps only a leading strict error code. `precedingInput` is the executor receipt for the immediately preceding input, proving delivery without inferring which receiver it hit. `--compare-run-id RUN_ID` names an earlier run from the same workspace and `comparison` reports the first verifiable difference; without it, triage looks back at up to 20 recent runs for a comparable passing attempt. The network section lists the exclusion dimension per condition (host, path, method and so on) and each candidate's outcome, which shows why a request did not match.
 
 After fixing the source, rerun only the cells that need attention. By default, `reproduce` uses the source and bindings archived with the run. `current` uses the current workspace's case files and bindings. For a cross-machine rerun, the optional `deviceMap` explicitly maps the recorded device IDs to local devices of the same platform and device kind. `cells` are selected by the recorded device IDs.
 

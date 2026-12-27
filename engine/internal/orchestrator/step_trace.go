@@ -16,12 +16,14 @@ import (
 	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
+	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
 	Network           *contracts.NetworkTrace
+	NativeTarget      *contracts.NativeActTargetInfo
 	NativeTiming      *contracts.NativeActTiming
 	NativeEffect      string
 	NativeDiagnostics *contracts.NativeActDiagnostics
@@ -80,6 +82,13 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 	status := rundir.StatusPassed
 	message := ""
 	if outcome.Err != nil {
+		// An in-flight read may see its RPC canceled when the attempt
+		// deadline expires. Keep the deadline on the failing step instead
+		// of overwriting the supervisor's timeout with OPERATION_FAILED.
+		readCancelled := errors.Is(outcome.Err, context.Canceled) || errors.Is(outcome.Err, context.DeadlineExceeded)
+		if readCancelled && errors.Is(c.execution.Err(), context.DeadlineExceeded) && errs.CodeOf(outcome.Err) == "" {
+			outcome.Err = fmt.Errorf("%w: %w", workersup.ErrWorkerTimedOut, outcome.Err)
+		}
 		status = rundir.StatusFailed
 		message = outcome.Err.Error()
 		if errors.Is(c.execution.Err(), context.Canceled) {
@@ -99,6 +108,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		Action:            operation,
 		NativeAction:      outcome.NativeAction,
 		Network:           outcome.Network,
+		NativeTarget:      outcome.NativeTarget,
 		NativeTiming:      outcome.NativeTiming,
 		NativeEffect:      outcome.NativeEffect,
 		NativeDiagnostics: outcome.NativeDiagnostics,

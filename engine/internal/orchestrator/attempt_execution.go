@@ -197,6 +197,10 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		}
 		c.rules = rules
 		c.flowStartSeq = o.Net.BeginCaptureAttempt(c.workspaceID, c.device.DeviceID, c.attemptID, rules, c.archiveFlow, job.SceneRules)
+		if err := o.Net.PrepareIOSCaptureRules(ctx, c.workspaceID, c.device, job.SceneRules); err != nil {
+			reason = operationFailure(err)
+			return nil
+		}
 	}
 	if err := c.prepare(ctx); err != nil {
 		reason = operationFailure(err)
