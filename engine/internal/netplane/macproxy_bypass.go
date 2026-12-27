@@ -152,7 +152,15 @@ func (n *Netplane) prepareMacBypassLocked(ctx context.Context, owner *captureDev
 		return err
 	}
 	if err := writeBypassDomains(ctx, snapshot.Service, next); err != nil {
-		return err
+		// A failed command can still have changed the preference. Only
+		// discard the pending change when the old list is confirmed live.
+		check, cancel := context.WithTimeout(context.WithoutCancel(ctx), macProxyPropagationTimeout)
+		defer cancel()
+		actual, readErr := readBypassDomains(check, snapshot.Service)
+		if readErr == nil && slices.Equal(actual, current) {
+			return errors.Join(err, n.saveMacProxySnapshot(snapshot))
+		}
+		return errors.Join(err, readErr)
 	}
 	deadline := time.Now().Add(macProxyPropagationTimeout)
 	for {
