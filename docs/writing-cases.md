@@ -22,7 +22,7 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 ## 项目配置 `vilox.config.ts`
 
-先在 Studio 的「设置 → 工作区」填写被测 App 的包名或 Bundle ID，也可用 `vilox workspace update --apps '{"android":"com.example.app"}'` 设置。`--apps` 会替换整张映射，多平台工作区需一并传入所有平台。
+先在 Studio 的「设置 → 工作区与应用」填写被测 App 的包名或 Bundle ID，也可用 `vilox workspace update --apps '{"android":"com.example.app"}'` 设置。`--apps` 会替换整张映射，多平台工作区需一并传入所有平台。
 
 用例启动已安装的 App 时直接使用工作区中的 ID。需要自动安装、指定构建产物或配置策略时，在工作区根目录的 `vilox.config.ts` 用 `defineConfig` 声明对应应用，`id` 填写与工作区一致的值。`webviewPort` 指定鸿蒙 WebView 调试端口。
 
@@ -64,7 +64,7 @@ app: {
 - `test('登录成功', { id: 'auth.sign-in' }, fn)` 为用例声明稳定身份。工作区内使用唯一的 `id`，可用字母、数字、点、下划线和短横线，以字母或数字开头，最多 128 个字符。改标题、移动文件或修改用例正文后，可以沿同一 `testId` 查看趋势。未指定 `id` 时使用路径和标题。带 `id` 的参数化用例将每行数据计入身份，调整字段顺序可保留身份。复现和源码定位仍使用原运行的 `caseId`。
 - `test.each(rows)`：按行展开参数化用例，标题里的 `$name` 会被行值替换，行值同时出现在 `ctx.row`。
 - `beforeEach(fn)` / `afterEach(fn)`：当前文件的每条用例前后执行。也可以写成 `test.beforeEach` / `test.afterEach`。
-- 常用 `options`：`timeoutMs`（毫秒）、`platforms`（`['android','ios','harmony']` 子集）、`runtimeKinds`（`['physical','simulator']` 子集）、`requires`（面向读者的前置说明，不参与校验）、`network`（本格网络范围与变量）。
+- 常用 `options`：`timeoutMs`（毫秒）、`platforms`（`['android','ios','harmony']` 子集）、`runtimeKinds`（`['physical','simulator']` 子集）、`requires`（说明检查来源，其中 `network` 会触发设备批次的代理准备）、`network`（本格网络范围与变量）。
 - 只操作本地 UI、无需通过代理访问工作区后端的用例，可设置 `network: { proxyOptional: true }`。只有同一设备整批用例都允许跳过代理，且没有已开启的抓包、场景 Mock 或明确的网络需求时，Engine 才跳过工作区代理准备。需要采集启动请求的用例应保留默认行为。
 - 从探索会话生成动作草稿时，Studio 的「仅操作本地界面」选项对应同一设置：勾选后草稿请求带上 `network.proxyOptional`，生成的用例同样声明 `network: { proxyOptional: true }`。
 
@@ -169,7 +169,7 @@ await expect.rejection(caught, 'missing-banner-timeout').toHaveCode('TIMEOUT');
 若目标 HTTPS 主机仅在第二阶段改写，首次访问前先声明该主机和路径的 `pass` 规则，让连接从开始就进入抓包范围。
 
 ```ts
-// 声明本格 Mock，格结束自动撤销
+// 声明本次尝试的 Mock，尝试结束自动撤销
 const handle = await ctx.net.mock('规则名', '响应名');     // 引用工作区已有规则
 const inline = await ctx.net.mock([{ id: 'my-rule', action: 'mock', method: 'GET',
   host: 'api.example.com', path: '/items', status: 200,
@@ -260,7 +260,7 @@ export const account = fixture('account', async (ctx, use) => {
 const acct = await ctx.use(account);
 ```
 
-同名 fixture 每格只 setup 一次，支持依赖（setup 里再 `ctx.use` 别的 fixture），循环依赖报 `FIXTURE_DEPENDENCY_CYCLE`。格结束按依赖反序清理，清理失败计入用例失败。
+同一个 fixture 每次尝试只 setup 一次。同名的不同 fixture 会触发 `FIXTURE_IDENTITY_CONFLICT`。fixture 支持依赖（setup 里再 `ctx.use` 别的 fixture），循环依赖报 `FIXTURE_DEPENDENCY_CYCLE`。每次尝试结束按依赖反序清理，清理失败计入用例失败。
 
 ### 引用同仓库的共享数据
 

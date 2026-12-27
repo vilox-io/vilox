@@ -12,7 +12,8 @@ also depends only on the standard library.
 
 ## Create and build a plugin
 
-Run these commands from the directory that will contain the new plugin.
+Use a released CLI so the generated SDK dependency resolves to a published
+Go module tag. Run these commands from the parent of the new plugin directory.
 
 ```sh
 vilox plugin create hello-world
@@ -59,13 +60,15 @@ func greetUser(_ context.Context, input plugin.Object) (plugin.Object, error) {
 }
 ```
 
-Declare the same command names in `plugin.json`:
+Merge the following field into `plugin.json` to declare the command names.
 
 ```json
-"commands": [
-  {"name": "echo"},
-  {"name": "greet user"}
-]
+{
+  "commands": [
+    {"name": "echo"},
+    {"name": "greet user"}
+  ]
+}
 ```
 
 For a standard command, each action's `command` field uses the same
@@ -245,7 +248,7 @@ Plugin authors keep their own Go module. Add the SDK at the release tag they
 target:
 
 ```sh
-GOWORK=off go get github.com/vilox-io/vilox@v0.6.3
+GOWORK=off go get github.com/vilox-io/vilox@v0.6.4
 GOWORK=off go mod tidy
 GOWORK=off go mod vendor
 ```

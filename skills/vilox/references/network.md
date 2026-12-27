@@ -15,7 +15,7 @@ Android/iOS 另含 `installed`。抓包中的流量由 Engine 推送 `capture.fl
 上的 CA;证书和私钥以 `vilox-ca.pem`、`vilox-ca-key.pem` 保存在 Engine 状态
 目录。安装是一次性的显式操作。`capture.ca --device` 在 Android 和 iOS 模拟器上
 直接安装，Android 会先比对设备上已有的证书。Android 真机的证书放在
-`/sdcard/Download`，由用户手动信任。HarmonyOS 会打开设备的证书管理器。
+`/sdcard/Download`，由用户手动信任。HarmonyOS 通过系统证书管理器导入，失败时查看 `HARMONY_CERT_*` 错误。
 iPhone 真机由用户安装证书，并在「设置 → 通用 → 关于本机 → 证书信任设置」
 开启 `Vilox CA` 的完全信任。`capture.start` 和运行用例期间沿用已有证书信任状态。
 
@@ -46,8 +46,8 @@ root、不安装:
 - iOS 真机、鸿蒙:没有只读的信任库查询(`SecTrustCopyAnchorCertificates`/鸿蒙
   证书管理查询不向普通执行器开放),为 `unknown`。
 
-用到抓包的格(mock 规则、`captureHosts`、环境 `hostsOverrides`、`requires`
-声明 `network`,或运行中调用 `net.*`)在开始前若目标是 `needs_setup`,该格直接
+设备按批次准备代理。用例通过 `requires` 声明 `network`、设置 Mock 范围或网络覆盖时，整个批次都会准备代理。需要抓启动请求时提前声明。
+用到抓包的格在开始前若目标是 `needs_setup`,该格直接
 失败为 `CA_NOT_INSTALLED`,并在原因里给出 `vilox capture ca --device-id <id>`;
 `unknown` 不拦。Studio 设备页显示同一状态,未安装时提供"安装证书"按钮,效果
 等同 `capture.ca`。
@@ -59,7 +59,7 @@ Mock 规则文件在 `mocks/<host>/<规则名>.mock.json`,场景在 `mocks/scene
 当前场景只有一份,修改后立即作用于所有已抓包设备。`mock.fromFlow` 从一条
 真实流量生成规则;`mock.select` 在当前场景里为规则选响应(`responseId` 为
 null 停用该规则);`mock.scene --action save|activate|delete` 管理场景。
-运行中的用例用 `context.net.mock(规则名, 响应名)` 声明的规则只在本格优先,
+运行中的用例用 `context.net.mock(规则名, 响应名)` 声明的规则只在本次尝试内优先，
 结束即撤销。
 
 `env.hosts` 不带参数读取抓包目标，带 `hosts` 整体替换。可以填写完整 HTTP(S)

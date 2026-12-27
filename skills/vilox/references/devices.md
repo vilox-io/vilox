@@ -18,11 +18,11 @@
   及 `observationId/runId/casePath/caseId`。执行中还没有证据帧会返回
   `DEVICE_OBSERVATION_EXECUTING`，含义是“设备正在执行用例，暂时没有可展示的执行证据快照”。
   `stale=true` 只能作为参考，不能当成实时事实驱动高风险动作。`device.act` 直接操作:`action` 是
-  `tap/swipe/type/key/longPress/back/home` 之一,用 `selector`(先匹配
+  `tap/scroll/swipe/type/key/longPress/back/home` 之一,用 `selector`(先匹配
   testTag/accessibilityId,再匹配可见文本)或 `x`/`y` 坐标,`type` 用 `text`,
-  `swipe` 用 `to: "x,y"`。
+  `scroll` 用容器 `selector` 和手指方向 `direction`，`swipe` 用 `to: "x,y"`。
 - `device.screen` 返回实时画面地址 `{url, expiresAt, mode}`;`mode` 是
-  `h264`(Android,scrcpy)、`screenshots` 或 `mjpeg` 之一,该地址不是证据。
+  `h264`(Android,scrcpy) 或 `screenshots`,该地址不是证据。
   可用 `fps`、`maxSide` 限制帧率和尺寸。`device.logs` 返回设备日志 SSE 地址。
 - `app.list/install/uninstall/launch/stop` 直接管理 App。`app.install` 的
   `path` 是工作区相对路径,`appId` 缺省时从安装包推断。

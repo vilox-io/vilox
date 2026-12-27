@@ -62,6 +62,14 @@ The **扩展** (Extensions) page in the main navigation has four tabs, all showi
 
 Click **添加仓库** (Add repository) to enter a repository address and optional display name. Expand **高级选项** (Advanced options) to set the branch or ref, directory, and publish permission. Editing an existing source keeps its `sourceId`.
 
+### Preview a source
+
+Choose **预览来源** in the source form or run `vilox catalog source preview`
+with the same arguments as `catalog source add`. Review the resolved commit,
+valid entry counts and scan problems. Preview refreshes the local Git cache.
+Saving writes the workspace configuration. Check the returned `revision`
+when saving because a tracked branch can move between the two operations.
+
 ## Connect the community repository once
 
 Under **扩展 → 来源** in the current workspace, click **接入 Vilox 社区** (Connect Vilox Community). Studio adds or reuses one read-only `repository` source in that workspace only.
@@ -133,6 +141,7 @@ CLI commands output JSON. MCP provides the corresponding operations through the 
 | Operation | CLI | `vilox_catalog` action |
 | --- | --- | --- |
 | List configured sources | `vilox catalog sources` | `sources` |
+| Preview a source | `vilox catalog source preview` | `source.preview` |
 | Add or replace a source | `vilox catalog source add` | `source.add` |
 | Remove a source | `vilox catalog source remove` | `source.remove` |
 | Read the default case publishing target | `vilox catalog case-source get` | `caseSource.get` |

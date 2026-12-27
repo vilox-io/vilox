@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.4
+
+- Check existing Engine method signatures, CLI and MCP mappings, permissions and data shapes against the pull request base. New optional method arguments remain supported.
+- Run all Engine packages and Studio regressions in CI. Replay frozen Worker inputs and verify stable case identity and registration diagnostics.
+- Check module boundaries using resolved Go imports and align setup, extension, approval and evidence guides with the shipped code.
+
 ## 0.6.3
 
 - Target a single platform with `vilox status --platform android`, `ios` or `harmony`. Scope optional tool setup to the chosen platform.

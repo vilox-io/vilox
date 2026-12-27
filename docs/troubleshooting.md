@@ -16,7 +16,7 @@
 
 ### `HARMONY_HDC_UNAVAILABLE`
 
-来源：`engine/internal/providers/tools.go`、`engine/internal/providers/harmony/discovery.go`。
+来源：`vilox-device` 仓库的 `providers/tools.go`、`providers/harmony/discovery.go`。
 
 没有可用的 OpenHarmony `hdc`，或找到的 `hdc` 不是官方工具链（缺少 `oh-uni-package.json`，或混入 HMS Core 的 external bridge）。把 `OHOS_BASE_SDK_HOME` 指向 OpenHarmony SDK 根目录（例如包含 `26.0.0/toolchains/hdc`）；没有本地 SDK 时，运行 `vilox status --fix` 安装受管 toolchains。该命令同时按需安装 Android Platform-Tools（adb）、受管 Go 工具链，并触发 Xcode Command Line Tools 安装。
 
@@ -24,7 +24,7 @@
 
 ### `ANDROID_EXECUTOR_SIGNATURE_MISMATCH`
 
-来源：`engine/internal/providers/android/preparation_install.go`。
+来源：`vilox-device` 仓库的 `providers/android/preparation_install.go`。
 
 设备上 `dev.vilox.mobile` 的签名与本次准备使用的密钥不同。同版校验和跨版覆盖安装都可能发现冲突，例如从 v0.0.8 发布者签名迁到 v0.0.9 本机签名，或换了 Mac。优先使用原密钥原位升级，保留执行器数据和权限。
 
@@ -50,7 +50,7 @@ vilox device prepare --workspace WORKSPACE_ID --device-id DEVICE_ID
 
 ### `IOS_RUNNER_AUTOMATION_MODE_TIMEOUT`
 
-来源：`engine/internal/providers/ios/connect_diagnostics.go`。
+来源：`vilox-device` 仓库的 `providers/ios/connect_diagnostics.go`。
 
 Apple XCTest 等待系统进入 UI 自动化模式超时。解锁 iPhone，在「设置 → 开发者」检查「启用 UI 自动化」，在手机上确认系统提示，然后用 `vilox device prepare --workspace WORKSPACE_ID --device-id DEVICE_ID` 准备目标设备。
 
@@ -138,7 +138,7 @@ vilox capture stop --workspace WORKSPACE_ID --device-id DEVICE_ID
 
 ### `ANDROID_PROXY_UNREACHABLE` / `ANDROID_PROXY_NOT_APPLIED`
 
-来源：`engine/internal/providers/android/device_proxy.go`。
+来源：`vilox-device` 仓库的 `providers/android/device_proxy.go`。
 
 `ANDROID_PROXY_NOT_APPLIED` 表示系统全局代理写入后读回值与目标不同。`ANDROID_PROXY_UNREACHABLE` 表示设备侧探测无法连到 Vilox。模拟器用 `adb -s SERIAL reverse --list` 检查反向映射，真机检查到 Mac 局域网地址的连通性。
 
@@ -156,7 +156,7 @@ iPhone 当前 Wi-Fi 已有自动代理，或手动代理地址、端口与本次
 
 ### `HARMONY_PROXY_*` / `HARMONY_CERT_*`
 
-来源：`engine/internal/providers/harmony/device_proxy_setup.go`、`engine/internal/providers/harmony/device_ca_setup.go`。
+来源：`vilox-device` 仓库的 `providers/harmony/device_proxy_setup.go`、`providers/harmony/device_ca_setup.go`。
 
 启动抓包时，Engine 通过系统界面设置当前 WLAN 代理。`HARMONY_SETTINGS_NAVIGATION_FAILED` 或 `HARMONY_WLAN_DETAIL_NOT_REACHED` 表示未到达目标设置页。确认已准备设备、屏幕解锁、WLAN 已连接。若系统布局导致导航失败，提供错误码和脱敏后的界面树。
 

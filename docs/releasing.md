@@ -45,6 +45,16 @@ layout, and migration behavior are documented in
 The signed descriptor determines the version tag. Pre-release versions (a `-` in the
 version) publish as GitHub pre-releases.
 
+## Contract compatibility
+
+After generating bindings, run `python3 scripts/check-contract-compatibility.py v0.6.0`
+to compare with the start of the series. PR CI compares with the base commit.
+The check reports removed operations, changed data definitions and changes to
+existing method parameters, results, CLI names, MCP mappings or access rules.
+New methods and new optional top-level method parameters are allowed.
+Review any reported change before merging. Runtime interoperability, archived
+runs and third-party plugins also require execution checks.
+
 ## One product tag
 
 Promotion creates exactly one Git tag, `vX.Y.Z`, for an accepted candidate.
@@ -113,23 +123,19 @@ a new version.
 
 ## The release runner
 
-The complete payload needs DevEco's bundled Hvigor and native compilers plus an
-OpenHarmony SDK, none of which have an unattended public download. The release
-therefore runs on a self-hosted Apple silicon Mac carrying the labels
-`self-hosted, macOS, ARM64, vilox-release`. The hosted `macos-15` CI image runs
-only the source checks and never builds the payload.
+The release workflow runs on a self-hosted Apple silicon Mac with labels
+`self-hosted, macOS, ARM64, vilox-release`. Hosted PR CI uses
+`macos-15-intel`. It builds Worker and runs Engine and Studio regressions.
+PRs that change the selected Device dependency or Runtime integration also
+verify the signed Device release.
 
-The runner needs, before it can release:
-
-- Xcode with the iOS Simulator SDK, Android Platform 36 and Build Tools 36.0.0,
-  Android Platform Tools, JDK 17, `gh`, Go, and Python on `PATH`.
-- DevEco Studio at `/Applications/DevEco-Studio.app`, including its bundled
-  Node, Hvigor, and OpenHarmony native compilers.
-- An OpenHarmony SDK reachable through `OHOS_BASE_SDK_HOME`, a locally installed
-  DevEco SDK, or the repository-local `.toolchains/ohos-sdk-26` fallback.
-- The pinned Node and Gradle toolchains under `.toolchains/`, which the workflow
-  prepares on the first run. The checkout step uses `clean: false` so they
-  persist across jobs; deleting `.toolchains/` forces a re-download.
+The release runner checks Xcode, Java, `gh`, Go, Python and OpenSSL 3.
+Install JDK 17 and Python 3.12+ and use the Go version in `go.mod`. The
+workflow prepares pinned Node and Gradle under `.toolchains/` and preserves
+this directory across checkouts. The product build consumes the signed
+executor Runtime selected by `engine/go.mod`. The Device release owns the
+mobile SDKs, native compilers and scrcpy build. For a pre-staged release,
+see [Device integration](device-integration.md).
 
 The Android APK, physical iOS Runner, and both HarmonyOS HAPs ship unsigned.
 Vilox signs them on the operator's Mac when preparing devices that require

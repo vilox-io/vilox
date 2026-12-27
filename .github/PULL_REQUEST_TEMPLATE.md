@@ -8,7 +8,7 @@
 
 ## Verification
 
-- [ ] `python3 contracts/generate.py --check` exits 0 when contracts or device sources changed.
+- [ ] `python3 contracts/generate.py --check` exits 0 when contracts or the pinned Device module changed.
 - [ ] `make check` passes, or the scoped checks are listed below.
 - [ ] A package or Runtime build was verified when packaging, Engine, or executor files changed.
 - [ ] A device run was verified when behavior depends on a device; platform and run ID are listed below.

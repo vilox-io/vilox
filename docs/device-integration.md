@@ -7,6 +7,7 @@ Engine imports github.com/vilox-io/vilox-device from engine/go.mod. The Engine o
 With adjacent checkouts, create a local workspace in their parent. Use a workspace outside both source trees.
 
 ```sh
+unset GOWORK
 go work init ./vilox/engine ./vilox-device
 go work edit -replace=github.com/vilox-io/vilox-device@v0.1.2=./vilox-device
 cd vilox
@@ -14,7 +15,7 @@ python3 contracts/generate.py --check
 go -C engine build ./...
 ```
 
-Use the version pinned in engine/go.mod in the workspace replacement. Run the Device build from its checkout following its README. Set `VILOX_DEVICE_RUNTIME` to the absolute path of the resulting runtime directory when invoking `packaging/plugin.py build`. The packager checks the runtime version, generated schema and each executor source identity. Local builds without this environment variable use the Device build script with the local Gradle and scrcpy inputs.
+Use the version pinned in engine/go.mod in the workspace replacement. Run the Device build from its checkout following its README. Set `VILOX_DEVICE_RUNTIME` to the absolute path of the resulting runtime directory when invoking `packaging/plugin.py build`. The packager checks the runtime version, generated schema and each executor source identity. With a local module and no supplied Runtime, the Device builder uses `.toolchains/gradle-8.13/bin/gradle` and `third_party/scrcpy/build/scrcpy-server` in the product checkout. Use `GOWORK=off` for the published module and signed Runtime.
 
 ## Upgrade a release
 

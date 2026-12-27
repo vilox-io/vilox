@@ -27,7 +27,7 @@ Homebrew `openssl@3` location. If neither exists, install Homebrew from
 [brew.sh](https://brew.sh), then run the first command below. If OpenSSL 3 is
 already available, start at `curl`.
 
-This guide covers Vilox 0.6.3. The installer downloads the latest published release. Run
+This guide covers Vilox 0.6.4. The installer downloads the latest published release. Run
 `vilox version` after installing. If your version differs, use the README at
 the matching release tag or [build from source](#build-from-source) to try
 this revision.
@@ -463,6 +463,7 @@ use `vilox-device` when a program only needs to list, prepare, observe and
 act on devices.
 
 ```sh
+export GOWORK=off
 go -C engine mod download github.com/vilox-io/vilox-device
 python3 scripts/prepare-node.py
 ```

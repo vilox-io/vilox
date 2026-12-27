@@ -27,6 +27,7 @@
 
 ## 开发与发布
 
+- [Device 集成](device-integration.md)说明如何选择签名执行器包和本地联调依赖。
 - [源码构建](../README.zh-CN.md#源码构建)说明如何打包本地 Runtime 并验证安装。
 - [完整 Lab 套件](https://github.com/vilox-io/vilox-lab#run-cases)使用独立仓库中的样例 App、测试后端和用例。按[设备验收步骤](../CONTRIBUTING.md#verify-device-behavior)记录运行 ID。
 - [PR CI](../.github/workflows/ci.yml) 和[本地检查](../CONTRIBUTING.md#local-checks)列出贡献前的验证命令。

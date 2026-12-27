@@ -65,13 +65,16 @@ the latest release.
 ## Build and verify a local candidate
 
 Building produces a local candidate. Starting the Engine is a separate operator action.
-Prepare the toolchains, platform SDKs, and scrcpy server listed in the repository README.
+Follow [Build from source](../README.md#build-from-source) to prepare Node and
+download the pinned Go module. With `GOWORK=off`, the packager verifies the
+matching signed Device Runtime. [Local Device builds](../docs/device-integration.md)
+require a workspace that explicitly selects the local module.
 The macOS runtime includes the unsigned Android APK, both unsigned HarmonyOS
 executor HAPs, and the unsigned physical iOS Runner. Device preparation
 signs the executors locally for devices that require signing.
 
 ```sh
-python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
+GOWORK=off python3 packaging/plugin.py build --output .checks/plugin-candidate --unsigned
 python3 packaging/plugin.py verify --plugin .checks/plugin-candidate/plugin
 ```
 
@@ -244,13 +247,13 @@ preparation. Coordinate access to shared simulators before starting the Engine.
 
 The default scope requires a simulator and a physical device for each platform.
 A version-specific scope listed in `ACCEPTANCE_SCOPES` selects the approved
-matrix for that version. For example, Vilox 0.6.3 accepts one Android, one iOS
+matrix for that version. For example, Vilox 0.6.4 accepts one Android, one iOS
 and one HarmonyOS simulator. All 195 cells must pass together.
 
 ```sh
 python3 packaging/acceptance.py qualify --stage "$STAGE" --lab "$LAB_ROOT" \
   --runtime "$VILOX_RUNTIME" --vilox "$STAGE/candidate-cli" \
-  --workspace "$LAB_WORKSPACE" --scope simulators-v0.6.3 \
+  --workspace "$LAB_WORKSPACE" --scope simulators-v0.6.4 \
   --device "$ANDROID_ID" --device "$IOS_ID" --device "$HARMONY_ID"
 ```
 
