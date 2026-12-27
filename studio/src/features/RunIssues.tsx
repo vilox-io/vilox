@@ -1,53 +1,234 @@
 import { useEffect, useState } from "react";
 import { ChevronRight, FileCode, ListChecks } from "lucide-react";
-import type { FailureTriage, RunCell, RunDeviceSnapshot } from "../generated/protocol";
+import type {
+  DiagnosisGroup,
+  FailureTriage,
+  InputComparison,
+  RunCell,
+  RunDeviceSnapshot,
+  RunDiagnosis,
+} from "../generated/protocol";
 import { call } from "../bridge";
 import { caseFileName, deviceName, formatDuration, needsRerun, runErrorCode } from "../run-submission";
 import { runStatus } from "../studio-state";
 import "./RunIssues.css";
 
-export function RunIssues({ cells, devices, onSelect }: {
+const groupGapLabel: Record<string, string> = {
+  ATTEMPT_UNREADABLE: "尝试记录不可读",
+  ATTEMPT_EVIDENCE_INCOMPLETE: "归档证据不完整",
+  FAILED_STEP_UNAVAILABLE: "未定位到失败步骤",
+  AUTHOR_FAILURE_UNREADABLE: "用例异常记录不可读",
+  INPUT_EFFECT_UNAVAILABLE: "缺少输入执行回执",
+  SCREENSHOT_UNAVAILABLE: "缺少截图证据",
+  TREE_UNAVAILABLE: "缺少界面树证据",
+  VALUES_OMITTED: "记录省略了输入值",
+  CAPTURE_INCOMPLETE: "流量采集不完整",
+  NETWORK_DECISIONS_UNAVAILABLE: "缺少逐条请求的匹配记录",
+  OBSERVATION_LINK_UNPROVEN: "断言与观察的关联未证实",
+  AUTHOR_FILTER_UNKNOWN: "用例声明的匹配条件未知",
+};
+
+const inputStateLabel = {
+  unchanged: "未变",
+  changed: "已变更",
+  unknown: "无法核实",
+} as const;
+
+const comparisonStatusLabel = {
+  different: "发现差异",
+  same: "与参照一致",
+  unavailable: "无法比对",
+} as const;
+
+function memberTitle(cell: RunCell) {
+  return cell.title || caseFileName(cell.casePath || cell.caseId);
+}
+
+function flatIssueRow(cell: RunCell, devices: readonly RunDeviceSnapshot[], onSelect: (cell: RunCell) => void) {
+  const code = runErrorCode(cell.reason ?? "");
+  return (
+    <div className="s4-issue" key={`${cell.caseId}/${cell.deviceId}`}>
+      <div>
+        <strong>{memberTitle(cell)}</strong>
+        <small>
+          {runStatus(cell.status).label}
+          {cell.failedStep > 0 && ` · 步骤 ${cell.failedStep}`}
+          {/^[A-Z][A-Z0-9_]+$/.test(code) && ` · ${code}`}
+        </small>
+      </div>
+      <div className="s4-issue-devices">
+        <button type="button" onClick={() => onSelect(cell)}>
+          {deviceName(cell.deviceId, devices)}<ChevronRight size={13} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function groupInputs(group: DiagnosisGroup, inputs: RunDiagnosis["inputs"]) {
+  const paths = Array.from(new Set(
+    group.members.map(cell => cell.casePath).filter((path): path is string => Boolean(path)),
+  ));
+  if (!paths.length) {
+    return <small className="s4-issue-meta">成员缺少用例路径，无法核实输入可比性</small>;
+  }
+  return (
+    <small className="s4-issue-meta">
+      {paths.map(path => {
+        return <span key={path}>{inputLine(path, inputs[path], paths.length > 1)}</span>;
+      })}
+    </small>
+  );
+}
+
+function inputLine(path: string, input: InputComparison | undefined, prefix: boolean) {
+  if (!input) {
+    return `${prefix ? caseFileName(path) + " · " : ""}${path} 的输入对比缺失，无法核实可比性`;
+  }
+  const changed = input.changedPaths;
+  const unknown = input.unknownPaths;
+  return (prefix ? caseFileName(path) + " · " : "")
+    + `用例正文${inputStateLabel[input.source]} · 依赖${inputStateLabel[input.dependencies]}`
+    + (changed.length ? ` · 变更 ${changed.slice(0, 3).join("、")}${changed.length > 3 ? ` 等 ${changed.length} 项` : ""}` : "")
+    + (unknown.length ? ` · ${unknown.length} 项无法核实` : "");
+}
+
+function deviceArchiveLine(device: RunDeviceSnapshot) {
+  return `${device.deviceId} · ${device.platform || "平台未知"} · ${device.kind || "类型未知"}`
+    + ` · ${device.model || "型号未知"} · ${device.osVersion || "系统版本未知"}`
+    + ` · 应用 ${device.app?.id || "未知"} · 产物 ${device.app?.declaredArtifact || "未知"}`;
+}
+
+function DiagnosisGroupRow({ group, inputs, devices, onSelect }: {
+  group: DiagnosisGroup;
+  inputs: RunDiagnosis["inputs"];
+  devices: readonly RunDeviceSnapshot[];
+  onSelect: (cell: RunCell) => void;
+}) {
+  const lead = group.members[0];
+  const comparison = group.comparison;
+  return (
+    <div className="s4-issue">
+      <div className="s4-issue-body">
+        <strong>{lead ? memberTitle(lead) : group.code || group.category}</strong>
+        <small>
+          {(category as Record<string, string>)[group.category] ?? group.category}
+          {group.code && ` · ${group.code}`}
+          {group.step > 0 && ` · 步骤 ${group.step}`}
+          {group.action && ` · ${group.action}`}
+          {group.assertionKind && ` · ${group.assertionKind}`}
+        </small>
+        {groupInputs(group, inputs)}
+        {group.gaps.length > 0 && (
+          <small>{group.gaps.map(gap => groupGapLabel[gap] ?? `缺少 ${gap}`).join(" · ")}</small>
+        )}
+        {comparison && (
+          <small className="s4-fact-history">
+            {comparisonStatusLabel[comparison.status]}
+            {comparison.step !== undefined && ` · 步骤 ${comparison.step}`}
+            {comparison.field && ` · ${comparison.field}`}
+            {comparison.before !== undefined && comparison.after !== undefined
+              && ` · ${comparison.before} → ${comparison.after}`}
+            {" · "}{comparison.reason}
+            {comparison.runId && ` · 参照 ${comparison.runId}`}
+            {comparison.runId && comparison.attempt !== undefined && ` 第 ${comparison.attempt} 次`}
+          </small>
+        )}
+        {group.nextCheck && <small>{group.nextCheck}</small>}
+      </div>
+      <div className="s4-issue-devices">
+        {group.members.map((cell, index) => (
+          <button key={`${cell.caseId}/${cell.deviceId}/${cell.attempt ?? 0}`} type="button" onClick={() => onSelect(cell)}>
+            {index === 0 && <span className="s4-issue-lead">代表</span>}
+            {memberTitle(cell)} · {deviceName(cell.deviceId, devices)}<ChevronRight size={13} />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function RunIssues({ workspace, runId, active, cells, devices, onSelect }: {
+  workspace: string;
+  runId: string;
+  active: boolean;
   cells: RunCell[];
   devices: readonly RunDeviceSnapshot[];
   onSelect: (cell: RunCell) => void;
 }) {
-  const groups = new Map<string, RunCell[]>();
-  for (const cell of cells) {
-    if (!needsRerun(cell.status)) continue;
-    const code = runErrorCode(cell.reason ?? "");
-    const key = JSON.stringify([cell.caseId, cell.status, code, cell.failedStep]);
-    const group = groups.get(key) ?? [];
-    group.push(cell);
-    groups.set(key, group);
-  }
-  if (!groups.size) return null;
+  const failing = cells.filter(cell => needsRerun(cell.status));
+  const [state, setState] = useState<{ diagnosis?: RunDiagnosis; error?: string }>();
+  const result = active ? undefined : state;
+  useEffect(() => {
+    if (active || !workspace || !runId) return;
+    let live = true;
+    call("run.diagnose", workspace, { runId })
+      .then(diagnosis => { if (live) setState({ diagnosis }); })
+      .catch(reason => {
+        if (live) setState({
+          error: reason instanceof Error ? reason.message : "无法读取运行诊断",
+        });
+      });
+    return () => { live = false; };
+  }, [active, workspace, runId]);
+  const diagnosis = result?.diagnosis;
+  const error = result?.error ?? "";
+  const groups = diagnosis?.runId === runId ? diagnosis.groups : [];
+  const cellFor = (member: RunCell) => cells.find(cell =>
+    cell.caseId === member.caseId && cell.deviceId === member.deviceId
+    && (member.attempt === undefined || cell.attempt === member.attempt)) ?? member;
+  const archivedDevices = diagnosis?.devices ?? [];
+  const inputPaths = diagnosis ? Object.keys(diagnosis.inputs) : [];
+  const pending = !active && !result;
+  if (active && !failing.length) return null;
   return (
-    <section className="s4-issues" aria-label="待排查">
-      <h3><ListChecks size={15} />待排查 · {groups.size} 组</h3>
+    <section className="s4-issues" aria-label="运行诊断">
+      <h3><ListChecks size={15} />
+        {failing.length || groups.length
+          ? `待排查 · ${groups.length ? `${groups.length} 组` : `${failing.length} 格`}`
+          : "运行诊断"}
+      </h3>
+      {diagnosis && (diagnosis.appBuild || diagnosis.appCommit) && (
+        <small className="s4-issue-meta">
+          归档应用版本
+          {diagnosis.appBuild && ` · 构建 ${diagnosis.appBuild}`}
+          {diagnosis.appCommit && ` · 提交 ${diagnosis.appCommit.slice(0, 12)}`}
+        </small>
+      )}
+      {error && <div role="alert" className="s4-inline-error">{error}</div>}
+      {diagnosis && groups.length > 0 && (
+        <small className="s4-issue-meta">按相似现象分组，点击代表格核对证据。</small>
+      )}
+      {pending && <small className="s4-issue-meta">读取诊断中…</small>}
+      {diagnosis && (inputPaths.length > 0 || archivedDevices.length > 0) && (
+        <details className="s4-issue-compare">
+          <summary>
+            输入变化与归档设备
+            {inputPaths.length > 0 && ` · ${inputPaths.length} 个用例路径`}
+            {archivedDevices.length > 0 && ` · ${archivedDevices.length} 台设备`}
+          </summary>
+          <div className="s4-issue-compare-body">
+            {inputPaths.map(path => (
+              <small key={path}>{inputLine(path, diagnosis.inputs[path], true)}</small>
+            ))}
+            {archivedDevices.map(device => (
+              <small key={device.deviceId}>{deviceArchiveLine(device)}</small>
+            ))}
+          </div>
+        </details>
+      )}
       <div className="s4-issues-list">
-        {Array.from(groups, ([key, group]) => {
-          const first = group[0];
-          const code = runErrorCode(first.reason ?? "");
-          return (
-            <div className="s4-issue" key={key}>
-              <div>
-                <strong>{first.title || caseFileName(first.casePath || first.caseId)}</strong>
-                <small>
-                  {runStatus(first.status).label}
-                  {first.failedStep > 0 && ` · 步骤 ${first.failedStep}`}
-                  {/^[A-Z][A-Z0-9_]+$/.test(code) && ` · ${code}`}
-                </small>
-              </div>
-              <div className="s4-issue-devices">
-                {group.map(cell => (
-                  <button key={cell.deviceId} type="button" onClick={() => onSelect(cell)}>
-                    {deviceName(cell.deviceId, devices)}<ChevronRight size={13} />
-                  </button>
-                ))}
-              </div>
-            </div>
-          );
-        })}
+        {groups.length > 0
+          ? groups.map((group, index) => (
+            <DiagnosisGroupRow
+              key={index}
+              group={group}
+              inputs={diagnosis?.inputs ?? {}}
+              devices={diagnosis?.devices ?? devices}
+              onSelect={cell => onSelect(cellFor(cell))}
+            />
+          ))
+          : failing.map(cell => flatIssueRow(cell, devices, onSelect))}
       </div>
     </section>
   );

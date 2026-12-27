@@ -27,7 +27,7 @@ Homebrew `openssl@3` location. If neither exists, install Homebrew from
 [brew.sh](https://brew.sh), then run the first command below. If OpenSSL 3 is
 already available, start at `curl`.
 
-This guide covers Vilox 0.5.1. The installer downloads the latest published release. Run
+This guide covers Vilox 0.6.0. The installer downloads the latest published release. Run
 `vilox version` after installing. If your version differs, use the README at
 the matching release tag or [build from source](#build-from-source) to try
 this revision.
@@ -310,6 +310,7 @@ row. `triage` returns the failed step and available evidence paths relative to
 
 ```sh
 vilox run get --run-id RUN_ID
+vilox run diagnose --run-id RUN_ID
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 ```
 

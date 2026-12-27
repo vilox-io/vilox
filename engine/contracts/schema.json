@@ -7394,6 +7394,56 @@
         "durationMs"
       ]
     },
+    "DiagnosisGroup": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string"
+        },
+        "assertionKind": {
+          "type": "string"
+        },
+        "step": {
+          "type": "integer"
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunCell"
+          }
+        },
+        "nextCheck": {
+          "type": "string"
+        },
+        "comparison": {
+          "$ref": "#/$defs/TraceDifference"
+        }
+      },
+      "required": [
+        "category",
+        "code",
+        "action",
+        "assertionKind",
+        "step",
+        "gaps",
+        "members",
+        "nextCheck",
+        "comparison"
+      ],
+      "additionalProperties": false
+    },
     "DiscoveryFailure": {
       "type": "object",
       "properties": {
@@ -9238,6 +9288,46 @@
         "attachmentId",
         "connectionId",
         "sourceStrength"
+      ],
+      "additionalProperties": false
+    },
+    "InputComparison": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "unchanged",
+            "changed",
+            "unknown"
+          ]
+        },
+        "dependencies": {
+          "type": "string",
+          "enum": [
+            "unchanged",
+            "changed",
+            "unknown"
+          ]
+        },
+        "changedPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unknownPaths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "source",
+        "dependencies",
+        "changedPaths",
+        "unknownPaths"
       ],
       "additionalProperties": false
     },
@@ -17923,6 +18013,47 @@
       ],
       "additionalProperties": false
     },
+    "RunDiagnosis": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string"
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DiagnosisGroup"
+          }
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/InputComparison"
+          }
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunDeviceSnapshot"
+          }
+        },
+        "appBuild": {
+          "type": "string"
+        },
+        "appCommit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "groups",
+        "inputs",
+        "devices",
+        "appBuild",
+        "appCommit"
+      ],
+      "additionalProperties": false
+    },
     "RunFlowCell": {
       "type": "object",
       "description": "Run and cell that own archived capture evidence.",
@@ -25489,6 +25620,33 @@
       "mcpPolicy": "view",
       "result": {
         "type": "null"
+      }
+    },
+    "run.diagnose": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Completed run ID."
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "run diagnose",
+      "mcp": "vilox_run",
+      "description": "Compare frozen case inputs with the workspace and group unresolved matrix cells by observed failure signals. The first member is representative. Use run.triage for its evidence. Groups do not establish common causes.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/RunDiagnosis"
       }
     }
   },

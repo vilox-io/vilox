@@ -34,7 +34,7 @@ ACCEPTANCE_SCOPES = {
         "version": version,
         "roles": {"android/simulator", "ios/simulator", "harmony/simulator"},
     }
-    for version in ("0.4.0", "0.4.1", "0.4.2", "0.5.0", "0.5.1")
+    for version in ("0.4.0", "0.4.1", "0.4.2", "0.5.0", "0.5.1", "0.6.0")
 }
 
 

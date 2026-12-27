@@ -2709,6 +2709,10 @@ export default function RunsPage() {
                   </Banner>
                 )}
                 <RunIssues
+                  key={detailWorkspace + "\n" + selectedRunId}
+                  workspace={detailWorkspace}
+                  runId={selectedRunId}
+                  active={isRunActive(selectedRun.status)}
                   cells={applicableCells}
                   devices={deviceList}
                   onSelect={cell => openCell(detailWorkspace, selectedRunId, cell)}

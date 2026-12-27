@@ -4,11 +4,25 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"sync"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
+
+// Reuse the same archive view across all cells in one diagnosis request.
+type traceHistory struct {
+	list func() ([]rundir.Summary, error)
+	runs map[string]*rundir.Run
+}
+
+func newTraceHistory(root string) *traceHistory {
+	return &traceHistory{
+		list: sync.OnceValues(func() ([]rundir.Summary, error) { return rundir.List(root) }),
+		runs: make(map[string]*rundir.Run),
+	}
+}
 
 // compareTrace finds the first verifiable step difference between the current
 // cell and the most recent comparable passing attempt. A candidate run is only
@@ -16,7 +30,7 @@ import (
 // same application build on the same device model under the same runtime and
 // environment; anything the archive cannot prove excludes it rather than
 // producing a confident-looking comparison of different work.
-func compareTrace(root string, current *rundir.Run, cell rundir.CellResult, steps []rundir.Step, requested string) contracts.TraceDifference {
+func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult, steps []rundir.Step, requested string) contracts.TraceDifference {
 	unavailable := func(reason string) contracts.TraceDifference {
 		return contracts.TraceDifference{Status: "unavailable", Reason: reason}
 	}
@@ -40,8 +54,17 @@ func compareTrace(root string, current *rundir.Run, cell rundir.CellResult, step
 		return err == nil && t.Before(created)
 	}
 	inspect := func(id string) contracts.TraceDifference {
-		candidate, err := rundir.Open(root, id)
-		if err != nil {
+		candidate, known := h.runs[id]
+		if !known {
+			var err error
+			candidate, err = rundir.Open(current.Root(), id)
+			if err != nil {
+				h.runs[id] = nil
+				return unavailable("参照记录不存在或不可读")
+			}
+			h.runs[id] = candidate
+		}
+		if candidate == nil {
 			return unavailable("参照记录不存在或不可读")
 		}
 		ref := candidate.Record()
@@ -61,7 +84,7 @@ func compareTrace(root string, current *rundir.Run, cell rundir.CellResult, step
 	if requested != "" {
 		return inspect(requested)
 	}
-	summaries, err := rundir.List(root)
+	summaries, err := h.list()
 	if err != nil {
 		return unavailable("无法读取工作区运行记录")
 	}

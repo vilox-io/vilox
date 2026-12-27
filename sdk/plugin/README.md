@@ -245,7 +245,7 @@ Plugin authors keep their own Go module. Add the SDK at the release tag they
 target:
 
 ```sh
-GOWORK=off go get github.com/vilox-io/vilox@v0.5.1
+GOWORK=off go get github.com/vilox-io/vilox@v0.6.0
 GOWORK=off go mod tidy
 GOWORK=off go mod vendor
 ```

@@ -470,7 +470,7 @@ function buildSessionActions(
             ...(cells.length === 1 ? runCellTarget(cells[0]) : {}),
           });
         }
-      } else if (method === "run.get") {
+      } else if (method === "run.get" || method === "run.diagnose") {
         const run = asRecord(result?.run);
         const runId = firstText(
           field(run, "runId"),

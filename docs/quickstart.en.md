@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide covers Vilox 0.5.1. Check your installed version with `vilox version` and use the
+This guide covers Vilox 0.6.0. Check your installed version with `vilox version` and use the
 matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
@@ -169,6 +169,7 @@ Run status `passed` means the test passed. `failed` means the test failed. `unve
 If a case fails, find the cell in the top-level `matrix`. Combine the complete `caseId`, including `#testId`, with `deviceId` using `/` as the `cellId`. By default, triage reads the representative record for the cell. `attempt` is one-based and selects an execution from `result.cells`.
 
 ```sh
+vilox run diagnose --run-id RUN_ID
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
