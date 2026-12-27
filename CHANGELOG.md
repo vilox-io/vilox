@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2
+
+- Review version trends and case assets with Studio or `vilox run quality`. Group results by application, platform, declared build and commit. Keep unknown versions separate and count missing evidence independently.
+- Find changed, removed and unverified case files and return to the most recent run to inspect evidence or plan a targeted regression.
+
 ## 0.6.1
 
 - Preview affected tests on a completed run's devices in Studio, CLI and MCP. Review changed inputs, previously unresolved cells, new tests, removals and platform exclusions before starting a regression run.

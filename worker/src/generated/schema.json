@@ -17068,6 +17068,127 @@
         }
       ]
     },
+    "QualityAsset": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "appId": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "current",
+            "changed",
+            "unknown",
+            "unseen",
+            "removed"
+          ]
+        },
+        "runId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "cases": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "path",
+        "appId",
+        "state",
+        "runId",
+        "status",
+        "verified",
+        "cases"
+      ],
+      "additionalProperties": false
+    },
+    "QualityVersion": {
+      "type": "object",
+      "properties": {
+        "appId": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "build": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "latestAt": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unstable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unverified": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "blocked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "incomplete": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "appId",
+        "platform",
+        "build",
+        "commit",
+        "latestAt",
+        "runId",
+        "runs",
+        "total",
+        "passed",
+        "failed",
+        "unstable",
+        "unverified",
+        "blocked",
+        "skipped",
+        "incomplete"
+      ],
+      "additionalProperties": false
+    },
     "Readiness": {
       "type": "object",
       "properties": {
@@ -18318,6 +18439,40 @@
         "code",
         "level",
         "message"
+      ],
+      "additionalProperties": false
+    },
+    "RunQuality": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QualityVersion"
+          }
+        },
+        "assets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QualityAsset"
+          }
+        },
+        "unavailable": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "runs",
+        "versions",
+        "assets",
+        "unavailable"
       ],
       "additionalProperties": false
     },
@@ -25794,6 +25949,32 @@
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/RunImpact"
+      }
+    },
+    "run.quality": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Recent completed local runs to include. Defaults to 30."
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "run quality",
+      "mcp": "vilox_run",
+      "description": "Review recent version trends and case assets in a workspace. Build and commit are declared values. Unknown versions stay separate. Incomplete evidence is a separate count. Use run.get or run.impact on a representative run.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/RunQuality"
       }
     }
   },

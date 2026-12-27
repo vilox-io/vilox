@@ -624,7 +624,7 @@ func (r *Run) Finish(status string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if status == "" {
-		status = deriveStatus(r.cells)
+		status = MatrixStatus(AggregateCells(r.cells))
 		if r.record.ArchiveError != "" && (status == StatusPassed || status == StatusSkipped) {
 			status = StatusBlocked
 		}
@@ -989,9 +989,10 @@ func NeedsRerun(status string) bool {
 	return false
 }
 
-func deriveStatus(rows []CellResult) string {
+// MatrixStatus returns the run verdict for already aggregated matrix rows.
+func MatrixStatus(rows []CellResult) string {
 	status := StatusSkipped
-	for _, cell := range AggregateCells(rows) {
+	for _, cell := range rows {
 		if statusRank(cell.Status) > statusRank(status) {
 			status = cell.Status
 		}
