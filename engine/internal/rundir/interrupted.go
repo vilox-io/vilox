@@ -62,7 +62,7 @@ func interruptRun(root, id string) error {
 	}
 	for _, item := range plan.Cases {
 		for _, device := range plan.Devices {
-			if !slotSelected(plan, item.CaseID, device) {
+			if !plan.HasCell(item.CaseID, device) {
 				continue
 			}
 			last := completed[CellRef{CaseID: item.CaseID, DeviceID: device}]

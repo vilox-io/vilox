@@ -20,7 +20,7 @@ import (
 )
 
 // vilox update runs the update chain in the local CLI process: check the feed,
-// download, verify, stage and publish through runtimecontrol.Install — then,
+// download, verify, stage and publish through runtimecontrol.InstallUpdate — then,
 // and only then, nudge the Engine over the operator socket. The Engine never
 // downloads or replaces its own payload bytes.
 func updateCommand(root, socket string, args []string) int {
@@ -40,7 +40,9 @@ func updateCommand(root, socket string, args []string) int {
 	budget, cancelInstall := context.WithTimeout(operation, 5*time.Minute)
 	defer cancelInstall()
 	source := *runtimeDir
+	var newer func(candidate, active string) bool
 	if source == "" {
+		newer = selfupdate.Newer
 		release, latestErr := selfupdate.Latest(budget)
 		if latestErr != nil {
 			writeCLIError(os.Stderr, latestErr)
@@ -52,7 +54,7 @@ func updateCommand(root, socket string, args []string) int {
 			writeCLIError(os.Stderr, readErr)
 			return cliErrorExit(readErr)
 		}
-		if readErr == nil && !selfupdate.Newer(release.Version, active.Version) {
+		if readErr == nil && !newer(release.Version, active.Version) {
 			return reportUpdate(paths, active, true, nil, nil)
 		}
 		staged, stageErr := selfupdate.Stage(budget, release, filepath.Join(paths.Root, "versions"))
@@ -66,10 +68,13 @@ func updateCommand(root, socket string, args []string) int {
 	// InstallUpdate publishes beside a running Engine: the versions/ tree is
 	// immutable under a live process, and whether the Engine restarts into the
 	// new build is the update state machine's call, never the installer's.
-	installed, err := paths.InstallUpdate(budget, source)
+	installed, current, err := paths.InstallUpdate(budget, source, newer)
 	if err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
+	}
+	if current {
+		return reportUpdate(paths, installed, true, nil, nil)
 	}
 	ctx, cancel := context.WithTimeout(operation, 10*time.Second)
 	defer cancel()

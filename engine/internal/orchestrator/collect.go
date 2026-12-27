@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/vilox-io/vilox-device/executiontrace"
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -79,21 +80,25 @@ type CaseParseError struct {
 	Message string `json:"message"`
 }
 
-type CaseOutline struct {
-	Title     string           `json:"title"`
-	Platforms []string         `json:"platforms"`
-	Editable  bool             `json:"editable"`
-	Steps     []recording.Step `json:"steps"`
-	BodyStart int              `json:"bodyStart"`
-	BodyEnd   int              `json:"bodyEnd"`
-	Indent    string           `json:"indent"`
-	Errors    []CaseParseError `json:"errors"`
+type caseStatement struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
 }
 
-// outlineCase runs the Worker's TypeScript outline subcommand. The Worker
-// reads the same workspace file that case.read returns, so source ranges and
-// diagnostics refer to the exact bytes on disk.
-func (o *Orchestrator) outlineCase(ctx context.Context, file string) (CaseOutline, error) {
+type CaseOutline struct {
+	Editable   bool               `json:"editable"`
+	Steps      []recording.Step   `json:"steps"`
+	BodyStart  int                `json:"bodyStart"`
+	BodyEnd    int                `json:"bodyEnd"`
+	Statements []caseStatement    `json:"statements"`
+	Bindings   recording.Bindings `json:"bindings"`
+	Indent     string             `json:"indent"`
+	Errors     []CaseParseError   `json:"errors"`
+}
+
+// Keep the workspace path for import resolution, but parse and diagnose the
+// exact snapshot being read or proposed for a write.
+func (o *Orchestrator) outlineCase(ctx context.Context, file, source string) (CaseOutline, error) {
 	defer executiontrace.Stage(ctx, "case.outline")()
 	if o.Workers == nil || o.Workers.Node == "" || o.Workers.Bootstrap == "" {
 		return CaseOutline{}, errors.New("WORKER_UNAVAILABLE")
@@ -103,7 +108,8 @@ func (o *Orchestrator) outlineCase(ctx context.Context, file string) (CaseOutlin
 	if _, err := os.Stat(outline); err != nil {
 		return CaseOutline{}, err
 	}
-	command := exec.CommandContext(ctx, o.Workers.Node, outline, file)
+	command := exec.CommandContext(ctx, o.Workers.Node, outline, file, "--stdin")
+	command.Stdin = strings.NewReader(source)
 	command.Dir = base
 	command.Env = os.Environ()
 	output, err := command.Output()

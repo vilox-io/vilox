@@ -14,6 +14,7 @@ import {
 import { call, StudioError } from "../bridge";
 import { useStudio } from "../StudioContext";
 import type {
+  MethodParams,
   ModelCapabilityStatus,
   ModelConnection,
   ModelProbeCheck,
@@ -254,6 +255,8 @@ function modelName(connection: ModelConnection) {
 }
 
 interface Draft {
+  original?: ModelConnection;
+  revision: number;
   provider: string;
   baseUrl: string;
   model: string;
@@ -262,8 +265,10 @@ interface Draft {
   apiKeyEnv: string;
 }
 
-function draftOf(connection?: ModelConnection): Draft {
+function draftOf(connection?: ModelConnection, revision = 0): Draft {
   return {
+    original: connection,
+    revision,
     provider: connection?.provider ?? "openai",
     baseUrl: connection?.endpoint ?? "",
     model: connection?.model ?? "",
@@ -282,17 +287,47 @@ function sameDraft(left: Draft, right: Draft) {
     && left.apiKeyEnv === right.apiKeyEnv;
 }
 
+function destinationChanged(draft: Draft) {
+  return draft.original && (
+    draft.provider !== draft.original.provider
+    || draft.baseUrl.trim() !== draft.original.endpoint
+  );
+}
+
+function changeDestination(draft: Draft, field: "provider" | "baseUrl", value: string): Draft {
+  const next = { ...draft, [field]: value };
+  if (draft[field].trim() === value.trim()) return next;
+  return { ...next, apiKey: "", apiKeyEnv: "" };
+}
+
+function connectionPatch(draft: Draft): MethodParams<"model.set"> {
+  const { original, revision } = draft;
+  const params: MethodParams<"model.set"> = { expectedRevision: revision };
+  if (original) params.connectionId = original.connectionId;
+  else params.newConnection = true;
+  if (draft.provider !== original?.provider) params.provider = draft.provider;
+  if (draft.baseUrl.trim() !== original?.endpoint) params.baseUrl = draft.baseUrl.trim();
+  if (draft.model.trim() !== original?.model) params.model = draft.model.trim();
+  if (draft.reasoning !== (original?.reasoningEffort ?? "")) params.reasoning = draft.reasoning;
+  const env = draft.apiKeyEnv.trim();
+  if (draft.apiKey.trim()) {
+    params.apiKey = draft.apiKey.trim();
+  } else if (env && (destinationChanged(draft) || env !== original?.apiKeyEnv)) {
+    params.apiKeyEnv = env;
+  }
+  return params;
+}
+
 export function ModelSettings() {
   const { online, workspace, workspaceInfo, setError, subscribeEngineEvents } = useStudio();
   const [settings, setSettings] = useState<ModelSettingsResult | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
-  const [selectedId, setSelectedId] = useState("");
   const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState<Draft>(draftOf());
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [assignmentsOpen, setAssignmentsOpen] = useState(false);
-  const [removing, setRemoving] = useState<ModelConnection | undefined>(undefined);
+  const [removing, setRemoving] = useState<{ connection: ModelConnection; revision: number }>();
   const [probes, setProbes] = useState<Record<string, ProbeState>>({});
   const onlineRef = useRef(online);
   const workspaceRef = useRef(workspace);
@@ -302,21 +337,20 @@ export function ModelSettings() {
   const requestSequence = useRef(0);
   const loadingRef = useRef(false);
   const busyRef = useRef(false);
-  const editorRef = useRef({
-    creating: false,
-    selectedId: "",
-    draft: draftOf(),
-    connections: [] as ModelConnection[],
-  });
+  const editorRef = useRef({ creating, draft });
   onlineRef.current = online;
   workspaceRef.current = workspace;
 
   const currentSettings = settings?.workspaceId === workspace ? settings : undefined;
   const connections = currentSettings?.connections ?? [];
   const bindings = currentSettings?.bindings ?? {};
-  const selected = creating ? undefined : connections.find(item => item.connectionId === selectedId);
+  const selected = draft.original;
+  const selectedId = selected?.connectionId;
+  const changedDestination = destinationChanged(draft);
+  const savedKey = selected?.apiKeySet && !changedDestination;
+  const stale = (creating || selected) && currentSettings && draft.revision !== currentSettings.revision;
   busyRef.current = busy !== "";
-  editorRef.current = { creating, selectedId, draft, connections };
+  editorRef.current = { creating, draft };
 
   function invalidateProbes() {
     probeGeneration.current++;
@@ -330,16 +364,15 @@ export function ModelSettings() {
     setProbes(next);
   }
 
-  function selectConnection(connection: ModelConnection) {
+  function selectConnection(connection: ModelConnection | undefined, revision: number) {
     setCreating(false);
-    setSelectedId(connection.connectionId);
-    setDraft(draftOf(connection));
+    setDraft(draftOf(connection, revision));
   }
 
   function startCreate() {
+    if (!currentSettings) return;
     setCreating(true);
-    setSelectedId("");
-    setDraft(draftOf());
+    setDraft(draftOf(undefined, currentSettings.revision));
   }
 
   function applyResult(
@@ -349,32 +382,17 @@ export function ModelSettings() {
     preserveDraft = false,
   ) {
     const editor = editorRef.current;
-    const editorConnection = editor.selectedId
-      ? editor.connections.find(item => item.connectionId === editor.selectedId)
-      : undefined;
-    const keepDraft = preserveSelection
-      && preserveDraft
-      && (
-        editor.creating
-        || (Boolean(editorConnection) && !sameDraft(editor.draft, draftOf(editorConnection)))
-      );
+    const original = editor.draft.original;
     setSettings(result);
-    if (keepDraft) return;
+    if (preserveSelection && preserveDraft && (
+      editor.creating || (original && !sameDraft(editor.draft, draftOf(original)))
+    )) return;
     const prefer = preferId ? result.connections.find(item => item.connectionId === preferId) : undefined;
-    const current = preserveSelection && editor.selectedId
-      ? result.connections.find(item => item.connectionId === editor.selectedId)
+    const current = preserveSelection && original
+      ? result.connections.find(item => item.connectionId === original.connectionId)
       : undefined;
     const bound = result.connections.find(item => item.connectionId === result.bindings.generate);
-    const next = prefer ?? current ?? bound ?? result.connections[0];
-    if (next) {
-      setCreating(false);
-      setSelectedId(next.connectionId);
-      setDraft(draftOf(next));
-    } else {
-      setCreating(false);
-      setSelectedId("");
-      setDraft(draftOf());
-    }
+    selectConnection(prefer ?? current ?? bound ?? result.connections[0], result.revision);
   }
 
   async function read(preserveSelection = true, background = false) {
@@ -404,7 +422,7 @@ export function ModelSettings() {
         invalidateProbes();
       }
       settingsRef.current = result;
-      applyResult(result, undefined, preserveSelection, true);
+      applyResult(result, undefined, preserveSelection, background || !stale);
     } catch (reason) {
       if (
         requestId !== requestSequence.current
@@ -435,11 +453,10 @@ export function ModelSettings() {
     probeGeneration.current++;
     probesRef.current = {};
     setProbes({});
-    editorRef.current = { creating: false, selectedId: "", draft: draftOf(), connections: [] };
+    editorRef.current = { creating: false, draft: draftOf() };
     setSettings(undefined);
     setLoading(false);
     setBusy("");
-    setSelectedId("");
     setCreating(false);
     setDraft(draftOf());
     setAdvancedOpen(false);
@@ -479,23 +496,7 @@ export function ModelSettings() {
     setBusy("save");
     setError("");
     try {
-      const params: Record<string, unknown> = {
-        provider: draft.provider.trim(),
-        baseUrl: draft.baseUrl.trim(),
-        model: draft.model.trim(),
-        reasoning: draft.reasoning,
-      };
-      if (creating) {
-        params.newConnection = true;
-      } else if (selected) {
-        params.connectionId = selected.connectionId;
-      }
-      if (draft.apiKey.trim()) {
-        params.apiKey = draft.apiKey.trim();
-      } else if (draft.apiKeyEnv.trim()) {
-        params.apiKeyEnv = draft.apiKeyEnv.trim();
-      }
-      const result = await call("model.set", requestedWorkspace, params) as ModelSettingsResult;
+      const result = await call("model.set", requestedWorkspace, connectionPatch(draft));
       if (
         requestId !== requestSequence.current
         || !onlineRef.current
@@ -539,7 +540,7 @@ export function ModelSettings() {
       || busyRef.current
       || Object.values(probesRef.current).some(item => item.status === "running")
     ) return;
-    if (capability === "generate" && !connectionId) return;
+    if (!currentSettings || (capability === "generate" && !connectionId)) return;
     const requestedWorkspace = workspace;
     const requestId = ++requestSequence.current;
     const meta = CAPABILITIES[capability];
@@ -548,6 +549,7 @@ export function ModelSettings() {
     setError("");
     try {
       const result = await call("model.set", requestedWorkspace, {
+        expectedRevision: currentSettings.revision,
         [meta.field]: connectionId,
       }) as ModelSettingsResult;
       if (
@@ -557,6 +559,12 @@ export function ModelSettings() {
       ) return;
       settingsRef.current = result;
       setSettings(result);
+      // The binding write leaves connection fields intact only for this exact edit base.
+      if (result.revision === currentSettings.revision + 1) {
+        setDraft(previous => previous.revision === currentSettings.revision
+          ? { ...previous, revision: result.revision }
+          : previous);
+      }
       toast(connectionId ? meta.toast : (meta.followToast ?? meta.toast), "ok");
     } catch (reason) {
       if (
@@ -579,7 +587,7 @@ export function ModelSettings() {
     }
   }
 
-  async function removeConnection(connection: ModelConnection) {
+  async function removeConnection(connection: ModelConnection, revision: number) {
     if (
       !workspace
       || !onlineRef.current
@@ -596,6 +604,7 @@ export function ModelSettings() {
     try {
       const result = await call("model.set", requestedWorkspace, {
         connectionId: connection.connectionId,
+        expectedRevision: revision,
         removeConnection: true,
       }) as ModelSettingsResult;
       if (
@@ -683,7 +692,7 @@ export function ModelSettings() {
         : anyProbeRunning
           ? "正在验证模型能力，请等待完成"
           : undefined;
-  const removeBusy = removing ? busy === "remove:" + removing.connectionId : false;
+  const removeBusy = removing ? busy === "remove:" + removing.connection.connectionId : false;
   const mainConnectionId = bindings.generate || "";
   const effectiveBindings = {
     generate: mainConnectionId,
@@ -725,7 +734,7 @@ export function ModelSettings() {
             disabledReason={!workspace ? "尚未选择工作区" : operationReason}
             onClick={() => void read()}
           >
-            刷新
+            {stale ? "放弃草稿并刷新" : "刷新"}
           </Button>
           <Button
             variant="secondary"
@@ -862,7 +871,7 @@ export function ModelSettings() {
                       aria-label={`编辑连接 ${modelName(connection)}`}
                       aria-current={isSelected ? "true" : undefined}
                       aria-controls={isSelected ? "model-connection-editor" : undefined}
-                      onClick={() => selectConnection(connection)}
+                      onClick={() => currentSettings && selectConnection(connection, currentSettings.revision)}
                     >
                       <span className="model-connection-card-title">
                         <span className="model-connection-model" title={modelName(connection)}>{modelName(connection)}</span>
@@ -933,7 +942,7 @@ export function ModelSettings() {
                           {
                             label: "删除连接",
                             danger: true,
-                            onSelect: () => setRemoving(connection),
+                            onSelect: () => currentSettings && setRemoving({ connection, revision: currentSettings.revision }),
                             disabledReason: inUse
                               ? `仍用于${usedFor.join("、")}，请先调整用途`
                               : operationReason,
@@ -990,8 +999,9 @@ export function ModelSettings() {
                 <h4>{creating ? "新增连接" : "编辑连接"}</h4>
                 {!creating && selected && <code className="model-connection-id">{selected.connectionId}</code>}
               </div>
+              {stale && <p className="settings-note" role="alert">模型设置已更新。请核对草稿，刷新后重新编辑。</p>}
               <Field label="Provider" hint="OpenAI 兼容服务填 openai，Claude 填 anthropic。">
-                <Select value={draft.provider} disabled={anyBusy} onChange={event => setDraft({ ...draft, provider: event.target.value })}>
+                <Select value={draft.provider} disabled={anyBusy} onChange={event => setDraft(changeDestination(draft, "provider", event.target.value))}>
                   {PROVIDERS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
                   {!PROVIDERS.some(item => item.value === draft.provider) && draft.provider && (
                     <option value={draft.provider}>{draft.provider}</option>
@@ -999,13 +1009,15 @@ export function ModelSettings() {
                 </Select>
               </Field>
               <Field label="服务地址" hint="例如 https://api.openai.com/v1 或本机网关地址。">
-                <Input value={draft.baseUrl} disabled={anyBusy} placeholder="https://..." onChange={event => setDraft({ ...draft, baseUrl: event.target.value })} />
+                <Input value={draft.baseUrl} disabled={anyBusy} placeholder="https://..." onChange={event => setDraft(changeDestination(draft, "baseUrl", event.target.value))} />
               </Field>
               <Field label="Model" hint="直接填写模型名，例如 gpt-6.2-sol。">
                 <Input value={draft.model} disabled={anyBusy} placeholder="模型名" onChange={event => setDraft({ ...draft, model: event.target.value })} />
               </Field>
-              <Field label="API Key" hint={selected?.apiKeySet ? "已保存。留空表示不修改。" : "保存在本机 Engine，不会回显。"}>
-                <Input type="password" autoComplete="off" value={draft.apiKey} disabled={anyBusy} placeholder={selected?.apiKeySet ? "••••••••" : "sk-..."} onChange={event => setDraft({ ...draft, apiKey: event.target.value })} />
+              <Field label="API Key" hint={changedDestination
+                ? "服务地址或供应方已变更。请重新填写密钥或在高级中指定环境变量，留空将清除原凭据。"
+                : savedKey ? "已保存。留空表示不修改。" : "保存在本机 Engine，不会回显。"}>
+                <Input type="password" autoComplete="off" value={draft.apiKey} disabled={anyBusy} placeholder={savedKey ? "••••••••" : "sk-..."} onChange={event => setDraft({ ...draft, apiKey: event.target.value, apiKeyEnv: "" })} />
               </Field>
               <Field label="推理强度" hint="服务不支持时留空。">
                 <Select value={draft.reasoning} disabled={anyBusy} onChange={event => setDraft({ ...draft, reasoning: event.target.value })}>
@@ -1025,7 +1037,7 @@ export function ModelSettings() {
                 </button>
                 {advancedOpen && (
                   <Field label="API Key 环境变量" hint="从当前工作区的环境变量读取。与上方 API Key 二选一。">
-                    <Input value={draft.apiKeyEnv} disabled={anyBusy} placeholder="例如 OPENAI_API_KEY" autoComplete="off" onChange={event => setDraft({ ...draft, apiKeyEnv: event.target.value })} />
+                    <Input value={draft.apiKeyEnv} disabled={anyBusy} placeholder="例如 OPENAI_API_KEY" autoComplete="off" onChange={event => setDraft({ ...draft, apiKeyEnv: event.target.value, apiKey: "" })} />
                   </Field>
                 )}
               </div>
@@ -1036,16 +1048,12 @@ export function ModelSettings() {
                 {creating && connections.length > 0 && (
                   <Button variant="secondary" disabled={anyBusy} onClick={() => {
                     const fallback = connections.find(item => item.connectionId === bindings.generate) ?? connections[0];
-                    setCreating(false);
-                    if (fallback) {
-                      setSelectedId(fallback.connectionId);
-                      setDraft(draftOf(fallback));
-                    }
+                    if (currentSettings) selectConnection(fallback, currentSettings.revision);
                   }}>
                     取消
                   </Button>
                 )}
-                {!creating && selected && !selected.apiKeySet && (
+                {!creating && selected && !changedDestination && !selected.apiKeySet && (
                   <span className="settings-note model-key-note">
                     <KeyRound size={13} strokeWidth={1.75} aria-hidden="true" />
                     这个连接还没配密钥，保存前在上方填入。
@@ -1067,14 +1075,14 @@ export function ModelSettings() {
             <Button
               variant="danger"
               disabled={removeBusy}
-              onClick={() => removing && void removeConnection(removing)}
+              onClick={() => removing && void removeConnection(removing.connection, removing.revision)}
             >
               {removeBusy ? "..." : "删除"}
             </Button>
           </>
         }
       >
-        <p>删除连接“{removing?.model || removing?.connectionId}”？已保存的用例和运行记录不受影响。</p>
+        <p>删除连接“{removing?.connection.model || removing?.connection.connectionId}”？已保存的用例和运行记录不受影响。</p>
       </Dialog>
     </section>
   );

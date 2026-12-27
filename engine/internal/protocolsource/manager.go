@@ -20,6 +20,7 @@ import (
 	"sync"
 
 	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/redact"
 	"github.com/vilox-io/vilox/engine/internal/resources"
 	"github.com/vilox-io/vilox/sdk/protodescriptor"
 	"google.golang.org/protobuf/proto"
@@ -346,6 +347,9 @@ func (m *Manager) Search(ctx context.Context, workspace, query string, kinds, so
 	if err != nil {
 		return result, err
 	}
+	// context.search is also callable directly, outside task planning.
+	query = redact.RedactText(query)
+	commit = redact.RedactText(commit)
 	selected := map[string]bool{}
 	for _, plugin := range plugins {
 		if plugin.Context == nil {

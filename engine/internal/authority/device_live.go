@@ -194,8 +194,7 @@ func (a *Authority) LiveDevice(ctx context.Context, id string) (contracts.Device
 	return contracts.Device{}, ErrDeviceNotFound
 }
 
-// Device is the compatibility accessor used by capture and the execution
-// adapter. It has the same live-discovery semantics as LiveDevice.
+// Device supplies live discovery to the device log stream.
 func (a *Authority) Device(ctx context.Context, id string) (contracts.Device, error) {
 	return a.LiveDevice(ctx, id)
 }
@@ -221,9 +220,15 @@ func (a *Authority) RenameDevice(ctx context.Context, id, name string) (contract
 }
 
 // AcquireDevice takes the executing write hold of a run or recording. It is
-// what observation is allowed beside and manual operation is not.
+// exclusive with native UI reads and manual actions. Live media is independent.
 func (a *Authority) AcquireDevice(deviceID, owner string) (func(), error) {
 	return a.occupancy.Acquire(deviceID, owner, occupy.Execute)
+}
+
+// A nil release with no error means the current local holder will perform
+// finish before returning its lease.
+func (a *Authority) AcquireDeviceCleanup(deviceID, owner string, finish func()) (func(), error) {
+	return a.occupancy.AcquireCleanup(deviceID, owner, finish)
 }
 
 // DescribeDeviceRun annotates the currently held run acquisition with the

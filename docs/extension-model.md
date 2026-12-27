@@ -1,6 +1,6 @@
 # Extension model
 
-Vilox 0.6.4 uses one extension model for plugins, cases, and resources. Users
+Vilox 0.6.5 uses one extension model for plugins, cases, and resources. Users
 add a Git source, inspect its entries, preview workspace changes, and apply an
 explicit plan. Authors declare dependencies in a case manifest and build
 plugins against the public Go SDK. Each run records the plugin versions,
@@ -167,8 +167,7 @@ stale or incomplete plan instead of relocking related cases silently.
 
 `catalog.plan` returns explicit items and resource bindings. Install, mount,
 upgrade, and remove items carry the exact entry reference and revision. The
-result records install, mount, upgrade, remove, and publish actions together
-with conflicts and missing permissions. When a mounted resource upgrades, the
+result records conflicts and missing permissions. When a mounted resource upgrades, the
 plan carries its existing input binding forward even when no case requests it
 again.
 
@@ -178,6 +177,14 @@ compiling vendored Go packages, verifies package digests and protocol
 compatibility, and installs immutable plugin packages. It then stages case
 file writes and deletions, prepares inline resource content and mounts, and
 saves the new workspace selection.
+
+Publication uses a separate one-item plan with empty bindings. Engine checks
+the credential's HTTPS origin before collecting files. On apply it compares
+the resolved project, branches, policy, writer, effective mode, file actions,
+content digests and original remote commits with the reviewed preview.
+Publication skips workspace selection writes. A partial receipt identifies the
+remote branch and any completed commit so the author can continue there.
+See [Review and submit](catalog-sources.en.md#review-and-submit).
 
 If staging a case or resource change fails, the previous case files and
 resource mounts are restored and the workspace selection keeps its previous
@@ -513,10 +520,10 @@ Three version lines stay distinct.
 | --- | --- | --- |
 | Engine plugin protocol | `2.0.0` | Communication contract between the host and a plugin command |
 | Plugin manifest format | `schemaVersion: 2` | Structure of `plugin.json` |
-| Product and SDK release | `v0.6.4` for Vilox 0.6.4 | Author build dependency and versioned public SDK |
+| Product and SDK release | `v0.6.5` for Vilox 0.6.5 | Author build dependency and versioned public SDK |
 
 The root Go module is `github.com/vilox-io/vilox`. Authors targeting Vilox
-0.6.4 use the release tag `v0.6.4` and declare Go 1.26 or newer. The author
+0.6.5 use the release tag `v0.6.5` and declare Go 1.26 or newer. The author
 template uses this module definition.
 
 ```go
@@ -524,7 +531,7 @@ module example.com/my-plugin
 
 go 1.26.0
 
-require github.com/vilox-io/vilox v0.6.4
+require github.com/vilox-io/vilox v0.6.5
 ```
 
 Public SDK packages live under the root module.
@@ -549,7 +556,7 @@ returns `PLUGIN_PROTOCOL_INCOMPATIBLE` when that check fails.
 
 ### Author workflow
 
-Once the matching SDK tag is published, create a plugin from the 0.6.4 template, vendor its dependencies, validate the
+Once the matching SDK tag is published, create a plugin from the 0.6.5 template, vendor its dependencies, validate the
 manifest, and build an installable package.
 
 ```sh
@@ -562,7 +569,7 @@ vilox plugin build .
 ```
 
 `vilox plugin create` writes `plugin.json`, `go.mod`, and `main.go` using the
-`v0.6.4` root SDK; the generated `go.mod` already requires
+`v0.6.5` root SDK; the generated `go.mod` already requires
 `github.com/vilox-io/vilox`, so no `go get` step is needed for a fresh
 scaffold. For an existing module, use `GOWORK=off go get
 github.com/vilox-io/vilox@<release-tag>` at the target release tag before

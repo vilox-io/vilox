@@ -30,7 +30,9 @@ export function Extensions() {
             workspace={workspace}
             online={online}
             onConfigure={() => open("sources")}
-            onInstalled={casePackage => navigate("cases", { casesTab: "mine", casePackage })}
+            onChanged={(action, casePackage) => {
+              if (action === "install") navigate("cases", { casesTab: "mine", casePackage });
+            }}
           />
         </div>
       )}

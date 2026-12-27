@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/vilox-io/vilox-device/errs"
+	"github.com/vilox-io/vilox/engine/internal/redact"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
@@ -26,10 +27,43 @@ const (
 )
 
 type Input struct {
-	Text      string `json:"text,omitempty"`
-	Issue     string `json:"issue,omitempty"`
-	MR        string `json:"mr,omitempty"`
-	SessionID string `json:"sessionId,omitempty"`
+	Text       string `json:"text,omitempty"`
+	CasePath   string `json:"casePath,omitempty"`
+	CaseSource string `json:"caseSource,omitempty"`
+	Issue      string `json:"issue,omitempty"`
+	MR         string `json:"mr,omitempty"`
+	SessionID  string `json:"sessionId,omitempty"`
+}
+
+// Older Studio plans stored the editor snapshot inside text. Split it on
+// the outbound copy so existing tasks keep their original document and refs.
+func (input Input) forModel() Input {
+	if legacy, ok := strings.CutPrefix(input.Text, "当前用例："); ok && input.CasePath == "" && input.CaseSource == "" {
+		path, body, found := strings.Cut(legacy, "\n\n")
+		const delimiter = "\n\n修改要求："
+		if index := strings.LastIndex(body, delimiter); found && index >= 0 {
+			input.CasePath, input.CaseSource, input.Text = path, body[:index], body[index+len(delimiter):]
+		}
+	}
+	input.Text = redact.RedactText(input.Text)
+	input.Issue = redact.RedactText(input.Issue)
+	input.MR = redact.RedactText(input.MR)
+	input.CasePath = redact.RedactText(input.CasePath)
+	input.CaseSource = redact.RedactText(input.CaseSource)
+	return input
+}
+
+func (input Input) queries(messages []string) []string {
+	var queries []string
+	seen := map[string]bool{}
+	for _, value := range append([]string{input.Text, input.Issue, input.MR}, messages...) {
+		query := strings.TrimSpace(redact.RedactText(value))
+		if query != "" && !seen[query] {
+			queries = append(queries, query)
+			seen[query] = true
+		}
+	}
+	return queries
 }
 
 type App struct {
@@ -199,7 +233,11 @@ func claimTaskStart(root, id string) (release func(), claimed bool) {
 
 func (s *Service) Plan(ctx context.Context, workspace string, params map[string]any) (Task, error) {
 	sessionID := strings.TrimSpace(stringParam(params, "sessionId"))
-	input := Input{Text: stringParam(params, "text"), Issue: stringParam(params, "issue"), MR: stringParam(params, "mr"), SessionID: sessionID}
+	input := Input{
+		Text: stringParam(params, "text"), Issue: stringParam(params, "issue"), MR: stringParam(params, "mr"),
+		CasePath: stringParam(params, "casePath"), CaseSource: stringParam(params, "caseSource"),
+		SessionID: sessionID,
+	}.forModel()
 	if sessionID == "" && strings.TrimSpace(input.Text) == "" && strings.TrimSpace(input.Issue) == "" && strings.TrimSpace(input.MR) == "" {
 		return Task{}, errors.New("TASK_INPUT_REQUIRED")
 	}
@@ -223,23 +261,7 @@ func (s *Service) Plan(ctx context.Context, workspace string, params map[string]
 			app["platform"] = value
 		}
 	}
-	queries := []string{}
-	seenQuery := map[string]bool{}
-	for _, value := range []string{input.Text, input.Issue, input.MR} {
-		if value = strings.TrimSpace(value); value != "" {
-			queries = append(queries, value)
-			seenQuery[value] = true
-		}
-	}
-	if exploration != nil {
-		for _, message := range exploration.userTexts() {
-			if seenQuery[message] {
-				continue
-			}
-			seenQuery[message] = true
-			queries = append(queries, message)
-		}
-	}
+	queries := input.queries(exploration.userTexts())
 	evidence, err := s.searchAll(ctx, workspace, queries, []string{"knowledge"})
 	if err != nil {
 		return Task{}, err
@@ -558,10 +580,10 @@ func bindEvidenceExcerpt(ref, expected string, hits []SearchHit) (string, string
 			break
 		}
 	}
-	if hit == nil {
+	if hit == nil || !strings.Contains(hit.Snippet, expected) {
 		return "", "", false
 	}
-	excerpt := verbatimPassage(hit.Snippet, expected, maxBasisExcerptBytes)
+	excerpt := verbatimPassage(redact.RedactText(hit.Snippet), expected, maxBasisExcerptBytes)
 	if excerpt == "" {
 		return "", "", false
 	}
@@ -846,6 +868,21 @@ func removeTaskWarning(task *Task, warning string) {
 	task.Warnings = filtered
 }
 
+// Literal expectations must survive generation verbatim. Check the final
+// selection, including previously accepted checks, before persisting decisions.
+func validateGenerationExpectations(point Point) error {
+	if redact.SensitiveText(point.Expected) {
+		return fmt.Errorf("TASK_EXPECTATION_SENSITIVE: %s 的逐字预期含敏感内容，请改用公开测试值或重新规划", point.ID)
+	}
+	for _, check := range point.Checks {
+		expected, ok := check.Expected.(string)
+		if check.Status == "accepted" && ok && redact.SensitiveText(expected) {
+			return fmt.Errorf("TASK_EXPECTATION_SENSITIVE: %s 的逐字预期含敏感内容，请改用公开测试值、拒绝该检查或重新规划", check.CheckID)
+		}
+	}
+	return nil
+}
+
 func (s *Service) Start(ctx context.Context, workspace string, params map[string]any) (result map[string]any, err error) {
 	root, err := s.Root(ctx, workspace)
 	if err != nil {
@@ -986,6 +1023,11 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	newCases := map[string][]Point{}
 	existing := map[string]bool{}
 	for _, point := range executable {
+		if point.New {
+			if err := validateGenerationExpectations(point); err != nil {
+				return nil, err
+			}
+		}
 		for _, path := range point.Cases {
 			_, statErr := os.Stat(filepath.Join(root, filepath.FromSlash(path)))
 			switch {
@@ -1060,12 +1102,28 @@ func (s *Service) Start(ctx context.Context, workspace string, params map[string
 	}
 	sort.Strings(newPaths)
 	generated := map[string]string{}
-	for _, path := range newPaths {
-		source, err := s.authorCase(ctx, workspace, root, &task, path, newCases[path], mocks)
+	if len(newPaths) > 0 {
+		// Only user requirements may reach retrieval. All new files share
+		// those queries, never model-written point text or attached code.
+		generationTask := task
+		generationTask.Input = task.Input.forModel()
+		code, err := s.searchAll(ctx, workspace, generationTask.Input.queries(task.SessionUserMessages), []string{"code"})
 		if err != nil {
 			return nil, err
 		}
-		generated[path] = source
+		if appendTaskWarnings(&task, searchReportWarnings("code", code)) {
+			if err := s.write(root, task.ID, &task); err != nil {
+				return nil, err
+			}
+		}
+		for _, path := range newPaths {
+			prompt := casePrompt(generationTask, path, newCases[path], mocks, code.Hits)
+			source, err := s.authorCase(ctx, workspace, root, task.ID, path, prompt)
+			if err != nil {
+				return nil, err
+			}
+			generated[path] = source
+		}
 	}
 	// New mocks enter the library only after every generated case passed its
 	// staged check. mock.save creates rules with fresh ids and rejects
@@ -1187,43 +1245,8 @@ func caseStagingPath(taskID, path string) string {
 // checked there before anything is published, so a malformed generation never
 // lands in the project's case tree. The returned source is what Start later
 // publishes with createOnly.
-func (s *Service) authorCase(ctx context.Context, workspace, root string, task *Task, path string, points []Point, mocks []PlannedMock) (string, error) {
-	existing, _ := s.cases(ctx, workspace)
-	examples := []map[string]any{}
-	for _, item := range existing {
-		if len(examples) == 2 {
-			break
-		}
-		value, err := s.Call(ctx, workspace, "case.read", map[string]any{"path": item.Path})
-		if err != nil {
-			continue
-		}
-		var view struct {
-			Path   string `json:"path"`
-			Source string `json:"source"`
-		}
-		if convert(value, &view) == nil && view.Source != "" {
-			if len(view.Source) > 4000 {
-				view.Source = view.Source[:4000]
-			}
-			examples = append(examples, map[string]any{"path": view.Path, "source": view.Source})
-		}
-	}
-	queries := []string{}
-	for _, point := range points {
-		queries = append(queries, point.Text)
-	}
-	code, err := s.searchAll(ctx, workspace, queries, []string{"code"})
-	if err != nil {
-		return "", err
-	}
-	if appendTaskWarnings(task, searchReportWarnings("code", code)) {
-		if err := s.write(root, task.ID, task); err != nil {
-			return "", err
-		}
-	}
-	prompt := casePrompt(*task, path, points, mocks, examples, code.Hits)
-	staging := caseStagingPath(task.ID, path)
+func (s *Service) authorCase(ctx context.Context, workspace, root, taskID, path, prompt string) (string, error) {
+	staging := caseStagingPath(taskID, path)
 	output, err := s.Model(ctx, workspace, caseSystemPrompt, prompt)
 	if err != nil {
 		return "", err

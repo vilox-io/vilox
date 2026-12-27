@@ -35,6 +35,7 @@ import {
 } from "./device/contracts";
 import {
   applyCaseRecordingEvent,
+  discardCaseRecording,
   startCaseRecording,
   stopCaseRecording,
   useCaseRecordings,
@@ -308,7 +309,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       const owned = [...ownedRecordings.current];
       ownedRecordings.current.clear();
       for (const [recordingId, workspaceId] of owned) {
-        void stopCaseRecording(workspaceId, recordingId).catch(() => {});
+        discardCaseRecording(workspaceId, recordingId);
       }
     };
   }, []);
@@ -565,7 +566,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         ...(app.appId ? { appId: app.appId } : {}),
       });
       if (!mounted.current) {
-        void stopCaseRecording(targetWorkspace, result.recordingId).catch(() => {});
+        discardCaseRecording(targetWorkspace, result.recordingId);
         return;
       }
       ownedRecordings.current.set(result.recordingId, targetWorkspace);
@@ -588,13 +589,15 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     setRecordingAction("stop");
     setFrameError("");
     try {
-      const result = await stopCaseRecording(recording.workspaceId, recording.recordingId);
+      const result = await stopCaseRecording(recording.workspaceId, recording.recordingId, "save");
       ownedRecordings.current.delete(recording.recordingId);
       if (!mounted.current) return;
       if (result.skipped.length) {
         toast(`${result.skipped.length} 个操作未录成代码：${result.skipped.map(item => `${item.action}（${item.reason}）`).join("、")}`, "info");
-      } else {
+      } else if (result.saved) {
         toast(`录制已保存到 ${result.path}`, "ok");
+      } else {
+        toast("录制已结束，没有新增操作", "info");
       }
     } catch (reason) {
       if (mounted.current) {

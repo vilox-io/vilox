@@ -2,7 +2,7 @@
 
 [English](connecting-ai-model.en.md)
 
-AI 模型连接用于在 Studio 把一次探索整理成可重复运行的用例。模型设置按工作区保存。本文介绍 0.6.4 的配置流程。
+AI 模型连接用于在 Studio 把一次探索整理成可重复运行的用例。模型设置按工作区保存。本文介绍 0.6.5 的配置流程。
 
 ## 前提
 
@@ -30,12 +30,17 @@ AI 模型连接用于在 Studio 把一次探索整理成可重复运行的用例
 
 用 `vilox workspace list` 返回的 `workspaceId` 替换 `WORKSPACE_ID`。为避免把密钥写进 shell 历史，建议在 Studio 的 **设置 → 环境变量** 中创建并保存工作区变量，再按名称引用；也可以在 Studio 的连接表单中直接保存密钥。
 
+更换供应方或服务地址会清除原凭据。选定新目标后，请重新填写密钥或环境变量名。只改模型会保留凭据。
+
+编辑前先用 `model get` 读取 `revision`，每次写入都以编辑起点的值填写 `expectedRevision`。示例中空工作区从 0 开始，创建后为 1。请按实际返回的版本填写，并将 `CONNECTION_ID` 替换为服务端分配的 ID。首条连接自动成为主模型。出现冲突时请重新读取并核对修改。
+
 ```sh
-vilox --workspace WORKSPACE_ID model set \
-  --json '{"newConnection":true,"connectionId":"main","provider":"openai","baseUrl":"https://api.openai.com/v1","model":"YOUR_MODEL_ID","apiKeyEnv":"OPENAI_API_KEY"}'
-vilox --workspace WORKSPACE_ID model set --json '{"bindGenerate":"main"}'
 vilox --workspace WORKSPACE_ID model get
-vilox --workspace WORKSPACE_ID model probe --connection-id main
+vilox --workspace WORKSPACE_ID model set \
+  --json '{"expectedRevision":0,"newConnection":true,"provider":"openai","baseUrl":"https://api.openai.com/v1","model":"YOUR_MODEL_ID","apiKeyEnv":"OPENAI_API_KEY"}'
+vilox --workspace WORKSPACE_ID model set --json '{"expectedRevision":1,"bindGenerate":"CONNECTION_ID"}'
+vilox --workspace WORKSPACE_ID model get
+vilox --workspace WORKSPACE_ID model probe --connection-id CONNECTION_ID
 ```
 
 使用 Anthropic 时把 `provider` 改为 `"anthropic"`，并把 `baseUrl` 设为完整的 `.../v1/messages` 地址。绑定其他角色时传入 `"bindDecide"` 或 `"bindVision"` 和目标连接 ID。完整参数见 `vilox help model set`。

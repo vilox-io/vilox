@@ -56,24 +56,31 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		fmt.Fprint(w, ": connected\n\n")
-		flusher.Flush()
 		ticker := time.NewTicker(10 * time.Second)
 		defer ticker.Stop()
-		for {
+		for permitted() {
+			owners, changed := s.Net.CaptureOwners(workspace, sessionID)
+			for id, owner := range owners {
+				if owner.WorkspaceID != workspace && !s.workspaceViewAllowed(r.Context(), principal, owner.WorkspaceID) {
+					delete(owners, id)
+				}
+			}
+			data, err := json.Marshal(owners)
+			if err != nil {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "event: capture.owners\ndata: %s\n\n", data); err != nil {
+				return
+			}
+			flusher.Flush()
 			select {
 			case <-r.Context().Done():
 				return
 			case <-ticker.C:
-				if !permitted() {
-					return
-				}
-				if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
-					return
-				}
-				flusher.Flush()
+			case <-changed:
 			}
 		}
+		return
 	}
 
 	after, e := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)

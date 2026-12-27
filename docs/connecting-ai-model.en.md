@@ -3,7 +3,7 @@
 [简体中文](connecting-ai-model.md)
 
 An AI model connection lets Studio turn an exploration into a repeatable test.
-Model settings belong to the current workspace. This guide describes the 0.6.4
+Model settings belong to the current workspace. This guide describes the 0.6.5
 workflow.
 
 ## Prerequisites
@@ -54,12 +54,23 @@ secret in shell history, create the workspace environment variable in Studio
 (**设置 → 环境变量**) and reference its name, or store the key from the Studio
 connection form.
 
+Changing the provider or service URL clears the connection's credentials.
+Enter the key or environment variable again after choosing the destination.
+Changing only the model keeps the credentials.
+
+Read `revision` with `model get` before editing. Pass that value as
+`expectedRevision` on each write. The examples use 0 for a new workspace and
+1 after creation. Use the returned revision and replace `CONNECTION_ID` with
+the assigned ID. The first connection is automatically the main model.
+After a conflict, read the settings again and review your edits.
+
 ```sh
-vilox --workspace WORKSPACE_ID model set \
-  --json '{"newConnection":true,"connectionId":"main","provider":"openai","baseUrl":"https://api.openai.com/v1","model":"YOUR_MODEL_ID","apiKeyEnv":"OPENAI_API_KEY"}'
-vilox --workspace WORKSPACE_ID model set --json '{"bindGenerate":"main"}'
 vilox --workspace WORKSPACE_ID model get
-vilox --workspace WORKSPACE_ID model probe --connection-id main
+vilox --workspace WORKSPACE_ID model set \
+  --json '{"expectedRevision":0,"newConnection":true,"provider":"openai","baseUrl":"https://api.openai.com/v1","model":"YOUR_MODEL_ID","apiKeyEnv":"OPENAI_API_KEY"}'
+vilox --workspace WORKSPACE_ID model set --json '{"expectedRevision":1,"bindGenerate":"CONNECTION_ID"}'
+vilox --workspace WORKSPACE_ID model get
+vilox --workspace WORKSPACE_ID model probe --connection-id CONNECTION_ID
 ```
 
 Use `provider: "anthropic"` and a full `.../v1/messages` `baseUrl` for an

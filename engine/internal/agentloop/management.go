@@ -29,7 +29,7 @@ func (s *Service) Update(ctx context.Context, workspace string, params map[strin
 		if title == "" {
 			return Session{}, errors.New("AGENT_TITLE_REQUIRED")
 		}
-		session.Title = title
+		session.Title = redactSensitiveText(title)
 	}
 	if archive {
 		if archived && !terminal(session.Status) {

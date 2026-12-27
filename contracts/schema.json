@@ -515,6 +515,14 @@
     },
     "enabled": {
      "type": "boolean"
+    },
+    "publish": {
+     "type": "string",
+     "enum": [
+      "gitlab",
+      "gitlab-mr"
+     ],
+     "description": "Configured target policy."
     }
    },
    "required": [
@@ -523,7 +531,8 @@
     "repository",
     "branch",
     "manifestPath",
-    "enabled"
+    "enabled",
+    "publish"
    ],
    "additionalProperties": false
   },
@@ -814,27 +823,9 @@
     "files": {
      "type": "array",
      "items": {
-      "type": "object",
-      "properties": {
-       "path": {
-        "type": "string",
-        "minLength": 1
-       },
-       "change": {
-        "type": "string",
-        "enum": [
-         "add",
-         "modify",
-         "delete"
-        ]
-       }
-      },
-      "required": [
-       "path",
-       "change"
-      ],
-      "additionalProperties": false
-     }
+      "$ref": "#/$defs/PublishFile"
+     },
+     "minItems": 1
     },
     "branchRules": {
      "type": "array",
@@ -889,13 +880,51 @@
       "name"
      ],
      "additionalProperties": false
+    },
+    "localPath": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Absolute source location for a first publish from local files."
+    },
+    "workspaceId": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Workspace that produced this preview."
+    },
+    "projectId": {
+     "type": "string",
+     "minLength": 1,
+     "description": "GitLab project ID resolved from the target repository."
+    },
+    "writeMode": {
+     "type": "string",
+     "enum": [
+      "direct",
+      "merge-request"
+     ],
+     "description": "Actual write method for the reviewed author and branch."
+    },
+    "baseCommit": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Target branch tip used for all file baselines."
+    },
+    "commitBranch": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Branch that receives the commit."
     }
    },
    "required": [
     "targetSource",
     "files",
     "branchRules",
-    "writer"
+    "writer",
+    "workspaceId",
+    "projectId",
+    "writeMode",
+    "baseCommit",
+    "commitBranch"
    ],
    "additionalProperties": false
   },
@@ -915,26 +944,72 @@
      "enum": [
       "draft",
       "merged",
-      "closed"
+      "closed",
+      "partial"
      ]
+    },
+    "branch": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Branch actually created or written."
+    },
+    "failedAction": {
+     "type": "string",
+     "enum": [
+      "commit",
+      "mergeRequest"
+     ]
+    },
+    "error": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Cause of the incomplete publication. Check the recorded branch and commit before proceeding."
     }
    },
    "required": [
     "status"
    ],
    "additionalProperties": false,
-   "anyOf": [
-    {
+   "if": {
+    "properties": {
+     "status": {
+      "const": "partial"
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "branch",
+     "failedAction",
+     "error"
+    ],
+    "if": {
+     "properties": {
+      "failedAction": {
+       "const": "mergeRequest"
+      }
+     }
+    },
+    "then": {
      "required": [
       "commit"
      ]
-    },
-    {
-     "required": [
-      "mergeRequest"
-     ]
     }
-   ]
+   },
+   "else": {
+    "anyOf": [
+     {
+      "required": [
+       "commit"
+      ]
+     },
+     {
+      "required": [
+       "mergeRequest"
+      ]
+     }
+    ]
+   }
   },
   "Application": {
    "type": "object",
@@ -966,6 +1041,14 @@
    "properties": {
     "text": {
      "type": "string"
+    },
+    "casePath": {
+     "type": "string",
+     "description": "Redacted path of the explicitly attached case."
+    },
+    "caseSource": {
+     "type": "string",
+     "description": "Redacted editor snapshot for implementation context only."
     },
     "issue": {
      "type": "string"
@@ -1321,11 +1404,16 @@
       "active",
       "stale"
      ]
+    },
+    "fingerprint": {
+     "type": "string",
+     "pattern": "^sha256:[0-9a-f]{64}$",
+     "description": "Current package, origin and network environment scope from workspace.list. Confirm the reviewed value when granting access."
     }
    },
    "required": [
     "appId",
-    "status"
+    "fingerprint"
    ],
    "additionalProperties": false
   },
@@ -1333,7 +1421,7 @@
    "type": "object",
    "properties": {
     "automationScopes": {
-     "description": "Engine-computed state of local test data declarations. Omitted applications require operator review.",
+     "description": "Current review fingerprints by application. Status is absent until the operator declares a local test scope.",
      "type": "array",
      "items": {
       "$ref": "#/$defs/AutomationScope"
@@ -1442,6 +1530,14 @@
     "managed": {
      "type": "boolean",
      "description": "Vilox owns this workspace directory and its contents."
+    },
+    "missingCaseBindings": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1
+     },
+     "description": "Import receipt only. Select these case packages and their dependencies locally before running them."
     }
    },
    "required": [
@@ -7183,6 +7279,10 @@
     "source": {
      "type": "string"
     },
+    "version": {
+     "type": "string",
+     "description": "Version of this workspace path and source. Use as expectedVersion when editing or recording into this file."
+    },
     "steps": {
      "type": "array",
      "items": {
@@ -7196,6 +7296,7 @@
    "required": [
     "path",
     "source",
+    "version",
     "editable"
    ],
    "additionalProperties": false
@@ -13418,6 +13519,11 @@
     "updatedAt": {
      "type": "string",
      "description": "RFC 3339 time the entry was last written."
+    },
+    "publishOrigin": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Allowed HTTPS origin for this GITLAB_TOKEN, including any non-default port. Set together with the value. Required to publish."
     }
    },
    "required": [
@@ -13442,6 +13548,11 @@
     },
     "updatedAt": {
      "type": "string"
+    },
+    "publishOrigin": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Allowed HTTPS origin for this GITLAB_TOKEN, including any non-default port. Set together with the value. Required to publish."
     }
    },
    "required": [
@@ -17385,6 +17496,113 @@
     "replaces"
    ],
    "additionalProperties": false
+  },
+  "PublishFile": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "minLength": 1
+    },
+    "change": {
+     "type": "string",
+     "enum": [
+      "add",
+      "modify",
+      "delete"
+     ]
+    },
+    "lastCommitId": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Reviewed last commit of the existing file. Sent on update and delete."
+    },
+    "contentDigest": {
+     "type": "string",
+     "pattern": "^sha256:[0-9a-f]{64}$",
+     "description": "SHA-256 of the reviewed source bytes before transport encoding."
+    }
+   },
+   "required": [
+    "path",
+    "change"
+   ],
+   "additionalProperties": false,
+   "allOf": [
+    {
+     "if": {
+      "properties": {
+       "change": {
+        "enum": [
+         "modify",
+         "delete"
+        ]
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "lastCommitId"
+      ]
+     }
+    },
+    {
+     "if": {
+      "properties": {
+       "change": {
+        "enum": [
+         "add",
+         "modify"
+        ]
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "contentDigest"
+      ]
+     }
+    }
+   ]
+  },
+  "CaptureOwner": {
+   "description": "One device entry in the capture.owners SSE snapshot on a Studio captureSession stream. The snapshot is keyed by device ID. Stop permission belongs to the receiving page.",
+   "type": "object",
+   "properties": {
+    "workspaceId": {
+     "type": "string"
+    },
+    "kind": {
+     "type": "string",
+     "enum": [
+      "manual",
+      "studio",
+      "run"
+     ]
+    },
+    "proxy": {
+     "type": "string"
+    },
+    "borrowed": {
+     "type": "boolean",
+     "description": "A run in the same workspace currently uses this manual or Studio capture."
+    },
+    "pending": {
+     "type": "boolean",
+     "description": "The proxy still needs cleanup."
+    },
+    "canStop": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "workspaceId",
+    "kind",
+    "borrowed",
+    "pending",
+    "canStop"
+   ],
+   "additionalProperties": false
   }
  },
  "x-methods": {
@@ -17459,12 +17677,6 @@
    "params": {
     "type": "object",
     "properties": {
-     "applications": {
-      "type": "array",
-      "items": {
-       "$ref": "#/$defs/Application"
-      }
-     },
      "appId": {
       "type": "string",
       "description": "Logical application identity shared across device platforms and case packages."
@@ -17486,15 +17698,64 @@
       "type": "object",
       "description": "Default environment selection for the workspace.",
       "additionalProperties": true
+     },
+     "applicationChange": {
+      "type": "object",
+      "description": "Change one additional application. Supply after to add, the reviewed before to remove, or both to edit by the original ID.",
+      "properties": {
+       "before": {
+        "$ref": "#/$defs/Application"
+       },
+       "after": {
+        "$ref": "#/$defs/Application"
+       }
+      },
+      "anyOf": [
+       {
+        "required": [
+         "before"
+        ]
+       },
+       {
+        "required": [
+         "after"
+        ]
+       }
+      ],
+      "additionalProperties": false
+     },
+     "expectedPrimary": {
+      "type": "object",
+      "description": "Primary application reviewed before editing its name, logical ID or platform mappings.",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       },
+       "targets": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        }
+       }
+      },
+      "required": [
+       "id",
+       "name",
+       "targets"
+      ],
+      "additionalProperties": false
      }
     },
     "required": [],
-    "additionalProperties": true
+    "additionalProperties": false
    },
    "workspace": "optional",
    "cli": "workspace update",
    "mcp": "vilox_workspace",
-   "description": "Update workspace name, applications or environment.",
+   "description": "Update the primary application, one additional application, workspace name or environment.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/Workspace"
@@ -18066,6 +18327,7 @@
   "app.uninstall": {
    "scope": "device.manage",
    "mutates": true,
+   "destructive": true,
    "human": false,
    "params": {
     "type": "object",
@@ -18279,7 +18541,12 @@
      },
      "createOnly": {
       "type": "boolean",
-      "description": "Save new source only when the destination does not exist. Never replaces another case."
+      "description": "Required for new files. Create only if the destination does not exist."
+     },
+     "expectedVersion": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Required for edits. Pass the version from case.read or the last successful case.save. Exclusive with createOnly."
      },
      "source": {
       "type": "string",
@@ -18301,7 +18568,7 @@
    "workspace": "required",
    "cli": "case save",
    "mcp": "vilox_case",
-   "description": "Save a case source or generated steps.",
+   "description": "Save source or steps. Set createOnly for a new case or expectedVersion from case.read for an edit.",
    "mcpPolicy": "run",
    "result": {
     "$ref": "#/$defs/CaseFile"
@@ -18310,6 +18577,7 @@
   "case.delete": {
    "scope": "run",
    "mutates": true,
+   "destructive": true,
    "human": false,
    "params": {
     "type": "object",
@@ -18659,11 +18927,20 @@
      },
      "path": {
       "type": "string",
-      "description": "Workspace-relative case file path to write; a new case is created when omitted."
+      "description": "Workspace-relative case file path. Omit for an automatically named new case."
+     },
+     "createOnly": {
+      "type": "boolean",
+      "description": "Create a new case at the specified path only if it does not exist."
+     },
+     "expectedVersion": {
+      "type": "string",
+      "minLength": 1,
+      "description": "For an existing path, pass the version returned by case.read. Without fromStep, append to the case."
      },
      "fromStep": {
       "type": "integer",
-      "description": "Replay the case through this step index first, then record new steps after it."
+      "description": "Replay through this zero-based step index, then insert new steps after it. Requires path and expectedVersion."
      }
     },
     "required": [
@@ -18707,6 +18984,10 @@
      "recordingId": {
       "type": "string",
       "description": "Recording ID returned by case.record.start."
+     },
+     "discard": {
+      "type": "boolean",
+      "description": "Cancel recording and discard all captured actions."
      }
     },
     "required": [
@@ -18717,11 +18998,15 @@
    "workspace": "required",
    "cli": "case record stop",
    "mcp": "vilox_case",
-   "description": "Stop recording and save the case file.",
+   "description": "Stop recording. Save only new actions from a ready recording unless discard is set.",
    "mcpPolicy": "run",
    "result": {
     "type": "object",
     "properties": {
+     "saved": {
+      "type": "boolean",
+      "description": "True only when a file was written. Cancellation, an unfinished or failed replay and zero new actions leave the original source unchanged."
+     },
      "path": {
       "type": "string"
      },
@@ -18749,6 +19034,7 @@
      }
     },
     "required": [
+     "saved",
      "path",
      "source",
      "skipped"
@@ -19344,6 +19630,7 @@
   "capture.clear": {
    "scope": "network.manual",
    "mutates": true,
+   "destructive": true,
    "human": false,
    "params": {
     "type": "object",
@@ -19480,6 +19767,7 @@
   "mock.delete": {
    "scope": "network.manual",
    "mutates": true,
+   "destructive": true,
    "human": false,
    "params": {
     "type": "object",
@@ -19738,6 +20026,11 @@
         },
         "secret": {
          "type": "boolean"
+        },
+        "publishOrigin": {
+         "type": "string",
+         "minLength": 1,
+         "description": "Allowed HTTPS origin for this GITLAB_TOKEN, including any non-default port. Set together with the value. Required to publish."
         }
        },
        "required": [
@@ -20342,12 +20635,14 @@
        "$ref": "#/$defs/ResourceBinding"
       }
      },
-     "publishPreview": {
-      "$ref": "#/$defs/PublishPreview"
-     },
      "publishLocalPath": {
       "type": "string",
       "description": "Absolute local source path to publish. For kind=plugin with entry.sourceId empty this is a plugin source directory. For kind=resource with entry.sourceId empty this is either a directory containing asset.json or the asset.json file itself. When set, the publish reads this local input instead of a catalog package."
+     },
+     "publishTargetSourceId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Publishing destination. Defaults to the workspace case source for cases or the entry source for catalog packages. Required for a local plugin or resource."
      }
     },
     "required": [
@@ -20359,7 +20654,7 @@
    "workspace": "required",
    "cli": "catalog plan",
    "mcp": "vilox_catalog",
-   "description": "Plan keep, reuse, install, mount, upgrade, remove and publish actions with exact revisions, conflicts and missing permissions.",
+   "description": "Plan catalog changes with exact revisions, conflicts and missing permissions. Submit one publish item separately with empty bindings and review the returned publishPreview.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/CatalogPlan"
@@ -20374,10 +20669,6 @@
     "properties": {
      "plan": {
       "$ref": "#/$defs/CatalogPlan"
-     },
-     "publishLocalPath": {
-      "type": "string",
-      "description": "Absolute local source path to publish. For kind=plugin with entry.sourceId empty this is a plugin source directory. For kind=resource with entry.sourceId empty this is either a directory containing asset.json or the asset.json file itself. Mirrors catalog.plan's publishLocalPath for the apply step."
      }
     },
     "required": [
@@ -20388,7 +20679,7 @@
    "workspace": "required",
    "cli": "catalog apply",
    "mcp": "vilox_catalog",
-   "description": "Apply an explicit catalog plan in the current workspace.",
+   "description": "Apply the complete reviewed plan in its workspace. Re-plan on publish drift. A partial publishResult identifies remote writes already made and the failed step. Inspect the branch before further action.",
    "mcpPolicy": "view",
    "result": {
     "type": "object",
@@ -20849,7 +21140,15 @@
     "properties": {
      "text": {
       "type": "string",
-      "description": "Free-text requirement or instruction."
+      "description": "Requirement or instruction only. Attach case code separately in caseSource."
+     },
+     "casePath": {
+      "type": "string",
+      "description": "Current editor path for context only. Does not read a file or select an execution target."
+     },
+     "caseSource": {
+      "type": "string",
+      "description": "Explicit current case source, including unsaved edits. Redacted before planning and generation. Never a search query or assertion basis."
      },
      "issue": {
       "type": "string",
@@ -21670,6 +21969,11 @@
    "params": {
     "type": "object",
     "properties": {
+     "expectedRevision": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Use the model.get revision from the start of this edit (0 for an unconfigured workspace). On REVISION_CONFLICT, reload and review the changes."
+     },
      "provider": {
       "type": "string",
       "description": "Model provider name."
@@ -21696,11 +22000,11 @@
      },
      "connectionId": {
       "type": "string",
-      "description": "Edit this existing connection instead of the generate-bound one."
+      "description": "Existing connection to edit or remove. Omit on creation. The Engine assigns a fresh ID."
      },
      "newConnection": {
       "type": "boolean",
-      "description": "Create a new connection with the given provider/baseUrl/model instead of editing; requires provider, baseUrl and model."
+      "description": "Create a connection with provider, baseUrl and model. Read the assigned connectionId from the returned connections."
      },
      "bindGenerate": {
       "type": "string",
@@ -21719,13 +22023,32 @@
       "description": "Remove the connection named by connectionId. Refused while any capability binds it."
      }
     },
-    "required": [],
-    "additionalProperties": true
+    "required": [
+     "expectedRevision"
+    ],
+    "if": {
+     "properties": {
+      "newConnection": {
+       "const": true
+      }
+     },
+     "required": [
+      "newConnection"
+     ]
+    },
+    "then": {
+     "not": {
+      "required": [
+       "connectionId"
+      ]
+     }
+    },
+    "additionalProperties": false
    },
    "workspace": "required",
    "cli": "model set",
    "mcp": "vilox_model",
-   "description": "Update the current workspace model configuration. Edit or create connections, switch capability bindings, or remove connections. Without connection-management fields, the flat form edits the generate-bound connection.",
+   "description": "Pass expectedRevision from model.get to edit, create, bind or remove connections. Flat edits target the generate connection by default. Send only changed fields. Changing provider or baseUrl clears credentials unless you explicitly supply apiKey or apiKeyEnv for that destination.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/ModelSettings"
@@ -22063,7 +22386,7 @@
    "workspace": "optional",
    "cli": "workspace import",
    "mcp": "vilox_workspace",
-   "description": "Import an archive into a new managed workspace.",
+   "description": "Import into a new managed workspace. Bind each package in missingCaseBindings locally before running it.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/Workspace"
@@ -22206,29 +22529,95 @@
        },
        "enabled": {
         "type": "boolean"
+       },
+       "fingerprint": {
+        "type": "string",
+        "pattern": "^sha256:[0-9a-f]{64}$",
+        "description": "Current package, origin and network environment scope from workspace.list. Confirm the reviewed value when granting access."
        }
       },
       "required": [
        "appId",
        "enabled"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "oneOf": [
+       {
+        "properties": {
+         "enabled": {
+          "const": true
+         },
+         "fingerprint": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "fingerprint"
+        ]
+       },
+       {
+        "properties": {
+         "enabled": {
+          "const": false
+         }
+        },
+        "not": {
+         "required": [
+          "fingerprint"
+         ]
+        }
+       }
+      ]
      },
-     "appIds": {
+     "applications": {
       "type": "array",
       "items": {
-       "type": "string",
-       "minLength": 1
+       "type": "object",
+       "description": "One reviewed scope from workspace.list.",
+       "properties": {
+        "appId": {
+         "type": "string",
+         "minLength": 1
+        },
+        "fingerprint": {
+         "type": "string",
+         "pattern": "^sha256:[0-9a-f]{64}$",
+         "description": "Current package, origin and network environment scope from workspace.list. Confirm the reviewed value when granting access."
+        }
+       },
+       "required": [
+        "appId",
+        "fingerprint"
+       ],
+       "additionalProperties": false
       },
       "minItems": 1,
-      "description": "Complete list of logical application IDs whose data is resettable test data. Engine snapshots packages, backend origins and the network environment from the workspace itself; callers never supply them."
+      "description": "Replace the complete selection with these reviewed applications."
      },
      "clear": {
       "type": "boolean",
-      "description": "Pass true to remove the resettable test data declaration. Supply exactly one of application, appIds or clear."
+      "const": true,
+      "description": "Remove all local test declarations."
      }
     },
-    "additionalProperties": false
+    "additionalProperties": false,
+    "oneOf": [
+     {
+      "required": [
+       "application"
+      ]
+     },
+     {
+      "required": [
+       "applications"
+      ]
+     },
+     {
+      "required": [
+       "clear"
+      ]
+     }
+    ]
    },
    "workspace": "required",
    "cli": "workspace set-data-scope",

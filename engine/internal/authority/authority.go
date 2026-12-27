@@ -87,19 +87,9 @@ func (a *Authority) DetachWorkspacePrepared(ctx context.Context, workspace strin
 		a.mu.Unlock()
 		var result error
 		if exists && prepared.input.WorkspaceID == workspace {
-			provider, ok := a.providers[prepared.Platform].(interface {
-				NativeRegistry() *providers.AgentRegistry
-			})
-			if ok && provider.NativeRegistry() != nil {
-				closeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-				registry := provider.NativeRegistry()
-				result = registry.Unbind(closeCtx, deviceID)
-				if registry.Processes != nil {
-					key := prepared.Platform + "/" + deviceID + "/" + prepared.PreparationID
-					result = errors.Join(result, registry.Processes.StopAndWait(closeCtx, key))
-				}
-				cancel()
-			}
+			// Unbind removes the connection even if closing it reports an error.
+			a.InvalidateSession(prepared.Device)
+			result = releasePrepared(ctx, nativeRegistry(a.providers[prepared.Platform]), prepared.Device)
 			if result == nil {
 				a.mu.Lock()
 				if current, still := a.prepared[deviceID]; still && current.PreparationID == prepared.PreparationID {
@@ -115,6 +105,34 @@ func (a *Authority) DetachWorkspacePrepared(ctx context.Context, workspace strin
 		}
 	}
 	return nil
+}
+
+func nativeRegistry(provider providers.Provider) *providers.AgentRegistry {
+	if p, ok := provider.(interface {
+		NativeRegistry() *providers.AgentRegistry
+	}); ok {
+		return p.NativeRegistry()
+	}
+	return nil
+}
+
+func launcherKey(d contracts.Device) string {
+	return providers.ProcessKey(contracts.PreparationRecord{BaseDevice: d, DeviceID: d.DeviceID, PreparationID: d.PreparationID})
+}
+
+// Called under the preparation mutex and device lease. The registry and
+// launcher pool are shared by devices in other workspaces.
+func releasePrepared(ctx context.Context, registry *providers.AgentRegistry, d contracts.Device) error {
+	if registry == nil {
+		return nil
+	}
+	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	err := registry.Unbind(closeCtx, d.DeviceID)
+	if registry.Processes != nil {
+		err = errors.Join(err, registry.Processes.StopAndWait(closeCtx, launcherKey(d)))
+	}
+	return err
 }
 
 // PrepareLock serializes preparation and preparation checks for one device.

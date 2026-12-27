@@ -4,16 +4,12 @@ import type {
   CatalogEntryDetail,
   CatalogEntryRef,
   CatalogPlan,
-  CatalogSource,
   CatalogSourceInfo,
   MethodParams,
-  PublishPreview,
-  PublishResult,
   ResourceBinding,
 } from "../../generated/protocol";
 
 export type MarketKind = CatalogEntryRef["kind"];
-export type PublishStatus = PublishResult["status"];
 type CatalogPlanRequest = MethodParams<"catalog.plan">;
 
 export interface MarketRequirement {
@@ -44,8 +40,6 @@ export interface MarketEntryDetail {
   dependencies: CatalogEntryRef[];
   requirements: MarketRequirement[];
   environments: string[];
-  latestRevision?: string;
-  updateSummary?: string;
 }
 
 export interface MarketCheckResult {
@@ -66,40 +60,13 @@ export interface WorkspaceCaseState {
   bindings: ResourceBinding[];
 }
 
-export interface PublishRecord extends PublishResult {
-  id: string;
-  title: string;
-  kind: MarketKind;
-  entry: CatalogEntryRef;
-  targetSource: CatalogSource;
-  createdAt: string;
-}
-
 const catalogDetails = new Map<string, MarketEntryDetail>();
 const catalogSourceNames = new Map<string, string>();
-const catalogKindDirectories: Record<MarketKind, string> = {
-  plugin: "plugins",
-  case: "cases",
-  resource: "assets",
-};
-const catalogManifestNames: Record<MarketKind, string> = {
-  plugin: "plugin.json",
-  case: "case.json",
-  resource: "asset.json",
-};
-
 function catalogSourceSupportsKind(
   source: Pick<CatalogSourceInfo, "kind">,
   kind: MarketKind,
 ) {
   return source.kind === "repository" || source.kind === kind;
-}
-
-function joinCatalogPath(...parts: string[]) {
-  return parts
-    .flatMap(part => part.split("/"))
-    .filter(segment => segment.length > 0 && segment !== ".")
-    .join("/");
 }
 
 function workspaceKey(workspace: string) {
@@ -191,24 +158,6 @@ function requirementFromCatalog(
   };
 }
 
-export function publishTargetSource(
-  source: CatalogSourceInfo,
-  kind: MarketKind,
-  entryId: string,
-): CatalogSource {
-  const directory = source.kind === "repository"
-    ? joinCatalogPath(source.directory || ".", catalogKindDirectories[kind])
-    : joinCatalogPath(source.directory || catalogKindDirectories[kind]);
-  return {
-    sourceId: source.sourceId,
-    kind,
-    repository: source.repository,
-    branch: source.ref,
-    manifestPath: joinCatalogPath(directory, entryId, catalogManifestNames[kind]),
-    enabled: true,
-  };
-}
-
 export function entryKey(entry: Pick<CatalogEntryRef, "sourceId" | "kind" | "entryId">) {
   return `${entry.sourceId}\u0000${entry.kind}\u0000${entry.entryId}`;
 }
@@ -229,18 +178,6 @@ export function entryDetail(entry: CatalogEntryRef, workspace = ""): MarketEntry
     dependencies: [],
     requirements: [],
     environments: [],
-  };
-}
-
-function publishRequestPreview(targetSource: CatalogSource): PublishPreview {
-  return {
-    targetSource,
-    files: [],
-    branchRules: [],
-    writer: {
-      id: "target-source",
-      name: "target-source",
-    },
   };
 }
 
@@ -284,28 +221,13 @@ function entryFromCatalog(workspace: string, detail: CatalogEntryDetail): Market
     dependencies,
     requirements,
     environments: stringList(metadata.environments),
-    latestRevision: detail.revision,
-    updateSummary:
-      typeof metadata.updateSummary === "string" ? metadata.updateSummary : undefined,
   };
   catalogDetails.set(workspaceKey(workspace) + entryKey(entry), result);
   return result;
 }
 
-async function latestDetail(workspace: string, entry: CatalogEntryRef) {
-  const owner = requireWorkspace(workspace);
-  const entries = await call("catalog.list", owner, {
-    sourceId: entry.sourceId,
-    kind: entry.kind,
-  });
-  const current = entries.find(candidate => candidate.entryId === entry.entryId);
-  if (!current) throw new Error("CATALOG_ENTRY_NOT_FOUND");
-  return entryFromCatalog(owner, current);
-}
-
-export function sourceLabel(sourceId: string, workspace = "") {
-  const key = workspace ? workspaceKey(workspace) + sourceId : sourceId;
-  return catalogSourceNames.get(key) ?? sourceId;
+export function sourceLabel(sourceId: string, workspace: string) {
+  return catalogSourceNames.get(workspaceKey(workspace) + sourceId) ?? sourceId;
 }
 
 export async function listMarketEntries(
@@ -329,11 +251,10 @@ export async function planInstall(workspace: string, entry: CatalogEntryRef) {
   return call("catalog.plan", owner, { items, bindings: [] });
 }
 
-export async function planUpgrade(workspace: string, entry: CatalogEntryRef, useDisplayedRevision = false) {
+export async function planUpgrade(workspace: string, entry: CatalogEntryRef) {
   const owner = requireWorkspace(workspace);
-  const detail = useDisplayedRevision ? { entry } : await latestDetail(owner, entry);
   const items: CatalogPlanRequest["items"] = [{
-    entry: detail.entry,
+    entry,
     action: "upgrade",
   }];
   return call("catalog.plan", owner, { items, bindings: [] });
@@ -348,11 +269,6 @@ export async function planRemove(workspace: string, entry: CatalogEntryRef) {
 export async function applyMarketPlan(workspace: string, value: CatalogPlan) {
   const owner = requireWorkspace(workspace);
   return call("catalog.apply", owner, { plan: value });
-}
-
-export async function checkMarketUpdates(workspace: string) {
-  const owner = requireWorkspace(workspace);
-  return call("catalog.check", owner, {});
 }
 
 export async function checkCasePackages(workspace: string) {
@@ -430,7 +346,6 @@ export async function listCatalogSources(workspace: string): Promise<CatalogSour
   const sources = await call("catalog.sources", owner, {}) as CatalogSourceInfo[];
   for (const source of sources) {
     if (source.name) {
-      catalogSourceNames.set(source.sourceId, source.name);
       catalogSourceNames.set(workspaceKey(owner) + source.sourceId, source.name);
     }
   }
@@ -472,25 +387,11 @@ export function publishSourcesForKind(sources: CatalogSourceInfo[], kind: Market
 export async function planPublish(
   workspace: string,
   entry: CatalogEntryRef,
-  targetSource: CatalogSource,
+  publishTargetSourceId: string,
 ) {
-  const owner = requireWorkspace(workspace);
-  const items: CatalogPlanRequest["items"] = [{ entry, action: "publish" }];
-  const request: CatalogPlanRequest = { items, bindings: [] };
-  // Engine reads the destination from targetSource and returns the real preview.
-  request.publishPreview = publishRequestPreview(targetSource);
-  return call("catalog.plan", owner, request);
-}
-
-const publishKey = "vilox.market.publishes";
-
-export function loadPublishRecords() {
-  const raw = localStorage.getItem(publishKey);
-  return raw ? JSON.parse(raw) as PublishRecord[] : [];
-}
-
-export function appendPublishRecord(record: PublishRecord) {
-  const records = [record, ...loadPublishRecords()];
-  localStorage.setItem(publishKey, JSON.stringify(records));
-  return records;
+  return call("catalog.plan", requireWorkspace(workspace), {
+    items: [{ entry, action: "publish" }],
+    bindings: [],
+    publishTargetSourceId,
+  });
 }

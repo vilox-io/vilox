@@ -15,7 +15,7 @@ func (a *Authority) WithAgentWeb(ctx context.Context, workspace, owner, deviceID
 	if workspace == "" || owner == "" || deviceID == "" || app == "" {
 		return errors.New("WEBVIEW_ENGINE_SCOPE_REQUIRED")
 	}
-	release, err := a.holdDevice(deviceID, owner)
+	release, err := a.AcquireOperation(deviceID, owner)
 	if err != nil {
 		return err
 	}

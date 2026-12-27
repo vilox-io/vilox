@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Copy, Download } from "lucide-react";
 import { call } from "../../bridge";
 import type { WorkspaceView } from "../../studio-state";
@@ -15,11 +15,6 @@ export function ApplicationTransfer({
   const [exporting, setExporting] = useState(false);
   const [exportedPath, setExportedPath] = useState("");
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    setExportedPath("");
-    setError("");
-  }, [workspace?.workspaceId]);
 
   async function exportCurrent() {
     if (!workspace || exporting) return;
@@ -60,7 +55,7 @@ export function ApplicationTransfer({
               <strong>{workspace ? `导出「${workspace.name}」` : "导出工作区配置与用例"}</strong>
               <span>
                 {workspace
-                  ? "生成工作区备份包并返回本机路径。"
+                  ? "备份包含用例包和正式基线。导入后请在目标工作区重新绑定用例包及依赖，并单独确认自主探索授权。"
                   : "选择工作区后，可在此导出配置与用例。"}
               </span>
             </div>

@@ -108,16 +108,13 @@ function reconcileChoices(
 ) {
   let next: DeviceChoices | undefined;
   for (const platform of RUN_PLATFORMS) {
-    const candidates = selectableSimulators(devices, platform, busyDeviceIds);
-    const selectedId = current[platform];
-    if (selectedId && candidates.some(device => device.deviceId === selectedId)) continue;
-    const preferred = preferredSimulator(candidates);
+    // Discovery can supply an initial choice. Replacing an existing target
+    // requires an explicit selection, even after it goes offline.
+    if (current[platform]) continue;
+    const preferred = preferredSimulator(selectableSimulators(devices, platform, busyDeviceIds));
     if (preferred) {
       next ??= { ...current };
       next[platform] = preferred.deviceId;
-    } else if (selectedId) {
-      next ??= { ...current };
-      delete next[platform];
     }
   }
   return next ?? current;
@@ -174,7 +171,11 @@ function stoppedSimulatorSummary(
   const parts: string[] = [];
   if (absent.length > 0) parts.push(`${joinPlatformNames(absent)} 模拟器尚未启动`);
   for (const platform of blocked) {
-    parts.push(simulatorUnavailableMessage(platform, devices, busyDeviceIds));
+    if (selectableSimulators(devices, platform, busyDeviceIds).length > 0) {
+      parts.push(`${platformLabel(platform)} 原模拟器已不可用，请重新选择`);
+    } else {
+      parts.push(simulatorUnavailableMessage(platform, devices, busyDeviceIds));
+    }
   }
   return parts.join("；");
 }
@@ -187,8 +188,7 @@ function selectTargets(
 ) {
   return platforms.flatMap(platform => {
     const candidates = selectableSimulators(devices, platform, busyDeviceIds);
-    const chosen = candidates.find(device => device.deviceId === choices[platform])
-      ?? preferredSimulator(candidates);
+    const chosen = candidates.find(device => device.deviceId === choices[platform]);
     return chosen ? [{ platform, device: chosen }] : [];
   });
 }
@@ -278,7 +278,9 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
   function chosenFor(platform: Platform) {
     const candidates = selectableFor(platform);
     const selectedId = deviceChoices[platform];
-    return candidates.find(device => device.deviceId === selectedId) ?? preferredSimulator(candidates);
+    return selectedId
+      ? candidates.find(device => device.deviceId === selectedId)
+      : preferredSimulator(candidates);
   }
 
   const selectedViews = selectedPlatforms.map(platform => {
@@ -470,7 +472,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
       const rechecked: SelectedTarget[] = [];
       for (const target of targets) {
         const latest = fresh.devices.find(device => device.deviceId === target.device.deviceId);
-        if (!latest) {
+        if (!latest || latest.platform !== target.platform) {
           unavailable.push(`${platformLabel(target.platform)} 模拟器已离线或断开，请重新启动后重试`);
           continue;
         }
@@ -510,6 +512,10 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     if (!online || working || selectedPlatforms.length === 0 || discovering) return;
     const sourceWorkspace = workspace;
     const selected = selectedPlatforms;
+    const choices = { ...deviceChoices };
+    for (const { platform, device } of readyTargets) choices[platform] = device.deviceId;
+    const awaitingFirstSimulator = selected.filter(platform =>
+      missingSelected.length > 0 && devicesStatus !== "error" && !choices[platform] && simulatorsFor(platform).length === 0);
     setActionError("");
     setInstallStop(undefined);
     setStudioError("");
@@ -523,23 +529,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
           navigate("overview", { workspaceId: result.workspace.workspaceId });
           return;
         }
-        setPhase({ kind: "refreshing" });
-        const fresh = await readFreshState(sourceWorkspace);
-        if (!fresh) return;
-        const nextBusyIds = busyDeviceSet(fresh.runs);
-        const nextChoices = reconcileChoices(deviceChoices, fresh.devices, nextBusyIds);
-        setDeviceChoices(nextChoices);
-        const targets = selectTargets(selected, fresh.devices, nextBusyIds, nextChoices);
-        const absent = selected.filter(platform =>
-          !targets.some(target => target.platform === platform));
-        if (absent.length > 0) {
-          setInstallStop({ installed: missing, simulators: absent });
-          return;
-        }
-        await prepareAndStart(targets, sourceWorkspace);
-        return;
-      }
-      if (devicesStatus === "error" || missingSimulatorPlatforms.length > 0) {
+      } else if (devicesStatus === "error" || missingSimulatorPlatforms.length > 0) {
         await recheckDevices();
         return;
       }
@@ -547,20 +537,25 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
       const fresh = await readFreshState(sourceWorkspace);
       if (!fresh) return;
       const nextBusyIds = busyDeviceSet(fresh.runs);
-      const nextChoices = reconcileChoices(deviceChoices, fresh.devices, nextBusyIds);
-      setDeviceChoices(nextChoices);
-      const unavailable = selected.filter(platform =>
-        selectableSimulators(fresh.devices, platform, nextBusyIds).length === 0);
+      for (const platform of awaitingFirstSimulator) {
+        const first = preferredSimulator(selectableSimulators(fresh.devices, platform, nextBusyIds));
+        if (first) choices[platform] = first.deviceId;
+      }
+      const targets = selectTargets(selected, fresh.devices, nextBusyIds, choices);
+      const unavailable = selected.filter(platform => !targets.some(target => target.platform === platform));
       if (unavailable.length > 0) {
-        setActionError(`${unavailable.map(platform =>
-          simulatorUnavailableMessage(platform, fresh.devices, nextBusyIds)).join("；")}。未提交运行。`);
+        if (missingSelected.length > 0 && unavailable.every(platform => !choices[platform])) {
+          setInstallStop({ installed: missingSelected, simulators: unavailable });
+          return;
+        }
+        const details = unavailable.map(platform =>
+          choices[platform]
+            ? `所选 ${platformLabel(platform)} 模拟器已不可用，请重新选择`
+            : simulatorUnavailableMessage(platform, fresh.devices, nextBusyIds));
+        setActionError(`${details.join("；")}。未提交运行。`);
         return;
       }
-      const targets = selectTargets(selected, fresh.devices, nextBusyIds, nextChoices);
-      if (targets.length !== selected.length) {
-        setActionError("未能为全部所选平台确定可用模拟器，未提交运行。");
-        return;
-      }
+      setDeviceChoices(choices);
       await prepareAndStart(targets, sourceWorkspace);
     } catch (reason) {
       if (stillActive(sourceWorkspace)) {
@@ -653,7 +648,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
               } else if (candidates.length > 0) {
                 status = (
                   <StatusDot
-                    tone={chosen && needsPreparation(chosen) ? "warn" : "ok"}
+                    tone={!chosen || needsPreparation(chosen) ? "warn" : "ok"}
                     label={candidates.length > 1
                       ? `${candidates.length} 台可用`
                       : chosen ? deviceName(chosen) : `${candidates.length} 台可用`}
@@ -698,7 +693,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
                   installed={installed}
                   status={status}
                 >
-                  {candidates.length > 1 ? (
+                  {candidates.length > 1 || (candidates.length > 0 && !chosen) ? (
                     <>
                       <Select
                         aria-label={`${platformLabel(platform)} 模拟器`}
@@ -706,6 +701,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
                         disabled={working}
                         onChange={event => chooseDevice(platform, event.target.value)}
                       >
+                        {!chosen && <option value="" disabled>原模拟器不可用，请重新选择</option>}
                         {candidates.map(device => (
                           <option key={device.deviceId} value={device.deviceId}>
                             {deviceName(device)} · {simulatorStatus(device).label}

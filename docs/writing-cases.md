@@ -300,11 +300,14 @@ await ctx.testInfo.attach('notes', { body: '文本', contentType: 'text/plain' }
 ## 录制与编辑
 
 ```sh
-vilox case record start --device DEVICE_ID [--path cases/new.vilox.ts] [--from-step N]
-vilox case record stop --recording-id RECORDING_ID
+vilox case read --path cases/x.vilox.ts
+vilox case record start --device DEVICE_ID --path cases/x.vilox.ts --expected-version VERSION --from-step 0
+vilox case record stop --recording-id RECORDING_ID [--discard true]
 ```
 
-录制把真实设备操作翻译成 `locator.click()`、`type()` 等调用写入用例文件；`fromStep` 先回放前 N 步再接着录。录完通常要手工编辑：把脆弱的坐标操作换成语义 Locator、补上断言、抽公共 helper。编辑后用 `vilox case check --path cases/x.vilox.ts` 做类型检查与收集验证，`vilox case qualify` 可以无模型连跑两遍验证稳定性。
+用读取结果中的 `version` 替换 `VERSION`。`fromStep` 从 0 开始，回放包含所选步骤，新增操作插在该步之后。省略 `fromStep` 会在已有线性用例末尾追加。新建录制可省略路径自动命名，或传 `--path cases/new.vilox.ts --create-only true`。取消、准备未完成、准备失败或没有新增操作时，停止结果为 `saved: false`，文件保留原文。
+
+录制把设备操作翻译成 `locator.click()`、`type()` 等调用。录完通常要手工编辑，把脆弱的坐标操作换成语义 Locator、补上断言、抽公共 helper。编辑后用 `vilox case check --path cases/x.vilox.ts` 做类型检查与收集验证，`vilox case qualify` 可以无模型连跑两遍验证稳定性。
 
 ## 插件调用
 

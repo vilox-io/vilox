@@ -303,7 +303,7 @@ func Restore(dir string, record Record, result Result) (Record, error) {
 		return Record{}, errors.New("RUN_IMPORT_RESULT_INVALID")
 	}
 	for _, row := range result.Cells {
-		if !Terminal(row.Status) || !slotSelected(record.Plan, row.CaseID, row.DeviceID) {
+		if !Terminal(row.Status) || !record.Plan.HasCell(row.CaseID, row.DeviceID) {
 			return Record{}, errors.New("RUN_CELL_INVALID")
 		}
 	}
@@ -366,13 +366,13 @@ func Open(workspaceRoot, runID string) (*Run, error) {
 			return nil, errors.New("RUN_RESULT_INVALID")
 		}
 		for _, row := range result.Cells {
-			if !slotSelected(record.Plan, row.CaseID, row.DeviceID) {
+			if !record.Plan.HasCell(row.CaseID, row.DeviceID) {
 				return nil, errors.New("RUN_CELL_INVALID")
 			}
 		}
 		run.cells = result.Cells
 		for _, row := range result.Running {
-			if row.Status != StatusRunning || !slotSelected(record.Plan, row.CaseID, row.DeviceID) {
+			if row.Status != StatusRunning || !record.Plan.HasCell(row.CaseID, row.DeviceID) {
 				return nil, errors.New("RUN_CELL_INVALID")
 			}
 		}
@@ -940,7 +940,7 @@ func Matrix(record Record, rows []CellResult) []CellResult {
 	cells := make([]CellResult, 0, len(indexed))
 	for _, item := range record.Cases {
 		for _, device := range record.Devices {
-			if !slotSelected(record.Plan, item.CaseID, device) {
+			if !record.Plan.HasCell(item.CaseID, device) {
 				continue
 			}
 			cell, found := indexed[CellRef{CaseID: item.CaseID, DeviceID: device}]

@@ -34,13 +34,14 @@ const (
 
 type Credential struct {
 	Token  string
+	Origin string
 	Source CredentialSource
 }
 
 type Config struct {
 	Repository  string
 	Branch      string
-	Token       string
+	Credential  Credential
 	HTTPClient  HTTPClient
 	Workspace   WorkspaceStore
 	WorkspaceID string
@@ -56,12 +57,10 @@ type HTTPClient interface {
 }
 
 type Input struct {
-	Kind              Kind
-	EntryID           string
-	Files             []File
-	CommitMessage     string
-	TargetSource      contracts.CatalogSource
-	ForceMergeRequest bool
+	Kind          Kind
+	EntryID       string
+	Files         []File
+	CommitMessage string
 }
 
 type File struct {
@@ -72,11 +71,17 @@ type File struct {
 	lastCommitID string
 }
 
+type Target struct {
+	workspaceID string
+	source      contracts.CatalogSource
+	client      *gitLabClient
+}
+
 type Preview struct {
 	Contract contracts.PublishPreview
-	Files    []File
-	Direct   bool
-	StartSHA string
+	files    []File
+	client   *gitLabClient
+	message  string
 }
 
 type Result struct {
@@ -89,11 +94,9 @@ type StatusReference struct {
 }
 
 type RemoteActionError struct {
-	Action       string
-	Commit       string
-	MergeRequest string
-	Branch       string
-	Err          error
+	Action string
+	Branch string
+	Err    error
 }
 
 func (e *RemoteActionError) Error() string {
@@ -103,12 +106,6 @@ func (e *RemoteActionError) Error() string {
 	detail := e.Action
 	if e.Branch != "" {
 		detail += " on " + e.Branch
-	}
-	if e.Commit != "" {
-		detail += " after commit " + e.Commit
-	}
-	if e.MergeRequest != "" {
-		detail += " for merge request " + e.MergeRequest
 	}
 	return e.Err.Error() + " [" + detail + "]"
 }

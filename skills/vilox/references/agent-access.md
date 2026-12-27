@@ -20,9 +20,11 @@ MCP 的 `workspaceId` 和 `application` 只对本次调用生效。每次都显�
 
 ## 模型、任务与知识
 
-- `model.get` 读模型设置(连接列表 `connections` 和绑定 `bindings`,API key 永不
-  返回,只有 `apiKeySet` 布尔);`model.set` 可更新 `provider`、`baseUrl`、`model`、
-  `apiKey`、`apiKeyEnv`、`reasoning`(`none/minimal/low/medium/high/xhigh/max`)。
+- `model.get` 返回连接列表 `connections`、绑定 `bindings` 和 `revision`。每次 `model.set`
+  必传编辑开始时的 `expectedRevision`（来自 `revision`），冲突后重新读取并核对。
+  新建用 `newConnection: true`，从结果取新 `connectionId`。编辑时只传变更字段。
+  更换 `provider` 或 `baseUrl` 会清空凭据，须为新目标明确指定 `apiKey` 或 `apiKeyEnv`。
+  单改 `model`、`reasoning` 会保留凭据。密钥仅返回 `apiKeySet` 状态。
 - `model.probe` 用当前工作区已保存的连接发公开合成样例,不改设置或绑定。传
   `connectionId`(CLI `vilox model probe --workspace WORKSPACE_ID --connection-id
   CONNECTION_ID`;MCP `vilox_model` 的 `probe`,参数

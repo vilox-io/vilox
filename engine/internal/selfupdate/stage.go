@@ -14,14 +14,11 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/payload"
 )
 
-// Stage downloads a verified release and unpacks it into a checked payload
-// directory under parent/.update-*. The caller publishes that directory with
-// runtimecontrol and removes it afterwards; nothing here touches the running
-// Engine or the active pointer. Any failure removes the partial staging
-// directory, so a daemon killed mid-stage leaves at most one inert
-// .update-* folder that the next Stage overwrites by cleaning up first.
+// Stage owns one private download directory until it returns successfully.
+// Only the caller may remove it afterwards. Other .update-* directories may
+// still be in use by concurrent downloads.
 func Stage(ctx context.Context, release *Release, parent string) (string, error) {
-	if err := cleanStale(parent); err != nil {
+	if err := os.MkdirAll(parent, 0700); err != nil {
 		return "", err
 	}
 	staging, err := os.MkdirTemp(parent, ".update-")
@@ -59,23 +56,6 @@ func Stage(ctx context.Context, release *Release, parent string) (string, error)
 	result := payloadDir
 	staging = ""
 	return result, nil
-}
-
-// cleanStale removes half-finished staging directories of a daemon killed
-// mid-update. Only the .update-* prefix this package creates is touched.
-func cleanStale(parent string) error {
-	entries, err := os.ReadDir(parent)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), ".update-") {
-			if err := os.RemoveAll(filepath.Join(parent, entry.Name())); err != nil {
-				return fmt.Errorf("UPDATE_STAGING_CLEANUP: %v", err)
-			}
-		}
-	}
-	return nil
 }
 
 // unpack extracts a gzipped tar payload into destination. Paths are confined

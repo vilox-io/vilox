@@ -3,76 +3,64 @@ package publish
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 )
 
-func Publish(ctx context.Context, config Config, preview Preview, input Input) (Result, error) {
-	if config.Repository == "" {
-		config.Repository = preview.Contract.TargetSource.Repository
+// Publish uses the client that identified the writer and the bytes checked
+// against the caller's review. Nothing is resolved again after this point.
+func Publish(ctx context.Context, reviewed contracts.PublishPreview, current Preview) (contracts.PublishResult, error) {
+	if !reflect.DeepEqual(reviewed, current.Contract) {
+		return contracts.PublishResult{}, errors.New("PUBLISH_PLAN_STALE")
 	}
-	if config.Branch == "" {
-		config.Branch = preview.Contract.TargetSource.Branch
-	}
-	prepared, err := prepareConfig(ctx, config)
-	if err != nil {
-		return Result{}, err
-	}
-	if !preview.Direct {
-		return publishMergeRequest(ctx, prepared, preview, input)
-	}
-	client, err := newClient(prepared)
-	if err != nil {
-		return Result{}, err
-	}
-	response, err := client.commit(ctx, commitRequest{
-		Branch:        preview.Contract.TargetSource.Branch,
-		CommitMessage: commitMessage(input),
-		Actions:       commitActions(preview.Files),
-	})
-	if err != nil {
-		return Result{}, &RemoteActionError{Action: "PUBLISH_COMMIT_FAILED", Branch: preview.Contract.TargetSource.Branch, Err: err}
-	}
-	return Result{Contract: commitResult(response.ID)}, nil
-}
 
-func publishMergeRequest(ctx context.Context, config Config, preview Preview, input Input) (Result, error) {
-	client, err := newClient(config)
-	if err != nil {
-		return Result{}, err
-	}
-	branchName := "vilox/publish/" + string(input.Kind) + "/" + input.EntryID
-	if err := client.createBranch(ctx, branchName, preview.StartSHA); err != nil {
-		return Result{}, &RemoteActionError{Action: "PUBLISH_BRANCH_FAILED", Branch: branchName, Err: err}
-	}
-	commit, err := client.commit(ctx, commitRequest{
-		Branch:        branchName,
-		CommitMessage: commitMessage(input),
-		Actions:       commitActions(preview.Files),
-	})
-	if err != nil {
-		return Result{}, &RemoteActionError{Action: "PUBLISH_COMMIT_FAILED", Branch: branchName, Err: err}
-	}
-	mr, err := client.createMergeRequest(ctx, mergeRequestRequest{
-		SourceBranch: branchName,
-		TargetBranch: preview.Contract.TargetSource.Branch,
-		Title:        commitMessage(input),
-	})
-	if err != nil {
-		return Result{Contract: contracts.PublishResult{Commit: commit.ID, Status: "draft"}}, &RemoteActionError{
-			Action: "PUBLISH_MERGE_REQUEST_FAILED",
-			Commit: commit.ID,
-			Branch: branchName,
-			Err:    err,
+	client := current.client
+	branch := reviewed.CommitBranch
+	viaMR := reviewed.WriteMode == "merge-request"
+	if viaMR {
+		if err := client.createBranch(ctx, branch, reviewed.BaseCommit); err != nil {
+			return contracts.PublishResult{}, &RemoteActionError{Action: "PUBLISH_BRANCH_FAILED", Branch: branch, Err: err}
 		}
 	}
-	return Result{Contract: contracts.PublishResult{
-		Commit:       commit.ID,
-		MergeRequest: fmt.Sprint(mr.IID),
-		Status:       "draft",
-	}}, nil
+	commit, err := client.commit(ctx, commitRequest{
+		Branch:        branch,
+		CommitMessage: current.message,
+		Actions:       commitActions(current.files),
+	})
+	if err == nil && commit.ID == "" {
+		err = errors.New("PUBLISH_COMMIT_RECEIPT_MISSING")
+	}
+	if err != nil {
+		if viaMR {
+			return contracts.PublishResult{Status: "partial", Branch: branch, FailedAction: "commit", Error: err.Error()}, nil
+		}
+		return contracts.PublishResult{}, &RemoteActionError{Action: "PUBLISH_COMMIT_FAILED", Branch: branch, Err: err}
+	}
+	result := contracts.PublishResult{Commit: commit.ID, Branch: branch, Status: "merged"}
+	if !viaMR {
+		return result, nil
+	}
+	mr, err := client.createMergeRequest(ctx, mergeRequestRequest{
+		SourceBranch: branch,
+		TargetBranch: reviewed.TargetSource.Branch,
+		Title:        current.message,
+	})
+	if err == nil && mr.IID <= 0 {
+		err = errors.New("PUBLISH_MERGE_REQUEST_RECEIPT_MISSING")
+	}
+	if err != nil {
+		result.Status = "partial"
+		result.FailedAction = "mergeRequest"
+		result.Error = err.Error()
+		return result, nil
+	}
+	result.Status = "draft"
+	result.MergeRequest = fmt.Sprint(mr.IID)
+	return result, nil
 }
 
 func commitMessage(input Input) string {
@@ -110,11 +98,4 @@ func commitActions(files []File) []commitAction {
 		out = append(out, entry)
 	}
 	return out
-}
-
-func commitResult(sha string) contracts.PublishResult {
-	if sha == "" {
-		return contracts.PublishResult{}
-	}
-	return contracts.PublishResult{Commit: sha, Status: "merged"}
 }

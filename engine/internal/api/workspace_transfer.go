@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
@@ -131,6 +132,28 @@ func portableSystemDialogs(policy map[string]any) string {
 	return ""
 }
 
+// Installed packages place case.json beside the package entries. A file's
+// Path is relative to the source package, its Target to the installed workspace.
+func workspacePackageManifest(name string) bool {
+	return path.Base(name) == casepkg.ManifestName && strings.HasPrefix(name, "cases/") && strings.Count(name, "/") == 2
+}
+
+func workspacePackageTargets(root, name string) (casepkg.Manifest, error) {
+	manifest, err := casepkg.LoadManifest(filepath.Join(root, filepath.Dir(name)))
+	if err != nil {
+		return casepkg.Manifest{}, err
+	}
+	if path.Join("cases", manifest.ID, casepkg.ManifestName) != name {
+		return casepkg.Manifest{}, fmt.Errorf("WORKSPACE_PACKAGE_ID_MISMATCH: %s", name)
+	}
+	for _, file := range manifest.Files {
+		if !validWorkspaceTransferName(file.Target) {
+			return casepkg.Manifest{}, fmt.Errorf("WORKSPACE_PACKAGE_PATH_INVALID: %s", file.Target)
+		}
+	}
+	return manifest, nil
+}
+
 func collectWorkspaceTransferFiles(root string) ([]workspaceTransferFile, error) {
 	include := map[string]bool{}
 	workspaceRoot, err := os.OpenRoot(root)
@@ -156,12 +179,22 @@ func collectWorkspaceTransferFiles(root string) ([]workspaceTransferFile, error)
 			return nil
 		}
 		relative := filepath.ToSlash(name)
+		if workspacePackageManifest(relative) {
+			manifest, err := workspacePackageTargets(root, relative)
+			if err != nil {
+				return err
+			}
+			include[relative] = true
+			for _, file := range manifest.Files {
+				include[file.Target] = true
+			}
+		}
 		if strings.HasSuffix(relative, ".vilox.ts") || strings.HasPrefix(relative, "mocks/") && (strings.HasSuffix(relative, ".mock.json") || path.Base(relative) == "scenes.json") {
 			include[relative] = true
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		return nil, err
 	}
 	if info, err := os.Stat(filepath.Join(root, "vilox.config.ts")); err == nil && info.Mode().IsRegular() {
@@ -221,7 +254,7 @@ func sensitiveWorkspaceTransferName(name string) bool {
 		}
 	}
 	switch path.Ext(lower) {
-	case ".key", ".p12", ".pfx", ".jks", ".keystore", ".mobileprovision", ".provisionprofile", ".cert", ".cer", ".crt", ".der", ".sig", ".csr", ".p7b", ".p7c", ".p7m", ".p7s":
+	case ".key", ".pem", ".p12", ".pfx", ".jks", ".keystore", ".mobileprovision", ".provisionprofile", ".cert", ".cer", ".crt", ".der", ".sig", ".csr", ".p7b", ".p7c", ".p7m", ".p7s":
 		return true
 	}
 	return false
@@ -293,6 +326,9 @@ func openWorkspaceRegularFile(root, relative string) (*os.File, error) {
 	inside, err := filepath.Rel(root, resolved)
 	if err != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) || filepath.IsAbs(inside) {
 		return nil, fmt.Errorf("WORKSPACE_PATH_ESCAPES_ROOT: %s", relative)
+	}
+	if !validWorkspaceTransferName(filepath.ToSlash(inside)) {
+		return nil, fmt.Errorf("WORKSPACE_EXPORT_PATH_INVALID: %s", relative)
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {
@@ -438,6 +474,22 @@ func importWorkspaceArchive(ctx context.Context, db *store.Store, archive, reque
 	if err := writeImportedWorkspaceFiles(root, entries); err != nil {
 		return contracts.Workspace{}, err
 	}
+	var missing []string
+	for _, item := range manifest.Files {
+		if !workspacePackageManifest(item.Name) {
+			continue
+		}
+		pkg, err := workspacePackageTargets(root, item.Name)
+		if err != nil {
+			return contracts.Workspace{}, err
+		}
+		for _, file := range pkg.Files {
+			if entries[file.Target] == nil {
+				return contracts.Workspace{}, fmt.Errorf("WORKSPACE_IMPORT_FILE_MISSING: %s", file.Target)
+			}
+		}
+		missing = append(missing, pkg.ID)
+	}
 	params := map[string]any{
 		"name":           name,
 		"applications":   manifest.Applications,
@@ -454,6 +506,9 @@ func importWorkspaceArchive(ctx context.Context, db *store.Store, archive, reque
 		return contracts.Workspace{}, err
 	}
 	committed = true
+	// The new workspace has no local catalog selections. Report what must
+	// be bound without persisting the receipt or copying source permissions.
+	workspace.MissingCaseBindings = missing
 	return workspace, nil
 }
 
@@ -474,10 +529,9 @@ func readWorkspaceTransferManifest(reader *zip.ReadCloser) (workspaceTransferMan
 		}
 		decoder := json.NewDecoder(bytes.NewReader(data))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&manifest); err != nil {
+		if err := decoder.Decode(&manifest); err != nil || decoder.Decode(new(any)) != io.EOF {
 			return manifest, errors.New("WORKSPACE_IMPORT_MANIFEST_INVALID")
 		}
-		break
 	}
 	if !seen || manifest.SchemaVersion != 1 {
 		return manifest, errors.New("WORKSPACE_IMPORT_MANIFEST_INVALID")
@@ -506,27 +560,27 @@ func validateWorkspaceTransferContents(reader *zip.ReadCloser, manifest workspac
 	}
 	contents := map[string]*zip.File{}
 	for _, file := range reader.File {
-		clean := path.Clean(file.Name)
-		if clean == workspaceTransferManifest {
+		name := file.Name
+		if name == workspaceTransferManifest {
 			continue
 		}
 		if file.FileInfo().IsDir() {
 			continue
 		}
-		if file.Mode()&os.ModeSymlink != 0 || file.Mode()&os.ModeType != 0 || !validWorkspaceTransferName(clean) {
+		if file.Mode()&os.ModeSymlink != 0 || file.Mode()&os.ModeType != 0 || !validWorkspaceTransferName(name) {
 			return nil, errors.New("WORKSPACE_IMPORT_PATH_INVALID")
 		}
-		item, exists := expected[clean]
+		item, exists := expected[name]
 		if !exists {
 			return nil, errors.New("WORKSPACE_IMPORT_UNEXPECTED_FILE")
 		}
 		if uint64(item.Size) != file.UncompressedSize64 {
 			return nil, errors.New("WORKSPACE_IMPORT_SIZE_MISMATCH")
 		}
-		if _, exists := contents[clean]; exists {
+		if _, exists := contents[name]; exists {
 			return nil, errors.New("WORKSPACE_IMPORT_UNEXPECTED_FILE")
 		}
-		contents[clean] = file
+		contents[name] = file
 	}
 	for name := range expected {
 		if _, exists := contents[name]; !exists {
@@ -540,7 +594,7 @@ func validWorkspaceTransferName(name string) bool {
 	if name == "" || name == "." || path.IsAbs(name) || !filepath.IsLocal(filepath.FromSlash(name)) || strings.Contains(name, `\`) {
 		return false
 	}
-	if path.Clean(name) != name {
+	if path.Clean(name) != name || name == workspaceTransferManifest || sensitiveWorkspaceTransferName(name) {
 		return false
 	}
 	segments := strings.Split(name, "/")

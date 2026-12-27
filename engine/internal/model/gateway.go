@@ -9,6 +9,7 @@ import (
 	"github.com/vilox-io/vilox-device/errs"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/evidence"
+	"github.com/vilox-io/vilox/engine/internal/redact"
 	"github.com/vilox-io/vilox/engine/internal/store"
 	"net/http"
 	"strings"
@@ -68,6 +69,9 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 	}
 	if len(refs) == 0 {
 		return nil, errors.New("MODEL_EVIDENCE_EMPTY")
+	}
+	if redact.SensitiveText(goal) {
+		return nil, errors.New("AGENT_CHECK_EXPECTATION_SENSITIVE: 视觉预期含敏感内容，请改用公开测试值再送审")
 	}
 	ctx = context.WithValue(ctx, capabilityKey{}, VisionCapability)
 	images := []string{}
@@ -203,62 +207,78 @@ func (g *Gateway) reviewDecision(ctx context.Context, workspace, owner string, c
 			"additionalProperties": false,
 		},
 	}
-	out, e := g.call(ctx, workspace, owner, c, format, schemaHint, prompt, images, suppliedRefs)
-	if e != nil {
-		return nil, e
+	var decision map[string]any
+	format.decode = func(raw []byte) error {
+		var err error
+		decision, err = decodeReview(raw, suppliedRefs, requiredRefs)
+		return err
 	}
+	_, err := g.call(ctx, workspace, owner, c, format, schemaHint, prompt, images, suppliedRefs)
+	if err != nil {
+		return nil, err
+	}
+	return decision, nil
+}
+
+// Only this projection reaches the event store and the assertion detail.
+// Providers can return extra fields even when the wire schema forbids them.
+func decodeReview(raw []byte, suppliedRefs, requiredRefs []string) (map[string]any, error) {
 	var value map[string]any
-	if json.Unmarshal(out, &value) != nil {
-		return nil, errors.New("MODEL_OUTPUT_INVALID")
+	if json.Unmarshal(raw, &value) != nil {
+		return nil, errModelOutputInvalid
 	}
 	status, _ := value["status"].(string)
 	if status != "pass" && status != "fail" && status != "unverified" {
-		return nil, errors.New("MODEL_OUTPUT_INVALID")
+		return nil, errModelOutputInvalid
 	}
-	explanation, _ := value["publicExplanation"].(string)
-	runes := []rune(explanation)
-	if len(runes) > 300 {
-		value["publicExplanation"] = string(runes[:300])
-	}
-	allowedRefs := map[string]bool{}
-	for _, id := range suppliedRefs {
-		allowedRefs[id] = true
-	}
-	citedRefs := map[string]bool{}
-	if rawCited, present := value["evidenceRefs"]; present {
-		cited, ok := rawCited.([]any)
+	explanation := ""
+	if field, present := value["publicExplanation"]; present {
+		text, ok := field.(string)
 		if !ok {
-			return nil, errors.New("MODEL_OUTPUT_INVALID")
+			return nil, errModelOutputInvalid
 		}
-		for _, ref := range cited {
-			text, ok := ref.(string)
-			if !ok || text == "" {
-				return nil, errors.New("MODEL_OUTPUT_INVALID")
+		runes := []rune(redact.RedactText(text))
+		explanation = string(runes[:min(len(runes), 300)])
+	}
+	allowed := map[string]bool{}
+	for _, id := range suppliedRefs {
+		allowed[id] = true
+	}
+	cited := map[string]bool{}
+	refs := []string{}
+	if field, present := value["evidenceRefs"]; present {
+		items, ok := field.([]any)
+		if !ok {
+			return nil, errModelOutputInvalid
+		}
+		for _, item := range items {
+			id, ok := item.(string)
+			if !ok || id == "" {
+				return nil, errModelOutputInvalid
 			}
-			if !allowedRefs[text] {
+			if !allowed[id] {
 				return nil, errors.New("MODEL_EVIDENCE_REF_OUT_OF_SCOPE")
 			}
-			citedRefs[text] = true
+			if !cited[id] {
+				refs = append(refs, id)
+				cited[id] = true
+			}
 		}
 	}
-	if status == "pass" || status == "fail" {
-		missing := false
+	if status != "unverified" {
 		for _, id := range requiredRefs {
-			if !citedRefs[id] {
-				missing = true
-				break
+			if cited[id] {
+				continue
 			}
-		}
-		if missing {
-			value["status"] = "unverified"
+			status = "unverified"
+			explanation = "Unverified: pass or fail requires citing every required supplied evidence ref."
 			if len(requiredRefs) == 1 {
-				value["publicExplanation"] = "Unverified: pass or fail requires citing the supplied evidence ref."
-			} else {
-				value["publicExplanation"] = "Unverified: pass or fail requires citing every required supplied evidence ref."
+				explanation = "Unverified: pass or fail requires citing the supplied evidence ref."
 			}
+			break
 		}
 	}
-	return value, nil
+	return map[string]any{"status": status, "publicExplanation": explanation, "evidenceRefs": refs}, nil
 }
 
 type callRecorderKey struct{}
@@ -307,7 +327,7 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 		record := map[string]any{
 			"startedAt":    started.UTC().Format(time.RFC3339Nano),
 			"connectionId": c.ConnectionID, "provider": c.Provider, "protocol": c.Protocol,
-			"model": recordModel, "capability": capability, "durationMs": time.Since(started).Milliseconds(),
+			"model": redact.RedactText(recordModel), "capability": capability, "durationMs": time.Since(started).Milliseconds(),
 			"requestedReasoningEffort": c.ReasoningEffort,
 		}
 		if credential.reference != "" {
