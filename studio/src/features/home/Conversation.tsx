@@ -105,6 +105,7 @@ const METHOD_LABEL: Record<string, string> = {
   "run.list": "列出运行",
   "run.cancel": "取消运行",
   "run.triage": "分析运行",
+  "run.quality": "查看版本趋势与用例资产",
   "run.impact": "预览精准回归",
   "run.diagnose": "检查运行与失败分组",
   "capture.start": "开始抓包",

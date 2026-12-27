@@ -17,6 +17,7 @@ import type { ApplicationRun } from "../StudioContext";
 import { deviceSummaryLine } from "../device-display";
 import { Badge, Button, Dialog, EmptyState, SegmentedControl, Skeleton } from "../ui";
 import { RunStatusBadge } from "./LiveRun";
+import { RunQuality, type QualityWorkspace } from "./RunQuality";
 import "./RunTrends.css";
 
 const batchSize = 5;
@@ -550,12 +551,15 @@ function TrendRowView({
   );
 }
 
-export function RunTrends({ onClose, runs, appOptions, onOpenCell }: {
+export function RunTrends({ onClose, runs, appOptions, onOpenCell, onOpenRun, workspaces = [] }: {
   onClose: () => void;
   runs: ApplicationRun[];
   appOptions: TrendAppOption[];
   onOpenCell: OpenTrendCell;
+  onOpenRun?: (workspaceId: string, runId: string) => void;
+  workspaces?: readonly QualityWorkspace[];
 }) {
+  const [view, setView] = useState<"cases" | "quality">(runs.length ? "cases" : "quality");
   const [details, setDetails] = useState<Record<string, Detail>>({});
   const [limit, setLimit] = useState(batchSize);
   const [visibleRows, setVisibleRows] = useState(24);
@@ -625,10 +629,38 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell }: {
   const filtered = (mode === "attention" ? attention : rows).filter(row => !reason ||
     row.segments.some(segment => segment.some(item => isFailureStatus(item.cell.status) && reasonLabel(item.cell.reason) === reason)));
   const devices = scoped.flatMap(entry => "value" in entry ? entry.value.run.snapshot?.devices ?? [] : []);
+  const workspaceOptions = useMemo(() => {
+    const seen = new Set(workspaces.map(item => item.workspaceId));
+    const options: QualityWorkspace[] = [...workspaces];
+    for (const run of runs) {
+      if (!seen.has(run.workspaceId)) {
+        seen.add(run.workspaceId);
+        options.push({ workspaceId: run.workspaceId });
+      }
+    }
+    return options;
+  }, [workspaces, runs]);
 
   return (
     <Dialog open onClose={onClose} title="历史质量趋势">
       <div className="rt-panel">
+        <SegmentedControl
+          ariaLabel="趋势视图"
+          value={view}
+          onChange={id => setView(id as "cases" | "quality")}
+          items={[
+            { id: "cases", label: "用例趋势" },
+            { id: "quality", label: "版本与资产" },
+          ]}
+        />
+        {view === "quality" ? (
+          <RunQuality
+            workspaces={workspaceOptions}
+            defaultWorkspaceId={runs[0]?.workspaceId}
+            onOpenRun={onOpenRun}
+          />
+        ) : (
+          <>
         <div className="rt-toolbar">
           <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "var(--s2)", minWidth: 0 }}>
             <SegmentedControl ariaLabel="趋势范围" value={mode} onChange={setMode} items={[
@@ -687,6 +719,8 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell }: {
           <Button variant="secondary" disabled={!!pendingIds} onClick={() => setLimit(count => count + batchSize)}>
             读取更早的运行
           </Button>
+        )}
+          </>
         )}
       </div>
     </Dialog>
