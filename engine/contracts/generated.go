@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "b34385fbc5629ea0affdcb18ee3c7e7005086c6796b7b2a57be87cc009294c9a"
+const SchemaHash = "557cb8c1c1dc6573d2dee3856174bc8fee05e12e5dd6ed86bcce245be615240f"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1449,6 +1449,14 @@ type HostRouteFlowSource struct {
 	ConnectionID   string `json:"connectionId"`
 	SourceStrength string `json:"sourceStrength"`
 }
+type ImpactItem struct {
+	CaseID   string   `json:"caseId"`
+	DeviceID string   `json:"deviceId"`
+	Title    string   `json:"title"`
+	Selected bool     `json:"selected"`
+	Reasons  []string `json:"reasons"`
+	Paths    []string `json:"paths"`
+}
 type InputComparison struct {
 	Source       string   `json:"source"`
 	Dependencies string   `json:"dependencies"`
@@ -2317,6 +2325,16 @@ type RunFlowCell struct {
 	DeviceID string `json:"deviceId"`
 	Attempt  int64  `json:"attempt"`
 }
+type RunImpact struct {
+	RunID     string       `json:"runId"`
+	Items     []ImpactItem `json:"items"`
+	Cases     []string     `json:"cases"`
+	DeviceIDs []string     `json:"deviceIds"`
+	Cells     []RunCellRef `json:"cells"`
+	AppID     string       `json:"appId"`
+	App       RunApp       `json:"app"`
+	Scene     string       `json:"scene"`
+}
 type RunPlan struct {
 	Kind        string               `json:"kind"`
 	Order       string               `json:"order,omitempty,omitzero"`
@@ -2819,4 +2837,5 @@ var Methods = map[string]MethodInfo{
 	"workspace.setDataScope": {"control.manual", true, true, "required", "workspace set-data-scope", "", "", "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.", "rpc", false},
 	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 	"run.diagnose":           {"view", false, false, "optional", "run diagnose", "vilox_run", "view", "Compare frozen case inputs with the workspace and group unresolved matrix cells by observed failure signals. The first member is representative. Use run.triage for its evidence. Groups do not establish common causes.", "rpc", false},
+	"run.impact":             {"view", false, false, "required", "run impact", "vilox_run", "view", "Evaluate current TypeScript tests against the frozen run and preview affected cells on its devices. Pass nonempty cases, deviceIds and cells with the app settings to run.preflight before run.start. This preview never dispatches a run.", "rpc", false},
 }
