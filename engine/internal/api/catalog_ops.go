@@ -19,6 +19,8 @@ func (s *workspaceCatalog) dispatchCatalog(ctx context.Context, r contracts.APIR
 		return s.catalogList(ctx, r)
 	case "catalog.sources":
 		return s.catalogSources(ctx, r)
+	case "catalog.source.preview":
+		return s.catalogSourcePreview(ctx, r)
 	case "catalog.source.add":
 		return s.catalogSourceAdd(ctx, r)
 	case "catalog.source.remove":

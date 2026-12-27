@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "724c32c4a145db51f73d514cc458582c66f3e9e01a3f688ad1489f00214d9799"
+const SchemaHash = "794271238b58de071d2fb335fac84d38b8cf8c8d98192e67b19e31e15bdfbfaf"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1077,6 +1077,13 @@ type CatalogSourceInfo struct {
 	Error      string                 `json:"error,omitempty,omitzero"`
 	Problems   []CatalogSourceProblem `json:"problems,omitempty,omitzero"`
 	Publishes  []string               `json:"publishes,omitempty,omitzero"`
+}
+type CatalogSourcePreview struct {
+	Source    CatalogSourceInfo `json:"source"`
+	Plugins   int64             `json:"plugins"`
+	Cases     int64             `json:"cases"`
+	Resources int64             `json:"resources"`
+	Replaces  bool              `json:"replaces"`
 }
 type CatalogSourceProblem struct {
 	EntryID string `json:"entryId,omitempty,omitzero"`
@@ -2871,4 +2878,5 @@ var Methods = map[string]MethodInfo{
 	"run.diagnose":           {"view", false, false, "optional", "run diagnose", "vilox_run", "view", "Compare frozen case inputs with the workspace and group unresolved matrix cells by observed failure signals. The first member is representative. Use run.triage for its evidence. Groups do not establish common causes.", "rpc", false},
 	"run.impact":             {"view", false, false, "required", "run impact", "vilox_run", "view", "Evaluate current TypeScript tests against the frozen run and preview affected cells on its devices. Pass nonempty cases, deviceIds and cells with the app settings to run.preflight before run.start. This preview never dispatches a run.", "rpc", false},
 	"run.quality":            {"view", false, false, "required", "run quality", "vilox_run", "view", "Review recent version trends and case assets in a workspace. Build and commit are declared values. Unknown versions stay separate. Incomplete evidence is a separate count. Use run.get or run.impact on a representative run.", "rpc", false},
+	"catalog.source.preview": {"view", false, false, "required", "catalog source preview", "vilox_catalog", "view", "Fetch the proposed Git source into the local catalog cache and inspect its revision, valid entries and problems without saving configuration or installing packages.", "rpc", false},
 }
