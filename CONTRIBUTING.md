@@ -44,16 +44,22 @@ To build and check Engine, Worker and Studio together, run from the root
 with Go, Node, npm and Python installed.
 
 ```sh
-make engine worker studio
+make engine studio
+(cd worker && npm ci)
 make check
 git diff --check
 ```
 
+With both npm dependency trees installed, `make regression` builds Worker,
+runs every Engine module test package with `GOWORK=off`, then runs the Studio
+Node tests. Both `make check` and PR CI use this target. Worker collection,
+archive staging and replay use temporary workspaces and synthetic case data.
+
 ## Verify device behavior
 
 For Engine or device changes, [build the candidate](README.md#build-from-source)
-on an Apple silicon Mac with all three mobile toolchains and the pinned scrcpy
-server. The standard build contains the Runtime without an example workspace.
+on an Apple silicon Mac using the signed Device Runtime pinned by `engine/go.mod`.
+For a local executor build, follow [Device integration](docs/device-integration.md). The standard build contains the Runtime without an example workspace.
 Run the separate `vilox-lab` checkout against that candidate; Lab is versioned
 and released from its own repository.
 

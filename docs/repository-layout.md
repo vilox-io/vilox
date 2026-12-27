@@ -10,6 +10,7 @@ are intentionally present; generated release payloads are built elsewhere.
 | `skills/vilox/` | The `$vilox` skill and its references. The package manifest points here. |
 | `AGENTS.md` | Repository rules for contributors using an AI coding host. It is not loaded by the Vilox runtime. |
 | `CLAUDE.md` | Claude Code entry that points at `AGENTS.md`; no product code depends on it. |
+| `sdk/`, `go.mod` | Public Go plugin SDK and root module. |
 | `engine/` | Go Engine, CLI, MCP server, and shared contracts. |
 | `worker/` | `@vilox/test` TypeScript case runtime. |
 | `studio/` | Browser-based Studio frontend. |

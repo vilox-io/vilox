@@ -1,6 +1,6 @@
 # Generated Vilox operation catalog
 
-Source: `contracts/schema.json`. MCP names identify canonical tools. Empty entries are internal or served by a local lifecycle command.
+Source: `contracts/schema.json`. MCP names identify canonical tools. A dash means the method has no mapping in that column. For example, Studio handles local input, and operator approvals are excluded from MCP.
 
 | Engine method | CLI | MCP | MCP policy | Workspace | Scope |
 |---|---|---|---|---|---|

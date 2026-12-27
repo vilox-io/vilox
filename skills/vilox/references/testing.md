@@ -1,7 +1,7 @@
 # 用例与运行
 
-用例是工作区里的 `cases/**/*.vilox.ts`,沿用 `@vilox/test`。`requires` 是可选的
-说明字段,不做运行校验。写给用户看的断言应来自需求、已有测试结论或用户口述;
+用例是工作区内的 `*.vilox.ts` 文件，通常放在 `cases/`,沿用 `@vilox/test`。`requires` 是可选的
+说明字段。Engine 会据其中的 `network` 声明准备批次代理。写给用户看的断言应来自需求、已有测试结论或用户口述;
 代码只用于入口、选择器和 Mock 目标。
 
 ```sh
@@ -40,7 +40,7 @@ vilox run get --run-id RUN_ID
 ```
 
 `run.start` 的 `cases` 是工作区相对路径,可追加 `#testName` 只跑文件中的一个
-测试;`deviceIds` 每台设备每用例运行一格。可选 `repeat`、`scene`(运行期间激活的
+测试;`deviceIds` 默认每台设备每用例运行一格，传 `cells` 可限定具体配对。可选 `repeat`、`scene`(运行期间激活的
 Mock 场景)、`project`、`app`。返回 `{runId}`;CLI 加 `--wait` 会等到运行结束再输出。
 
 用 `run.get.matrix` 统计用例与设备组成的结果格。`result.cells` 保存每次执行，
@@ -55,7 +55,7 @@ Mock 场景)、`project`、`app`。返回 `{runId}`;CLI 加 `--wait` 会等到�
 
 - `vilox run cancel --run-id RUN_ID` 取消运行。
 - `vilox run rerun --run-id RUN_ID` 创建新运行，默认复跑失败、不稳定、无法判定（`unverified`）、阻塞和中断格。
-  可以用 `--cells` 指定格。
+  可以用 `--cells` 指定格。默认 `--mode reproduce` 使用冻结输入，验证修改后的源码时使用 `--mode current`。
 - `vilox run quality --limit 30` 按工作区查看声明版本、缺证和用例输入变化。只在能核对构建和覆盖范围时比较趋势。
 - `vilox run impact --run-id RUN_ID` 收集当前工作区用例并预览受影响格。核对新增、已删除和未知项。只在有选中格时把同一组 cases、deviceIds、cells 和应用及场景参数交给预检与执行。
 - `vilox run diagnose --run-id RUN_ID` 检查已结束运行的输入变化和待排查分组。先核实每组代表格的证据，保留缺证和未验证状态。

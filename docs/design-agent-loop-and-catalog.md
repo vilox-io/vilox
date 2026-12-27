@@ -6,7 +6,7 @@
 
 ### Agent loop：采用 `agent.*` 命名，已完整实现
 
-最终契约方法（已进 `contracts/schema.json` 并生成）：`agent.create` / `agent.get` / `agent.list` / `agent.message` / `agent.step` / `agent.approve` / `agent.cancel`。MCP 映射为 `vilox_agent`。
+当前方法和 MCP 映射见[操作目录](../contracts/generated/operations.md)。`vilox_agent` 提供会话管理、探索、草稿和证据读取。操作员通过 Studio 或本机 CLI 审批，通过 Studio 填写会话所需的本机输入。
 
 若同一页有多个受保护输入框，调用方可以在固定设备和应用的 `liveOnly` 会话中声明字段用途。例如，任务为“填写账号和密码”时，可在 `agent.create` 中提供以下参数片段。
 
@@ -29,7 +29,7 @@
 - 不新增 `session.events`：复用 `engine.events`，事件 data 携带 `sessionId` 与 `status`（见 `agentloop.Service.put`）。
 - 确认粒度：高风险写入先对单次操作授权；只读观察不逐次审批。`agent.approve` 必须带上 `sessionId`、当前 `approvalId` 和布尔值 `approved`。同意插件操作时，Engine 按确认时的插件版本和参数执行。
 - `agent.cancel` 只停 loop，不级联取消它已发起的 run；取消运行走 `run.cancel` 显式操作。
-- approve 的人类闸门语义依赖部署拓扑：operator socket 是同用户 Unix socket，UI 的批准动作就是人类操作；autonomous agent 走 MCP 时 `vilox_agent` 的 `agent.approve` 在 scope 上属 `run`，是否收紧为 human-only 留待真实多宿主场景再评估。
+- `agent.approve` 要求本机操作员身份。MCP 不暴露审批和代填入口。等待批准时核对当前请求，已消费或已失效的批准不能再次使用。
 
 本机调用方可在某个已命名字段的最后一次 `agent.localInput` 中传入 `finalForField: true`。只有动作成功，Engine 才会在当前用户轮次内停止为该字段请求输入。其他字段和下一轮任务仍可正常填写。这个标记只说明本轮输入已用完，提交结果仍需依据新观察核验。
 
@@ -46,7 +46,6 @@
 
 旧插件商店的浏览、源聚合、更新检查与升级 RPC 均已删除；当前 plugin 域保留的方法全部有 contract 背书。
 
-## 遗留待办（未拍板/未实现）
+## 会话和证据
 
-1. 首页 UI adapter：`HomeSessionAdapter` 已对接 `agent.*`（见 `studio/src/features/home/agentAdapter.ts`）；真实多宿主场景仍需验收。
-2. evidence 目前为进程内 transient 存储，Engine 重启后 agent 会话中的证据引用可能失效；持久化方案待设计。
+Studio 的 `HomeSessionAdapter` 对接 `agent.*`。探索中的截图、界面树和 DOM 快照由 `PutDurable` 保存。读取时向 `agent.evidence` 提供工作区、会话和证据 ID，Engine 核对会话引用和工作区归属。

@@ -4,7 +4,7 @@
   "nativeSchemaHash": "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441",
   "nativeProtocolVersion": "2.0.0",
   "files": {
-    "contracts/generated/operations.md": "7740df4eeca3b190a4afacb522005258884b3a769e1da9ac08d3e4d8117476dc",
+    "contracts/generated/operations.md": "418f44e6e5eedbc3da1dca5a47ead83cb2932cf6f1497ffd54ad9bf63dd67ba7",
     "sdk/types/generated.go": "9362a979cd107cb97ef9f30c8a7e22049089a5d55d17ef987e19d81e0f9f6c9a",
     "engine/contracts/generated.go": "e0093bd4dfbf71180848976bea630e69a610032032649abedf7bea0ea1f1eede",
     "engine/contracts/schema.json": "794271238b58de071d2fb335fac84d38b8cf8c8d98192e67b19e31e15bdfbfaf",

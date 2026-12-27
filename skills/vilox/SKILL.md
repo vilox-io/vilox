@@ -16,8 +16,8 @@ description: 使用 Vilox 执行 Android、iOS、HarmonyOS 的移动研发验证
 
 ## 路由与确认
 
-- 首页会话或外部宿主需要移动验证时，先用 `workspace.list`、`device.list` 和 `plugin.list` 确认上下文，再选择 `task.plan`、`run.start`、`case.*`、`capture.*` 等具体方法。
-- 插件能力通过 `plugin.invoke`（或 CLI 的 `vilox <namespace> <action>`）调用；插件声明了 `requires.env` 时，凭据从工作区环境变量注入，不要要求用户在每次调用时重复输入。
+- 首页会话或外部宿主需要移动验证时，每次 MCP 调用显式传入所需的工作区和应用。先用 `workspace.list`、`device.list` 和 `plugin.list` 确认上下文，再选择 `task.plan`、`run.start`、`case.*`、`capture.*` 等具体方法。
+- 添加扩展源前可用 `catalog.source.preview` 检查提交、条目和问题。插件能力通过 `plugin.invoke`（或 CLI 的 `vilox <namespace> <action>`）调用；插件声明了 `requires.env` 时，凭据从工作区环境变量注入，不要要求用户在每次调用时重复输入。
 - 安装/卸载 App、安装证书、准备设备、覆盖用例、安装/更新/启用插件等高风险动作，先给用户看计划并等待明确确认。不要自动执行未确认的动作。
 - 开发主循环归 Codex/Pi；Vilox 只提供设备、用例、网络、运行和证据能力。
 

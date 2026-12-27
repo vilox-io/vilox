@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide covers Vilox 0.6.3. Check your installed version with `vilox version` and use the
+This guide covers Vilox 0.6.4. Check your installed version with `vilox version` and use the
 matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
@@ -244,6 +244,8 @@ The **扩展** (Extensions) page in Studio has four tabs, **插件** (Plugins), 
 - Default publishing targets are stored per workspace. `catalog.caseSource.get/set` (CLI: `vilox catalog case-source get/set`) only reads and writes the current workspace's default target. You can set or clear it under **扩展 → 来源 → 用例发布** (Extensions → Sources → Case publishing). It does not control discovery or installation. When publishing a case, you can explicitly choose any other source in the current workspace that allows case publishing.
 
 The same setup is available through the CLI. The `--kind repository` source below scans plugins, cases, and resources in one repository or local path. Replace `WORKSPACE_ID` with the target workspace's `workspaceId` from `vilox workspace list`. The command only modifies that workspace and does not change its default publishing target.
+
+Before saving, use `vilox catalog source preview` with the same arguments as `catalog source add` to inspect the commit, entry counts and scan problems.
 
 ```sh
 vilox catalog source add --workspace WORKSPACE_ID \

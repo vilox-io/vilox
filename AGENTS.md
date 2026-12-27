@@ -6,8 +6,8 @@
 ## 产品是什么
 
 - Vilox 是通用移动端测试平台，将来开源。换任何 App 都要能跑，要求快、准、稳、可信。平台专属能力只以外部插件接入，底座代码不得包含任何单一被测方的业务逻辑。
-- 组成：Engine（Go，单机单进程）、三端设备执行器（`device/`）、Worker（`@vilox/test` 用例运行时）、Studio（浏览器网页 UI）、CLI 与 MCP、插件。
-- CLI 和 MCP 与 Engine 方法一一对应，输出 JSON，不做交互式确认。AI 通过它们使用 Vilox，所以接口名、字段、错误码要能直接读懂，不能留已删机制的字段。
+- 组成：Engine（Go，单机单进程）、三端设备执行器（独立仓库 `vilox-device`，由 `engine/go.mod` 固定版本）、Worker（`@vilox/test` 用例运行时）、Studio（浏览器网页 UI）、CLI 与 MCP、插件。
+- CLI 和 MCP 按契约暴露 Engine 方法，输出 JSON。审批由操作员在 Studio 或本机 CLI 完成，会话代填在 Studio 完成，MCP 可用范围见 `contracts/generated/operations.md`。AI 通过它们使用 Vilox，所以接口名、字段、错误码要能直接读懂，不能留已删机制的字段。
 - Vilox 只有一套产品、插件和 skill 身份：不再区分 Vilox Test / Vilox Dev；开发和测试都通过同一套 Vilox 能力完成。
 - 首页会话是 Vilox 的移动验证任务执行 loop，不是通用 coding agent。项目代码仍由 Codex/Pi 等外部 agent 负责；loop 只调用 Vilox 能力，高风险动作必须等用户确认。
 - 插件市场当前是目录源、安装/更新检测和凭据注入，不是完整商城。业务平台能力通过插件提供，底座和 `$vilox` skill 不内嵌需求管理、知识库、CI、代码托管等具体实现。
@@ -25,7 +25,7 @@
 ## 抓包
 
 - 只用系统代理加 Vilox CA。没有设备端 VPN，没有 Mac 系统扩展，也不依赖被测 App 内置的调试工具。
-- Android 由 Engine 自动设置代理并做反向转发。鸿蒙模拟器在 WLAN 代理里填 `127.0.0.1:9102`。真机填 Mac 局域网 IP 加端口。
+- Android 由 Engine 自动设置系统代理。鸿蒙模拟器通过 hdc 反向映射，鸿蒙真机和 iPhone 通过 Mac 局域网地址连接。Engine 自动设置 WLAN 代理，每台设备的地址和端口见 `device.list` 的 `proxy`。
 - 抓包范围由工作区配置具体 URL，启用的 Mock 规则也可指定目标。未命中的域名透传；HTTPS 在解密后按 URL 筛选，因此同域名的其他路径也会使用 Vilox CA，但不记录。
 - iOS 模拟器：运行或手动开始抓包期间 Engine 临时把 Mac 系统代理指向自己，其他流量转给原来的代理（例如 Clash），结束后恢复原值。运行中系统代理被别的程序改走，报 `MAC_PROXY_TAKEN_OVER`，不抢回。
 - Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。
@@ -48,14 +48,11 @@
 
 ## 改动流程
 
-- 改契约：只改 `contracts/*.schema.json`，再运行 `python3 contracts/generate.py`。改了 `device/` 的源码也要重新生成（生成物里有源码哈希）。提交前单独运行 `python3 contracts/generate.py --check` 并确认退出码为 0，不要接管道。
-- 改了鸿蒙 uitest 源码：运行 `python3 scripts/build-harmony.py --bridge-only`，把两个 `.so` 一起提交。
+- 产品契约源为 `contracts/schema.json`。修改契约或升级 Device 依赖后运行 `python3 contracts/generate.py`。提交前单独运行 `python3 contracts/generate.py --check` 并确认退出码为 0，不要接管道。
+- 三端执行器、原生契约和鸿蒙 UiTest 桥在 `vilox-device` 仓构建，遵循该仓规则。产品仓按 [Device 集成说明](docs/device-integration.md) 同步 Go 模块与签名 Runtime。
 - 检查命令：
-  - Go：在 `engine/` 下 `gofmt -l ./internal ./cmd`、`go build ./...`、`go vet ./...`
-  - Worker、Studio 前端：`npm run -s check`
-  - Android：`device/android` 下用 login shell 跑 `gradle :app:assembleDebug`
-  - 鸿蒙：`python3 scripts/build-harmony.py --target default` 和 `--target ohosTest`
-  - iOS：`xcodebuild … build-for-testing`
+  - Go：在 `engine/` 下 `gofmt -l ./internal ./cmd`，在仓库根和 `engine/` 分别执行 `GOWORK=off go build ./...`、`GOWORK=off go vet ./...`。
+  - Worker、Studio 前端：各自运行 `npm run -s check`。安装两端依赖后，在仓库根执行 `make regression`，先构建 Worker，再运行 Engine 与 Studio 回归检查。
 - 改了 Engine 或设备端，必须重新打包安装（见 `packaging/upgrade.md`），再对设备重新 `vilox device prepare`，然后上设备跑用例。
 - 汇报时分清四件事：编译通过、构建出包、安装成功、设备上用例通过。设备结果要写 runId。
 
