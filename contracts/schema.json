@@ -17349,6 +17349,37 @@
     "unavailable"
    ],
    "additionalProperties": false
+  },
+  "CatalogSourcePreview": {
+   "type": "object",
+   "properties": {
+    "source": {
+     "$ref": "#/$defs/CatalogSourceInfo"
+    },
+    "plugins": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "cases": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "resources": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "replaces": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "source",
+    "plugins",
+    "cases",
+    "resources",
+    "replaces"
+   ],
+   "additionalProperties": false
   }
  },
  "x-methods": {
@@ -22311,6 +22342,69 @@
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/RunQuality"
+   }
+  },
+  "catalog.source.preview": {
+   "scope": "view",
+   "mutates": false,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "sourceId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Stable identifier. Defaults to the repository name."
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "repository",
+       "plugin",
+       "case",
+       "resource"
+      ],
+      "description": "Default repository scans plugins, cases and assets together. Specify a single kind for a dedicated directory."
+     },
+     "repository": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Git repository URL or local path to clone the catalog from."
+     },
+     "ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Branch or ref to track. Defaults to main."
+     },
+     "name": {
+      "type": "string",
+      "description": "Display name. Defaults to sourceId."
+     },
+     "directory": {
+      "type": "string",
+      "description": "Repository root for discovery, or the directory containing entries for a single kind."
+     },
+     "publish": {
+      "type": "string",
+      "enum": [
+       "gitlab",
+       "gitlab-mr"
+      ],
+      "description": "Publish mode. gitlab pushes directly when allowed; gitlab-mr always opens a merge request. Omit for a read-only source."
+     }
+    },
+    "required": [
+     "repository"
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "required",
+   "cli": "catalog source preview",
+   "mcp": "vilox_catalog",
+   "description": "Fetch the proposed Git source into the local catalog cache and inspect its revision, valid entries and problems without saving configuration or installing packages.",
+   "mcpPolicy": "view",
+   "result": {
+    "$ref": "#/$defs/CatalogSourcePreview"
    }
   }
  },

@@ -20,7 +20,7 @@
 安装器需要 **OpenSSL 3** 或更新版本，先在 `PATH` 中查找，再探测 Homebrew 的 `openssl@3` 安装位置。
 两者都没有时，先从 [brew.sh](https://brew.sh) 安装 Homebrew，再执行下面第一条命令。已有 OpenSSL 3 时从 `curl` 开始。
 
-本文适用于 Vilox 0.6.2。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
+本文适用于 Vilox 0.6.3。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
 
 
 ```sh
@@ -36,6 +36,8 @@ vilox web open
 安装指定正式版本可设置 `VILOX_VERSION`，自定义启动器目录可设置 `VILOX_BIN`。要运行当前源码树，请[从源码构建](#源码构建)。
 
 ## 快速开始
+
+启动 Engine 后，运行 `vilox status --platform android` 检查目标平台。可将 `android` 换成 `ios` 或 `harmony`。需要补齐该平台工具时再加 `--fix`。
 
 要运行 Lab 示例，选择一个或多个平台，在 Mac 上装好对应工具，并为每个所选平台启动一台模拟器。下表的工具和系统镜像要求同样适用于 Vilox 执行器。
 

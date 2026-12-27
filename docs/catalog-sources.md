@@ -62,6 +62,10 @@ Vilox 用统一的 **扩展源** 在当前工作区发现和同步插件、用�
 
 点击「添加仓库」可填写仓库地址和可选显示名。展开「高级选项」可设置分支或 ref、目录和发布权限。编辑已有源时沿用它的 `sourceId`。
 
+### 预览来源
+
+在来源表单选择「预览来源」可查看仓库提交、有效插件、用例包和资源数量，以及扫描问题。命令行使用 `vilox catalog source preview`，参数与 `catalog source add` 一致。预览会更新本地 Git 缓存，工作区配置在保存时才写入。跟踪分支在预览后可能移动，保存时请核对返回的 `revision`。
+
 ## 一次接入社区仓库
 
 在当前工作区的 **扩展 → 来源** 点击「接入 Vilox 社区」。Studio 只在该工作区添加或复用一个只读 `repository` 源。
@@ -133,6 +137,7 @@ CLI 命令输出 JSON。MCP 通过同一个 `vilox_catalog` 工具提供对应�
 | 操作 | CLI | `vilox_catalog` action |
 | --- | --- | --- |
 | 查看已配置源 | `vilox catalog sources` | `sources` |
+| 预览源 | `vilox catalog source preview` | `source.preview` |
 | 添加或替换源 | `vilox catalog source add` | `source.add` |
 | 删除源 | `vilox catalog source remove` | `source.remove` |
 | 读取默认用例发布目标 | `vilox catalog case-source get` | `caseSource.get` |

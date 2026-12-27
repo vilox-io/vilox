@@ -244,13 +244,13 @@ preparation. Coordinate access to shared simulators before starting the Engine.
 
 The default scope requires a simulator and a physical device for each platform.
 A version-specific scope listed in `ACCEPTANCE_SCOPES` selects the approved
-matrix for that version. For example, Vilox 0.6.2 accepts one Android, one iOS
+matrix for that version. For example, Vilox 0.6.3 accepts one Android, one iOS
 and one HarmonyOS simulator. All 195 cells must pass together.
 
 ```sh
 python3 packaging/acceptance.py qualify --stage "$STAGE" --lab "$LAB_ROOT" \
   --runtime "$VILOX_RUNTIME" --vilox "$STAGE/candidate-cli" \
-  --workspace "$LAB_WORKSPACE" --scope simulators-v0.6.2 \
+  --workspace "$LAB_WORKSPACE" --scope simulators-v0.6.3 \
   --device "$ANDROID_ID" --device "$IOS_ID" --device "$HARMONY_ID"
 ```
 
