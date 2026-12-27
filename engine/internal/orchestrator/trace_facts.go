@@ -59,13 +59,24 @@ func readAttemptSteps(run *rundir.Run, cell rundir.CellResult) ([]rundir.Step, e
 }
 
 func triageAttempt(run *rundir.Run, cell rundir.CellResult, compareRunID string) (map[string]any, error) {
-	steps, err := readAttemptSteps(run, cell)
+	detail, err := newTraceHistory(run.Root()).inspectAttempt(run, cell, compareRunID)
 	if err != nil {
 		return nil, err
 	}
+	return map[string]any{
+		"summary": detail.Summary, "failedStep": int(detail.FailedStep), "attempt": cell.Attempt,
+		"evidence": detail.Evidence, "facts": detail.Facts, "comparison": detail.Comparison,
+	}, nil
+}
+
+func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, compareRunID string) (contracts.FailureTriage, error) {
+	steps, err := readAttemptSteps(run, cell)
+	if err != nil {
+		return contracts.FailureTriage{}, err
+	}
 	root, err := openAttempt(run, cell)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+		return contracts.FailureTriage{}, err
 	}
 	if root != nil {
 		defer root.Close()
@@ -152,9 +163,9 @@ func triageAttempt(run *rundir.Run, cell rundir.CellResult, compareRunID string)
 			dir.Close()
 		}
 	}
-	return map[string]any{
-		"summary": summary, "failedStep": failedStep, "attempt": cell.Attempt, "evidence": evidence,
-		"facts": facts, "comparison": compareTrace(run.Root(), run, cell, steps, compareRunID),
+	return contracts.FailureTriage{
+		Summary: summary, FailedStep: int64(failedStep), Attempt: int64(cell.Attempt), Evidence: evidence,
+		Facts: facts, Comparison: h.compareTrace(run, cell, steps, compareRunID),
 	}, nil
 }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Compare archived inputs with current workspace files and inspect recorded app and device versions in Studio, CLI and MCP.
+- Use `vilox run diagnose --run-id RUN_ID` for grouped symptoms and `run triage` for individual evidence. Each group preserves its representative attempt, missing evidence and next check.
+- Recheck a release candidate from its original Lab archive without submitting another run.
+
 ## 0.5.1
 
 - Link failed checks to the preceding input receipt and target geometry. Show the author failure stage when no step was recorded, and identify overlapping network observations without adding their counts.

@@ -24,6 +24,8 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		attempt = n
 	}
 	switch r.Method {
+	case "run.diagnose":
+		return s.Orchestrator.DiagnoseFileRun(ctx, ws, str(x, "runId"))
 	case "run.triage":
 		return s.Orchestrator.TriageFileRun(ctx, ws, str(x, "runId"), str(x, "cellId"), attempt, str(x, "compareRunId"))
 	case "case.list":

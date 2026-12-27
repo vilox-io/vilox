@@ -13,7 +13,7 @@ var descriptions = map[string]string{
 	"vilox_device":    "Discover, prepare, connect, group and rename devices; inspect the screen and tree; perform native actions; read the live screen and logs.",
 	"vilox_app":       "List, install, uninstall, launch and stop Apps on a device.",
 	"vilox_case":      "Browse cases across accessible applications and read, save, delete, qualify or check cases; save baselines and record device actions.",
-	"vilox_run":       "List runs across accessible applications, inspect or act on a run by ID, start and rerun runs, triage failures, manage run storage and transfer reproduction bundles.",
+	"vilox_run":       "List runs across accessible applications, inspect or act on a run by ID, start and rerun runs, diagnose input changes and failure groups, triage individual attempts, manage run storage and transfer reproduction bundles.",
 	"vilox_capture":   "Start and stop capture; read flows and certificates.",
 	"vilox_mock":      "List, save and delete Mock rules; select responses and scenes; create rules from captured flows.",
 	"vilox_env":       "Read and set the current environment and capture host allowlist.",

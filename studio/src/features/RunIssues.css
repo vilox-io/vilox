@@ -25,6 +25,34 @@
   overflow: auto;
 }
 
+.s4-issue-meta {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
+.s4-issue-meta span + span::before {
+  content: " · ";
+}
+
+.s4-issue-compare {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
+}
+
+.s4-issue-compare summary {
+  cursor: pointer;
+}
+
+.s4-issue-compare-body {
+  display: grid;
+  max-height: 25vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  gap: 2px;
+  padding: var(--s1) 0 var(--s1) var(--s3);
+}
+
 .s4-issue {
   flex-wrap: wrap;
   padding: var(--s2) 0;
@@ -39,6 +67,16 @@
 .s4-issue-devices {
   flex-wrap: wrap;
   margin-left: auto;
+}
+
+.s4-issue-body {
+  display: grid;
+  gap: 2px;
+}
+
+.s4-issue-lead {
+  font-size: var(--fs-xs);
+  color: var(--text-muted);
 }
 
 .s4-issue small,
