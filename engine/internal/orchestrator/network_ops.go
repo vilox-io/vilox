@@ -611,6 +611,9 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 	if _, err := c.ensureNetworkCapture(ctx); err != nil {
 		return stepOutcome{Err: err}
 	}
+	if err := o.Net.PrepareIOSCaptureRules(ctx, c.workspaceID, c.device, rules); err != nil {
+		return stepOutcome{Err: err}
+	}
 	registration := mockRegistration{id: store.ID("mock"), rules: rules}
 	// Publish exactly once. A validation or capture error leaves the current
 	// registration set and the device's active rule table intact.
@@ -695,6 +698,9 @@ func (o *Orchestrator) networkReplay(ctx context.Context, c *cellRun, params map
 		return stepOutcome{Err: err}
 	}
 	if _, err := c.ensureNetworkCapture(ctx); err != nil {
+		return stepOutcome{Err: err}
+	}
+	if err := o.Net.PrepareIOSCaptureRules(ctx, c.workspaceID, c.device, rules); err != nil {
 		return stepOutcome{Err: err}
 	}
 	registration := mockRegistration{id: store.ID("mock"), rules: rules}

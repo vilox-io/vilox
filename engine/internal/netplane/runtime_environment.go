@@ -70,7 +70,7 @@ func (n *Netplane) SetCaptureHosts(ctx context.Context, workspace string, hosts 
 		state.hosts = append([]string{}, hosts...)
 	}
 	n.capture.mu.Unlock()
-	return nil
+	return n.prepareMacBypass(ctx, "", workspace, nil)
 }
 
 func (n *Netplane) ApplyEnvironment(ctx context.Context, workspace string) ([]string, error) {

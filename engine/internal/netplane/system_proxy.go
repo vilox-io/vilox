@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -272,6 +273,12 @@ func macProxyPointsAtVilox(ctx context.Context, port int) (bool, error) {
 	}
 	policy := parseSystemProxy(output)
 	want := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	macProxyOwned.Lock()
+	snapshot := macProxyOwned.snapshot
+	macProxyOwned.Unlock()
+	if snapshot != nil && snapshot.Bypass != nil && !slices.Equal(policy.exceptions, snapshot.Bypass.Applied) {
+		return false, nil
+	}
 	return policy.http != nil && policy.http.Host == want &&
 		policy.https != nil && policy.https.Host == want &&
 		policy.socks != nil && policy.socks.Host == want, nil
