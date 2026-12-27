@@ -91,6 +91,12 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 
 返回 `cells`（格数）和 `checks[]`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检会枚举可归档的基线文件，动态依赖与实际设备的渲染配置仍需在运行时核实。
 
+### 版本与资产
+
+使用 `vilox --workspace WORKSPACE_ID run quality --limit 30` 或 MCP 的 `vilox_run`、`action=quality` 查看最近已结束的本地运行。默认 30 次，最多 100 次。导入的副本不参与汇总。版本按应用、平台和运行时声明的构建与提交分组，缺少标识的记录按运行分开。每个用例与设备组合计一格，混合结果归入不稳定，取消与中断计入未完成。缺证数与各状态有重叠。
+
+`assets` 按应用和文件列出当前认证状态、窗口内最近一次运行和当时覆盖的用例数。输入变化、证据缺失、当前已移除、窗口内未覆盖分别展示。打开代表运行可检查归档，使用精准回归核实变化。需要长期保存的证据可以在运行管理中收藏。
+
 ### 精准回归
 
 在原工作区执行 `vilox --workspace WORKSPACE_ID run impact --run-id RUN_ID`，或调用 MCP 的 `vilox_run`，action 为 `impact`。预览会收集当前 TypeScript 用例。默认只检查原文件，添加 `--include-workspace true` 可查找同一应用的新文件。

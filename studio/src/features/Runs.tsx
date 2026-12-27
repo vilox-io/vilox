@@ -2447,7 +2447,7 @@ export default function RunsPage() {
                 耗时
               </Button>
             )}
-            {finishedRuns.length > 0 && (
+            {(finishedRuns.length > 0 || workspaces.length > 0) && (
               <Button variant="secondary" size="sm" icon={<ChartLine size={15} strokeWidth={1.75} />}
                 onClick={() => setTrendsOpen(true)}>
                 趋势
@@ -2862,7 +2862,11 @@ export default function RunsPage() {
       )}
       {trendsOpen && (
         <RunTrends key={workspace} onClose={() => setTrendsOpen(false)}
-          runs={finishedRuns} appOptions={appOptions} onOpenCell={openCell} />
+          runs={finishedRuns} appOptions={appOptions} onOpenCell={openCell} workspaces={workspaces}
+          onOpenRun={(workspaceId, runId) => {
+            setAppFilter("all");
+            focusRun(workspaceId, runId, { clearQuery: true });
+          }} />
       )}
       {compareOpen && (
         <RunComparison key={workspace} onClose={() => setCompareOpen(false)} workspace={workspace}

@@ -25,6 +25,16 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		attempt = n
 	}
 	switch r.Method {
+	case "run.quality":
+		limit := 30
+		if value, ok := x["limit"]; ok {
+			decoded, err := decodeParams[int](value)
+			if err != nil || decoded < 1 || decoded > 100 {
+				return nil, errors.New("RUN_QUALITY_LIMIT_INVALID")
+			}
+			limit = decoded
+		}
+		return s.Orchestrator.RunQuality(ctx, ws, limit)
 	case "run.impact":
 		return s.Orchestrator.ImpactFileRun(ctx, ws, str(x, "runId"), boolean(x, "includeWorkspace"))
 	case "run.diagnose":
