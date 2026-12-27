@@ -261,7 +261,6 @@ func configuredSource(stateRoot string, spec catalogSourceSpec) (extensions.GitS
 	if ref == "" {
 		ref = "main"
 	}
-	explicitID := spec.ID != ""
 	id := spec.ID
 	if id == "" {
 		validation := extensions.GitSource{
