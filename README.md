@@ -27,7 +27,7 @@ Homebrew `openssl@3` location. If neither exists, install Homebrew from
 [brew.sh](https://brew.sh), then run the first command below. If OpenSSL 3 is
 already available, start at `curl`.
 
-This guide covers Vilox 0.6.2. The installer downloads the latest published release. Run
+This guide covers Vilox 0.6.3. The installer downloads the latest published release. Run
 `vilox version` after installing. If your version differs, use the README at
 the matching release tag or [build from source](#build-from-source) to try
 this revision.
@@ -61,6 +61,8 @@ Downloads require network access. Explicit SDK locations you configured are not
 replaced.
 
 ## Quickstart
+
+After starting the Engine, check just the platform you plan to use with `vilox status --platform android`, `ios` or `harmony`. Add `--fix` to install missing tools for that platform.
 
 To run the Lab example, choose **one or more platforms**, install their tools
 on the Mac, and start a simulator for each platform you select. The simulator
