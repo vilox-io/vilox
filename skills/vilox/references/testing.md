@@ -56,6 +56,7 @@ Mock 场景)、`project`、`app`。返回 `{runId}`;CLI 加 `--wait` 会等到�
 - `vilox run cancel --run-id RUN_ID` 取消运行。
 - `vilox run rerun --run-id RUN_ID` 创建新运行，默认复跑失败、不稳定、无法判定（`unverified`）、阻塞和中断格。
   可以用 `--cells` 指定格。
+- `vilox run impact --run-id RUN_ID` 收集当前工作区用例并预览受影响格。核对新增、已删除和未知项。只在有选中格时把同一组 cases、deviceIds、cells 和应用及场景参数交给预检与执行。
 - `vilox run diagnose --run-id RUN_ID` 检查已结束运行的输入变化和待排查分组。先核实每组代表格的证据，保留缺证和未验证状态。
 - `vilox run triage --run-id RUN_ID --cell-id CASE_ID/DEVICE_ID` 查看代表记录，
   加 `--attempt 2` 指定第二次执行。

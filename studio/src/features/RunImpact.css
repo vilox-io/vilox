@@ -1,0 +1,11 @@
+.s4-impact-reasons{
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  justify-content: flex-end;
+  flex: 0 0 auto;
+}
+
+.s4-impact-paths{
+  font-family: var(--font-mono);
+}
