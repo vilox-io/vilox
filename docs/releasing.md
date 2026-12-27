@@ -16,23 +16,24 @@ layout, and migration behavior are documented in
    scripts/bump-version.py X.Y.Z
    ```
 
-   The script edits `.codex-plugin/plugin.json` and propagates the version to
-   every hand-written location (engine, worker, Android, HarmonyOS, iOS, and the
-   package manifests), regenerates the contract bindings, and advances the
-   integer build numbers. Re-running it for the same target is idempotent. Check
-   the result with `scripts/bump-version.py --check-only X.Y.Z`.
-2. Commit the bump and push it to `main` so the tag points at reviewed source.
-3. Run `gh workflow run release.yml --ref main` with empty inputs. The release
-   runner builds the product payload independently of the example project.
-   Before building, it checks the root SDK module and nested Engine module,
-   vendors and builds an independent author plugin against a temporary
-   candidate module proxy, and records `source-manifest.json` for the checked
-   source. The Actions artifact contains `source-manifest.json` and the four signed or signature-verified release
-   assets in `release/`. Record the run ID and source commit.
-4. Follow [Publish a GitHub release](../packaging/upgrade.md#publish-a-github-release)
-   to verify the downloaded archive and run device acceptance. Supply the candidate run ID, verified SHA-256 and the six-device Lab summary
-   from `packaging/acceptance.py` to the second workflow dispatch. It creates the
-   version tag and publishes those files while `main` still points to the
+   This updates the product and package versions and regenerates contracts.
+   Check with `scripts/bump-version.py --check-only X.Y.Z`. Native executor
+   versions belong to the separately released Vilox Device module.
+2. Run the affected Lab scenarios during development and the standard CI
+   checks on the pull request. Reserve the full release matrix for the
+   signed candidate. For an explicit performance comparison, measure the
+   previous release separately on the same hosts, devices and Lab revision.
+3. Merge reviewed source into `main`. Dispatch `release.yml` once with empty
+   inputs. Record the run ID and commit. The workflow checks both Go modules
+   and an independent SDK consumer, builds the payload, signs the checksums
+   and uploads `source-manifest.json` and `release/`.
+4. Follow [Publish a GitHub release](../packaging/upgrade.md#publish-a-github-release).
+   Run `packaging/acceptance.py qualify` on the verified installation.
+   It checks candidate identity and device roles before running the full
+   Lab matrix once. Keep the stage directory. Subsequent checks read its
+   saved report and raw archive offline. After approval, dispatch promotion
+   with the same build run ID, verified SHA-256 and `acceptance.json`.
+   The workflow publishes those exact assets while `main` points to the
    verified commit.
 5. The same promotion run then executes the `verify_public_sdk` job. It creates
    a clean external Go module, resolves `github.com/vilox-io/vilox@vX.Y.Z`
@@ -173,8 +174,8 @@ signed digest, then installs the CLI and runtime. Later upgrades run
 `vilox update`, which reads the signed `update.json` from the latest release,
 verifies the same key, and swaps the runtime in place.
 
-A development build and a signed release have different macOS code-signing
-identities. The installer refuses to replace one with the other and reports
+If the macOS code-signing identity changes between installations, the
+installer refuses the replacement and reports
 `RUNTIME_SIGNING_IDENTITY_CHANGED`. Moving a development runtime aside before
 reinstalling is documented in
 [Migrate a development runtime](../packaging/upgrade.md#migrate-a-development-runtime).
