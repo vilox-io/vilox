@@ -31,7 +31,7 @@ type Netplane struct {
 	ProxyPlatforms  map[string]providers.Provider
 	descriptorMu    sync.Mutex
 	descriptorCache map[string]string
-	ruleMemory      *captureMemory
+	memory          *captureMemory
 	capture         *capturePlane
 }
 
@@ -49,13 +49,14 @@ type DescriptorProvider interface {
 }
 
 func New(s *store.Store, e *evidence.Store) *Netplane {
+	capture := newCapturePlane()
 	return &Netplane{
 		DB:              s,
 		Evidence:        e,
 		descriptorCache: map[string]string{},
 		ProxyPlatforms:  map[string]providers.Provider{},
-		ruleMemory:      newCaptureMemory(contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes),
-		capture:         newCapturePlane(),
+		memory:          newCaptureMemory(capture, contracts.MaxCaptureMemoryBytes, contracts.MaxWorkspaceCaptureMemoryBytes),
+		capture:         capture,
 	}
 }
 

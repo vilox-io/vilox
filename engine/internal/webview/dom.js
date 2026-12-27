@@ -16,6 +16,24 @@ function rootPath(document, path) {
   }
   return root;
 }
+function verifyRoot(document, root, config) {
+  if (config.url && document.location?.href !== config.url) throw Error("WEBVIEW_DOCUMENT_UNAVAILABLE");
+  if (rootPath(document, config.rootPath) !== root) throw Error("ROOT_CHANGED");
+}
+function currentFrame(document, root, host, config) {
+  verifyRoot(document, root, config);
+  const matches = root.querySelectorAll(config.selector);
+  return matches.length === 1 && matches[0] === host;
+}
+function currentTarget(document, root, capture, config) {
+  verifyRoot(document, root, config);
+  if (capture.nodes.length !== 1) throw Error("TARGET_CAPTURE_INCOMPLETE");
+  const element = capture.nodes[0];
+  if (!element.isConnected) throw Error("TARGET_REMOVED");
+  const matches = query(root, config.selector);
+  if (matches.length !== 1 || matches[0] !== element) throw Error("TARGET_CHANGED");
+  return element;
+}
 function enabled(element) {
   if (element.matches(":disabled")) return false;
   for (let node = element; node; node = node.parentElement || node.getRootNode().host) {

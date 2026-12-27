@@ -132,7 +132,7 @@ func validateDependency(dependency Dependency) error {
 		default:
 			return invalid("CASE_DEPENDENCY_POLICY_INVALID", dependency.Policy)
 		}
-		if dependency.As != "" && !dependencyAliasPattern.MatchString(dependency.As) {
+		if dependency.As != "" && dependency.As != dependency.ID && !dependencyAliasPattern.MatchString(dependency.As) {
 			return invalid("CASE_DEPENDENCY_ALIAS_INVALID", dependency.As)
 		}
 	}

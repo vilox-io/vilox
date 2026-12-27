@@ -325,16 +325,10 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	}
 	reproduce := request.RerunOf != "" && mode == "reproduce"
 	collectRoot := w.Root
-	var archivedSnapshot string
+	var archivedSnapshot, replayStage string
 	var archivedApps map[string]string
 	var imported bool
 	if reproduce {
-		// A reproduce run executes the frozen input of the run it reproduces,
-		// never the live workspace: the archived snapshot is the exact bundle
-		// the original run executed, and the archived files are what asset,
-		// data, mock and replay lookups resolve. Rebuilding either one from
-		// current workspace state would pair today's code with yesterday's
-		// bindings, which is the defect this mechanism exists to remove.
 		replayRun, err := rundir.Open(w.Root, request.RerunOf)
 		if err != nil {
 			return "", err
@@ -346,7 +340,17 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		for _, item := range replayRun.Plan().Cases {
 			archivedApps[item.CaseID] = item.AppID
 		}
-		collectRoot = rundir.InputsWorkspaceRoot(replayRun.Dir())
+		// Resolve the selection against only verified, listed files. The
+		// source run may still be executing or serving another reproduction.
+		replayStage, err = os.MkdirTemp(w.Root, ".reproduce-")
+		if err != nil {
+			return "", err
+		}
+		defer os.RemoveAll(replayStage)
+		if err := prepareReplayInputs(ctx, replayRun.Dir(), replayStage); err != nil {
+			return "", fmt.Errorf("RUN_REPRODUCE_INPUTS_UNAVAILABLE: %w", err)
+		}
+		collectRoot = rundir.InputsWorkspaceRoot(replayStage)
 		archivedSnapshot = rundir.InputsSnapshotPath(replayRun.Dir())
 		imported = replayRun.Record().SourceRunID != ""
 	}
@@ -382,6 +386,15 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			o.Workers.ReleaseDefinition(definition)
 		}
 	}()
+	if reproduce {
+		if err := freezeLegacyCaptureHosts(&definition, w.CaptureHosts); err != nil {
+			return "", err
+		}
+		// Archive the exact adopted definition, including any newly bound hosts.
+		if err := rundir.WriteInputsSnapshot(replayStage, definition.SnapshotPath); err != nil {
+			return "", err
+		}
+	}
 	cases, err := request.selectedCases(collectRoot, w.Name, definition, selections, archivedApps)
 	if err != nil {
 		return "", err
@@ -483,7 +496,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		environment = nil
 	}
 	plan := rundir.Plan{
-		Snapshot: o.runSnapshot(devices, definition),
+		Snapshot: o.runSnapshot(devices),
 		Kind:     kind, Order: order, Repeat: repeat, RerunOf: request.RerunOf,
 		Cases: cases, Devices: append([]string{}, request.Devices...),
 		Cells:       append([]rundir.CellRef{}, request.Cells...),
@@ -494,6 +507,10 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		plan.Seed = request.Seed
 	}
 	o.runMu.Lock()
+	if o.closing {
+		o.runMu.Unlock()
+		return "", ErrStopping
+	}
 	// Collection can outlive a concurrent workspace removal.
 	if _, err := o.Workspace(ctx, workspace); err != nil {
 		o.runMu.Unlock()
@@ -508,7 +525,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		}
 		devices = admitted
 		deviceAdmission = claims
-		plan.Snapshot = o.runSnapshot(devices, definition)
+		plan.Snapshot = o.runSnapshot(devices)
 	}
 	run, err := rundir.Create(w.Root, plan)
 	if err != nil {
@@ -525,10 +542,15 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		defer deviceAdmission.release()
 	}
 	if err = rundir.WriteBindings(run, bindings); err == nil {
-		err = archiveRunInputs(ctx, collectRoot, run, entries, definition)
+		if reproduce {
+			err = os.Rename(filepath.Join(replayStage, rundir.InputsDir), filepath.Join(run.Dir(), rundir.InputsDir))
+		} else {
+			err = archiveRunInputs(ctx, w.Root, run, entries, definition)
+		}
 	}
+	var scene []netplane.Rule
 	if err == nil {
-		state.sceneRules, err = netplane.CompileScene(rundir.InputsWorkspaceRoot(run.Dir()))
+		scene, err = netplane.CompileScene(rundir.InputsWorkspaceRoot(run.Dir()))
 	}
 	if err != nil {
 		_ = state.finish(rundir.StatusFailed)
@@ -542,6 +564,9 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	for _, test := range definition.Manifest {
 		tests[test.TestID] = test
 	}
+	// Compile selected inputs once before any device queue starts. Devices
+	// can dequeue far apart, even after the original CA files change.
+	captures := map[string]cellCapture{}
 	batches := map[string][]*queuedCell{}
 	count := 0
 	for _, device := range devices {
@@ -551,10 +576,16 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 				continue
 			}
 			test, collected := tests[item.TestID]
+			applicable := collected && runTestApplies(test, device)
+			capture, planned := captures[item.TestID]
+			if applicable && !planned {
+				capture = planCellCapture(ctx, definition, test, scene)
+				captures[item.TestID] = capture
+			}
 			batches[device.DeviceID] = append(batches[device.DeviceID], &queuedCell{
 				state: state, caseItem: item, test: test, definition: definition,
 				provider: provider, deviceID: device.DeviceID,
-				collected: collected, applicable: collected && runTestApplies(test, device),
+				collected: collected, applicable: applicable, capture: capture,
 			})
 			count++
 		}
@@ -917,8 +948,10 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 		return nil, err
 	}
 	defer root.Close()
+	history := newTraceHistory(w.Root)
 	for i := range cells {
 		cell := &cells[i]
+		cell.App = history.frozenCellApp(run, *cell)
 		dir := rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
 		cell.StepsBytes = traceSize(root, filepath.Join(dir, "steps.jsonl"))
 		cell.FlowsBytes = traceSize(root, filepath.Join(dir, "flows.jsonl"))
@@ -1173,9 +1206,6 @@ func (o *Orchestrator) RerunFileRun(
 		Order: plan.Order, Seed: plan.Seed, RerunOf: runID, Mode: mode,
 	}
 	if mode == "reproduce" {
-		if err = rundir.StageInputsWorkspace(run.Dir()); err != nil {
-			return "", errors.New("RUN_REPRODUCE_INPUTS_UNAVAILABLE: " + err.Error())
-		}
 		request.App = RunApp{
 			Platform: plan.App.Platform, Source: plan.App.Source,
 			Build: plan.App.Build, Commit: plan.App.Commit, Path: plan.App.Path,
@@ -1256,10 +1286,11 @@ func runCaseSelector(item rundir.Case) string {
 
 func collectRunInputs(root string, entries []string, definition workersup.Definition) (casepkg.Collection, error) {
 	return casepkg.Collect(casepkg.CollectRequest{
-		Root:      root,
-		Entries:   entries,
-		InputRefs: definition.InputRefs,
-		ID:        "run-inputs",
+		Root:         root,
+		Entries:      entries,
+		InputRefs:    definition.InputRefs,
+		ReplayInputs: definition.ReplayInputs,
+		ID:           "run-inputs",
 		App: casepkg.App{
 			ID:        "run-inputs",
 			Platforms: []string{"android", "ios", "harmony"},
@@ -1267,19 +1298,27 @@ func collectRunInputs(root string, entries []string, definition workersup.Defini
 	})
 }
 
-// archiveRunInputs freezes the execution input of one run into its inputs/
-// subtree: the collected worker snapshot (the exact bundled bytecode being
-// executed) plus one original copy of every file casepkg resolves for the
-// run's entries, keyed by workspace-relative path. After this point the run
-// record answers "what did we execute" on its own; nothing later reads the
-// live workspace to reconstruct the input.
-func archiveRunInputs(ctx context.Context, root string, run *rundir.Run, entries []string, definition workersup.Definition) error {
-	if definition.SnapshotPath == "" {
-		return errors.New("RUN_INPUTS_SNAPSHOT_MISSING")
-	}
-	if err := rundir.WriteInputsSnapshot(run.Dir(), definition.SnapshotPath); err != nil {
+// Re-registration loads the whole bundle even for a selected cell. Preserve
+// its full manifest without re-collecting or re-compiling the selected entries.
+func prepareReplayInputs(ctx context.Context, source, stage string) error {
+	manifest, err := rundir.ReadFrozenInputs(ctx, source, func(item rundir.InputsFile, data []byte) error {
+		return rundir.WriteInputsFile(stage, item.Path, data)
+	})
+	if err != nil {
 		return err
 	}
+	return stageInputFiles(stage, manifest.Files)
+}
+
+// Both current runs and reproductions execute a private copy of their archive.
+func stageInputFiles(dir string, files []rundir.InputsFile) error {
+	if err := rundir.WriteInputsManifest(dir, files); err != nil {
+		return err
+	}
+	return rundir.StageInputsWorkspace(dir)
+}
+
+func archiveRunInputs(ctx context.Context, root string, run *rundir.Run, entries []string, definition workersup.Definition) error {
 	collection, err := collectRunInputs(root, entries, definition)
 	if err != nil {
 		return err
@@ -1321,15 +1360,13 @@ func archiveRunInputs(ctx context.Context, root string, run *rundir.Run, entries
 			return err
 		}
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
-	if err := rundir.WriteInputsManifest(run.Dir(), files); err != nil {
+	if definition.SnapshotPath == "" {
+		return errors.New("RUN_INPUTS_SNAPSHOT_MISSING")
+	}
+	if err := rundir.WriteInputsSnapshot(run.Dir(), definition.SnapshotPath); err != nil {
 		return err
 	}
-	// The run executes against the staged copy so that workspace edits after
-	// the run starts cannot change what mid-run cells observe; reproduce
-	// restages from the same immutable inputs and therefore sees identical
-	// bytes.
-	return rundir.StageInputsWorkspace(run.Dir())
+	return stageInputFiles(run.Dir(), files)
 }
 
 // A caller can select an exact attempt. The matrix default identifies a
@@ -1339,12 +1376,11 @@ func selectAttempt(run *rundir.Run, cellID string, attempt int) (rundir.CellResu
 	if caseID == "" || deviceID == "" {
 		return rundir.CellResult{}, errors.New("RUN_CELL_ID_REQUIRED")
 	}
-	rows := run.Results()
-	if attempt == 0 {
-		rows = rundir.AggregateCells(rows)
+	if attempt != 0 {
+		return run.Attempt(caseID, deviceID, attempt)
 	}
-	for _, cell := range rows {
-		if cell.CaseID == caseID && cell.DeviceID == deviceID && (attempt == 0 || attempt == cell.Attempt) {
+	for _, cell := range rundir.AggregateCells(run.Results()) {
+		if cell.CaseID == caseID && cell.DeviceID == deviceID {
 			return cell, nil
 		}
 	}
@@ -1411,6 +1447,11 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	if err != nil {
 		return "", err
 	}
+	// Finish publishes run.json last, after the final attempts and timings.
+	record := run.Record()
+	if !rundir.Terminal(record.Status) {
+		return "", errors.New("RUN_NOT_FINISHED")
+	}
 	files := map[string][]byte{}
 	bindingsRaw, err := os.ReadFile(filepath.Join(run.Dir(), rundir.BindingsFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -1447,8 +1488,15 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	if err != nil {
 		return "", err
 	}
-	record := run.Record()
 	record.Cases, record.Devices, record.Cells = selectedCases, selectedDevices, selectedCells
+	if len(cells) > 0 {
+		record.Status = record.Verdict(rundir.Matrix(record, results))
+		record.CleanupErrors = filterCleanupErrors(record.CleanupErrors, selectedDevices)
+		record.EvidenceIncomplete = record.ArchiveError != ""
+	}
+	record.EvidenceIncomplete = record.EvidenceIncomplete || slices.ContainsFunc(results, func(row rundir.CellResult) bool {
+		return row.EvidenceIncomplete
+	})
 	record.App.Path = ""
 	bundle := runBundle{Record: record, Inline: inline}
 	raw, err := json.MarshalIndent(bundle, "", "  ")
@@ -1456,47 +1504,38 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 		return "", err
 	}
 	files["bundle.json"] = append(raw, '\n')
-	sources, err := frozenRunInputs(run)
+	manifest, err := rundir.ReadFrozenInputs(ctx, run.Dir(), func(item rundir.InputsFile, data []byte) error {
+		files[item.Path] = data
+		return nil
+	})
 	if err != nil {
 		return "", err
-	}
-	for name, data := range sources {
-		files[name] = data
 	}
 	// The frozen snapshot travels with the export so the reproduction can be
 	// inspected and re-executed on another machine without recollecting the
 	// author's current workspace. inputs/manifest.json records what was
 	// frozen; inputs/files/** is the same content already written under its
 	// workspace-relative names above, so it is not duplicated in the zip.
-	if rundir.InputsSnapshotExists(run.Dir()) {
-		snapshotRaw, err := os.ReadFile(rundir.InputsSnapshotPath(run.Dir()))
-		if err != nil {
-			return "", err
-		}
-		files[path.Join(rundir.InputsDir, "snapshot.json")] = snapshotRaw
-		manifest, err := rundir.ReadInputsManifest(run.Dir())
-		if err != nil {
-			return "", err
-		}
-		for i := range manifest.Files {
-			manifest.Files[i].Source = manifest.Files[i].Path
-		}
-		manifestRaw, err := json.Marshal(manifest)
-		if err != nil {
-			return "", err
-		}
-		files[path.Join(rundir.InputsDir, "manifest.json")] = manifestRaw
+	snapshotRaw, err := os.ReadFile(rundir.InputsSnapshotPath(run.Dir()))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errors.New("RUN_INPUTS_SNAPSHOT_MISSING")
 	}
+	if err != nil {
+		return "", err
+	}
+	files[path.Join(rundir.InputsDir, "snapshot.json")] = snapshotRaw
+	for i := range manifest.Files {
+		manifest.Files[i].Source = manifest.Files[i].Path
+	}
+	manifestRaw, err := json.Marshal(manifest)
+	if err != nil {
+		return "", err
+	}
+	files[path.Join(rundir.InputsDir, "manifest.json")] = manifestRaw
 	result := rundir.Result{
 		RunID: run.ID(), Status: record.Status, StartedAt: record.StartedAt, FinishedAt: record.FinishedAt,
-		CleanupErrors: filterCleanupErrors(record.CleanupErrors, selectedDevices),
-		Cells:         results,
-	}
-	for _, row := range results {
-		if row.EvidenceIncomplete {
-			result.EvidenceIncomplete = true
-			break
-		}
+		CleanupErrors: record.CleanupErrors, EvidenceIncomplete: record.EvidenceIncomplete,
+		Cells: results,
 	}
 	resultRaw, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
@@ -1505,7 +1544,7 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	files["result/result.json"] = append(resultRaw, '\n')
 	// Batch phases belong to the whole run. A subset only carries the
 	// durations of the exported attempts and their steps.
-	if len(cells) == 0 && rundir.Terminal(record.Status) {
+	if len(cells) == 0 {
 		stats := rundir.DeviceStats(record.Devices, rundir.Matrix(record, results), results, time.Now())
 		phases := run.TimingSnapshot(stats)
 		timingRaw, err := json.MarshalIndent(map[string]any{
@@ -1625,30 +1664,6 @@ func exportSelection(plan rundir.Plan, cells []RunCellRef) ([]rundir.Case, []str
 		return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
 	}
 	return cases, devices, selected, nil
-}
-
-// frozenRunInputs reads the input files the run archived at creation, keyed
-// by workspace-relative path. Runs created before input archiving have no
-// manifest and fail explicitly: reading the live workspace here would export
-// today's code under yesterday's runId, which is the defect this mechanism
-// exists to remove.
-func frozenRunInputs(run *rundir.Run) (map[string][]byte, error) {
-	manifest, err := rundir.ReadInputsManifest(run.Dir())
-	if err != nil {
-		return nil, err
-	}
-	if len(manifest.Files) == 0 {
-		return nil, errors.New("RUN_INPUTS_NOT_ARCHIVED")
-	}
-	files := map[string][]byte{}
-	for _, item := range manifest.Files {
-		data, err := os.ReadFile(rundir.InputsFilePath(run.Dir(), item.Path))
-		if err != nil {
-			return nil, err
-		}
-		files[item.Path] = data
-	}
-	return files, nil
 }
 
 // Stream each attempt into the archive without collecting images in memory.

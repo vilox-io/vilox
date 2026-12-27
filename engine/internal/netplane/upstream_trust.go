@@ -9,9 +9,25 @@ import (
 	"os"
 )
 
+// Only TLS's typed peer verification failure proves certificate rejection.
+// An alert, a closed port or the absence of a response cannot establish it.
+func upstreamFailure(err error, handshakeFailed bool) string {
+	var verification *tls.CertificateVerificationError
+	if errors.As(err, &verification) {
+		return "upstream_tls_certificate_rejected"
+	}
+	if handshakeFailed {
+		return "upstream_tls_handshake_failed"
+	}
+	return "upstream_error"
+}
+
 // upstreamTLSClientConfig trusts system roots plus the workspace's explicit
 // upstream CA files.
 func upstreamTLSClientConfig(environment *networkEnvironment) (*tls.Config, error) {
+	if environment != nil && environment.trust != nil {
+		return environment.trust.Clone(), nil
+	}
 	roots, err := x509.SystemCertPool()
 	if err != nil {
 		return nil, err

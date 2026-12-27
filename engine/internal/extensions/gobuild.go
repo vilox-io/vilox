@@ -3,11 +3,9 @@ package extensions
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	goversion "go/version"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -16,7 +14,9 @@ import (
 	"time"
 
 	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/semver"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
 	"github.com/vilox-io/vilox/engine/internal/localipc"
 	"github.com/vilox-io/vilox/engine/internal/toolchain"
@@ -30,43 +30,110 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 		return "", err
 	}
 	defer os.RemoveAll(sourceSnapshot)
-	sourceDigest, err := copyGoPluginSourceSnapshot(ctx, sourceDir, sourceSnapshot)
+	return m.PreparePlugin(ctx, sourceDir, sourceSnapshot, "", progress)
+}
+
+// PreparePlugin materializes exactly one source snapshot in the caller's
+// temporary directory. Publication reads that snapshot; installation uses
+// the resulting package. Only catalog entries can also be prebuilt packages.
+func (m Manager) PreparePlugin(ctx context.Context, sourceDir, snapshot, catalogDigest string, progress func(phase, detail string)) (string, error) {
+	root, err := filepath.EvalSymlinks(sourceDir)
 	if err != nil {
 		return "", err
 	}
-
-	vendorModules := filepath.Join(sourceSnapshot, "vendor", "modules.txt")
-	moduleData, moduleErr := os.ReadFile(filepath.Join(sourceSnapshot, "go.mod"))
-	if moduleErr != nil {
-		return "", errors.New("PLUGIN_GO_MOD_MISSING")
+	var files []string
+	if catalogDigest != "" {
+		files, err = trackedPluginFiles(ctx, root)
+	} else {
+		files, err = localPluginFiles(ctx, root)
 	}
-	module, err := modfile.Parse("go.mod", moduleData, nil)
 	if err != nil {
-		return "", fmt.Errorf("PLUGIN_GO_MOD_INVALID: %w", err)
+		return "", err
 	}
-	requiresExternal := len(module.Require) > 0
-	info, err := os.Stat(vendorModules)
-	if err == nil && !info.Mode().IsRegular() {
-		err = os.ErrNotExist
+	digest, err := pluginSourceDigest(ctx, root, files, snapshot)
+	if err != nil {
+		return "", err
 	}
+	if catalogDigest != "" && digest != catalogDigest {
+		return "", errors.New("CATALOG_PACKAGE_DIGEST_MISMATCH")
+	}
+	if catalogDigest != "" && !goSourcePackage(snapshot) {
+		_, err := readInstallManifest(snapshot, contracts.CommandNamespaces())
+		return snapshot, err
+	}
+	manifest, err := ReadSourceManifest(snapshot)
+	if err != nil {
+		return "", err
+	}
+	if err = validateGoModule(snapshot); err != nil {
+		return "", err
+	}
+	return m.buildGoPlugin(ctx, snapshot, digest, manifest, progress)
+}
+
+const pluginSDKModule = "github.com/vilox-io/vilox"
+
+func validateGoModule(root string) error {
+	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
 	if errors.Is(err, os.ErrNotExist) {
-		if requiresExternal {
-			return "", errors.New("PLUGIN_VENDOR_MISSING")
-		}
-	} else if err != nil {
-		return "", err
+		return errors.New("PLUGIN_GO_MOD_MISSING")
 	}
+	if err != nil {
+		return err
+	}
+	module, err := modfile.Parse("go.mod", data, nil)
+	if err != nil {
+		return fmt.Errorf("PLUGIN_GO_MOD_INVALID: %w", err)
+	}
+	var sdkVersion string
+	for _, requirement := range module.Require {
+		if requirement.Mod.Path == pluginSDKModule {
+			sdkVersion = requirement.Mod.Version
+			if semver.Canonical(sdkVersion) != sdkVersion || semver.Prerelease(sdkVersion) != "" || sdkVersion == "v0.0.0" {
+				return errors.New("PLUGIN_SDK_RELEASE_REQUIRED")
+			}
+		}
+	}
+	for _, replacement := range module.Replace {
+		if replacement.Old.Path == pluginSDKModule || replacement.New.Path == pluginSDKModule ||
+			sdkVersion != "" && replacement.New.Version == "" {
+			return errors.New("PLUGIN_SDK_REPLACE_INVALID")
+		}
+	}
+	vendor, err := os.ReadFile(filepath.Join(root, "vendor", "modules.txt"))
+	if errors.Is(err, os.ErrNotExist) {
+		if len(module.Require) > 0 {
+			return errors.New("PLUGIN_VENDOR_MISSING")
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	// Go checks general vendor consistency at build time. The SDK also
+	// requires an exact, unreplaced release even for older module formats.
+	found := false
+	for line := range strings.Lines(string(vendor)) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "#" || fields[1] != pluginSDKModule {
+			continue
+		}
+		if len(fields) != 3 || fields[2] != sdkVersion {
+			return errors.New("PLUGIN_SDK_VENDOR_MISMATCH")
+		}
+		found = true
+	}
+	if sdkVersion != "" && !found {
+		return errors.New("PLUGIN_SDK_VENDOR_MISMATCH")
+	}
+	return nil
+}
 
+func (m Manager) buildGoPlugin(ctx context.Context, sourceSnapshot, sourceDigest string, manifest Manifest, progress func(phase, detail string)) (string, error) {
 	goPath, err := findGoForPlugin(ctx)
 	if err != nil {
 		return "", err
 	}
-
-	manifest, err := readGoBuildManifest(sourceSnapshot)
-	if err != nil {
-		return "", err
-	}
-
 	environment := goPluginBuildEnvironment()
 	goEnv, err := readGoBuildEnv(ctx, goPath, sourceSnapshot, environment)
 	if err != nil {
@@ -105,6 +172,10 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 		return "", err
 	}
 
+	// Building a library with -o succeeds too, but produces an archive.
+	if !executableRegular(binary) {
+		return "", errors.New("PLUGIN_GO_MAIN_REQUIRED")
+	}
 	builtPackage := filepath.Join(staging, "pkg")
 	if err = localipc.SecureDir(builtPackage); err != nil {
 		return "", err
@@ -118,7 +189,7 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 	if err = copyDecoderSchemas(sourceSnapshot, builtPackage, manifest); err != nil {
 		return "", err
 	}
-	if _, err = ReadManifest(builtPackage); err != nil {
+	if _, err = readInstallManifest(builtPackage, contracts.CommandNamespaces()); err != nil {
 		return "", err
 	}
 	if err = syncTree(staging); err != nil {
@@ -134,30 +205,6 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 		return "", err
 	}
 	return cachedPackage, nil
-}
-
-func readGoBuildManifest(sourceDir string) (Manifest, error) {
-	var manifest Manifest
-	file, err := os.Open(filepath.Join(sourceDir, "plugin.json"))
-	if err != nil {
-		return manifest, err
-	}
-	defer file.Close()
-	decoder := json.NewDecoder(file)
-	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(&manifest); err != nil {
-		return Manifest{}, fmt.Errorf("PLUGIN_MANIFEST_INVALID: %w", err)
-	}
-	if decoder.Decode(new(any)) != io.EOF {
-		return Manifest{}, errors.New("PLUGIN_MANIFEST_INVALID")
-	}
-	if manifest.Kind != "cli" ||
-		!identifier.MatchString(manifest.ID) ||
-		!version.MatchString(manifest.Version) ||
-		!RelativePath(manifest.Entrypoint) {
-		return Manifest{}, errors.New("PLUGIN_MANIFEST_INVALID")
-	}
-	return manifest, nil
 }
 
 func ParseGoToolchainVersion(output string) (string, bool) {

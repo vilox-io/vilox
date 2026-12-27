@@ -27,7 +27,6 @@ export type MarketComponentKind =
 export type MarketCheckStatus = "current" | "update" | "unreadable" | "removed";
 
 export interface MarketCheckResult {
-  pluginId: string;
   entry: CatalogEntryRef;
   status: MarketCheckStatus;
   reason: string;
@@ -109,8 +108,6 @@ export interface MarketData {
 export interface MarketPackageView extends MarketPackage {
   installedPlugin?: InstalledPlugin;
   installed: boolean;
-  workspaceEnabled: boolean;
-  workspaceSelection?: WorkspacePluginSelection;
   config?: PluginConfigStatus;
 }
 
@@ -139,12 +136,6 @@ export interface PluginConfigStatus {
 export interface MarketSourceGroup {
   source: MarketSource;
   packages: MarketPackageView[];
-}
-
-export interface WorkspacePluginSelection {
-  pluginId: string;
-  enabled: boolean;
-  entry: CatalogEntryRef;
 }
 
 export function marketPackageKey(sourceId: MarketSourceID, id: string) {
@@ -421,76 +412,6 @@ function mergeComponents(base: MarketComponent[], extra: MarketComponent[]) {
   return merged;
 }
 
-export function pluginEnabledInWorkspace(
-  plugin?: InstalledPlugin,
-  workspace?: Workspace,
-  selection?: WorkspacePluginSelection,
-) {
-  if (!plugin) return false;
-  const activeSelection =
-    selection ?? workspacePluginSelections(workspace, [plugin]).get(plugin.id);
-  return activeSelection?.enabled === true;
-}
-
-function selectionString(value: unknown) {
-  return typeof value === "string" ? value : "";
-}
-
-export function workspacePluginSelections(
-  workspace?: Workspace,
-  workspacePlugins: InstalledPlugin[] = [],
-) {
-  const selections = new Map<string, WorkspacePluginSelection>();
-  if (!workspace) return selections;
-  const workspaceVersions = new Map(
-    workspacePlugins.map((plugin) => [plugin.id, plugin.version]),
-  );
-  const selection = workspace.policy?.extensionSelection;
-  if (selection && typeof selection === "object" && !Array.isArray(selection)) {
-    const scope = selection as { workspaceId?: unknown; entries?: unknown };
-    const selectionWorkspace = selectionString(scope.workspaceId);
-    if (selectionWorkspace && selectionWorkspace !== workspace.workspaceId) {
-      return selections;
-    }
-    const entries = scope.entries;
-    if (Array.isArray(entries)) {
-      for (const value of entries) {
-        if (!value || typeof value !== "object") continue;
-        const item = value as {
-          pluginId?: unknown;
-          enabled?: unknown;
-          entry?: Record<string, unknown>;
-        };
-        const entry = item.entry;
-        if (!entry || entry.kind !== "plugin") continue;
-        const sourceId = selectionString(entry.sourceId);
-        const entryId = selectionString(entry.entryId);
-        const revision = selectionString(entry.revision);
-        if (!sourceId || !entryId || !revision) continue;
-        const pluginId = selectionString(item.pluginId) || entryId;
-        const version =
-          workspaceVersions.get(pluginId)
-          || selectionString(entry.version)
-          || undefined;
-        selections.set(pluginId, {
-          pluginId,
-          enabled: item.enabled === true,
-          entry: {
-            sourceId,
-            kind: "plugin",
-            entryId,
-            revision,
-            packageDigest: selectionString(entry.packageDigest) || undefined,
-            displayName: selectionString(entry.displayName) || undefined,
-            version,
-          },
-        });
-      }
-    }
-  }
-  return selections;
-}
-
 export function pluginConfigStatus(
   plugin: InstalledPlugin | undefined,
   envStatus?: Record<string, EnvVarStatus>,
@@ -732,17 +653,12 @@ export function capabilitySummary(pkg: MarketPackageView) {
 export function installedPackageView(
   pkg: MarketPackage,
   plugins: InstalledPlugin[],
-  workspace?: Workspace,
   envStatus?: Record<string, EnvVarStatus>,
   settingsStatus: Record<string, PluginSettingValue[]> = {},
 ): MarketPackageView {
-  const plugin = plugins.find((candidate) => candidate.id === pkg.id);
-  const selections = workspacePluginSelections(workspace, plugins);
-  const workspaceSelection =
-    selections.get(pkg.id)
-    ?? [...selections.values()].find(
-      (candidate) => candidate.entry.entryId === pkg.id,
-    );
+  const plugin = plugins.find(({ entryRef }) =>
+    entryRef.sourceId === pkg.sourceId && entryRef.entryId === pkg.id
+  );
   return {
     ...pkg,
     category: pkg.category || plugin?.family?.name || "",
@@ -751,12 +667,6 @@ export function installedPackageView(
       : pkg.components,
     installed: Boolean(plugin),
     installedPlugin: plugin,
-    workspaceEnabled: pluginEnabledInWorkspace(
-      plugin,
-      workspace,
-      workspaceSelection,
-    ),
-    workspaceSelection,
     config: plugin
       ? pluginConfigStatus(plugin, envStatus, settingsStatus[plugin.id])
       : undefined,
@@ -765,15 +675,13 @@ export function installedPackageView(
 
 export function installedPluginPackage(
   plugin: InstalledPlugin,
-  workspace?: Workspace,
   envStatus?: Record<string, EnvVarStatus>,
   settingsStatus: Record<string, PluginSettingValue[]> = {},
-  origin?: Pick<CatalogEntryRef, "sourceId" | "revision">,
 ): MarketPackageView {
-  const selection = workspacePluginSelections(workspace, [plugin]).get(plugin.id);
+  const { entryRef } = plugin;
   return {
-    id: plugin.id,
-    sourceId: origin?.sourceId || "local",
+    id: entryRef.entryId,
+    sourceId: entryRef.sourceId,
     name: plugin.name || plugin.id,
     description: plugin.description,
     category: plugin.family?.name ?? "",
@@ -782,7 +690,7 @@ export function installedPluginPackage(
     directory: plugin.directory,
     manifests: [],
     variants: [],
-    revision: origin?.revision ?? "",
+    revision: entryRef.revision,
     components: installedPluginComponents(plugin),
     dependencies: [],
     requires: [],
@@ -790,8 +698,6 @@ export function installedPluginPackage(
     sourceUrl: "",
     installedPlugin: plugin,
     installed: true,
-    workspaceEnabled: pluginEnabledInWorkspace(plugin, workspace, selection),
-    workspaceSelection: selection,
     config: pluginConfigStatus(plugin, envStatus, settingsStatus[plugin.id]),
   };
 }

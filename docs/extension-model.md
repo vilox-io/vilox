@@ -1,6 +1,6 @@
 # Extension model
 
-Vilox 0.6.5 uses one extension model for plugins, cases, and resources. Users
+Vilox 0.6.6 uses one extension model for plugins, cases, and resources. Users
 add a Git source, inspect its entries, preview workspace changes, and apply an
 explicit plan. Authors declare dependencies in a case manifest and build
 plugins against the public Go SDK. Each run records the plugin versions,
@@ -286,7 +286,7 @@ bindings, writes them into the run directory, and freezes the execution input.
 | `inputs/snapshot.json` | Frozen Worker snapshot collected for the run |
 | `inputs/manifest.json` | Paths, kinds, sizes, and digests of frozen case input files |
 | `inputs/files/...` | Case sources, helpers, data, baselines, Mock files, and scene inputs |
-| `inputs/workspace/` | Staged private workspace assembled from the frozen inputs for execution |
+| `inputs/workspace/` | Private execution copy removed when this run finishes |
 
 In `bindings.json`, `cases[].revision` records the catalog revision installed
 as the workspace baseline when the case was selected or updated. It identifies
@@ -327,13 +327,14 @@ while that exact package version and digest remain available.
 
 `run.rerun` provides two modes.
 
-- `mode: reproduce` is the default. It restores the frozen Worker snapshot,
-  input files, and staged workspace from the original run and reuses the
-  recorded bindings and resource revisions. A reproduce run requires the exact
-  plugin version and package digest to be installed and a matching locked
-  resource snapshot with resolvable content for the recorded source, entry ID,
-  catalog revision, and resolved revision. It reads archived case inputs
-  independently of the current case selection. Missing plugin packages or
+- `mode: reproduce` is the default. Each run copies the original Worker
+  snapshot and verified input files into its own archive, creates its own
+  execution workspace and reuses the recorded bindings and resource revisions.
+  A reproduce run requires the exact plugin version and package digest to be
+  installed and a matching locked resource snapshot with resolvable content
+  for the recorded source, entry ID, catalog revision, and resolved revision.
+  It reads archived case inputs independently of the current case selection.
+  Missing plugin packages or
   unavailable locked resource content stop the request with
   `RUN_REPLAY_BINDINGS_MISSING`. Missing or damaged archived inputs stop it
   with `RUN_REPRODUCE_INPUTS_UNAVAILABLE`. Workspace plugin settings are not
@@ -356,7 +357,10 @@ resources must resolve the exact locked commit. Missing plugin packages or
 unavailable locked content must be restored or made reachable before the
 rerun can proceed.
 
-`run.export` writes a `.vilox.zip` containing `bundle.json`, `bindings.json`,
+`run.export` requires a terminal run, including when exporting just one cell.
+A full export preserves the run verdict. A subset aggregates all attempts of
+the selected cells and includes cleanup errors for their devices.
+The `.vilox.zip` contains `bundle.json`, `bindings.json`,
 the frozen inputs and snapshot, inline resource contents, results, and
 selected attempt evidence. Git-backed resources and plugins retain exact
 locks in the archive. Their Git objects and installed packages must be
@@ -472,10 +476,9 @@ stderr. It recognizes the code only when that stderr matches
 prevents recognition. On a match, the engine reports its generic process
 failure code, such as `PLUGIN_COMMAND_EXECUTION_FAILED`, and exposes the plugin
 code as its detail. Without a match, only the generic failure code is reported,
-or the stderr-truncated code when stderr exceeds the 64 KiB capture limit. A
-custom `descriptor` or JSONL dispatcher that bypasses `Commands.Main` must write
-the same single marker line to stderr and exit non-zero itself to report an
-`ErrorCode`.
+or the stderr-truncated code when stderr exceeds the 64 KiB capture limit.
+Custom `descriptor` and JSONL dispatchers can return an `ErrorCode` through
+`plugin.Main` to share these diagnostics and signal cancellation.
 
 The manifest `descriptor.command` is an independent argv protocol. The engine
 invokes the declared command words followed by `--commit <sha>`, with empty
@@ -484,7 +487,7 @@ output. For a command named `descriptor`, argv is
 `["descriptor", "--commit", "<sha>"]`. The command must be declared in
 `commands`. `Commands.Run` cannot handle it because it expects `args` to
 contain only the command name and requires one JSON object on stdin. Dispatch
-`descriptor` in `main` before `Commands.Main`, as shown in the
+`descriptor` inside `plugin.Main` before `Commands.Run`, as shown in the
 [sdk/plugin README](../sdk/plugin/README.md).
 
 Decoder entries in `plugin.json` declare a unary `command`, a decoder output
@@ -520,10 +523,10 @@ Three version lines stay distinct.
 | --- | --- | --- |
 | Engine plugin protocol | `2.0.0` | Communication contract between the host and a plugin command |
 | Plugin manifest format | `schemaVersion: 2` | Structure of `plugin.json` |
-| Product and SDK release | `v0.6.5` for Vilox 0.6.5 | Author build dependency and versioned public SDK |
+| Product and SDK release | `v0.6.6` for Vilox 0.6.6 | Author build dependency and versioned public SDK |
 
 The root Go module is `github.com/vilox-io/vilox`. Authors targeting Vilox
-0.6.5 use the release tag `v0.6.5` and declare Go 1.26 or newer. The author
+0.6.6 use the release tag `v0.6.6` and declare Go 1.26 or newer. The author
 template uses this module definition.
 
 ```go
@@ -531,7 +534,7 @@ module example.com/my-plugin
 
 go 1.26.0
 
-require github.com/vilox-io/vilox v0.6.5
+require github.com/vilox-io/vilox v0.6.6
 ```
 
 Public SDK packages live under the root module.
@@ -556,7 +559,7 @@ returns `PLUGIN_PROTOCOL_INCOMPATIBLE` when that check fails.
 
 ### Author workflow
 
-Once the matching SDK tag is published, create a plugin from the 0.6.5 template, vendor its dependencies, validate the
+Once the matching SDK tag is published, create a plugin from the 0.6.6 template, vendor its dependencies, validate the
 manifest, and build an installable package.
 
 ```sh
@@ -569,12 +572,15 @@ vilox plugin build .
 ```
 
 `vilox plugin create` writes `plugin.json`, `go.mod`, and `main.go` using the
-`v0.6.5` root SDK; the generated `go.mod` already requires
+`v0.6.6` root SDK; the generated `go.mod` already requires
 `github.com/vilox-io/vilox`, so no `go get` step is needed for a fresh
 scaffold. For an existing module, use `GOWORK=off go get
 github.com/vilox-io/vilox@<release-tag>` at the target release tag before
 tidying. `vilox plugin check` validates the source
-manifest without requiring a compiled entrypoint. `vilox plugin build`
+manifest without requiring a compiled entrypoint. Its `check` object shows the
+CLI and protocol versions, protocol compatibility, the declared root SDK
+requirement if present, and each action's caller fields, host fields and
+output schema. `vilox plugin build`
 compiles the source into an installable package directory.
 
 `go.mod` and `vendor/modules.txt` should pin `github.com/vilox-io/vilox` to

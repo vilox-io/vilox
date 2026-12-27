@@ -85,6 +85,10 @@ export interface TaskConfirmationBuild {
   unfilledChecks: number;
 }
 
+export function taskCheckLocked(check: DisplayPlanCheck): boolean {
+  return check.status === "accepted" || check.status === "rejected";
+}
+
 // The expected value a decision would execute with: the author's edit when
 // present, otherwise the server-persisted candidate value. inputValue
 // candidates never carry a plan-time expected, so an explicit edit is the
@@ -94,7 +98,7 @@ export function taskCheckEffectiveExpected(
   check: DisplayPlanCheck,
   decision?: TaskCheckDecision,
 ): string | boolean | undefined {
-  return decision?.expected !== undefined ? decision.expected : check.expected;
+  return taskCheckLocked(check) ? check.expected : decision?.expected ?? check.expected;
 }
 
 // An accepted check blocks the start when its expectation is not yet concrete.
@@ -114,17 +118,13 @@ export function taskCheckNeedsExpectation(
   return false;
 }
 
-// Resolves one candidate's current decision. The author's explicit choice in
-// this drawer wins; otherwise an already adjudicated candidate keeps its
-// accepted/rejected status, and only status "suggested" is still undecided.
+// A failed start can persist decisions before generation. Those decisions
+// supersede any draft values still held in the drawer.
 export function taskCheckEffectiveDecision(
   check: DisplayPlanCheck,
   decision?: TaskCheckDecision,
 ): boolean | undefined {
-  if (decision?.accepted !== undefined) return decision.accepted;
-  if (check.status === "accepted") return true;
-  if (check.status === "rejected") return false;
-  return undefined;
+  return taskCheckLocked(check) ? check.status === "accepted" : decision?.accepted;
 }
 
 // Assembles the task.start confirmations the author has completed so far.
@@ -151,7 +151,7 @@ export function buildTaskConfirmations(
     let unfilled = 0;
     for (const check of checks) {
       const checkId = trimCheckId(check.checkId);
-      const decision = decisions[checkId];
+      const decision = taskCheckLocked(check) ? undefined : decisions[checkId];
       const accepted = taskCheckEffectiveDecision(check, decision);
       if (accepted === true) {
         acceptedChecks.push(checkId);
@@ -171,10 +171,7 @@ export function buildTaskConfirmations(
     if (pendingChecks > 0 || unfilled > 0) continue;
     if (needsExpectation && !confirmedExpected) continue;
     if (!checks.length && !needsExpectation) continue;
-    // Points that only carry candidate checks do not consume the expected text
-    // semantically, but the contract still requires a non-empty value. The
-    // point's draft expected text is the natural value, falling back to the
-    // point text so an empty model draft can never deadlock the author.
+    // When resubmitting a confirmed point, repeat its persisted expectation.
     const expected = needsExpectation
       ? confirmedExpected
       : ((point.expected ?? "").trim() || (point.text ?? "").trim());
@@ -205,7 +202,10 @@ export function taskPlanPoints(plan?: TaskPlan | null): TaskPoint[] {
 export function taskPointNeedsConfirmation(point: TaskPoint): boolean {
   if (!point.new) return false;
   const basisType = typeof point.basis?.type === "string" ? point.basis.type.trim() : "";
-  return basisType !== "requirement" && basisType !== "knowledge" && basisType !== "author";
+  if (basisType === "requirement" || basisType === "knowledge") {
+    return !point.basis?.ref?.trim() || !point.basis.excerpt?.trim();
+  }
+  return basisType !== "author";
 }
 
 function history(workspace: string, path: string): Promise<CaseHistoryVersions>;
@@ -223,6 +223,7 @@ export interface BaselineSelector {
 }
 
 export interface BaselineCandidateSource {
+  appId?: string;
   runId?: string;
   cellId?: string;
   caseId?: string;
@@ -256,6 +257,9 @@ export interface BaselineCandidate {
   baselineKind?: string;
   baselineDir?: string;
   image?: string;
+  imagePath: string;
+  width: number;
+  height: number;
   profile?: Record<string, unknown>;
   source?: BaselineCandidateSource;
   diff?: BaselineDiff;
@@ -275,7 +279,7 @@ export interface BaselineCaptureInput {
 
 export interface BaselineCaptureResult {
   file: string;
-  candidateId?: string;
+  candidateId: string;
   status?: string;
   profileKey?: string;
   manifest?: string;
@@ -388,6 +392,8 @@ export const caseApi = {
     }) as Promise<{ runId: string }>,
   taskPlan: (workspace: string, params: MethodParams<"task.plan">) =>
     invoke("task.plan", workspace, params) as Promise<TaskPlan>,
+  taskGet: (workspace: string, taskId: string) =>
+    invoke("task.get", workspace, { taskId }) as Promise<TaskPlan>,
   taskStart: (
     workspace: string,
     taskId: string,

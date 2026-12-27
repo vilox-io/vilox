@@ -40,10 +40,7 @@ func summarizeVersions(runs []*rundir.Run) []contracts.QualityVersion {
 	for _, run := range runs {
 		record := run.Record()
 		counted := map[versionKey]bool{}
-		appIDs := make(map[string]string, len(record.Cases))
-		for _, item := range record.Cases {
-			appIDs[item.CaseID] = item.AppID
-		}
+		appIDs := record.CaseAppIDs()
 		platforms := make(map[string]string, len(record.Devices))
 		if record.Snapshot != nil {
 			for _, device := range record.Snapshot.Devices {

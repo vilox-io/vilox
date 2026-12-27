@@ -152,11 +152,15 @@ func (s *Service) webOperation(ctx context.Context, session *Session, method str
 		if method == "web.fill" {
 			wire["text"] = params["text"]
 		}
-		_, err = invoke(method, wire)
+		reply, err := invoke(method, wire)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "documentId": frame.Binding.DocumentID}, nil
+		result := map[string]any{"ok": true, "documentId": frame.Binding.DocumentID}
+		if outcome := actionOutcome(reply); outcome != "" {
+			result["outcome"] = outcome
+		}
+		return result, nil
 	}
 	raw, err := invoke("web.targets", map[string]any{})
 	if err != nil {

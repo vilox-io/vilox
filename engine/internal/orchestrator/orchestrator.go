@@ -34,6 +34,7 @@ type Orchestrator struct {
 	StartBatchLogs func(ctx context.Context, deviceID string, writeError func(error)) BatchLogSession
 	runMu          sync.Mutex
 	closing        bool
+	handover       bool
 	runAdmissions  map[string]int
 	stepTraces     sync.Map
 	appCommits     sync.Map
@@ -108,7 +109,7 @@ func (o *Orchestrator) Workspace(ctx context.Context, id string) (contracts.Work
 func (o *Orchestrator) WorkspaceBusy(workspace string) bool {
 	o.runMu.Lock()
 	defer o.runMu.Unlock()
-	return o.workspaceBusyLocked(workspace)
+	return o.runsBusyLocked(workspace)
 }
 
 // WorkspaceExclusive serializes a workspace file change against run admission
@@ -117,7 +118,7 @@ func (o *Orchestrator) WorkspaceBusy(workspace string) bool {
 func (o *Orchestrator) WorkspaceExclusive(workspace string, mutate func() error) error {
 	o.runMu.Lock()
 	defer o.runMu.Unlock()
-	if o.workspaceBusyLocked(workspace) {
+	if o.runsBusyLocked(workspace) {
 		return errors.New("WORKSPACE_BUSY")
 	}
 	return mutate()
@@ -142,6 +143,12 @@ type workspaceAdmission struct {
 func (o *Orchestrator) beginWorkspaceAdmission(ctx context.Context, workspace string) (*workspaceAdmission, contracts.Workspace, error) {
 	o.runMu.Lock()
 	defer o.runMu.Unlock()
+	if o.closing {
+		return nil, contracts.Workspace{}, ErrStopping
+	}
+	if o.handover {
+		return nil, contracts.Workspace{}, ErrHandover
+	}
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, contracts.Workspace{}, err
@@ -170,29 +177,17 @@ func (a *workspaceAdmission) release() {
 	a.releaseLocked()
 }
 
-func (o *Orchestrator) workspaceBusyLocked(workspace string) bool {
-	if o.runAdmissions[workspace] > 0 {
+// Registration replaces collection under runMu. A run stays registered until
+// the last batch has returned its device and finished the archive, even when
+// it never acquired the device. Empty workspace selects the whole Engine.
+func (o *Orchestrator) runsBusyLocked(workspace string) bool {
+	if o.runAdmissions[workspace] > 0 || (workspace == "" && len(o.runAdmissions) != 0) {
 		return true
 	}
 	busy := false
 	o.fileRuns.Range(func(_, value any) bool {
-		if value.(*fileRun).workspace == workspace {
-			busy = true
-			return false
-		}
-		return true
+		busy = workspace == "" || value.(*fileRun).workspace == workspace
+		return !busy
 	})
-	if busy {
-		return true
-	}
-	o.queueMu.Lock()
-	defer o.queueMu.Unlock()
-	for _, queue := range o.deviceQueues {
-		for _, item := range queue.items {
-			if item.state.workspace == workspace {
-				return true
-			}
-		}
-	}
-	return false
+	return busy
 }

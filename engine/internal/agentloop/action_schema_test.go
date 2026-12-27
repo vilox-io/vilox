@@ -12,7 +12,7 @@ import (
 )
 
 func TestActionSchemaMatchesActionType(t *testing.T) {
-	schema := ActionSchema()
+	schema := (Session{Web: &webScreen{}}).actionSchema()
 	if schema["type"] != "object" || schema["additionalProperties"] != false {
 		t.Fatalf("Action schema root = %#v, want closed object", schema)
 	}
@@ -87,7 +87,7 @@ func TestActionSchemaMatchesActionType(t *testing.T) {
 }
 
 func TestActionSchemaAcceptsLegalFixtures(t *testing.T) {
-	schema := ActionSchema()
+	schema := (Session{Web: &webScreen{}}).actionSchema()
 	fixtures := []string{
 		`{"type":"tool","method":"device.observe","params":{"deviceId":"target device ID"},"text":"short public note","result":{},"reason":""}`,
 		`{"type":"ask","method":"","params":{},"text":"question for the user","result":{},"reason":"why input is required"}`,
@@ -131,7 +131,7 @@ func TestActionSchemaAcceptsLegalFixtures(t *testing.T) {
 }
 
 func TestActionSchemaRejectsMalformedEnvelopes(t *testing.T) {
-	schema := ActionSchema()
+	schema := (Session{Web: &webScreen{}}).actionSchema()
 	cases := []struct {
 		name string
 		raw  string

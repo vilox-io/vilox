@@ -3,8 +3,7 @@ import { FolderOpen, RefreshCw } from "lucide-react";
 import { call } from "../../bridge";
 import { useStudio } from "../../StudioContext";
 import type { EngineStatusView } from "../../studio-state";
-import type { ServiceStatus } from "../../generated/protocol";
-import { Button, Switch, toast } from "../../ui";
+import { Button, toast } from "../../ui";
 
 function messageOf(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
@@ -14,27 +13,15 @@ function messageOf(reason: unknown) {
    对"vilox 在我电脑上到底是什么"的唯一入口,所以放在设置第一项。 */
 export function General() {
   const { online, setError } = useStudio();
-  const [service, setService] = useState<ServiceStatus>();
   const [status, setStatus] = useState<EngineStatusView>();
-  const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [serviceNote, setServiceNote] = useState("");
 
   async function read() {
     if (!online) return;
     setLoading(true);
     setError("");
     try {
-      const engineStatus = await call("engine.status", "", {}) as EngineStatusView;
-      setStatus(engineStatus);
-      try {
-        setService(await call("service.status", "", {}) as ServiceStatus);
-      } catch (reason) {
-        // SERVICE_MANAGED_LOCALLY means the engine host manages the service
-        // outside this UI; the toggle stays off rather than erroring the page.
-        setService(undefined);
-        setServiceNote(messageOf(reason));
-      }
+      setStatus(await call("engine.status", "", {}));
     } catch (reason) {
       setError(messageOf(reason));
     } finally {
@@ -45,22 +32,6 @@ export function General() {
   useEffect(() => {
     if (online) void read();
   }, [online]);
-
-  async function toggleService(installed: boolean) {
-    setBusy(true);
-    setError("");
-    try {
-      if (installed) await call("service.install", "", {});
-      else await call("service.uninstall", "", {});
-      const next = await call("service.status", "", {}) as ServiceStatus;
-      setService(next);
-      toast(installed ? "已开启登录后自动启动" : "已关闭自动启动", "ok");
-    } catch (reason) {
-      setError(messageOf(reason));
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <section className="settings-section" aria-label="通用">
@@ -85,20 +56,12 @@ export function General() {
               <div className="settings-row">
                 <div className="settings-row-copy">
                   <span className="settings-row-title">登录后自动启动 Engine</span>
-                  <span className="settings-row-note">开机后 vilox 在后台保持可用,不用每次手动拉起。</span>
+                  <span className="settings-row-note">登录服务由本机 CLI 管理。请在运行 Engine 的电脑上打开终端。</span>
+                  <span className="settings-row-note">查看状态 <code>vilox service status</code></span>
+                  <span className="settings-row-note">开启 <code>vilox service install</code></span>
+                  <span className="settings-row-note">关闭并停止 Engine <code>vilox service uninstall</code></span>
                 </div>
-                <Switch
-                  checked={Boolean(service?.installed)}
-                  disabled={busy}
-                  onChange={value => void toggleService(value)}
-                  ariaLabel="登录后自动启动 Engine"
-                />
               </div>
-              {serviceNote && (
-                <div className="settings-row settings-row--note">
-                  <span className="settings-row-note">这台机器的服务由本机环境托管,不在这里开关。</span>
-                </div>
-              )}
             </div>
           </div>
 

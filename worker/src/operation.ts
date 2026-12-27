@@ -143,7 +143,7 @@ export async function sendOperation<T>(
     operation === "native.action" || operation === "native.scroll";
   // Cancelling a read closes only this HTTP request. Dispatched native input
   // must still await its actual settlement, regardless of a caller's budget.
-  if (readSignal && operation !== "observe" && operation !== "native.read" && operation !== "net.request" && operation !== "net.capture" && operation !== "net.decode" && operation !== "net.record.stop" && operation !== "net.observe") throw new Error("READ_CANCELLATION_REQUIRES_READ_OPERATION");
+  if (readSignal && operation !== "observe" && operation !== "vision.ground" && operation !== "native.read" && operation !== "net.request" && operation !== "net.capture" && operation !== "net.decode" && operation !== "net.record.stop" && operation !== "net.observe") throw new Error("READ_CANCELLATION_REQUIRES_READ_OPERATION");
   if (readSignal?.aborted) throw readSignal.reason;
   if (nativeInput) {
     if (r.signal.aborted) throw new OpError("CANCELLED", { notAdmitted: true });

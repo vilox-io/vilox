@@ -5,13 +5,62 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 )
 
 var errActionUIInvalid = errors.New("PLUGIN_ACTION_UI_INVALID")
 
-type actionUIInputSchema struct {
+type actionInputSchema struct {
 	Properties map[string]json.RawMessage `json:"properties"`
 	Required   []string                   `json:"required"`
+}
+
+// ActionContract describes top-level fields for authors. The original schema
+// remains authoritative for nested and conditional constraints.
+type ActionContract struct {
+	AuthorFields         map[string]json.RawMessage `json:"authorFields"`
+	RequiredAuthorFields []string                   `json:"requiredAuthorFields"`
+	HostFields           []string                   `json:"hostFields"`
+	Output               json.RawMessage            `json:"output"`
+}
+
+func (action Action) Contract() (ActionContract, error) {
+	input, err := parseActionInput(action.Input)
+	if err != nil {
+		return ActionContract{}, err
+	}
+	injected := action.injectedFields(input)
+	result := ActionContract{
+		AuthorFields:         make(map[string]json.RawMessage),
+		RequiredAuthorFields: []string{},
+		HostFields:           make([]string, 0, len(injected)),
+		Output:               action.Output,
+	}
+	for key := range injected {
+		result.HostFields = append(result.HostFields, key)
+	}
+	slices.Sort(result.HostFields)
+	for key, property := range input.Properties {
+		if !injected[key] {
+			result.AuthorFields[key] = property
+		}
+	}
+	for _, key := range input.Required {
+		if !injected[key] {
+			result.RequiredAuthorFields = append(result.RequiredAuthorFields, key)
+		}
+	}
+	if len(result.Output) == 0 {
+		result.Output = json.RawMessage(`{"type":"object"}`)
+	}
+	return result, nil
+}
+
+// DeclaresDevice selects the same host-owned device field for review,
+// acquisition, and invocation as the author and Studio projections.
+func (action Action) DeclaresDevice() bool {
+	input, err := parseActionInput(action.Input)
+	return err == nil && action.injectedFields(input)["device"]
 }
 
 type actionUIPropertySchema struct {
@@ -28,17 +77,16 @@ func validateActionUI(action Action) error {
 	if err := validateActionUIPlacements(ui.Placements); err != nil {
 		return err
 	}
-	input, err := parseActionUIInput(action.Input)
+	input, err := parseActionInput(action.Input)
 	if err != nil {
-		return err
+		return errActionUIInvalid
 	}
 	required, err := validateActionUIRequired(input)
 	if err != nil {
 		return err
 	}
 
-	autoFilled := actionUIAutoFilledFields(action, input)
-	injected := actionUIInjectedFields(action, autoFilled)
+	injected := action.injectedFields(input)
 	fields := make(map[string]bool, len(ui.Fields))
 	for _, field := range ui.Fields {
 		if field.Key == "" || field.Label == "" || fields[field.Key] {
@@ -67,7 +115,8 @@ func validateActionUI(action Action) error {
 		}
 	}
 	for key := range required {
-		if !fields[key] && !autoFilled[key] {
+		// Endpoints are added after validation, so cannot satisfy required.
+		if !fields[key] && (!injected[key] || key == "endpoints") {
 			return errActionUIInvalid
 		}
 	}
@@ -98,18 +147,18 @@ func validateActionUIPlacements(placements []string) error {
 	return nil
 }
 
-func parseActionUIInput(raw json.RawMessage) (actionUIInputSchema, error) {
+func parseActionInput(raw json.RawMessage) (actionInputSchema, error) {
 	if len(raw) == 0 {
-		return actionUIInputSchema{}, nil
+		return actionInputSchema{}, nil
 	}
-	var input actionUIInputSchema
+	var input actionInputSchema
 	if err := json.Unmarshal(raw, &input); err != nil {
-		return actionUIInputSchema{}, errActionUIInvalid
+		return actionInputSchema{}, errors.New("PLUGIN_ACTION_SCHEMA_INVALID")
 	}
 	return input, nil
 }
 
-func validateActionUIRequired(input actionUIInputSchema) (map[string]bool, error) {
+func validateActionUIRequired(input actionInputSchema) (map[string]bool, error) {
 	required := make(map[string]bool, len(input.Required))
 	for _, key := range input.Required {
 		if key == "" || required[key] {
@@ -123,23 +172,15 @@ func validateActionUIRequired(input actionUIInputSchema) (map[string]bool, error
 	return required, nil
 }
 
-func actionUIAutoFilledFields(action Action, input actionUIInputSchema) map[string]bool {
-	filled := make(map[string]bool)
-	if _, ok := input.Properties["device"]; ok {
-		filled["device"] = true
+func (action Action) injectedFields(input actionInputSchema) map[string]bool {
+	injected := make(map[string]bool)
+	if input.Properties["device"] != nil {
+		injected["device"] = true
 	}
 	for _, resource := range action.ResourceInputs {
 		if resource.Accepts == "protobuf-descriptor-set" {
-			filled["descriptorBase64"] = true
+			injected["descriptorBase64"] = true
 		}
-	}
-	return filled
-}
-
-func actionUIInjectedFields(action Action, autoFilled map[string]bool) map[string]bool {
-	injected := make(map[string]bool, len(autoFilled)+1)
-	for key := range autoFilled {
-		injected[key] = true
 	}
 	if len(action.DeviceEndpoints) > 0 {
 		injected["endpoints"] = true

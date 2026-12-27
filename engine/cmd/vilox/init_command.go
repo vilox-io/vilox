@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
 const initAppID = "com.example.app"
@@ -38,7 +40,7 @@ test('启动并看到首屏文本', { timeoutMs: 60000 }, async ctx => {
 });
 `
 
-func initCommand(root, socket string, args []string) int {
+func initCommand(launch runtimecontrol.Launch, args []string) int {
 	for _, arg := range args {
 		if arg == "--help" || arg == "-h" {
 			fmt.Fprintln(os.Stdout, "vilox init [dir]\n  Create vilox.config.ts and cases/example.vilox.ts, then register the workspace when the Engine is running.")
@@ -68,6 +70,18 @@ func initCommand(root, socket string, args []string) int {
 			return 1
 		}
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	connectCtx, cancelConnect := context.WithTimeout(ctx, 10*time.Second)
+	c, connectErr := connectEngineContext(connectCtx, launch, false)
+	cancelConnect()
+	if c != nil {
+		defer c.HTTP.CloseIdleConnections()
+	}
+	if errors.Is(connectErr, runtimecontrol.ErrStateMismatch) {
+		writeCLIError(os.Stderr, connectErr)
+		return cliErrorExit(connectErr)
+	}
 	if err := os.MkdirAll(filepath.Join(rootPath, "cases"), 0755); err != nil {
 		writeCLIError(os.Stderr, err)
 		return 1
@@ -84,13 +98,15 @@ func initCommand(root, socket string, args []string) int {
 		"root":  rootPath,
 		"files": []string{"vilox.config.ts", filepath.Join("cases", "example.vilox.ts")},
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	connectCtx, cancelConnect := context.WithTimeout(ctx, 10*time.Second)
-	c, err := connectEngineContext(connectCtx, root, socket, false, false)
-	cancelConnect()
-	if err != nil {
-		result["next"] = "vilox engine start && vilox workspace create --root " + shellQuote(rootPath) + " --name " + shellQuote(filepath.Base(rootPath))
+	if connectErr != nil {
+		command := "vilox"
+		if launch.StateExplicit {
+			command += " --state " + shellQuote(launch.State)
+		}
+		if launch.ExplicitSocket() {
+			command += " --socket " + shellQuote(launch.Socket)
+		}
+		result["next"] = command + " engine start && " + command + " workspace create --root " + shellQuote(rootPath) + " --name " + shellQuote(filepath.Base(rootPath))
 		_ = json.NewEncoder(os.Stdout).Encode(result)
 		return 0
 	}

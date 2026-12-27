@@ -319,14 +319,18 @@ func (catalog Catalog) CheckVersioned(baseline CatalogBaseline, installedVersion
 // resources record the composite entry revision, so they compare against it.
 func baselineCurrentRevision(entry *CatalogEntry, baseline CatalogBaseline) string {
 	if baseline.Kind == "plugin" {
-		for _, variant := range entry.Variants {
-			if variant.Host == CatalogHostVilox {
-				return variant.Digest
-			}
-		}
-		return ""
+		return entry.PluginDigest()
 	}
 	return entry.Revision
+}
+
+func (entry CatalogEntry) PluginDigest() string {
+	for _, variant := range entry.Variants {
+		if variant.Host == CatalogHostVilox {
+			return variant.Digest
+		}
+	}
+	return ""
 }
 
 func sortCatalogEntries(entries []CatalogEntry) {

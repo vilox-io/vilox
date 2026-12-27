@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
 func main() {
@@ -23,5 +25,9 @@ func run() error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if c.readySocket == "" && c.payloadManifest == "" && c.worker == "" && c.scrcpy == "" && c.iosWebInspector == "" {
+		launch := runtimecontrol.Launch{Paths: c.paths, State: c.root, Socket: c.socket, WebListen: c.webAddress}
+		return launch.ExecActive(ctx)
+	}
 	return runEngine(ctx, cancel, c)
 }

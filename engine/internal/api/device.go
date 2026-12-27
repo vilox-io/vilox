@@ -52,6 +52,12 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 		}
 		if boolean(x, "tree") && observation.Tree != nil {
 			result["tree"] = observation.Tree
+			if observation.TreeComplete != nil {
+				result["treeComplete"] = *observation.TreeComplete
+			}
+			if size := observation.Viewport["physicalSize"]; size != nil {
+				result["physicalSize"] = size
+			}
 		}
 		if observation.ObservationID != "" {
 			result["observationId"] = observation.ObservationID
@@ -96,6 +102,13 @@ func (s *Server) deviceAct(ctx context.Context, params map[string]any) (any, map
 		Text:        str(params, "text"),
 		Replace:     boolean(params, "replace"),
 		Key:         str(params, "key"),
+	}
+	if raw, supplied := params["durationMs"]; supplied {
+		duration, valid := contracts.JSONInteger(raw)
+		if request.Action != "longPress" || !valid || duration < 1 {
+			return nil, nil, errors.New("DEVICE_LONG_PRESS_DURATION_INVALID")
+		}
+		request.DurationMs = &duration
 	}
 	if request.Action == "type" && boolean(params, "sensitive") {
 		request.Sensitive = true

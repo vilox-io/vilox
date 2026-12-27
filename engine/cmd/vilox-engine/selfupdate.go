@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"syscall"
@@ -16,7 +15,6 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/api"
 	"github.com/vilox-io/vilox/engine/internal/handoff"
-	"github.com/vilox-io/vilox/engine/internal/payload"
 	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
@@ -129,11 +127,11 @@ type updateRuntime struct {
 	buildID   string
 }
 
-// deviceIdle is the update's fact about device work: nothing held at all —
-// no run, no preparation, no manual gesture, no watching screen. Device state
-// lives in this process and cannot migrate to the next one, so a handover
-// with a session held would cut it off mid-flight.
-func (rt *updateRuntime) deviceIdle() bool { return rt.idle() }
+// A queued run can be waiting for another process's device lock, with no
+// active RPC or device session in this Engine. Check all three lifetimes.
+func (rt *updateRuntime) handoverIdle() bool {
+	return rt.lifecycle.QuietFor(idleSettle) && rt.server.Orchestrator.RunsIdle() && rt.idle()
+}
 
 // serve watches the active pointer and hands over when it moves. It runs for
 // the daemon's lifetime; a closing Engine makes no more decisions.
@@ -178,25 +176,17 @@ func (u *updater) consider(ctx context.Context, rt *updateRuntime) {
 	// The published build must be a complete payload before it is worth a
 	// handover: half-written or protocol-foreign installs are rejected by the
 	// same loader the launcher uses.
-	manifest, err := payload.Load(installed.Manifest)
-	if err != nil {
+	launch := runtimecontrol.Launch{
+		Paths: rt.paths, State: rt.config.root, Socket: rt.config.socket, WebListen: rt.config.webAddress,
+	}
+	if _, err := launch.ResolveInstalled(installed); err != nil {
 		u.mark("blocked", installed.Version, err)
 		return
 	}
-	if manifest.BuildID != installed.BuildID {
-		u.mark("blocked", installed.Version, errors.New("UPDATE_PAYLOAD_IDENTITY_DIFFERS"))
-		return
+	if launch.WebListen == "" {
+		launch.WebAssets = ""
 	}
-	// Wait for quiet: no request in flight, nothing settled just now, and no
-	// device session of any shape. There is no forcing end to this wait — a
-	// device session cannot migrate, so cutting it is strictly worse than
-	// running the older build longer.
-	// The quiet check becomes durable only after FreezeAdmission below: new
-	// process-owned device or execution work is refused for the attempt, so
-	// the spawn's cost cannot turn this instant's fact into a lie. Work the
-	// freeze cannot know about — a stream already open, a run already in
-	// flight — is exactly what the quiet check measured before freezing.
-	if rt.lifecycle.InFlight() != 0 || !rt.lifecycle.QuietFor(idleSettle) || !rt.deviceIdle() {
+	if !rt.handoverIdle() {
 		u.transition("blocked", installed.Version)
 		return
 	}
@@ -216,11 +206,11 @@ func (u *updater) consider(ctx context.Context, rt *updateRuntime) {
 	// process-owned device or execution work can begin, so the quiet fact just
 	// measured remains true for the whole attempt rather than only at its
 	// instant. Runtime/read operations stay available throughout.
-	rt.server.FreezeAdmission()
+	rt.server.Orchestrator.SetHandover(true)
 	// RPCs register with the lifecycle before checking the freeze. Recheck
 	// after freezing to cover work admitted during the initial idle check.
-	if rt.lifecycle.InFlight() != 0 || !rt.lifecycle.QuietFor(idleSettle) || !rt.deviceIdle() {
-		rt.server.ThawAdmission()
+	if !rt.handoverIdle() {
+		rt.server.Orchestrator.SetHandover(false)
 		u.mu.Lock()
 		u.handoverInFlight = false
 		u.mu.Unlock()
@@ -234,12 +224,12 @@ func (u *updater) consider(ctx context.Context, rt *updateRuntime) {
 			u.handoverInFlight = false
 			u.mu.Unlock()
 		}()
-		err := u.handover(ctx, rt, installed)
+		err := u.handover(ctx, rt, installed.Version, launch)
 		if err != nil {
 			// The failed attempt never took ownership of the sockets, so the
 			// requests it refused can be admitted again exactly here. A committed
 			// handover never thaws: this process is draining toward exit.
-			rt.server.ThawAdmission()
+			rt.server.Orchestrator.SetHandover(false)
 			slog.Error("update handover failed", "version", installed.Version, "error", err)
 			u.mu.Lock()
 			u.lastSpawnFailed = time.Now()
@@ -252,9 +242,8 @@ func (u *updater) consider(ctx context.Context, rt *updateRuntime) {
 // handover runs the spawn–offer–ack–drain sequence once. On any error before
 // the ack this process keeps serving untouched: the sockets were never given
 // up, the child either never started or closed its half without acking.
-func (u *updater) handover(ctx context.Context, rt *updateRuntime, installed runtimecontrol.Installed) error {
-	base := filepath.Dir(installed.Manifest)
-	binary := filepath.Join(base, "bin", "vilox-engine")
+func (u *updater) handover(ctx context.Context, rt *updateRuntime, version string, launch runtimecontrol.Launch) error {
+	binary := launch.Binary
 	if info, err := os.Stat(binary); err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
 		return errors.New("UPDATE_BINARY_MISSING")
 	}
@@ -265,7 +254,7 @@ func (u *updater) handover(ctx context.Context, rt *updateRuntime, installed run
 	// The offer lives exactly as long as the attempt; its pointer never
 	// outlives the process that can serve it.
 	defer offer.Close()
-	args := engineArgs(rt.config, installed)
+	args := launch.EngineArgs("")
 	cmd := exec.Command(binary, args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -313,7 +302,7 @@ func (u *updater) handover(ctx context.Context, rt *updateRuntime, installed run
 		return ctx.Err()
 	}
 	defer conn.Close()
-	if conn.Hello.PID != cmd.Process.Pid || conn.Hello.Version != installed.Version {
+	if conn.Hello.PID != cmd.Process.Pid || conn.Hello.Version != version {
 		return errors.New("UPDATE_HANDOVER_CHILD_MISMATCH")
 	}
 	restricted, err := listenerFile(rt.server, false)
@@ -362,7 +351,7 @@ func (u *updater) handover(ctx context.Context, rt *updateRuntime, installed run
 		rt.studio.HandOff()
 	}
 	rt.server.HandOff()
-	slog.Info("update handover serving", "version", installed.Version)
+	slog.Info("update handover serving", "version", version)
 	return nil
 }
 
@@ -379,39 +368,6 @@ func listenerFile(server *api.Server, operator bool) (*os.File, error) {
 		return nil, errors.New("UPDATE_LISTENER_TYPE_INVALID")
 	}
 	return unixListener.File()
-}
-
-// engineArgs rebuilds the command line a launcher would pass, retargeted at
-// the new payload and minus the one-shot startup receipt: the handover child
-// answers to the offer, not to a ready socket.
-func engineArgs(c config, installed runtimecontrol.Installed) []string {
-	base := filepath.Dir(installed.Manifest)
-	args := []string{"--state", c.root, "--runtime-root", c.paths.Root}
-	resolved := map[string]string{
-		"--payload-manifest": installed.Manifest,
-		"--node":             filepath.Join(base, "node/bin/node"),
-		"--worker":           filepath.Join(base, "worker/dist/runner.js"),
-		"--scrcpy":           filepath.Join(base, "native/scrcpy-server"),
-		"--ios-webinspector": filepath.Join(base, "bin/vilox-ios-webinspector"),
-	}
-	if c.webAddress != "" {
-		resolved["--web-assets"] = filepath.Join(base, "web")
-	}
-	for _, pair := range [][2]string{
-		{"--socket", c.socket},
-		{"--payload-manifest", resolved["--payload-manifest"]},
-		{"--node", resolved["--node"]},
-		{"--worker", resolved["--worker"]},
-		{"--scrcpy", resolved["--scrcpy"]},
-		{"--ios-webinspector", resolved["--ios-webinspector"]},
-		{"--web-assets", resolved["--web-assets"]},
-		{"--web-listen", c.webAddress},
-	} {
-		if pair[1] != "" {
-			args = append(args, pair[0], pair[1])
-		}
-	}
-	return args
 }
 
 const engineLockInheritEnv = "VILOX_ENGINE_LOCK_FD"

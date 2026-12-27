@@ -88,10 +88,6 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 	if record.Snapshot != nil {
 		result.Devices = append(result.Devices, record.Snapshot.Devices...)
 	}
-	apps := map[string]string{}
-	for _, item := range record.Cases {
-		apps[item.CaseID] = item.AppID
-	}
 	history := newTraceHistory(root)
 	indices := map[diagnosisKey]int{}
 	for _, cell := range rundir.Matrix(record, run.Results()) {
@@ -101,9 +97,10 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 		if err := ctx.Err(); err != nil {
 			return contracts.RunDiagnosis{}, err
 		}
+		cell.App = history.frozenCellApp(run, cell)
 		detail := history.diagnoseCell(run, cell)
 		facts := detail.Facts
-		key := observedKey(apps[cell.CaseID], cell, detail)
+		key := observedKey(history.appID(run, cell.CaseID), cell, detail)
 		index, exists := indices[key]
 		if !exists {
 			index = len(result.Groups)
@@ -111,12 +108,13 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 			result.Groups = append(result.Groups, contracts.DiagnosisGroup{
 				Category: facts.Category, Code: facts.Code, Action: facts.Action,
 				AssertionKind: facts.AssertionKind, Step: facts.Step, Gaps: facts.Gaps,
+				AuthorFailure: facts.AuthorFailure, Evidence: detail.Evidence,
 				NextCheck: facts.NextCheck, Comparison: detail.Comparison,
 			})
 		}
 		group := &result.Groups[index]
 		group.Members = append(group.Members, contracts.RunCell{
-			CaseID: cell.CaseID, CasePath: cell.CasePath, TestID: cell.TestID, Title: cell.Title,
+			CaseID: cell.CaseID, CasePath: cell.CasePath, TestID: cell.TestID, Title: cell.Title, App: cell.App,
 			DeviceID: cell.DeviceID, Status: cell.Status, Attempt: int64(cell.Attempt),
 			Attempts: int64(cell.Attempts), PassedAttempts: int64(cell.PassedAttempts),
 			FailedStep: int64(cell.FailedStep), DurationMs: cell.DurationMs,
@@ -130,10 +128,6 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 }
 
 func (h *traceHistory) diagnoseCell(run *rundir.Run, cell rundir.CellResult) inspectedAttempt {
-	if cell.Status == rundir.StatusUnstable {
-		// Matrix selects the failed attempt while preserving the mixed verdict.
-		cell.Status = rundir.StatusFailed
-	}
 	detail, err := h.inspectAttempt(run, cell, "")
 	if err == nil {
 		return detail

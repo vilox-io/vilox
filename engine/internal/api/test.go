@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -81,7 +80,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		}
 		return s.Orchestrator.SaveCase(ctx, ws, str(x, "path"), edit)
 	case "case.delete":
-		if err := s.Orchestrator.DeleteCase(ctx, ws, str(x, "path")); err != nil {
+		if err := s.Orchestrator.DeleteCase(ctx, ws, str(x, "path"), str(x, "expectedVersion")); err != nil {
 			return nil, err
 		}
 		return map[string]any{}, nil
@@ -160,6 +159,9 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			if err != nil {
 				return nil, err
 			}
+			if len(decoded) == 0 {
+				return nil, errors.New("RUN_CELLS_EMPTY")
+			}
 			cells = decoded
 		}
 		file, err := s.Orchestrator.ExportFileRun(ctx, ws, str(x, "runId"), cells)
@@ -215,14 +217,9 @@ func sceneParam(value any) map[string]any {
 }
 
 func decodeRunCells(value any) ([]orchestrator.RunCellRef, error) {
-	var cells []orchestrator.RunCellRef
-	if err := json.Unmarshal(mustJSON(value), &cells); err != nil {
+	cells, err := decodeParams[[]orchestrator.RunCellRef](value)
+	if err != nil {
 		return nil, errors.New("RUN_CELLS_INVALID")
 	}
 	return cells, nil
-}
-
-func mustJSON(value any) []byte {
-	raw, _ := json.Marshal(value)
-	return raw
 }

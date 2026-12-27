@@ -47,7 +47,7 @@ If an entry has a missing or malformed manifest, it is recorded in the source's 
 
 `vilox catalog sources --workspace WORKSPACE_ID` returns the current state of sources configured in the current workspace, including the current `revision`, an unreachable-source `error`, and entry `problems`. Sources that allow publishing also list their publishable entry kinds in `publishes`. A source with an `error` is shown as **不可达** (Unreachable).
 
-Removing a source stops synchronization. Packages, files, and workspace selections already installed in the current workspace remain. Removing a source, or replacing it with one that no longer supports cases, clears any default publishing target that refers to it.
+Removing a source stops synchronization. Packages, files, and workspace selections already installed in the current workspace remain. Removing the default source clears the default. Before changing it to a read-only source or a kind that excludes cases, clear the default or select another source that allows case publishing.
 
 ## Studio entry points
 
@@ -72,7 +72,7 @@ when saving because a tracked branch can move between the two operations.
 
 ## Connect the community repository once
 
-Under **扩展 → 来源** in the current workspace, click **接入 Vilox 社区** (Connect Vilox Community). Studio adds or reuses one read-only `repository` source in that workspace only.
+Connecting to the community is optional. Under **扩展 → 来源** in the current workspace, click **接入 Vilox 社区** (Connect Vilox Community). Studio adds or reuses one read-only `repository` source in that workspace only.
 
 | Configuration | Value |
 | --- | --- |
@@ -119,7 +119,7 @@ Case packages from both `repository` and `case` sources are directly browsable a
 
 `catalog.caseSource.get` and `catalog.caseSource.set` only read and write the current workspace's **default case publishing target**, which is stored per workspace. Once the current workspace has a source that allows case publishing, Studio shows **扩展 → 来源 → 用例发布** (Extensions → Sources → Case publishing), where you can set or clear **默认发布目标** (Default publishing target). Choosing **发布时选择** (Choose when publishing) clears the default. When publishing a case package, you can explicitly choose any other source in the current workspace that allows case publishing. The explicit choice takes precedence over the default.
 
-If no explicit target is selected and the current workspace has no default, publishing returns `PUBLISH_TARGET_SOURCE_REQUIRED`. A target that does not exist, does not support case publishing, or does not allow publishing returns `PUBLISH_TARGET_SOURCE_NOT_FOUND`. When setting the default, a source ID that is not configured in the workspace returns `CATALOG_CASE_SOURCE_NOT_FOUND`, and a source that does not support cases returns `CATALOG_CASE_SOURCE_KIND_INVALID`. An empty `sourceId` clears the default.
+If no explicit target is selected and the current workspace has no default, publishing returns `PUBLISH_TARGET_SOURCE_REQUIRED`. Selecting a read-only default, replacing the default with a read-only source or publishing to a read-only source returns `PUBLISH_TARGET_SOURCE_READ_ONLY`. When setting the default, a source ID that is not configured in the workspace returns `CATALOG_CASE_SOURCE_NOT_FOUND`, and a source that does not support cases returns `CATALOG_CASE_SOURCE_KIND_INVALID`. An empty `sourceId` clears the default.
 
 The corresponding CLI commands follow. `WORKSPACE_ID` is the current workspace's `workspaceId`, and `team-cases` is a source configured in the current workspace that allows case publishing.
 
@@ -132,6 +132,8 @@ vilox catalog case-source set --workspace WORKSPACE_ID --source-id ""
 ## Check for updates and upgrades
 
 `vilox catalog check --workspace WORKSPACE_ID` refreshes the current workspace's catalog sources and compares installed entry baselines in the workspace with the current catalog. Each entry returns `current`, `update`, `unreadable`, or `removed`, with an explanation in `reason`. The Studio Extensions page shows available entries and installation state for the current workspace.
+
+A locally installed package lacks a catalog source revision. The update check reports `unreadable` and explains the missing provenance. When you select the same version from a catalog, the plan compares the built packages. A match allows reuse and records the catalog revision on apply.
 
 Checking for updates does not change the current workspace's selection automatically. To upgrade, generate a new `catalog.plan` from the current `revision` and apply it with `catalog.apply`. When a dependency change affects other selected cases in the same workspace whose own catalog revisions are unchanged, the plan includes those cases for review. When an affected case needs a new catalog revision, planning returns `CATALOG_DEPENDENT_CASE_REQUIRES_UPDATE` and you need to include that case update in the plan.
 
@@ -252,6 +254,8 @@ Use a single `publish` item with empty `bindings`. Plan local installation, moun
 }
 ```
 
+For a Go plugin, the local build, first publication and catalog installation compile the root command offline. In Git, stage the plugin files including `vendor/`. Vilox reads the working copies of tracked files. Outside Git, Vilox uses the current platform’s Go build inputs including embedded files, the plugin manifest, decoder schemas, module files and the vendor tree. Modules with dependencies require `vendor/modules.txt`. A Vilox SDK dependency must use the same release tag in both module manifests, with no SDK replacement.
+
 Omitting `publishTargetSourceId` selects the default case destination or the catalog plugin or resource's own source. For a first publication from local files, specify the destination and absolute `publishLocalPath`. Review the project, writer, target and commit branches, direct or MR mode, base commit, per-file last commits and SHA-256 digests of outgoing bytes. Resolve any `authorConfirmations` in the indicated files and manifest before planning again.
 
 Pass the complete returned object as `catalog.apply`'s `plan`, including any local path already recorded in the preview. Engine rechecks the plan and submits those checked bytes. Updates and deletes carry the original `lastCommitId` for GitLab to verify. Creates require an absent path. The returned `plan.publishPreview` identifies the destination. Check `publishResult` for the actual branch, commit and any MR number.
@@ -269,7 +273,9 @@ When `publishResult.status` is `partial`, inspect the recorded `branch` and any 
 | `CATALOG_CASE_SOURCE_KIND_INVALID` | The default publishing target does not support cases. Choose a `repository` or `case` source. |
 | `CATALOG_CASE_SOURCE_NOT_FOUND` | The default publishing target refers to a source that is not configured in the current workspace. Check the source ID, or pass an empty `sourceId` to clear the default. |
 | `PUBLISH_TARGET_SOURCE_REQUIRED` | No explicit target was selected and the current workspace has no default publishing target. Choose a source that allows case publishing. |
-| `PUBLISH_TARGET_SOURCE_NOT_FOUND` | The publishing target does not exist, does not support case publishing, or does not allow publishing. |
+| `PUBLISH_TARGET_SOURCE_NOT_FOUND` | The workspace has no source with this ID. |
+| `PUBLISH_TARGET_KIND_INVALID` | The source does not support this entry kind. |
+| `PUBLISH_TARGET_SOURCE_READ_ONLY` | This source allows browsing and installation. Choose a source that allows publishing. |
 | `PUBLISH_CREDENTIAL_ORIGIN_REQUIRED`, `PUBLISH_CREDENTIAL_ORIGIN_INVALID` or `PUBLISH_CREDENTIAL_ORIGIN_MISMATCH` | Check the HTTPS host and effective port bound to the credential. |
 | `PUBLISH_SEPARATE_PLAN_REQUIRED` | Plan a single publication with no other actions or bindings. |
 | `PUBLISH_PLAN_STALE` or `PUBLISH_COMMIT_CONFLICT` | Verify source, author, branches and files, then review a fresh plan. |

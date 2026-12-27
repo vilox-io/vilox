@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/model"
 )
 
@@ -20,31 +21,29 @@ func (o *Orchestrator) visionGround(ctx context.Context, c *cellRun, params map[
 	}
 	maxResults := model.MaxVisionGroundMatches
 	if raw, exists := params["maxResults"]; exists {
-		number, ok := raw.(float64)
-		if !ok || number != math.Trunc(number) || number < 1 || number > model.MaxVisionGroundMatches {
+		number, ok := contracts.JSONInteger(raw)
+		if !ok || number < 1 || number > model.MaxVisionGroundMatches {
 			return stepOutcome{Err: errors.New("GROUNDING_PARAMETERS_INVALID")}
 		}
 		maxResults = int(number)
 	}
 	var region *model.NormalizedBox
-	if raw, exists := params["region"]; exists && raw != nil {
+	if raw, exists := params["region"]; exists {
 		object, ok := raw.(map[string]any)
 		if !ok {
 			return stepOutcome{Err: errors.New("GROUNDING_PARAMETERS_INVALID")}
 		}
 		box := model.NormalizedBox{}
-		var valid [4]bool
 		for key, target := range map[string]*float64{
 			"x1": &box.X1, "y1": &box.Y1, "x2": &box.X2, "y2": &box.Y2,
 		} {
-			number, ok := object[key].(float64)
-			if !ok || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || number > 1 {
+			number, ok := numericFloat(object[key])
+			if !ok || number < 0 || number > 1 {
 				return stepOutcome{Err: errors.New("GROUNDING_PARAMETERS_INVALID")}
 			}
 			*target = number
-			valid[indexOfAxis(key)] = true
 		}
-		if !valid[0] || !valid[1] || !valid[2] || !valid[3] || box.X1 >= box.X2 || box.Y1 >= box.Y2 {
+		if box.X1 >= box.X2 || box.Y1 >= box.Y2 {
 			return stepOutcome{Err: errors.New("GROUNDING_PARAMETERS_INVALID")}
 		}
 		region = &box
@@ -98,17 +97,4 @@ func (c *cellRun) hasEvidence(id string) bool {
 		}
 	}
 	return false
-}
-
-func indexOfAxis(key string) int {
-	switch key {
-	case "x1":
-		return 0
-	case "y1":
-		return 1
-	case "x2":
-		return 2
-	default:
-		return 3
-	}
 }

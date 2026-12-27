@@ -23,7 +23,7 @@ import (
 // download, verify, stage and publish through runtimecontrol.InstallUpdate — then,
 // and only then, nudge the Engine over the operator socket. The Engine never
 // downloads or replaces its own payload bytes.
-func updateCommand(root, socket string, args []string) int {
+func updateCommand(launch runtimecontrol.Launch, args []string) int {
 	flags := flag.NewFlagSet("update", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	runtimeDir := flags.String("runtime", "", "verified payload directory to publish instead of a feed download")
@@ -32,11 +32,7 @@ func updateCommand(root, socket string, args []string) int {
 	}
 	operation, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	paths, err := runtimecontrol.DefaultPaths()
-	if err != nil {
-		writeCLIError(os.Stderr, err)
-		return cliErrorExit(err)
-	}
+	paths := launch.Paths
 	budget, cancelInstall := context.WithTimeout(operation, 5*time.Minute)
 	defer cancelInstall()
 	source := *runtimeDir
@@ -78,15 +74,11 @@ func updateCommand(root, socket string, args []string) int {
 	}
 	ctx, cancel := context.WithTimeout(operation, 10*time.Second)
 	defer cancel()
-	update, notifyErr := notifyEngine(ctx, root, socket)
+	update, notifyErr := notifyEngine(ctx, launch)
 	return reportUpdate(paths, installed, false, update, notifyErr)
 }
 
-func notifyEngine(ctx context.Context, root, socket string) (*contracts.UpdateStatus, error) {
-	launch, err := runtimecontrol.NewLaunch(root, socket)
-	if err != nil {
-		return nil, err
-	}
+func notifyEngine(ctx context.Context, launch runtimecontrol.Launch) (*contracts.UpdateStatus, error) {
 	connection, err := runtimecontrol.Connect(ctx, launch, false)
 	if os.IsNotExist(err) || errs.HasCode(err, "ENGINE_STOPPED") {
 		return nil, nil

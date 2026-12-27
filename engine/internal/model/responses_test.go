@@ -491,8 +491,8 @@ func TestStrictWireRewritesBranchedResult(t *testing.T) {
 		t.Fatalf("branched params lost anyOf: %#v", properties["params"])
 	}
 	format := actionResponseFormat(schema)
-	if !liveActionWire(format.wireSchema) {
-		t.Fatal("branched params anyOf was not recognized as live wire")
+	if !strings.Contains(actionWireInstruction(format.wireSchema), "tool.result") {
+		t.Fatal("branched result encoding missing from instructions")
 	}
 	envelope := map[string]any{"type": "tool", "params": map[string]any{}, "result": "{}"}
 	if field, ok := decodeDynamicFields(schema, envelope); !ok || field != "" {

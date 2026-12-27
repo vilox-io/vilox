@@ -21,6 +21,7 @@ type systemProxyPolicy struct {
 	socks              *url.URL
 	ownedSocksSnapshot bool
 	exceptions         []string
+	bypass             *macBypassChange
 }
 
 var systemProxyCache struct {
@@ -53,7 +54,7 @@ func (p systemProxyPolicy) forRequest(request *http.Request) (*url.URL, error) {
 	}
 }
 
-func systemProxyBypassed(host string, exceptions []string) bool {
+func (p systemProxyPolicy) bypassed(host string) bool {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	if host == "" || host == "localhost" || strings.HasSuffix(host, ".local") {
 		return true
@@ -63,8 +64,14 @@ func systemProxyBypassed(host string, exceptions []string) bool {
 		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()) {
 		return true
 	}
-	for _, exception := range exceptions {
+	for _, exception := range p.exceptions {
 		if systemProxyExceptionMatches(host, ip, exception) {
+			return true
+		}
+		// Preserve URLSession's direct route for domains temporarily removed
+		// from the simulator's exception list. Other upstream rules are unchanged.
+		if p.bypass != nil && ip == nil && simulatorParentMatches(host, exception) &&
+			!slices.Contains(p.bypass.Applied, exception) {
 			return true
 		}
 	}

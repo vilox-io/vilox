@@ -189,7 +189,7 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 	if err != nil {
 		return Session{}, err
 	}
-	if session.OutcomeBlocked {
+	if session.unresolvedMutation() {
 		return Session{}, errors.New("AGENT_OUTCOME_UNKNOWN_REVIEW_REQUIRED")
 	}
 	if err := s.validateApplication(turnCtx, workspace, session.Target); err != nil {
@@ -301,15 +301,8 @@ func (s *Service) Cancel(ctx context.Context, workspace string, params map[strin
 	if terminal(session.Status) {
 		return session, nil
 	}
-	session.Status = StatusCancelled
-	session.Pending = nil
-	session.interruptCalls("AGENT_CANCELLED")
-	session.Error = "AGENT_CANCELLED"
-	s.appendMessage(&session, MessageSystem, "会话已取消。", nil)
-	if err = s.put(ctx, &session, "agent.session.cancelled", nil); err != nil {
-		return Session{}, err
-	}
-	return session, nil
+	err = s.cancelSession(ctx, &session)
+	return session, err
 }
 
 func (s *Service) Step(ctx context.Context, workspace string, params map[string]any) (Session, error) {
@@ -323,7 +316,7 @@ func (s *Service) Step(ctx context.Context, workspace string, params map[string]
 	if err != nil {
 		return Session{}, err
 	}
-	if session.OutcomeBlocked {
+	if session.unresolvedMutation() {
 		return Session{}, errors.New("AGENT_OUTCOME_UNKNOWN_REVIEW_REQUIRED")
 	}
 	if err := s.validateApplication(ctx, workspace, session.Target); err != nil {
@@ -395,7 +388,7 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	if !live {
 		modelInfo = s.promptModelInfo(ctx, workspace, session)
 	}
-	if session.webToolsAllowed() {
+	if session.allowedTool(capability, "web.observe") {
 		instructions += "\n" + webToolPrompt
 	}
 	instructions += "\n" + capabilityPrompt(capability, len(session.LocalInputFields) > 0)
@@ -414,17 +407,6 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 	}
 	if err != nil {
 		if model.RejectedAction(err) {
-			// The provider returned output that failed the strict wire decode
-			// before dispatch. The decision was never executed, so this is a
-			// transport-format failure, not a test result. Bounded repair
-			// re-asks restate the encoding contract and name the rejected
-			// schema properties; a third consecutive rejection parks the
-			// session for manual continuation. Repair attempts cost a few
-			// seconds and no device actions, while losing the cell costs the
-			// entire exploration, so two repairs precede the park.
-			if live && consecutiveOutputInvalid(session.ModelCalls) <= 2 {
-				return s.repairDecisionWire(ctx, session, err)
-			}
 			return s.invalidReply(ctx, session, nil, err)
 		}
 		session.Status = StatusFailed
@@ -562,6 +544,10 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 		session.Error = model.FailureCode(cause)
 		details = map[string]any{}
 		message = "模型返回的动作格式无效，这一步尚未执行。之前的操作记录已保留，可补充指令继续。"
+		if properties := model.RejectedActionProperties(cause); len(properties) > 0 {
+			details["properties"] = properties
+			message += "请核对字段 " + strings.Join(properties, "、") + "。"
+		}
 	case errors.As(cause, &stage):
 		session.Error = "AGENT_MODEL_ACTION_INVALID"
 		details["cause"] = string(stage)
@@ -617,40 +603,6 @@ func (s *Service) invalidReply(ctx context.Context, session Session, raw []byte,
 	return session, nil
 }
 
-// consecutiveOutputInvalid counts the trailing run of model calls rejected
-// by the strict wire decode. A successful decision resets the run because
-// its record carries no error code.
-func consecutiveOutputInvalid(calls []map[string]any) int {
-	count := 0
-	for index := len(calls) - 1; index >= 0; index-- {
-		if calls[index]["errorCode"] != "MODEL_OUTPUT_INVALID" {
-			break
-		}
-		count++
-	}
-	return count
-}
-
-// repairDecisionWire gives the model exactly one bounded chance to correct a
-// wire-encoding rejection. The feedback restates the format contract without
-// echoing any rejected output, mirroring how rejectDecisionParams feeds a
-// semantic rejection back into the loop instead of parking the session.
-func (s *Service) repairDecisionWire(ctx context.Context, session Session, cause error) (Session, error) {
-	details := map[string]any{"error": "MODEL_OUTPUT_INVALID", "cause": "wire_format"}
-	message := "上一步输出不符合规定的传输格式，未执行。必须完整包含全部规定字段，params 与 result 严格遵守协议规定的编码。"
-	if properties := model.RejectedActionProperties(cause); len(properties) > 0 {
-		details["properties"] = properties
-		message += "问题字段：" + strings.Join(properties, "、") + "。"
-	}
-	session.Status = StatusPlanning
-	session.Pending = nil
-	s.appendMessage(&session, MessageSystem, message, details)
-	if err := s.put(ctx, &session, "agent.session.message", details); err != nil {
-		return session, err
-	}
-	return s.step(ctx, session.WorkspaceID, session.ID)
-}
-
 func (s *Service) rejectDecisionParams(ctx context.Context, session Session, raw []byte, cause invalidActionStage) (Session, error) {
 	if !session.liveDecision() || (session.Screen == nil && session.Web == nil) {
 		return s.invalidReply(ctx, session, raw, cause)
@@ -659,7 +611,7 @@ func (s *Service) rejectDecisionParams(ctx context.Context, session Session, raw
 	details := map[string]any{"error": cause.Error(), "cause": string(cause)}
 	session.Status = StatusPlanning
 	session.Pending = nil
-	s.appendMessage(&session, MessageSystem, "模型返回的动作类型、工具名或参数结构不符合协议定义。", details)
+	s.appendMessage(&session, MessageSystem, "当前步骤的参数与操作要求不符，尚未执行。", details)
 	if len(session.ModelCalls) > 0 {
 		call := session.ModelCalls[len(session.ModelCalls)-1]
 		call["errorCode"] = cause.Error()
@@ -758,7 +710,7 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 				valid = ok && strings.TrimSpace(question) != ""
 			}
 			if !valid {
-				return s.rejectDecisionParams(ctx, session, reply.Params, invalidActionStage("tool_params"))
+				return s.rejectDecisionParams(ctx, session, reply.Params, invalidActionStage("observe_params"))
 			}
 		}
 	}
@@ -767,6 +719,13 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 			return s.rejectDecisionParams(ctx, session, reply.Params, invalidActionStage("already_launched"))
 		}
 		return s.rejectTool(ctx, session, capability, method)
+	}
+	if err := ValidateTarget(method, session.Target, reply.Params); err != nil {
+		session.Status = StatusFailed
+		session.Error = err.Error()
+		s.appendMessage(&session, MessageSystem, "工具参数试图切换固定目标，已拒绝。", map[string]any{"method": method})
+		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error, "method": method})
+		return session, err
 	}
 	if method == "app.launch" && SensitiveLaunchParams(params) {
 		session.Status = StatusFailed
@@ -807,41 +766,22 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 		delete(params, "arguments")
 		delete(params, "abilityName")
 	}
-	if session.liveDecision() {
-		// Bind to the exact session snapshot that produced this decision.
-		// Explicit conflicting targets still go through the normal checks.
-		deviceID := session.Target.DeviceID
-		if deviceID == "" && session.Screen != nil {
-			deviceID = session.Screen.DeviceID
+	var pluginReview PluginReview
+	if method == "plugin.invoke" {
+		review, err := s.ReviewPlugin(ctx, session.WorkspaceID, stringValue(params["pluginId"]), stringValue(params["action"]))
+		if err != nil {
+			session.Status = StatusFailed
+			session.Error = err.Error()
+			return session, s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
 		}
-		if _, supplied := params["deviceId"]; !supplied && deviceID != "" {
-			params["deviceId"] = deviceID
+		if review.RequiresDecide && capability != model.DecideCapability {
+			return s.rejectTool(ctx, session, capability, method)
 		}
-		if _, supplied := params["appId"]; !supplied && (method == "app.launch" || method == "app.stop") {
-			app := stringValue(session.Target.App)
-			if app == "" && session.Screen != nil {
-				app = session.Screen.AppID
-			}
-			if app != "" {
-				params["appId"] = app
-			}
-		}
-		if _, supplied := params["observationId"]; !supplied && method == "device.act" && session.Screen != nil && session.Screen.ObservationID != "" {
-			params["observationId"] = session.Screen.ObservationID
-		}
+		pluginReview = review
 	}
+	session.bindToolTarget(method, params, pluginReview)
 	if method == "capture.start" || method == "capture.stop" {
 		params["studioSessionId"] = session.ID
-	}
-	if (method == "app.launch" || method == "app.stop") && session.Target.App != nil {
-		if app, ok := session.Target.App.(string); ok && app != "" && app != stringValue(params["appId"]) {
-			session.Status = StatusFailed
-			session.Error = "AGENT_APP_SWITCH_DENIED"
-			if err := s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error}); err != nil {
-				return session, err
-			}
-			return session, errors.New(session.Error)
-		}
 	}
 	if method == "device.observe" {
 		params["tree"] = true
@@ -882,14 +822,6 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 			return session, s.put(ctx, &session, "agent.session.waiting_user", data)
 		}
 	}
-	if session.Target.AppID != "" {
-		switch method {
-		case "case.list", "catalog.list", "case.record.start", "run.start", "run.preflight":
-			if stringValue(params["appId"]) == "" {
-				params["appId"] = session.Target.AppID
-			}
-		}
-	}
 	if err := ValidateToolParams(method, params); err != nil {
 		session.Status = StatusFailed
 		session.Error = err.Error()
@@ -897,26 +829,6 @@ func (s *Service) performTool(ctx context.Context, session Session, capability s
 		return session, s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
 	}
 	encoded := encode(params)
-	if err := ValidateTarget(method, session.Target, encoded); err != nil {
-		session.Status = StatusFailed
-		session.Error = err.Error()
-		s.appendMessage(&session, MessageSystem, "工具参数试图切换固定目标，已拒绝。", map[string]any{"method": method})
-		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error, "method": method})
-		return session, err
-	}
-	var pluginReview PluginReview
-	if method == "plugin.invoke" {
-		review, err := s.ReviewPlugin(ctx, session.WorkspaceID, stringValue(params["pluginId"]), stringValue(params["action"]))
-		if err != nil {
-			session.Status = StatusFailed
-			session.Error = err.Error()
-			return session, s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error})
-		}
-		if review.RequiresDecide && capability != model.DecideCapability {
-			return s.rejectTool(ctx, session, capability, method)
-		}
-		pluginReview = review
-	}
 	primitive, scopeGated := appActionPrimitive(method, params)
 	var resolution ScopeResolution
 	if scopeGated {
@@ -1056,6 +968,13 @@ func (s *Service) executeApproved(ctx context.Context, session Session, pending 
 		}
 	}
 	params := decode(pending.Params)
+	// Pending approvals can predate action normalization. Keep the approved
+	// selector and scope frozen and apply the same parameter rules.
+	if pending.Method == "device.act" && session.Screen != nil {
+		if err := normalizeNativeAction(params, session.Screen.Platform); err != nil {
+			return s.invalidReply(ctx, session, nil, err)
+		}
+	}
 	if pending.Method == "plugin.invoke" {
 		params["confirm"] = true
 	}
@@ -1179,13 +1098,22 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	if err := s.put(ctx, &session, "agent.tool.started", map[string]any{"toolCallId": call.ID, "method": call.Method}); err != nil {
 		return session, err
 	}
-	if err := ctx.Err(); err != nil {
-		return Session{}, err
+	// A cancellation between the start record and dispatch proves that no
+	// input was sent. Record this before handing the writer to Cancel.
+	if cancelled := ctx.Err(); cancelled != nil {
+		err = cancelled
+		if settlementGated {
+			call.Outcome = OutcomeRejectedBeforeEffect
+		}
 	}
 	dispatchParams := params
 	if method == "device.act" {
 		dispatchParams = cloneMap(params)
 		delete(dispatchParams, "targetText")
+		if params["action"] == "type" {
+			dispatchParams["text"] = nativeInputText(params)
+			delete(dispatchParams, "repeatCount")
+		}
 		if localInput {
 			delete(dispatchParams, "source")
 			delete(dispatchParams, "slot")
@@ -1220,10 +1148,21 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		}
 	}
 	call.EndedAt = store.Now()
-	if settlementGated {
-		call.Outcome = actionOutcome(result)
-		if err == nil && call.Outcome == OutcomeUnknown {
-			err = errors.New("ACTION_OUTCOME_UNKNOWN")
+	facts := errorOutcomeData(err)
+	if method == "device.act" || isWebInput(method) {
+		if call.Outcome == "" {
+			call.Outcome = actionOutcome(result)
+		}
+		if call.Outcome == "" {
+			call.Outcome = actionOutcome(facts)
+		}
+		if call.Outcome == OutcomeUnknown {
+			if settlementGated {
+				session.OutcomeBlocked = true
+			}
+			if err == nil {
+				err = errors.New("ACTION_OUTCOME_UNKNOWN")
+			}
 		}
 	}
 	if err != nil {
@@ -1238,15 +1177,6 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 				err = fmt.Errorf("%w: AGENT_EVIDENCE_SAVE_FAILED", err)
 			}
 		}
-		facts := errorOutcomeData(err)
-		if settlementGated {
-			if call.Outcome == "" {
-				call.Outcome = actionOutcome(facts)
-			}
-			if call.Outcome == OutcomeUnknown {
-				session.OutcomeBlocked = true
-			}
-		}
 		if localInput {
 			err = safeLocalInputError(err, localInputText)
 		}
@@ -1256,7 +1186,13 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			call.Result = encode(map[string]any{"localTextCheck": "unavailable", "localInputCallId": check.InputID})
 		}
 		s.updateCall(&session, call)
-		if !localInput && occupancyConflict(err) {
+		if ctx.Err() != nil {
+			if saveErr := s.cancelSession(context.WithoutCancel(ctx), &session); saveErr != nil {
+				return session, saveErr
+			}
+			return session, err
+		}
+		if !session.OutcomeBlocked && !localInput && occupancyConflict(err) {
 			approval := &Approval{ID: store.ID("approval"), Kind: ApprovalOccupancyConflict, Risk: "high", Reason: "设备正被其他执行或手动操作占用；需要你确认是否继续等待/改用当前设备。", CreatedAt: store.Now()}
 			session.Pending = approval
 			session.Status = StatusWaitingUser
@@ -1264,7 +1200,7 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			_ = s.put(ctx, &session, "agent.session.approval_required", map[string]any{"approval": approval, "toolCallId": call.ID, "error": err.Error()})
 			return session, nil
 		}
-		if !localInput && errors.Is(err, providers.ErrRunnerRecoveredInputSkipped) {
+		if !session.OutcomeBlocked && !localInput && errors.Is(err, providers.ErrRunnerRecoveredInputSkipped) {
 			return s.observeAfterRunnerRecovery(ctx, session, method, params, call)
 		}
 		if call.Outcome == OutcomeUnknown && method == "device.act" && params["action"] == "type" &&
@@ -1276,7 +1212,9 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		session.Status = StatusFailed
 		session.Error = err.Error()
 		s.appendMessage(&session, MessageTool, "工具调用失败。", map[string]any{"toolCallId": call.ID, "method": call.Method, "error": err.Error()})
-		_ = s.put(ctx, &session, "agent.session.failed", map[string]any{"error": session.Error, "toolCallId": call.ID})
+		if saveErr := s.put(context.WithoutCancel(ctx), &session, "agent.session.failed", map[string]any{"error": session.Error, "toolCallId": call.ID}); saveErr != nil {
+			return session, saveErr
+		}
 		return session, err
 	}
 	call.Status = "done"
@@ -1377,8 +1315,13 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	if localInput && method == "device.act" {
 		s.appendMessage(&session, MessageSystem, "本机敏感输入已完成，内容不记录。", map[string]any{"toolCallId": call.ID})
 	}
-	if err = s.put(ctx, &session, "agent.tool.finished", map[string]any{"toolCallId": call.ID, "method": call.Method, "evidence": call.Evidence}); err != nil {
+	// A completed input remains completed even if the caller cancels before
+	// readback. Only persistence outlives cancellation, never the next action.
+	if err = s.put(context.WithoutCancel(ctx), &session, "agent.tool.finished", map[string]any{"toolCallId": call.ID, "method": call.Method, "evidence": call.Evidence}); err != nil {
 		return session, err
+	}
+	if ctx.Err() != nil {
+		return session, ctx.Err()
 	}
 	// Read back the live state before asking the model to decide again.
 	// Recording the action first keeps a failed observation from replaying it.

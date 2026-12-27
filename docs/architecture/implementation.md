@@ -1,6 +1,6 @@
 # Vilox 实现导航
 
-供维护者和编码助手按任务进入代码。以 0.6.4 系列为起点，按符号检索。先读仓库根的 [工作约定](../../AGENTS.md)。本页记录现有实现，[产品与架构方向](product-direction.md) 记录待做的设计决策。
+供维护者和编码助手按任务进入代码。按入口和符号检索。先读仓库根的 [工作约定](../../AGENTS.md)。本页记录现有实现，[产品与架构方向](product-direction.md) 记录待做的设计决策。
 
 ## 五分钟定位改动
 
@@ -67,12 +67,24 @@ flowchart TD
 
 文件变化看 `inspectRunInputs`。场景由 `netplane.InspectRunScene` 编译，启用的响应影响全轮。显式的 `net.mock` 还可以单独引用暂停规则中的响应。根据 `casepkg.Collect` 收集的名称和响应判断受影响入口，动态引用无法定位时保留未知。运行诊断和资产列表读取文件与场景，精准回归还会重新收集 Worker 注册信息。
 
+### 运行与设备的交接点
+
+- `StartFiles` 对新运行收集一次。复现经 `ReadFrozenInputs` 校验原清单，在本次目录物化输入，`AdoptSnapshot` 使用私有副本。旧档缺少抓包目标时在首次复现冻结本次选择，后续复现沿用。收集器和发布预览共用 `worker/src/replay-inputs.ts` 的静态解析结果。共享结构在 `engine/contracts/worker.go`。
+- `workersup.Supervisor` 维持设备串行槽。每次尝试拥有自己的 Node 进程，结算并等待退出后释放槽。步骤中写出后失联要保留未知效果，先查 `dispatchNative`、`webview.Manager.Execute` 的发送事实和 `step_trace.go`。取消后只清理批次已经接触的应用。
+- Engine 选择目标并持有占用。Device 的 `providers.Prepare` 完成探测后发布绑定，`AgentRegistry.ReleasePreparation` 按设备和准备 ID 清理。处理 Android CA 状态时，读写使用同一用户的信任目录。模拟器上安装新版执行器后，切换宿主前先核对版本。
+- `authority.Media` 每台设备共享一个生产者。预览消息包含头长、帧头和一份二进制载荷，输入使用原生尺寸。H.264 从配置和关键帧恢复，JPEG 保留最新帧。交互复核覆盖换向、切机、退出和慢订阅者。
+- `planCellCapture` 固定环境、目标和规则。请求开始时 `requestRoute` 固定归属，`AttemptFlows` 区分在途请求与终态。排查录制窗口时先查 `firstSeq` 和 `seq`，再按 `flowId` 查本尝试的证据。网络细节被淘汰后，精确次数仍取自录制窗口。
+- CLI 解析出单个 `runtimecontrol.Launch`。显式状态目录约束所选实例。更新先看 `RunsIdle`，再冻结准入并复查。登录项通过 `ExecActive` 执行当前安装，Engine、Worker 和 Studio 的位置来自同一清单。
+
 ### 交互确认与重新提交
 
 - 文件编辑经 `case.read` 获取当前版本，`case.save` 用 `expectedVersion` 对照原文，新建用 `createOnly`。补录从 `recording.Target` 带回已读版本。前缀和插入使用同一套 Worker AST 语句边界，关闭抽屉用 `discard`。诊断与提交检查见 `case_scope.go` 的 `SaveCase`。
 - 应用管理用 `workspace.update` 的 `applicationChange`，确认授权时用当前应用的范围指纹。网络环境写回经 `mutateWorkspace` 读取最新对象。模型编辑取 `model.get` 的 `revision` 作为 `expectedRevision`，换址后重新指定凭据。
 - 复跑先按 `Plan.HasCell` 检查原配对，再检查映射后的会话设备。抓包按 Engine 的 `capture.owners` 事件判断占用和停止权限。MCP 按公开动作表解析，业务调用走受限端点，人工批准使用操作员入口。
 - 发布凭据授权目的地与目录源分开配置。`publishPreview` 比对操作员看过的项目、分支、作者、远端基线和待写内容。若收到部分成功回执，先读回远端提交及分支，再处理未完成的步骤。
+
+- 任务确认在 `task.resolvePlanChecks` 校验，`validateAuthoredChecks` 将生成的 AST 步骤与用户已接受的预期逐一比对。启动失败时删除本次创建的文件与 Mock，版本冲突保留后来的编辑。
+- 插件采用 `PreparePlugin` 的源码范围和成品检查。挂载预览按输入别名处理，工作区保存由 `ApplyBindings` 提交实际保留的集合。作者字段和宿主注入字段看 `Action.Contract`，离线消费看 [SDK 指南](../../sdk/plugin/README.md)。
 
 ## 如何读一次失败
 

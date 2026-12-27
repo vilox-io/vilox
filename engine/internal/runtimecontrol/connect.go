@@ -26,14 +26,17 @@ func Connect(ctx context.Context, launch Launch, start bool) (*client.Client, er
 	if err != nil {
 		return nil, err
 	}
+	return launch.ClientFor(status)
+}
+
+// ClientFor uses a validated ReadStatus or Start result. A caller inspecting
+// that status and then issuing a command must not reselect the registry.
+func (launch Launch) ClientFor(status Status) (*client.Client, error) {
 	if status.Phase == "stopped" {
 		return nil, errors.New("ENGINE_STOPPED")
 	}
 	if status.Phase != "ready" && status.Phase != "closing" {
 		return nil, ErrEngineClosing
-	}
-	if err := launch.ValidateStateTarget(status); err != nil {
-		return nil, err
 	}
 	// The CLI is an operator caller. The socket selects the instance and the
 	// client always speaks on its operator endpoint; worker and program

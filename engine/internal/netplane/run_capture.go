@@ -1,23 +1,76 @@
 package netplane
 
-import "context"
+import (
+	"slices"
 
-// RunCaptureConfigured checks optional workspace defaults. The batch owns
-// its frozen scene, which can differ from the active manual capture scene.
-func (n *Netplane) RunCaptureConfigured(ctx context.Context, workspace string, inheritWorkspace bool) (bool, error) {
-	if n == nil || n.capture == nil || workspace == "" {
-		return false, nil
+	"github.com/vilox-io/vilox/engine/contracts"
+)
+
+// CaptureRoute is copied at request entry. Published targets, rule sets and
+// environment are immutable, even when a registration changes during upload.
+type CaptureRoute struct {
+	hosts             []string
+	environment       *networkEnvironment
+	rules, sceneRules captureRules
+}
+
+func CompileCaptureRoute(hosts []string, environment *contracts.NetworkEnvironment, rules, scene []Rule) (CaptureRoute, error) {
+	if err := ValidateCaptureHosts(hosts); err != nil {
+		return CaptureRoute{}, err
 	}
-	state, err := n.captureWorkspaceState(ctx, workspace)
-	if err != nil || !inheritWorkspace {
-		return false, err
+	route := CaptureRoute{
+		hosts:      slices.Clone(hosts),
+		rules:      compileCaptureRules(rules),
+		sceneRules: compileCaptureRules(scene),
 	}
+	if environment != nil {
+		plan, err := compileNetworkEnvironment(*environment)
+		if err != nil {
+			return CaptureRoute{}, err
+		}
+		if len(plan.upstreamCAs) != 0 {
+			// Resolve the selected trust files once, before device preparation.
+			plan.trust, err = upstreamTLSClientConfig(plan)
+			if err != nil {
+				return CaptureRoute{}, err
+			}
+		}
+		route.environment = plan
+	}
+	return route, nil
+}
+
+// A borrowed endpoint follows the run until it is returned. In particular,
+// gaps between attempts must not activate the manual scene.
+func (c *capturePlane) routeLocked(workspace, deviceID string) requestRoute {
+	if attempt := c.deviceAttempts[deviceID]; attempt != nil {
+		return requestRoute{CaptureRoute: attempt.route, deviceID: deviceID, attemptID: attempt.id}
+	}
+	if device := c.devices[deviceID]; device != nil && device.RunID != "" {
+		return requestRoute{}
+	}
+	if state := c.workspaces[workspace]; state != nil {
+		return requestRoute{
+			deviceID:     deviceID,
+			CaptureRoute: CaptureRoute{hosts: state.hosts, environment: state.environment, sceneRules: state.sceneRules},
+		}
+	}
+	return requestRoute{}
+}
+
+type requestRoute struct {
+	CaptureRoute
+	deviceID, attemptID string
+}
+
+func (n *Netplane) requestRoute(ep *captureEndpoint) requestRoute {
 	n.capture.mu.Lock()
 	defer n.capture.mu.Unlock()
-	if len(state.hosts) != 0 {
-		return true, nil
+	if len(ep.devices) != 1 {
+		return requestRoute{}
 	}
-	environment := state.environment
-	return environment != nil &&
-		(len(environment.hosts) != 0 || len(environment.headers) != 0 || len(environment.upstreamCAs) != 0), nil
+	for id := range ep.devices {
+		return n.capture.routeLocked(ep.workspace, id)
+	}
+	return requestRoute{}
 }

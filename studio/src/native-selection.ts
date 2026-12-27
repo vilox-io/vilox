@@ -1,27 +1,38 @@
 import type { UINode } from "./generated/protocol";
 
-export type PortableSelector = { id?: string; text?: string };
+export type PortableSelector = { id?: string; text?: string; label?: string };
 
 export function nativeNodes(nodes: UINode[]): UINode[] {
   return nodes.flatMap((node) => [node, ...nativeNodes(node.children ?? [])]);
 }
 
-export function uniqueNativeTarget(nodes: UINode[], selector: PortableSelector): UINode | null {
-  const predicates = Object.entries(selector);
-  if (!predicates.length || !predicates.every((entry): entry is ["id" | "text", string] =>
-    (entry[0] === "id" || entry[0] === "text") && typeof entry[1] === "string" && !!entry[1])) return null;
-  let target: UINode | null = null;
-  for (const item of nodes) {
-    let unknown = false, excluded = false;
-    for (const [key, value] of predicates) {
-      if (item.unavailableFields?.includes(key)) unknown = true;
-      else if (item[key] !== value) { excluded = true; break; }
+// Match the same exact fields as the native selector interpreter. An
+// absent label is unavailable, whereas an absent resource ID is known empty.
+export function nativeMatches(
+  nodes: UINode[],
+  selector: PortableSelector,
+  selected: UINode,
+  treeComplete?: boolean,
+) {
+  const fields = Object.entries(selector) as [keyof PortableSelector, string][];
+  let count = 0, unknown = 0;
+  let match: UINode | undefined;
+  for (const node of nodes) {
+    let uncertain = false, excluded = false;
+    for (const [key, value] of fields) {
+      if (node.unavailableFields?.includes(key) || (key === "label" && node.label === undefined)) {
+        uncertain = true;
+      } else if (node[key] !== value) {
+        excluded = true;
+        break;
+      }
     }
-    // A known mismatch excludes a node even if another predicate is unknown.
-    // Otherwise an unknown competitor prevents claiming a unique locator.
     if (excluded) continue;
-    if (unknown || target) return null;
-    target = item;
+    if (uncertain) unknown++;
+    else {
+      count++;
+      match = node;
+    }
   }
-  return target;
+  return { count, unknown, unique: treeComplete === true && count === 1 && !unknown && match === selected };
 }

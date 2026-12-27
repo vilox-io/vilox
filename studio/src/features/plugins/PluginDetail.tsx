@@ -223,8 +223,8 @@ export function PluginDetail({
                 ? "已启用"
                 : "未启用"}
           </Badge>
-          {pkg.workspaceSelection?.entry.version && (
-            <span>工作区版本 {pkg.workspaceSelection.entry.version}</span>
+          {plugin?.entryRef.version && (
+            <span>工作区版本 {plugin.entryRef.version}</span>
           )}
         </>
       ),

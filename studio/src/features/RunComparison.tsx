@@ -10,6 +10,7 @@ import {
   type BadgeTone, type TableColumn,
 } from "../ui";
 import { RunStatusBadge, countCells } from "./LiveRun";
+import { type RunAppOption, caseAppScopes } from "./run-applications";
 import "./RunComparison.css";
 
 type Change = { label: string; tone: BadgeTone };
@@ -23,15 +24,7 @@ type Row = {
   right?: RunCell;
   changes: Change[];
 };
-type ComparisonAppOption = { key: string; appId: string; appName: string; packageIds?: string[] };
-type ScopedCases = {
-  byCase: Map<string, string>;
-  nameByCase: Map<string, string>;
-  fallback: string;
-  fallbackName: string;
-};
-
-const EMPTY_APP_OPTIONS: readonly ComparisonAppOption[] = [];
+const EMPTY_APP_OPTIONS: readonly RunAppOption[] = [];
 
 function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
   return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
@@ -39,60 +32,6 @@ function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
 
 function cellStatusLabel(cell: Pick<RunCell, "status" | "reason">) {
   return isNotApplicableCell(cell) ? "不适用" : runStatus(cell.status).label;
-}
-
-function canonicalAppScope(facts: { appId?: string; appName?: string }, apps: readonly ComparisonAppOption[]) {
-  const ids = (facts.appId ?? "").split(",").map(value => value.trim()).filter(Boolean);
-  if (ids.length) {
-    const scopes = ids.map(id => {
-      const byId = apps.find(app => app.appId === id);
-      if (byId) return byId.key;
-      const byPackage = apps.filter(app => app.packageIds?.includes(id));
-      return byPackage.length === 1 ? byPackage[0].key : `id:${id}`;
-    });
-    const unique = [...new Set(scopes)].sort();
-    return unique.length === 1 ? unique[0] : `ids:${unique.join(",")}`;
-  }
-  const name = (facts.appName ?? "").trim();
-  if (!name) return "";
-  const byName = apps.filter(app => app.appName === name);
-  return byName.length === 1 ? byName[0].key : `name:${name}`;
-}
-
-function caseAppScopes(
-  detail: RunGet | undefined,
-  summary: RunSummary | undefined,
-  apps: readonly ComparisonAppOption[],
-): ScopedCases {
-  const byCase = new Map<string, string>();
-  const nameByCase = new Map<string, string>();
-  for (const item of detail?.run.cases ?? []) {
-    const scope = canonicalAppScope({ appId: item.appId, appName: item.appName }, apps);
-    if (!scope) continue;
-    byCase.set(item.caseId, scope);
-    const name = item.appName?.trim() || apps.find(app => app.key === scope)?.appName || "";
-    if (name) nameByCase.set(item.caseId, name);
-  }
-  const scopes = summary?.appIds?.length
-    ? summary.appIds.map(appId => canonicalAppScope({ appId }, apps))
-    : (summary?.appName || "").split(" · ").filter(Boolean).map(appName => canonicalAppScope({ appName }, apps));
-  const unique = [...new Set(scopes.filter(Boolean))].sort();
-  const fallback = unique.length === 1 ? unique[0] : unique.length > 1 ? `ids:${unique.join(",")}` : "";
-  const fallbackName = unique.length === 1
-    ? apps.find(app => app.key === unique[0])?.appName || summary?.appName?.trim() || ""
-    : "";
-  return { byCase, nameByCase, fallback, fallbackName };
-}
-
-function cellAppScope(scopes: ScopedCases, cell: RunCell) {
-  return scopes.byCase.get(cell.caseId) || scopes.fallback;
-}
-
-function cellAppName(scopes: ScopedCases, cell: RunCell, apps: readonly ComparisonAppOption[]) {
-  return scopes.nameByCase.get(cell.caseId)
-    || apps.find(app => app.key === cellAppScope(scopes, cell))?.appName
-    || scopes.fallbackName
-    || "";
 }
 
 // History arrives in descending order. A rerun compares with its parent by default.
@@ -165,7 +104,7 @@ function changesFor(left?: RunCell, right?: RunCell): Change[] {
       if (right.status === "failed") add("新增失败", "err");
     } else if (right.status === "failed") add("新增失败", "err");
     else if (right.status === "passed" && needsRerun(left.status)) {
-      add(left.status === "unverified" ? "已验证通过" : "业务恢复", "ok");
+      add("变为通过", "ok");
     }
     else if (right.status === "unverified") add("变为无法判定", "warn");
     else add("状态变化", "info");
@@ -312,12 +251,12 @@ function caseSetKey(
   detail: RunGet | undefined,
   summary: RunSummary | undefined,
   deviceId: string,
-  apps: readonly ComparisonAppOption[],
+  apps: readonly RunAppOption[],
 ) {
   const scopes = caseAppScopes(detail, summary, apps);
   const ids = (detail?.matrix ?? [])
     .filter(cell => cell.deviceId === deviceId)
-    .map(cell => `${cellAppScope(scopes, cell)}\u0000${cell.testId || cell.caseId}`)
+    .map(cell => `${scopes(cell).scope}\u0000${cell.testId || cell.caseId}`)
     .sort();
   return ids.join("\u0000");
 }
@@ -335,7 +274,7 @@ function deviceTimingRows(
   left: RunGet | undefined,
   right: RunGet | undefined,
   runs: RunSummary[],
-  apps: readonly ComparisonAppOption[],
+  apps: readonly RunAppOption[],
 ): DeviceTimingRow[] {
   const leftStats = deviceWallStats(left);
   const rightStats = deviceWallStats(right);
@@ -393,7 +332,7 @@ function DeviceTimingComparison({
   right: RunGet;
   devices: Parameters<typeof deviceName>[1];
   runs: RunSummary[];
-  appOptions: readonly ComparisonAppOption[];
+  appOptions: readonly RunAppOption[];
 }) {
   const rows = deviceTimingRows(left, right, runs, appOptions);
   if (!rows.length) return null;
@@ -458,7 +397,7 @@ export function RunComparison({ onClose, workspace, runs, currentRunId, appOptio
   workspace: string;
   runs: RunSummary[];
   currentRunId: string;
-  appOptions?: readonly ComparisonAppOption[];
+  appOptions?: readonly RunAppOption[];
   onOpenCell: (runId: string, cell: RunCell) => void;
 }) {
   const uniqueRuns = useMemo(() => {
@@ -508,17 +447,16 @@ export function RunComparison({ onClose, workspace, runs, currentRunId, appOptio
     const map = new Map<string, Row>();
     const leftScopes = caseAppScopes(left, uniqueRuns.find(run => run.runId === left?.run.runId), appOptions);
     const rightScopes = caseAppScopes(right, uniqueRuns.find(run => run.runId === right?.run.runId), appOptions);
-    const add = (cell: RunCell, side: "left" | "right", scopes: ScopedCases) => {
-      const scope = cellAppScope(scopes, cell);
+    const add = (cell: RunCell, side: "left" | "right", scopes: ReturnType<typeof caseAppScopes>) => {
+      const { scope, name } = scopes(cell);
       const id = `${scope}\u0000${cellKey(cell.testId || cell.caseId, cell.deviceId)}`;
       const row = map.get(id) ?? {
         id,
         deviceId: cell.deviceId,
         appScope: scope,
-        appName: "",
+        appName: name,
         changes: [],
       };
-      if (!row.appName) row.appName = cellAppName(scopes, cell, appOptions);
       row[side] = cell;
       map.set(id, row);
     };

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -119,9 +120,10 @@ func (c *cellRun) recordObservation(raw providers.RawObservation, started time.T
 }
 
 func (c *cellRun) publishObservation(observation contracts.Observation, raw providers.RawObservation) {
-	if len(raw.Tree) != 0 || len(raw.Screenshot) != 0 {
+	if raw.Tree != nil || len(raw.Screenshot) != 0 {
 		c.o.putRunObservation(c.device.DeviceID, authority.RunObservation{
-			Screenshot: append([]byte(nil), raw.Screenshot...), Tree: append([]contracts.UINode(nil), raw.Tree...), AppID: raw.AppContext,
+			Screenshot: append([]byte(nil), raw.Screenshot...), Tree: slices.Clone(raw.Tree), AppID: raw.AppContext,
+			TreeComplete: raw.TreeComplete, Viewport: raw.Viewport,
 			CapturedAt: observation.StudioEnd, ObservationID: observation.ObsID,
 			RunID: c.runID, CasePath: c.casePath, CaseID: c.cell.CaseID(),
 		})

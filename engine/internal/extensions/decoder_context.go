@@ -1,7 +1,6 @@
 package extensions
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,9 +17,7 @@ func validateDecoderContext(plugin Installed, decoder Decoder, configuration []b
 		return errors.New("PLUGIN_DECODER_CONTEXT_TOO_LARGE")
 	}
 	var value map[string]any
-	input := json.NewDecoder(bytes.NewReader(configuration))
-	input.UseNumber()
-	if input.Decode(&value) != nil || value == nil || input.Decode(new(any)) != io.EOF {
+	if contracts.DecodeJSON(configuration, &value) != nil || value == nil {
 		return errors.New("PLUGIN_DECODER_CONTEXT_INVALID")
 	}
 	schema, err := readDecoderSchema(plugin, decoder.ContextSchemaPath, "PLUGIN_DECODER_CONTEXT_SCHEMA_UNAVAILABLE", "PLUGIN_DECODER_CONTEXT_SCHEMA_INVALID")
@@ -49,7 +46,7 @@ func readDecoderSchema(plugin Installed, path, unavailable, invalid string) (map
 	raw, readErr := io.ReadAll(io.LimitReader(file, 1<<20+1))
 	err = errors.Join(readErr, file.Close())
 	var schema map[string]any
-	if err != nil || len(raw) > 1<<20 || json.Unmarshal(raw, &schema) != nil || schema == nil {
+	if err != nil || len(raw) > 1<<20 || contracts.DecodeJSON(raw, &schema) != nil || schema == nil {
 		return nil, errors.New(invalid)
 	}
 	return schema, nil
@@ -57,8 +54,7 @@ func readDecoderSchema(plugin Installed, path, unavailable, invalid string) (map
 
 func materializeDecoderContext(plugin Installed, decoder Decoder, input, configuration []byte) ([]byte, error) {
 	var envelope map[string]json.RawMessage
-	d := json.NewDecoder(bytes.NewReader(input))
-	if d.Decode(&envelope) != nil || envelope == nil || d.Decode(new(any)) != io.EOF {
+	if contracts.DecodeJSON(input, &envelope) != nil || envelope == nil {
 		return nil, errors.New("PLUGIN_DECODER_INPUT_INVALID")
 	}
 	if _, exists := envelope["context"]; exists {

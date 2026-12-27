@@ -54,6 +54,7 @@ export interface HomeConfirmOption {
 }
 
 export interface HomeApprovalPreviewInput {
+  replace?: boolean;
   present?: boolean;
   length?: number;
   redacted?: boolean;
@@ -68,6 +69,7 @@ export interface HomeApprovalPreviewSurface {
 }
 
 export interface HomeApprovalPreview {
+  durationMs?: number;
   action?: string;
   primitive?: string;
   scope?: string;

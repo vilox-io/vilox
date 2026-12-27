@@ -2,6 +2,7 @@ import type { RunCell, RunPlan } from "../run-submission";
 import { platformLabel } from "../device-display";
 import { Badge } from "../ui";
 import { countCells } from "./LiveRun";
+import { deviceApplications } from "./run-applications";
 
 const connectionLabels: Record<string, string> = { network: "无线", usb: "USB", local: "本机" };
 
@@ -30,8 +31,7 @@ export function ReportDeviceSnapshots({ run, cells }: { run: RunPlan; cells: Run
               {issues > 0 && <Badge tone="warn">{issues} 需复核</Badge>}
             </div>
             <p>{facts.join(" · ")}</p>
-            {device.app?.id && <p>{device.app.id}</p>}
-            {device.app?.declaredArtifact && <p>声明的安装包 · {device.app.declaredArtifact}</p>}
+            {deviceApplications(cells, device.deviceId).map(label => <p key={label}>{label}</p>)}
           </div>
         );
       })}

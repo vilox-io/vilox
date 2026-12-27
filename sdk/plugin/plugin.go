@@ -12,8 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -37,12 +40,49 @@ type Handler func(context.Context, Object) (Object, error)
 // plugin.json, to their handlers.
 type Commands map[string]Handler
 
+// CheckFields rejects unknown top-level keys, including case variants.
+// Handlers still check required values and their types.
+func CheckFields(input Object, allowed ...string) error {
+	for name := range input {
+		if !slices.Contains(allowed, name) {
+			return ErrorCode("PLUGIN_COMMAND_INPUT_INVALID")
+		}
+	}
+	return nil
+}
+
+// EndpointAddress reads the TCP address injected for a declared deviceEndpoints
+// name. The host owns the connection route for the duration of the invocation.
+func EndpointAddress(input Object, name string) (string, error) {
+	endpoints, _ := input["endpoints"].(Object)
+	entry, ok := endpoints[name]
+	if !ok || name == "" {
+		return "", ErrorCode("PLUGIN_DEVICE_ENDPOINT_MISSING")
+	}
+	endpoint, _ := entry.(Object)
+	address, _ := endpoint["address"].(string)
+	host, port, err := net.SplitHostPort(address)
+	number, portErr := strconv.ParseUint(port, 10, 16)
+	if endpoint["protocol"] != "tcp" || err != nil || host == "" || portErr != nil || number == 0 {
+		return "", ErrorCode("PLUGIN_DEVICE_ENDPOINT_INVALID")
+	}
+	return address, nil
+}
+
 // Main runs the command selected by os.Args with standard input and output.
 // Errors are written only to standard error, and the process exits with
 // status 1 when Run fails.
 func (c Commands) Main() {
+	Main(func(ctx context.Context) error {
+		return c.Run(ctx, os.Args[1:], os.Stdin, os.Stdout)
+	})
+}
+
+// Main shares signal cancellation, diagnostics and exit status across standard
+// commands and custom argv or streaming protocols. The callback owns framing.
+func Main(run func(context.Context) error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := c.Run(ctx, os.Args[1:], os.Stdin, os.Stdout)
+	err := run(ctx)
 	stop()
 	if err != nil {
 		var code ErrorCode
@@ -64,15 +104,38 @@ func (c Commands) Main() {
 // and returns nil. Validation, handler, encoding, and size errors are returned
 // without writing a result to out.
 func (c Commands) Run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	return c.RunWithLimits(ctx, args, in, out, Limits{})
+}
+
+// Limits can narrow the host byte budgets. Zero uses the protocol maximum.
+type Limits struct {
+	InputBytes  int
+	OutputBytes int
+}
+
+// RunWithLimits runs a standard command with plugin-specific byte limits.
+func (c Commands) RunWithLimits(ctx context.Context, args []string, in io.Reader, out io.Writer, limits Limits) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	handler, ok := c[strings.Join(args, " ")]
 	if !ok || handler == nil {
 		return errors.New("unknown command")
 	}
-	data, err := io.ReadAll(io.LimitReader(in, types.RPCRequestBytes+1))
+	if limits.InputBytes < 0 || limits.OutputBytes < 0 || limits.InputBytes > types.RPCRequestBytes || limits.OutputBytes > types.RPCResponseBytes {
+		return errors.New("invalid command limits")
+	}
+	if limits.InputBytes == 0 {
+		limits.InputBytes = types.RPCRequestBytes
+	}
+	if limits.OutputBytes == 0 {
+		limits.OutputBytes = types.RPCResponseBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(in, int64(limits.InputBytes)+1))
 	if err != nil {
 		return err
 	}
-	if len(data) > types.RPCRequestBytes {
+	if len(data) > limits.InputBytes {
 		return errors.New("input too large")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -84,6 +147,9 @@ func (c Commands) Run(ctx context.Context, args []string, in io.Reader, out io.W
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		return errors.New("expected one JSON object")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	result, err := handler(ctx, input)
 	if err != nil {
@@ -98,8 +164,11 @@ func (c Commands) Run(ctx context.Context, args []string, in io.Reader, out io.W
 	if err := encoder.Encode(result); err != nil {
 		return err
 	}
-	if encoded.Len() > types.RPCResponseBytes {
+	if encoded.Len() > limits.OutputBytes {
 		return errors.New("output too large")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	_, err = out.Write(encoded.Bytes())
 	return err

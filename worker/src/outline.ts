@@ -158,8 +158,19 @@ interface CallShape {
   params: Record<string, unknown>;
 }
 
-function assertion(call: ts.CallExpression, bindings: ContextBindings): CallShape | undefined {
-  let outer = call;
+// Only SDK bindings describe executable Vilox steps. A same-named local
+// helper can have a compatible signature while performing no assertion.
+function authorImport(node: ts.Expression, name: string, checker: ts.TypeChecker): boolean {
+  if (!ts.isIdentifier(node) || node.text !== name) return false;
+  const declaration = checker.getSymbolAtLocation(node)?.declarations?.[0];
+  if (!declaration || !ts.isImportSpecifier(declaration)) return false;
+  const source = declaration.parent.parent.parent.moduleSpecifier;
+  return (declaration.propertyName ?? declaration.name).text === name &&
+    ts.isStringLiteral(source) && source.text === "@vilox/test";
+}
+
+function assertion(call: ts.CallExpression, bindings: ContextBindings, checker: ts.TypeChecker): CallShape | undefined {
+  let outer: ts.CallExpression;
   let matcher = "";
   let negated = false;
   if (ts.isPropertyAccessExpression(call.expression)) {
@@ -169,18 +180,24 @@ function assertion(call: ts.CallExpression, bindings: ContextBindings): CallShap
       negated = true;
       expectCall = expectCall.expression;
     }
-    if (!ts.isCallExpression(expectCall) || !ts.isIdentifier(expectCall.expression) || expectCall.expression.text !== "expect")
-      return undefined;
+    if (!ts.isCallExpression(expectCall)) return undefined;
     outer = expectCall;
-  } else if (ts.isCallExpression(call.expression) && ts.isIdentifier(call.expression.expression) && call.expression.expression.text === "expect") {
+  } else if (ts.isCallExpression(call.expression)) {
     outer = call.expression;
     matcher = "toBeVisible";
   } else {
     return undefined;
   }
-  const selected = selector(outer.arguments[0], bindings);
+  if (!authorImport(outer.expression, "expect", checker)) return undefined;
+  const subject = outer.arguments[0];
+  const read = subject && ts.isAwaitExpression(subject) ? subject.expression : undefined;
+  const input = read && ts.isCallExpression(read) && ts.isPropertyAccessExpression(read.expression)
+    && read.expression.name.text === "inputValue" && read.arguments.length === 0
+    ? read.expression.expression : undefined;
+  const selected = selector(input ?? subject, bindings);
   const obligation = literal(outer.arguments[1]);
   if (!selected || typeof obligation !== "string") return undefined;
+  if (input && matcher !== "toEqual") return undefined;
   const params: Record<string, unknown> = { selector: selected, obligationId: obligation };
   if (negated && matcher !== "toBeChecked") return undefined;
   switch (matcher) {
@@ -197,8 +214,9 @@ function assertion(call: ts.CallExpression, bindings: ContextBindings): CallShap
       params.expected = !negated;
       break;
     case "toEqual":
-      if (literal(call.arguments[0]) === undefined) return undefined;
-      params.condition = "value";
+      // The optional second argument overrides expect's obligation at run time.
+      if (call.arguments.length !== 1 || literal(call.arguments[0]) === undefined) return undefined;
+      params.condition = input ? "inputValue" : "value";
       params.expected = literal(call.arguments[0]);
       break;
     default:
@@ -216,7 +234,7 @@ function targetOf(selected: Record<string, unknown> | undefined): string {
   return JSON.stringify(selected);
 }
 
-function stepOf(node: ts.ExpressionStatement, sourceFile: ts.SourceFile, bindings: ContextBindings): OutlineStep {
+function stepOf(node: ts.ExpressionStatement, sourceFile: ts.SourceFile, bindings: ContextBindings, checker: ts.TypeChecker): OutlineStep {
   const source = node.getText(sourceFile);
   const raw = (): OutlineStep => ({
     index: 0,
@@ -233,13 +251,19 @@ function stepOf(node: ts.ExpressionStatement, sourceFile: ts.SourceFile, binding
   if (!ts.isCallExpression(call)) {
     return raw();
   }
-  const check = assertion(call, bindings);
+  const check = assertion(call, bindings, checker);
   if (check)
     return { index: 0, ...check, source };
   if (!ts.isPropertyAccessExpression(call.expression)) return raw();
   const last = call.expression.name.text;
   const receiver = call.expression.expression;
   const direct = receiver.getText() === bindings.ui;
+  if (last === "check" && receiver.getText() === bindings.agent && call.arguments.length === 2) {
+    const expectation = literal(call.arguments[0]);
+    const obligationId = literal(call.arguments[1]);
+    if (typeof expectation !== "string" || typeof obligationId !== "string") return raw();
+    return { index: 0, operation: "agent.check", target: "", params: { expectation, obligationId }, source };
+  }
   if (last === "click" || last === "tap") {
     const found = selector(direct ? call.arguments[0] : receiver, bindings);
     if (!found) return raw();
@@ -331,16 +355,12 @@ function stringOptions(value: unknown): string[] {
     : [];
 }
 
-function registeredTests(sourceFile: ts.SourceFile): ts.CallExpression[] {
+function registeredTests(sourceFile: ts.SourceFile, checker: ts.TypeChecker): ts.CallExpression[] {
   const found: ts.CallExpression[] = [];
   for (const statement of sourceFile.statements) {
     if (!ts.isExpressionStatement(statement)) continue;
     const expression = statement.expression;
-    if (
-      ts.isCallExpression(expression) &&
-      ts.isIdentifier(expression.expression) &&
-      expression.expression.text === "test"
-    )
+    if (ts.isCallExpression(expression) && authorImport(expression.expression, "test", checker))
       found.push(expression);
   }
   return found;
@@ -375,12 +395,12 @@ function parseSource(fileName: string, source: string) {
       : 1;
     return { line, message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n") };
   });
-  return { sourceFile, errors };
+  return { sourceFile, errors, checker: program.getTypeChecker() };
 }
 
 export function outlineSource(source: string, fileName = "case.vilox.ts"): OutlineDocument {
-  const { sourceFile, errors } = parseSource(resolve(fileName), source);
-  const tests = registeredTests(sourceFile);
+  const { sourceFile, errors, checker } = parseSource(resolve(fileName), source);
+  const tests = registeredTests(sourceFile, checker);
   const test = tests[0];
   const title = test ? String(literal(test.arguments[0]) ?? "") : "";
   const options = objectLiteral(test?.arguments[1]);
@@ -399,7 +419,7 @@ export function outlineSource(source: string, fileName = "case.vilox.ts"): Outli
         steps.length = 0;
         break;
       }
-      steps.push(stepOf(statement, sourceFile, bindings));
+      steps.push(stepOf(statement, sourceFile, bindings, checker));
     }
   }
   steps.forEach((step, index) => (step.index = index));

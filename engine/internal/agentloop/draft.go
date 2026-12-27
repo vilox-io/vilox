@@ -23,7 +23,7 @@ func (session Session) WithDraftAvailability() Session {
 	if session.Library || !terminal(session.Status) {
 		return session
 	}
-	if session.OutcomeBlocked {
+	if session.unresolvedMutation() {
 		availability.Reason = "AGENT_OUTCOME_UNKNOWN_REVIEW_REQUIRED"
 		return session
 	}
@@ -59,7 +59,7 @@ func (s *Service) Draft(ctx context.Context, workspace string, params map[string
 	if err != nil {
 		return nil, err
 	}
-	if session.OutcomeBlocked {
+	if session.unresolvedMutation() {
 		return nil, errors.New("AGENT_OUTCOME_UNKNOWN_REVIEW_REQUIRED")
 	}
 	if rev := intParam(params["sessionRevision"]); rev > 0 && int64(rev) != session.Revision {
@@ -301,7 +301,7 @@ func actionDraftSteps(session Session, checks []draftCheck, localSteps map[strin
 		}
 	}
 	for index, call := range session.Calls {
-		if call.Status != "done" {
+		if call.Status != "done" || call.Outcome == OutcomeRejectedBeforeEffect {
 			continue
 		}
 		var (
@@ -662,10 +662,12 @@ func draftActionStep(raw json.RawMessage) (recording.Step, error) {
 	if draftSensitive(params) {
 		return recording.Step{}, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
 	}
-	if err := expandRepeatedInput(params); err != nil {
-		return recording.Step{}, err
-	}
 	action, _ := params["action"].(string)
+	if action == "type" || action == "longPress" {
+		if err := normalizeNativeAction(params, ""); err != nil {
+			return recording.Step{}, err
+		}
+	}
 	if strings.TrimSpace(action) == "" {
 		return recording.Step{}, errors.New("AGENT_DRAFT_ACTION_REQUIRED")
 	}
@@ -695,9 +697,7 @@ func draftActionStep(raw json.RawMessage) (recording.Step, error) {
 		if app := draftApp(params); app != nil {
 			step.Params["app"] = app
 		}
-		if duration, ok := params["durationMs"]; ok {
-			step.Params["durationMs"] = duration
-		}
+		step.Params["durationMs"] = params["durationMs"]
 		return step, nil
 	case "type":
 		if !hasSelector || len(selector) == 0 {
@@ -706,10 +706,10 @@ func draftActionStep(raw json.RawMessage) (recording.Step, error) {
 		if draftSensitiveSelector(selector) {
 			return recording.Step{}, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
 		}
-		text, ok := params["text"].(string)
-		if !ok {
-			return recording.Step{}, errors.New("RECORDED_TEXT_REQUIRED")
+		if len(stringValue(params["text"])) > stringBudget {
+			return recording.Step{}, errors.New("AGENT_DRAFT_TEXT_TRUNCATED")
 		}
+		text := nativeInputText(params)
 		if text == redactedValue {
 			return recording.Step{}, errors.New("AGENT_DRAFT_SENSITIVE_INPUT")
 		}

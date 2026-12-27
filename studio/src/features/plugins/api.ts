@@ -29,7 +29,6 @@ export interface MarketSourceProblem {
 
 export interface MarketLoadResult {
   data: MarketData;
-  plugins: InstalledPlugin[];
   checks: MarketCheckResult[];
   problems: MarketSourceProblem[];
   envStatus?: Record<string, EnvVarStatus>;
@@ -105,7 +104,7 @@ async function loadInstalledPluginSettings(
   return settingsStatus;
 }
 
-export async function loadMarket(workspace: string): Promise<MarketLoadResult> {
+export async function loadMarket(workspace: string, plugins: InstalledPlugin[]): Promise<MarketLoadResult> {
   if (!workspace) throw new Error("请先选择工作区。");
 
   // catalog.check refreshes this workspace's cached catalog before entries and
@@ -114,7 +113,6 @@ export async function loadMarket(workspace: string): Promise<MarketLoadResult> {
   const checkResult = await call("catalog.check", workspace, { kind: "plugin" })
     .then((values) => ({
       checks: values.map((check): MarketCheckResult => ({
-        pluginId: check.entry.entryId,
         entry: check.entry,
         status: check.status,
         reason: check.reason,
@@ -126,9 +124,8 @@ export async function loadMarket(workspace: string): Promise<MarketLoadResult> {
       error: messageOf(reason),
     }));
 
-  const [entries, plugins, allSources, envResult] = await Promise.all([
+  const [entries, allSources, envResult] = await Promise.all([
     call("catalog.list", workspace, { kind: "plugin" }),
-    call("plugin.list", workspace, {}),
     call("catalog.sources", workspace, {}),
     call("env.vars.get", workspace, {})
       .then((value) => value.values as Record<string, EnvVarStatus>)
@@ -139,7 +136,6 @@ export async function loadMarket(workspace: string): Promise<MarketLoadResult> {
 
   return {
     data: catalogEntriesToMarketData(entries, sources),
-    plugins,
     checks: checkResult.checks,
     problems: sources.flatMap((source) => [
       ...(source.error

@@ -37,6 +37,8 @@ const (
 )
 
 type BaselineCandidateSource struct {
+	AppID      string `json:"appId,omitempty"`
+	Platform   string `json:"platform,omitempty"`
 	RunID      string `json:"runId"`
 	CellID     string `json:"cellId"`
 	CaseID     string `json:"caseId,omitempty"`
@@ -102,7 +104,8 @@ type BaselineDiffSummary struct {
 
 type BaselineCandidateListEntry struct {
 	BaselineCandidate
-	Diff BaselineDiffSummary `json:"diff"`
+	ImagePath string              `json:"imagePath"`
+	Diff      BaselineDiffSummary `json:"diff"`
 }
 
 type BaselineCaptureOptions struct {
@@ -145,6 +148,29 @@ func (c BaselineCandidate) ManifestPath() string {
 	return path.Join(c.DirPath(), "candidate.json")
 }
 
+// Concurrent decisions can update different profiles in the same manifest.
+// Use the package edit lock for the whole read/modify/write operation.
+func (o *Orchestrator) baselineWriteRoot(ctx context.Context, workspace string) (*os.Root, func(), error) {
+	_, root, err := o.caseRoot(ctx, workspace)
+	if err != nil {
+		return nil, nil, err
+	}
+	lock, err := casepkg.LockFiles(root.Name())
+	if err != nil {
+		root.Close()
+		return nil, nil, err
+	}
+	closeRoot := func() {
+		lock.Close()
+		root.Close()
+	}
+	if err := ctx.Err(); err != nil {
+		closeRoot()
+		return nil, nil, err
+	}
+	return root, closeRoot, nil
+}
+
 // SaveCaseBaseline is the legacy entry point. It now captures an isolated
 // candidate and never writes into the formal __baselines__ directory.
 func (o *Orchestrator) SaveCaseBaseline(ctx context.Context, workspace, original, runID, cellID string, attempt, stepIndex int) (string, error) {
@@ -171,86 +197,31 @@ func (o *Orchestrator) CaptureCaseBaseline(ctx context.Context, workspace, origi
 	if opts.SecondAttempt < 0 {
 		return BaselineCandidate{}, errors.New("CASE_BASELINE_ATTEMPT_INVALID")
 	}
-	w, root, err := o.caseRoot(ctx, workspace)
+	root, closeRoot, err := o.baselineWriteRoot(ctx, workspace)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
-	defer root.Close()
-	casePath, err := NormalizeCasePath(w.Root, original)
+	defer closeRoot()
+	casePath, err := NormalizeCasePath(root.Name(), original)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
 	if _, err := root.Stat(filepath.FromSlash(casePath)); err != nil {
 		return BaselineCandidate{}, err
 	}
-	run, err := rundir.Open(w.Root, runID)
+	sample, err := readBaselineSample(root.Name(), casePath, runID, cellID, attempt, stepIndex)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
-	runStatus := run.Record().Status
-	if runStatus == rundir.StatusRunning || runStatus == rundir.StatusQueued {
-		return BaselineCandidate{}, errors.New("CASE_BASELINE_RUN_NOT_FINISHED")
-	}
-	cell, err := selectAttempt(run, cellID, attempt)
-	if err != nil {
-		return BaselineCandidate{}, err
-	}
-	if cell.CasePath != casePath {
-		return BaselineCandidate{}, errors.New("CASE_BASELINE_CASE_MISMATCH")
-	}
-	cellDir := filepath.Join(run.Dir(), rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt))
-	steps, err := readSteps(filepath.Join(cellDir, "steps.jsonl"))
-	if err != nil {
-		return BaselineCandidate{}, err
-	}
-	var selected *rundir.Step
-	for index := range steps {
-		if steps[index].Attempt == cell.Attempt && steps[index].Index == stepIndex {
-			selected = &steps[index]
-			break
-		}
-	}
-	if selected == nil {
-		return BaselineCandidate{}, errors.New("CASE_BASELINE_STEP_NOT_FOUND")
-	}
-	screenshot := selected.Screenshot
-	if screenshot == "" {
-		return BaselineCandidate{}, errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
-	}
-	cleanShot := filepath.Clean(filepath.FromSlash(screenshot))
-	expectedShot := filepath.Join(cellDir, fmt.Sprintf("step-%03d.jpg", stepIndex))
-	if filepath.Join(run.Dir(), cleanShot) != expectedShot {
-		return BaselineCandidate{}, errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
-	}
-	raw, err := os.ReadFile(filepath.Join(run.Dir(), cleanShot))
-	if err != nil {
-		return BaselineCandidate{}, err
-	}
-	observation, viewport, err := readStepObservation(run.Dir(), selected.Tree)
-	if err != nil {
-		return BaselineCandidate{}, err
-	}
-	platform := strings.TrimSpace(run.Plan().App.Platform)
-	if platform == "" {
-		if device, liveErr := o.Authority.LiveDevice(ctx, cell.DeviceID); liveErr == nil {
-			platform = device.Platform
-		}
-	}
-	if platform == "" {
-		platform = "unknown"
-	}
-	profile := profileFromObservation(platform, viewport, raw)
-	baselineRef, baselineKind, baselineDir, err := resolveCaptureBaselineRef(casePath, baselineRefFromStep(selected), opts.BaselineRef)
+	profile := sample.profile
+	baselineRef, baselineKind, baselineDir, err := resolveCaptureBaselineRef(root.Name(), casePath, baselineRefFromStep(sample.step), opts.BaselineRef)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
 	// Use the recorded crop even on a missing-baseline failure. Both stability
 	// samples must resolve these same selectors against their own observations.
 	if len(opts.Selector) == 0 {
-		region, err := recordedVisualRegion(selected)
-		if err != nil {
-			return BaselineCandidate{}, err
-		}
+		region := sample.region
 		opts.cropMargins = region.CropMargins
 		if region.Target != nil {
 			if err := opts.SetTarget(region.Target); err != nil {
@@ -258,20 +229,20 @@ func (o *Orchestrator) CaptureCaseBaseline(ctx context.Context, workspace, origi
 			}
 		}
 	}
-	target, cropped, bounds, err := captureTargetForStep(observation, raw, opts)
+	target, cropped, bounds, err := captureTargetForStep(sample.observation, sample.raw, opts)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
-	imageBytes, width, height, err := normalizeCandidateImage(raw, cropped)
+	imageBytes, width, height, err := normalizeCandidateImage(sample.raw, cropped)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
-	if err := o.ensureCandidateStable(w.Root, cellID, run, cell, steps, selected, imageBytes, opts); err != nil {
+	if err := ensureCandidateStable(root.Name(), sample, imageBytes, opts); err != nil {
 		return BaselineCandidate{}, err
 	}
 	sum := sha256.Sum256(imageBytes)
 	imageSHA := hex.EncodeToString(sum[:])
-	identity := strings.Join([]string{casePath, runID, cellID, fmt.Sprintf("%d", cell.Attempt), fmt.Sprintf("%d", stepIndex), profile.key(), imageSHA}, "|")
+	identity := strings.Join([]string{casePath, runID, cellID, fmt.Sprint(sample.cell.Attempt), fmt.Sprint(stepIndex), profile.key(), baselineDir, fmt.Sprint(bounds), imageSHA}, "|")
 	identitySum := sha256.Sum256([]byte(identity))
 	candidateID := "cand-" + hex.EncodeToString(identitySum[:8])
 	capturedAt := time.Now().UTC().Format(time.RFC3339Nano)
@@ -298,16 +269,16 @@ func (o *Orchestrator) CaptureCaseBaseline(ctx context.Context, workspace, origi
 		Width:         width,
 		Height:        height,
 		Target:        target,
-		Source: BaselineCandidateSource{
-			RunID: runID, CellID: cellID, CaseID: cell.CaseID, DeviceID: cell.DeviceID,
-			Attempt: cell.Attempt, Step: stepIndex, Screenshot: screenshot, Tree: selected.Tree,
-		},
+		Source:        sample.source,
 	}
 	if target != nil {
 		candidate.Bounds = bounds[:]
 	}
 	manifestJSON, err := json.MarshalIndent(candidate, "", "  ")
 	if err != nil {
+		return BaselineCandidate{}, err
+	}
+	if err := ctx.Err(); err != nil {
 		return BaselineCandidate{}, err
 	}
 	if err := writeCaseFile(root, path.Join(candidate.DirPath(), candidate.Image), imageBytes); err != nil {
@@ -320,6 +291,7 @@ func (o *Orchestrator) CaptureCaseBaseline(ctx context.Context, workspace, origi
 }
 
 type archivedVisualRegion struct {
+	Platform    string          `json:"platform"`
 	Target      json.RawMessage `json:"visualTarget"`
 	CropMargins []float64       `json:"cropMargins"`
 	ProfileKey  string          `json:"profileKey"`
@@ -336,6 +308,92 @@ func recordedVisualRegion(step *rundir.Step) (archivedVisualRegion, error) {
 	return region, nil
 }
 
+// Each sample is resolved entirely from its own run and selected attempt.
+type baselineSample struct {
+	run         *rundir.Run
+	cell        rundir.CellResult
+	steps       []rundir.Step
+	step        *rundir.Step
+	source      BaselineCandidateSource
+	region      archivedVisualRegion
+	profile     renderProfile
+	observation contracts.Observation
+	raw         []byte
+}
+
+func readBaselineSample(workspaceRoot, casePath, runID, cellID string, attempt, stepIndex int) (*baselineSample, error) {
+	run, err := rundir.Open(workspaceRoot, runID)
+	if err != nil {
+		return nil, err
+	}
+	if !rundir.Terminal(run.Record().Status) {
+		return nil, errors.New("CASE_BASELINE_RUN_NOT_FINISHED")
+	}
+	cell, err := selectAttempt(run, cellID, attempt)
+	if err != nil {
+		return nil, err
+	}
+	plan := run.Plan()
+	caseIndex := slices.IndexFunc(plan.Cases, func(item rundir.Case) bool { return item.CaseID == cell.CaseID })
+	if caseIndex < 0 || plan.Cases[caseIndex].Path != casePath || cell.CasePath != casePath {
+		return nil, errBaselineCaseMismatch
+	}
+	dir := rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
+	steps, err := readSteps(filepath.Join(run.Dir(), dir, "steps.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	index := slices.IndexFunc(steps, func(step rundir.Step) bool {
+		return step.Attempt == cell.Attempt && step.Index == stepIndex
+	})
+	if index < 0 {
+		return nil, errors.New("CASE_BASELINE_STEP_NOT_FOUND")
+	}
+	step := &steps[index]
+	region, err := recordedVisualRegion(step)
+	if err != nil {
+		return nil, err
+	}
+	platform, err := baselinePlatform(plan, cell.DeviceID, step, region)
+	if err != nil {
+		return nil, err
+	}
+	observation, raw, err := readBaselineFrame(run, cell, step)
+	if err != nil {
+		return nil, err
+	}
+	source := BaselineCandidateSource{
+		RunID: run.ID(), CellID: cellID, AppID: plan.Cases[caseIndex].AppID, CaseID: cell.CaseID,
+		DeviceID: cell.DeviceID, Platform: platform, Attempt: cell.Attempt, Step: stepIndex,
+		Screenshot: step.Screenshot, Tree: step.Tree,
+	}
+	return &baselineSample{
+		run: run, cell: cell, steps: steps, step: step, source: source, region: region,
+		profile: profileFromObservation(platform, observation.Viewport, raw), observation: observation, raw: raw,
+	}, nil
+}
+
+func baselinePlatform(plan rundir.Plan, deviceID string, step *rundir.Step, region archivedVisualRegion) (string, error) {
+	device, _ := snapshotDevice(plan, deviceID)
+	stepPlatform, _ := step.Facts["platform"].(string)
+	stepKey, _ := step.Facts["profileKey"].(string)
+	platform := ""
+	for _, value := range []string{device.Platform, stepPlatform, region.Platform, stepKey, region.ProfileKey} {
+		name, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(value)), "-")
+		switch name {
+		case "android", "ios", "harmony":
+			if platform != "" && name != platform {
+				return "", errors.New("CASE_BASELINE_PLATFORM_MISMATCH")
+			}
+			platform = name
+		}
+	}
+	if platform == "" {
+		return "", errors.New("CASE_BASELINE_PLATFORM_UNCONFIRMED")
+	}
+	return platform, nil
+}
+
 func captureDiffLimit(opts BaselineCaptureOptions, secondRun bool) float64 {
 	if opts.MaxDiffRatio != nil {
 		return *opts.MaxDiffRatio
@@ -346,10 +404,11 @@ func captureDiffLimit(opts BaselineCaptureOptions, secondRun bool) float64 {
 	return 0.01
 }
 
-func (o *Orchestrator) ensureCandidateStable(workspaceRoot, cellID string, run *rundir.Run, cell rundir.CellResult, steps []rundir.Step, selected *rundir.Step, primary []byte, opts BaselineCaptureOptions) error {
+func ensureCandidateStable(workspaceRoot string, sample *baselineSample, primary []byte, opts BaselineCaptureOptions) error {
+	selected := sample.step
 	hasSecond := strings.TrimSpace(opts.SecondRunID) != ""
 	if hasSecond {
-		other, err := loadSecondRunPixels(workspaceRoot, cellID, run.ID(), cell, selected, opts)
+		other, err := loadSecondRunPixels(workspaceRoot, sample, opts)
 		if err != nil {
 			return err
 		}
@@ -362,14 +421,18 @@ func (o *Orchestrator) ensureCandidateStable(workspaceRoot, cellID string, run *
 	}
 	explicit := opts.RequireStable != nil && *opts.RequireStable
 	visual := selected.Assertion != nil && selected.Assertion.Kind == "visual"
-	neighbor := adjacentStableStep(steps, cell.Attempt, selected.Index, selected, explicit && !visual)
+	neighbor := adjacentStableStep(sample.steps, sample.cell.Attempt, selected.Index, selected, explicit && !visual)
 	if neighbor == nil {
 		if explicit && !hasSecond {
 			return errors.New("BASELINE_CANDIDATE_UNSTABLE: no adjacent frame to prove stability")
 		}
 		return nil
 	}
-	other, err := loadStepPixels(run, cell, *neighbor, opts)
+	observation, raw, err := readBaselineFrame(sample.run, sample.cell, neighbor)
+	if err != nil {
+		return err
+	}
+	other, err := capturePixels(observation, raw, opts)
 	if err != nil {
 		return err
 	}
@@ -413,73 +476,57 @@ func sameCaptureState(selected, other *rundir.Step) bool {
 	return selected.Target != "" && selected.Target == other.Target && absInt(selected.Index-other.Index) == 1
 }
 
-func loadSecondRunPixels(workspaceRoot, cellID, primaryRunID string, primary rundir.CellResult, first *rundir.Step, opts BaselineCaptureOptions) ([]byte, error) {
-	second, err := rundir.Open(workspaceRoot, strings.TrimSpace(opts.SecondRunID))
-	if err != nil {
-		return nil, fmt.Errorf("BASELINE_CANDIDATE_UNSTABLE: second run unavailable: %w", err)
-	}
-	status := second.Record().Status
-	if status == rundir.StatusRunning || status == rundir.StatusQueued {
-		return nil, errors.New("BASELINE_CANDIDATE_UNSTABLE: second run is not finished")
-	}
+func loadSecondRunPixels(workspaceRoot string, primary *baselineSample, opts BaselineCaptureOptions) ([]byte, error) {
 	attempt := opts.SecondAttempt
 	if attempt == 0 {
-		attempt = primary.Attempt
+		attempt = primary.cell.Attempt
 	}
-	if second.ID() == primaryRunID && attempt == primary.Attempt {
+	runID := strings.TrimSpace(opts.SecondRunID)
+	if runID == primary.source.RunID && attempt == primary.cell.Attempt {
 		return nil, errors.New("BASELINE_CANDIDATE_UNSTABLE: distinct capture required")
 	}
-	cell, err := selectAttempt(second, cellID, attempt)
+	second, err := readBaselineSample(workspaceRoot, primary.cell.CasePath, runID, primary.source.CellID, attempt, primary.step.Index)
 	if err != nil {
 		return nil, fmt.Errorf("BASELINE_CANDIDATE_UNSTABLE: %w", err)
 	}
-	if cell.CasePath != primary.CasePath {
-		return nil, errors.New("BASELINE_CANDIDATE_UNSTABLE: second run case mismatch")
+	if primary.source.AppID != second.source.AppID || (runID != primary.source.RunID && primary.source.AppID == "") ||
+		primary.observation.AppContext != second.observation.AppContext || primary.profile.key() != second.profile.key() {
+		return nil, errors.New("BASELINE_CANDIDATE_UNSTABLE: second run application or profile mismatch")
 	}
-	cellDir := filepath.Join(second.Dir(), rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt))
-	steps, err := readSteps(filepath.Join(cellDir, "steps.jsonl"))
-	if err != nil {
-		return nil, err
+	if !sameRunCheckpoint(primary.step, second.step) {
+		return nil, errors.New("BASELINE_CANDIDATE_UNSTABLE: second run checkpoint mismatch")
 	}
-	var selected *rundir.Step
-	for index := range steps {
-		if steps[index].Attempt == cell.Attempt && steps[index].Index == first.Index {
-			selected = &steps[index]
-			break
-		}
-	}
-	if selected == nil {
-		return nil, errors.New("BASELINE_CANDIDATE_UNSTABLE: second run step not found")
-	}
-	if first.Assertion != nil && first.Assertion.Kind == "visual" && !sameCaptureState(first, selected) {
-		return nil, errors.New("BASELINE_CANDIDATE_UNSTABLE: second run visual checkpoint mismatch")
-	}
-	return loadStepPixels(second, cell, *selected, opts)
+	return capturePixels(second.observation, second.raw, opts)
 }
 
-func loadStepPixels(run *rundir.Run, cell rundir.CellResult, step rundir.Step, opts BaselineCaptureOptions) ([]byte, error) {
-	raw, err := readValidatedScreenshot(run, cell, step.Index, step.Screenshot)
-	if err != nil {
-		return nil, err
+func sameRunCheckpoint(first, other *rundir.Step) bool {
+	if first.Action != other.Action || first.Target != other.Target {
+		return false
 	}
-	observation, _, err := readStepObservation(run.Dir(), step.Tree)
-	if err != nil {
-		return nil, err
+	if first.Assertion == nil || other.Assertion == nil {
+		return first.Assertion == nil && other.Assertion == nil
 	}
-	return capturePixels(observation, raw, opts)
+	if first.Assertion.Kind == "visual" {
+		return sameCaptureState(first, other)
+	}
+	return first.Assertion.Kind == other.Assertion.Kind && first.Assertion.ID == other.Assertion.ID &&
+		first.Assertion.Expected == other.Assertion.Expected
 }
 
-func readValidatedScreenshot(run *rundir.Run, cell rundir.CellResult, stepIndex int, screenshot string) ([]byte, error) {
-	if strings.TrimSpace(screenshot) == "" {
-		return nil, errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
+func readBaselineFrame(run *rundir.Run, cell rundir.CellResult, step *rundir.Step) (contracts.Observation, []byte, error) {
+	dir := rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
+	if filepath.FromSlash(step.Screenshot) != filepath.Join(dir, fmt.Sprintf("step-%03d.jpg", step.Index)) {
+		return contracts.Observation{}, nil, errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
 	}
-	cellDir := filepath.Join(run.Dir(), rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt))
-	cleanShot := filepath.Clean(filepath.FromSlash(screenshot))
-	expectedShot := filepath.Join(cellDir, fmt.Sprintf("step-%03d.jpg", stepIndex))
-	if filepath.Join(run.Dir(), cleanShot) != expectedShot {
-		return nil, errors.New("CASE_BASELINE_SCREENSHOT_INVALID")
+	if step.Tree != "" && filepath.FromSlash(step.Tree) != filepath.Join(dir, fmt.Sprintf("tree-%03d.json", step.Index)) {
+		return contracts.Observation{}, nil, errors.New("CASE_BASELINE_TREE_INVALID")
 	}
-	return os.ReadFile(filepath.Join(run.Dir(), cleanShot))
+	raw, err := os.ReadFile(filepath.Join(run.Dir(), filepath.FromSlash(step.Screenshot)))
+	if err != nil {
+		return contracts.Observation{}, nil, err
+	}
+	observation, err := readStepObservation(run.Dir(), step.Tree)
+	return observation, raw, err
 }
 
 func capturePixels(observation contracts.Observation, raw []byte, opts BaselineCaptureOptions) ([]byte, error) {
@@ -532,40 +579,30 @@ func stabilityRegion(box image.Rectangle, margins []float64) image.Rectangle {
 	return box
 }
 
-func readStepObservation(runDir, treeRel string) (contracts.Observation, map[string]any, error) {
+func readStepObservation(runDir, treeRel string) (contracts.Observation, error) {
 	observation := contracts.Observation{TreeStructure: "hierarchical"}
-	viewport := map[string]any{}
-	if strings.TrimSpace(treeRel) == "" {
-		return observation, viewport, nil
+	if treeRel == "" {
+		return observation, nil
 	}
-	clean := filepath.Clean(filepath.FromSlash(treeRel))
-	if filepath.IsAbs(clean) || strings.HasPrefix(clean, "..") {
-		return observation, viewport, errors.New("CASE_BASELINE_TREE_INVALID")
-	}
-	raw, err := os.ReadFile(filepath.Join(runDir, clean))
+	raw, err := os.ReadFile(filepath.Join(runDir, filepath.FromSlash(treeRel)))
 	if errors.Is(err, os.ErrNotExist) {
-		return observation, viewport, nil
+		return observation, nil
 	}
 	if err != nil {
-		return observation, viewport, err
+		return observation, err
 	}
-	// Older step files omitted both fields. New files always include them,
-	// including explicit null when the provider could not report completeness.
-	complete := true
-	archived := archivedStepTree{TreeStructure: "hierarchical", TreeComplete: &complete}
+	// Older files still contain readable nodes, but cannot prove uniqueness.
+	archived := archivedStepTree{TreeStructure: "hierarchical"}
 	if err := json.Unmarshal(raw, &archived); err != nil {
-		return observation, viewport, errors.New("CASE_BASELINE_TREE_INVALID")
-	}
-	if archived.Viewport != nil {
-		viewport = archived.Viewport
+		return observation, errors.New("CASE_BASELINE_TREE_INVALID")
 	}
 	observation.TreeStructure = archived.TreeStructure
 	observation.TreeComplete = archived.TreeComplete
 	observation.Tree = archived.Tree
-	observation.Viewport = viewport
+	observation.Viewport = archived.Viewport
 	observation.AppContext = archived.AppContext
 	observation.Projection = archived.Projection
-	return observation, viewport, nil
+	return observation, nil
 }
 
 func baselineRefFromStep(selected *rundir.Step) string {
@@ -598,7 +635,7 @@ func sanitizeBaselineKey(value string) string {
 	return value
 }
 
-func resolveCaptureBaselineRef(casePath, recordedRef, explicitRef string) (ref, kind, dir string, err error) {
+func resolveCaptureBaselineRef(workspaceRoot, casePath, recordedRef, explicitRef string) (ref, kind, dir string, err error) {
 	candidate := strings.TrimSpace(explicitRef)
 	if candidate == "" {
 		candidate = strings.TrimSpace(recordedRef)
@@ -613,15 +650,15 @@ func resolveCaptureBaselineRef(casePath, recordedRef, explicitRef string) (ref, 
 	}
 	clean := path.Clean(filepath.ToSlash(filepath.FromSlash(candidate)))
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || path.IsAbs(clean) ||
-		hasBaselineCandidateSegment(candidate) || hasPathSegment(candidate, baselineCandidatesDir) {
+		strings.Contains(candidate, "\\") || hasPathSegment(candidate, baselineCandidatesDir) {
 		return "", "", "", errors.New("CASE_BASELINE_REF_INVALID")
 	}
 	if strings.HasPrefix(clean, "components/") {
-		if !visualComponentBaseline(clean) {
-			return "", "", "", errors.New("CASE_BASELINE_REF_INVALID")
-		}
 		dir = casepkg.ComponentBaselineDir(casePath, clean)
 		return dir, "component", dir, nil
+	}
+	if strings.HasPrefix(clean, "cases/components/") {
+		return clean, "component", clean, nil
 	}
 	if hasPathSegment(clean, baselineDirName) {
 		dir = clean
@@ -631,15 +668,18 @@ func resolveCaptureBaselineRef(casePath, recordedRef, explicitRef string) (ref, 
 		if strings.HasPrefix(dir, casepkg.ComponentBaselineDir(casePath, "components")+"/") {
 			return dir, "component", dir, nil
 		}
-		return clean, "local-baseline", dir, nil
+		return dir, "local-baseline", dir, nil
 	}
-	key := sanitizeBaselineKey(clean)
-	if key == "" {
-		return "", "", "", errors.New("CASE_BASELINE_REF_INVALID")
+	manifest, err := casepkg.ResolveBaselineManifest(workspaceRoot, casePath, clean)
+	switch {
+	case err == nil:
+		dir = path.Dir(manifest)
+	case errors.Is(err, casepkg.ErrBaselineNotFound):
+		dir = path.Join(path.Dir(casePath), baselineDirName, clean)
+	default:
+		return "", "", "", err
 	}
-	dir = path.Join(path.Dir(casePath), baselineDirName, key)
-	ref = path.Join(path.Dir(casePath), baselineDirName, key)
-	return ref, "local-baseline", dir, nil
+	return dir, "local-baseline", dir, nil
 }
 
 func captureTargetForStep(observation contracts.Observation, raw []byte, opts BaselineCaptureOptions) (*visualTarget, []byte, [4]int, error) {
@@ -687,7 +727,9 @@ func normalizeCandidateImage(raw, target []byte) ([]byte, int, int, error) {
 	return encoded.Bytes(), rect.Dx(), rect.Dy(), nil
 }
 
-func readBaselineCandidate(root *os.Root, manifestRelative string) (BaselineCandidate, []byte, error) {
+var errBaselineCaseMismatch = errors.New("CASE_BASELINE_CASE_MISMATCH")
+
+func readBaselineCandidate(root *os.Root, manifestRelative, casePath string) (BaselineCandidate, []byte, error) {
 	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(manifestRelative)))
 	if !hasPathSegment(clean, baselineCandidatesDir) || filepath.IsAbs(clean) || strings.HasPrefix(clean, "../") {
 		return BaselineCandidate{}, nil, errors.New("CASE_BASELINE_CANDIDATE_INVALID")
@@ -706,7 +748,10 @@ func readBaselineCandidate(root *os.Root, manifestRelative string) (BaselineCand
 	if clean != candidate.ManifestPath() {
 		return BaselineCandidate{}, nil, errors.New("CASE_BASELINE_CANDIDATE_INVALID")
 	}
-	if candidate.Image == "" || hasBaselineCandidateSegment(candidate.Image) && !strings.HasPrefix(candidate.Image, "__baseline-candidates__") {
+	if casePath != "" && candidate.CasePath != casePath {
+		return BaselineCandidate{}, nil, errBaselineCaseMismatch
+	}
+	if candidate.Image != "candidate.png" {
 		return BaselineCandidate{}, nil, errors.New("CASE_BASELINE_CANDIDATE_INVALID")
 	}
 	imageRelative := path.Join(candidate.DirPath(), candidate.Image)
@@ -719,6 +764,20 @@ func readBaselineCandidate(root *os.Root, manifestRelative string) (BaselineCand
 		return BaselineCandidate{}, nil, errors.New("CASE_BASELINE_CANDIDATE_DIGEST_MISMATCH")
 	}
 	return candidate, imageBytes, nil
+}
+
+// BaselinePreview reads the same candidate bytes that approval will publish,
+// including the recorded crop even if the source run has since been removed.
+func BaselinePreview(root *os.Root, imagePath string) ([]byte, error) {
+	manifest := path.Join(path.Dir(imagePath), "candidate.json")
+	candidate, data, err := readBaselineCandidate(root, manifest, "")
+	if err != nil {
+		return nil, err
+	}
+	if imagePath != path.Join(candidate.DirPath(), candidate.Image) {
+		return nil, errors.New("CASE_BASELINE_CANDIDATE_INVALID")
+	}
+	return data, nil
 }
 
 func findCandidateByID(workspaceRoot, workspaceCasePath, candidateID string) (string, error) {
@@ -817,12 +876,17 @@ func (o *Orchestrator) ListCaseBaselines(ctx context.Context, workspace, origina
 	sort.Strings(manifests)
 	result := make([]BaselineCandidateListEntry, 0, len(manifests))
 	for _, manifest := range manifests {
-		candidate, imageBytes, err := readBaselineCandidate(root, manifest)
+		candidate, imageBytes, err := readBaselineCandidate(root, manifest, casePath)
+		if errors.Is(err, errBaselineCaseMismatch) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
 		diff := computeCandidateDiff(w.Root, candidate, imageBytes)
-		result = append(result, BaselineCandidateListEntry{BaselineCandidate: candidate, Diff: diff})
+		result = append(result, BaselineCandidateListEntry{
+			BaselineCandidate: candidate, ImagePath: path.Join(candidate.DirPath(), candidate.Image), Diff: diff,
+		})
 	}
 	return result, nil
 }
@@ -855,7 +919,12 @@ func computeCandidateDiff(workspaceRoot string, candidate BaselineCandidate, ima
 		return summary
 	}
 	summary.Variant = profileKey
-	imageRelative := path.Join(candidate.BaselineDir, filepath.FromSlash(file))
+	imageRelative, err := casepkg.BaselineVariantPath(candidate.BaselineDir, file)
+	if err != nil {
+		summary.State = "baseline_invalid"
+		summary.Summary = err.Error()
+		return summary
+	}
 	summary.ExistingImage = imageRelative
 	existing, err := os.ReadFile(filepath.Join(workspaceRoot, filepath.FromSlash(imageRelative)))
 	if err != nil {
@@ -937,24 +1006,57 @@ func absInt(value int) int {
 	return value
 }
 
-func (o *Orchestrator) ApproveCaseBaseline(ctx context.Context, workspace, original, candidateID string, replace bool, targetBaselineRef ...string) (BaselineCandidate, error) {
-	w, root, err := o.caseRoot(ctx, workspace)
-	if err != nil {
-		return BaselineCandidate{}, err
-	}
-	defer root.Close()
-	casePath := ""
+func decisionCandidate(root *os.Root, original, candidateID string) (BaselineCandidate, []byte, error) {
+	var casePath string
+	var err error
 	if strings.TrimSpace(original) != "" {
-		casePath, err = NormalizeCasePath(w.Root, original)
+		casePath, err = NormalizeCasePath(root.Name(), original)
 		if err != nil {
-			return BaselineCandidate{}, err
+			return BaselineCandidate{}, nil, err
 		}
 	}
-	manifestRelative, err := findCandidateByID(w.Root, casePath, candidateID)
+	manifest, err := findCandidateByID(root.Name(), casePath, candidateID)
+	if err != nil {
+		return BaselineCandidate{}, nil, err
+	}
+	return readBaselineCandidate(root, manifest, casePath)
+}
+
+func confirmBaselineSource(workspaceRoot string, candidate *BaselineCandidate) error {
+	source := &candidate.Source
+	// Legacy candidates derived the platform from the first device. Only
+	// the original attempt can establish which profile was actually seen.
+	if source.Platform == "" {
+		sample, err := readBaselineSample(workspaceRoot, candidate.CasePath, source.RunID, source.CellID, source.Attempt, source.Step)
+		if err != nil {
+			return fmt.Errorf("CASE_BASELINE_PLATFORM_UNCONFIRMED: %w", err)
+		}
+		if source.DeviceID != sample.source.DeviceID || source.CaseID != sample.source.CaseID ||
+			source.Screenshot != sample.source.Screenshot || source.Tree != sample.source.Tree {
+			return errBaselineCaseMismatch
+		}
+		source.AppID, source.Platform = sample.source.AppID, sample.source.Platform
+	}
+	if candidate.Profile["platform"] != source.Platform || !strings.HasPrefix(candidate.ProfileKey, source.Platform+"-") {
+		return errors.New("CASE_BASELINE_PLATFORM_MISMATCH")
+	}
+	pkg, found, err := caseManifestForEntry(workspaceRoot, candidate.CasePath)
+	if err != nil {
+		return err
+	}
+	if found && source.AppID != "" && pkg.App.ID != source.AppID {
+		return errors.New("CASE_BASELINE_APP_MISMATCH")
+	}
+	return nil
+}
+
+func (o *Orchestrator) ApproveCaseBaseline(ctx context.Context, workspace, original, candidateID string, replace bool, targetBaselineRef ...string) (BaselineCandidate, error) {
+	root, closeRoot, err := o.baselineWriteRoot(ctx, workspace)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
-	candidate, imageBytes, err := readBaselineCandidate(root, manifestRelative)
+	defer closeRoot()
+	candidate, imageBytes, err := decisionCandidate(root, original, candidateID)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
@@ -965,11 +1067,17 @@ func (o *Orchestrator) ApproveCaseBaseline(ctx context.Context, workspace, origi
 	if len(targetBaselineRef) > 0 {
 		requestedRef = targetBaselineRef[0]
 	}
-	baselineRef, baselineKind, baselineDir, err := resolveCaptureBaselineRef(candidate.CasePath, candidate.BaselineRef, requestedRef)
+	if err := confirmBaselineSource(root.Name(), &candidate); err != nil {
+		return BaselineCandidate{}, err
+	}
+	baselineRef, baselineKind, baselineDir, err := resolveCaptureBaselineRef(root.Name(), candidate.CasePath, candidate.BaselineRef, requestedRef)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
-	manifestRelative = path.Join(baselineDir, "baseline.json")
+	if strings.TrimSpace(requestedRef) == "" && baselineDir != candidate.BaselineDir {
+		return BaselineCandidate{}, errors.New("CASE_BASELINE_REF_INVALID")
+	}
+	manifestRelative := path.Join(baselineDir, "baseline.json")
 	manifest := baselineManifest{
 		SchemaVersion: baselineManifestVersion,
 		Status:        "approved",
@@ -1004,9 +1112,13 @@ func (o *Orchestrator) ApproveCaseBaseline(ctx context.Context, workspace, origi
 			return BaselineCandidate{}, errors.New("BASELINE_VARIANT_EXISTS:" + profileKey)
 		}
 		targetImageName = existingFile
-		if existingBytes, readErr := root.ReadFile(filepath.FromSlash(path.Join(baselineDir, filepath.FromSlash(existingFile)))); readErr == nil {
-			label := time.Now().UTC().Format("20060102T150405Z")
-			backupRelative := path.Join(path.Dir(baselineDir), baselineCandidatesDir, "_backups", path.Base(baselineDir), fmt.Sprintf("%s.%s.png", label, profileKey))
+		existingPath, err := casepkg.BaselineVariantPath(baselineDir, existingFile)
+		if err != nil {
+			return BaselineCandidate{}, err
+		}
+		if existingBytes, readErr := root.ReadFile(filepath.FromSlash(existingPath)); readErr == nil {
+			label := time.Now().UTC().Format("20060102T150405.000000000Z")
+			backupRelative := path.Join(candidate.DirPath(), "_backups", fmt.Sprintf("%s.%s.png", label, profileKey))
 			if err := writeCaseFile(root, backupRelative, existingBytes); err != nil {
 				return BaselineCandidate{}, err
 			}
@@ -1015,7 +1127,10 @@ func (o *Orchestrator) ApproveCaseBaseline(ctx context.Context, workspace, origi
 			return BaselineCandidate{}, readErr
 		}
 	}
-	imageRelative := path.Join(baselineDir, filepath.FromSlash(targetImageName))
+	imageRelative, err := casepkg.BaselineVariantPath(baselineDir, targetImageName)
+	if err != nil {
+		return BaselineCandidate{}, err
+	}
 	if err := writeCaseFile(root, imageRelative, imageBytes); err != nil {
 		return BaselineCandidate{}, err
 	}
@@ -1029,6 +1144,8 @@ func (o *Orchestrator) ApproveCaseBaseline(ctx context.Context, workspace, origi
 	}
 	approvedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	manifest.Provenance[profileKey] = map[string]any{
+		"appId":           candidate.Source.AppID,
+		"casePath":        candidate.CasePath,
 		"runId":           candidate.Source.RunID,
 		"cellId":          candidate.Source.CellID,
 		"deviceId":        candidate.Source.DeviceID,
@@ -1097,11 +1214,11 @@ func registerBaselineInCaseManifest(root *os.Root, baselineDir string, manifest 
 			}
 			wanted := map[string]bool{path.Join(cleanDir, "baseline.json"): true}
 			for _, file := range manifest.Variants {
-				cleanFile := path.Clean(filepath.ToSlash(file))
-				if cleanFile == "." || strings.HasPrefix(cleanFile, "..") || path.IsAbs(cleanFile) {
-					continue
+				variant, err := casepkg.BaselineVariantPath(cleanDir, file)
+				if err != nil {
+					return err
 				}
-				wanted[path.Join(cleanDir, cleanFile)] = true
+				wanted[variant] = true
 			}
 			kept := make([]casepkg.File, 0, len(pkgManifest.Files)+len(wanted))
 			for _, item := range pkgManifest.Files {
@@ -1147,23 +1264,12 @@ func registerBaselineInCaseManifest(root *os.Root, baselineDir string, manifest 
 }
 
 func (o *Orchestrator) RejectCaseBaseline(ctx context.Context, workspace, original, candidateID, reason string) (BaselineCandidate, error) {
-	w, root, err := o.caseRoot(ctx, workspace)
+	root, closeRoot, err := o.baselineWriteRoot(ctx, workspace)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
-	defer root.Close()
-	casePath := ""
-	if strings.TrimSpace(original) != "" {
-		casePath, err = NormalizeCasePath(w.Root, original)
-		if err != nil {
-			return BaselineCandidate{}, err
-		}
-	}
-	manifestRelative, err := findCandidateByID(w.Root, casePath, candidateID)
-	if err != nil {
-		return BaselineCandidate{}, err
-	}
-	candidate, _, err := readBaselineCandidate(root, manifestRelative)
+	defer closeRoot()
+	candidate, _, err := decisionCandidate(root, original, candidateID)
 	if err != nil {
 		return BaselineCandidate{}, err
 	}
@@ -1179,27 +1285,4 @@ func (o *Orchestrator) RejectCaseBaseline(ctx context.Context, workspace, origin
 		return BaselineCandidate{}, err
 	}
 	return candidate, nil
-}
-
-// captureProfileForStep reconstructs the render profile of the device that
-// produced the archived step. The tree projection carries the executor
-// viewport; the screenshot itself proves the physical resolution as fallback.
-func captureProfileForStep(platform, treePath string, screenshot []byte) renderProfile {
-	viewport := map[string]any{}
-	if treePath != "" && !strings.HasSuffix(treePath, "/") {
-		if raw, err := os.ReadFile(treePath); err == nil {
-			var parsed struct {
-				Viewport map[string]any `json:"viewport"`
-			}
-			if json.Unmarshal(raw, &parsed) == nil && parsed.Viewport != nil {
-				viewport = parsed.Viewport
-			}
-		}
-	}
-	if viewportInt(viewport, "physicalSize", 0) == 0 && len(screenshot) != 0 {
-		if width, height, ok := decodeImageSize(screenshot); ok {
-			viewport["physicalSize"] = []any{float64(width), float64(height)}
-		}
-	}
-	return profileFromObservation(platform, viewport, screenshot)
 }

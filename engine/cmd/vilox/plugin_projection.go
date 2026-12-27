@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/internal/client"
-	"github.com/vilox-io/vilox/engine/internal/runtimecontrol"
 )
 
 type projectedAction struct {
@@ -99,6 +98,15 @@ func parsePluginProjectionInvocation(projection *projectedAction, args []string,
 	rest := args[consumed:]
 	for index := 0; index < len(rest); index++ {
 		flag := rest[index]
+		name, _, _ := strings.Cut(flag, "=")
+		if name == "--json" {
+			input, err := jsonArgument(rest[index:])
+			if err != nil {
+				return invocation, fmt.Errorf("INVALID_REQUEST: %w", err)
+			}
+			invocation.input = input
+			return invocation, nil
+		}
 		switch flag {
 		case "--expected-version":
 			if index+1 >= len(rest) || rest[index+1] == "" || strings.HasPrefix(rest[index+1], "--") {
@@ -111,19 +119,6 @@ func parsePluginProjectionInvocation(projection *projectedAction, args []string,
 				return invocation, fmt.Errorf("INVALID_REQUEST: --confirm does not take a value for %s %s", projection.namespace, projection.action)
 			}
 			invocation.confirm = true
-		case "--json":
-			if index+1 >= len(rest) {
-				return invocation, fmt.Errorf("INVALID_REQUEST: --json requires a JSON object for %s %s", projection.namespace, projection.action)
-			}
-			if index+1 != len(rest)-1 {
-				return invocation, fmt.Errorf("INVALID_REQUEST: --json must be the final argument for %s %s", projection.namespace, projection.action)
-			}
-			input, err := jsonArgument(rest[index+1])
-			if err != nil {
-				return invocation, err
-			}
-			invocation.input = input
-			return invocation, nil
 		case "--device-id", "--device":
 			if index+1 >= len(rest) || strings.HasPrefix(rest[index+1], "--") {
 				return invocation, fmt.Errorf("INVALID_REQUEST: %s requires a value for %s %s", flag, projection.namespace, projection.action)
@@ -139,17 +134,6 @@ func parsePluginProjectionInvocation(projection *projectedAction, args []string,
 			value := rest[index]
 			invocation.appID = &value
 		default:
-			if strings.HasPrefix(flag, "--json=") {
-				if index != len(rest)-1 {
-					return invocation, fmt.Errorf("INVALID_REQUEST: --json must be the final argument for %s %s", projection.namespace, projection.action)
-				}
-				input, err := jsonArgument(flag[len("--json="):])
-				if err != nil {
-					return invocation, err
-				}
-				invocation.input = input
-				return invocation, nil
-			}
 			if strings.HasPrefix(flag, "--confirm=") {
 				return invocation, fmt.Errorf("INVALID_REQUEST: --confirm does not take a value for %s %s", projection.namespace, projection.action)
 			}
@@ -159,21 +143,11 @@ func parsePluginProjectionInvocation(projection *projectedAction, args []string,
 	return invocation, nil
 }
 
-func pluginProjectionCommand(ctx context.Context, c *client.Client, workspace, application string, args []string) int {
-	workspace, err := resolveCommandWorkspace(ctx, c, workspace, application, "plugin.list", nil)
+func (opts cliOptions) pluginProjectionCommand(ctx context.Context, c *client.Client, args []string) int {
+	workspace, plugins, err := opts.projectedPlugins(ctx, c)
 	if err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
-	}
-	body, err := c.Call(ctx, "plugin.list", workspace, map[string]any{})
-	if err != nil {
-		writeCLIError(os.Stderr, err)
-		return cliErrorExit(err)
-	}
-	var plugins []pluginListEntry
-	if err := json.Unmarshal(body, &plugins); err != nil {
-		writeCLIError(os.Stderr, errors.New("STUDIO_RESPONSE_INVALID: plugin.list did not decode"))
-		return 69
 	}
 	projection := pluginProjection(args, plugins)
 	if projection == nil {
@@ -214,9 +188,9 @@ func pluginProjectionCommand(ctx context.Context, c *client.Client, workspace, a
 
 // pluginProjectionHelp renders the dynamic actions discovered from
 // plugin.list so vilox help can advertise them alongside built-in commands.
-func pluginProjectionHelpLines(query string) []string {
+func (opts cliOptions) pluginProjectionHelpLines(query string) []string {
 	lines := []string{}
-	plugins, err := pluginListBestEffort()
+	plugins, err := opts.pluginListBestEffort()
 	if err != nil {
 		return lines
 	}
@@ -246,67 +220,30 @@ func pluginProjectionHelpLines(query string) []string {
 	return lines
 }
 
-func pluginListBestEffort() ([]pluginListEntry, error) {
-	root := client.DefaultRoot()
-	launch, err := runtimecontrol.NewLaunch(root, "")
-	if err != nil {
-		return nil, err
-	}
+func (opts cliOptions) pluginListBestEffort() ([]pluginListEntry, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
-	c, err := runtimecontrol.Connect(ctx, launch, false)
+	c, err := connectEngineContext(ctx, opts.launch, false)
 	if err != nil {
 		return nil, err
 	}
 	defer c.HTTP.CloseIdleConnections()
-	workspace, application := pluginProjectionSelection()
-	workspace, err = resolveCommandWorkspace(ctx, c, workspace, application, "plugin.list", nil)
+	_, plugins, err := opts.projectedPlugins(ctx, c)
+	return plugins, err
+}
+
+func (opts cliOptions) projectedPlugins(ctx context.Context, c *client.Client) (string, []pluginListEntry, error) {
+	workspace, err := resolveCommandWorkspace(ctx, c, opts.workspace, opts.application, "plugin.list", nil)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	body, err := c.Call(ctx, "plugin.list", workspace, map[string]any{})
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	var plugins []pluginListEntry
 	if err := json.Unmarshal(body, &plugins); err != nil {
-		return nil, err
+		return "", nil, errors.New("STUDIO_RESPONSE_INVALID: plugin.list did not decode")
 	}
-	return plugins, nil
-}
-
-func pluginProjectionSelection() (workspace, application string) {
-	workspace = os.Getenv("VILOX_WORKSPACE")
-	workspaceExplicit := false
-	global, _ := globalFlags(os.Args[1:])
-	for index := 0; index < len(global); index++ {
-		flag := global[index]
-		if !strings.HasPrefix(flag, "-") {
-			continue
-		}
-		name, value, assigned := strings.Cut(strings.TrimLeft(flag, "-"), "=")
-		if name != "workspace" && name != "application" {
-			continue
-		}
-		if assigned {
-			if name == "workspace" {
-				workspace = value
-				workspaceExplicit = true
-			} else {
-				application = value
-			}
-		} else if index+1 < len(global) {
-			index++
-			if name == "workspace" {
-				workspace = global[index]
-				workspaceExplicit = true
-			} else {
-				application = global[index]
-			}
-		}
-	}
-	if strings.TrimSpace(application) != "" && !workspaceExplicit {
-		workspace = ""
-	}
-	return workspace, application
+	return workspace, plugins, nil
 }

@@ -87,8 +87,7 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 	if err != nil {
 		add(blockedReason(err, "MOCK_SCENE_COMPILE_FAILED"), "blocked", "请检查工作区 Mock 场景配置", "", "")
 	}
-	state := &fileRun{workspace: workspace, sceneRules: scene}
-	checked := map[string]bool{}
+	plans := map[string]cellCapture{}
 	for _, id := range request.Devices {
 		device, err := o.Authority.LiveDevice(ctx, id)
 		switch {
@@ -131,13 +130,15 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 			}
 			result.Cells += int64(request.Repeat)
 			pairs = append(pairs, pair)
-			batch = append(batch, &queuedCell{state: state, test: test})
-			if !checked[test.TestID] {
-				checked[test.TestID] = true
-				if _, err := networkRules(ctx, definition, test); err != nil {
-					add(blockedReason(err, "MOCK_SCOPE_INVALID"), "blocked", "请检查用例的 Mock 规则和变量", "", item.CaseID)
+			plan, planned := plans[test.TestID]
+			if !planned {
+				plan = planCellCapture(ctx, definition, test, scene)
+				if plan.err != nil {
+					add(blockedReason(plan.err, "NETWORK_CAPTURE_INVALID"), "blocked", "请检查用例的网络环境、抓包目标和 Mock 规则", "", item.CaseID)
 				}
+				plans[test.TestID] = plan
 			}
+			batch = append(batch, &queuedCell{capture: plan})
 			if checkedApps[item.AppID] {
 				continue
 			}
@@ -178,11 +179,7 @@ func (o *Orchestrator) captureCheck(ctx context.Context, device contracts.Device
 	if o.Net == nil {
 		return &contracts.RunPreflightCheck{DeviceID: device.DeviceID, Level: "unknown", Code: "CAPTURE_UNAVAILABLE", Message: "无法检查抓包配置"}
 	}
-	needed, err := batchCaptureInUse(ctx, o.Net, device.DeviceID, batch)
-	if err != nil {
-		return &contracts.RunPreflightCheck{DeviceID: device.DeviceID, Level: "unknown", Code: blockedReason(err, "CAPTURE_CHECK_FAILED"), Message: "无法读取抓包配置"}
-	}
-	if !needed {
+	if !batchCaptureInUse(o.Net, device.DeviceID, batch) {
 		return nil
 	}
 	check := &contracts.RunPreflightCheck{DeviceID: device.DeviceID}

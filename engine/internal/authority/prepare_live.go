@@ -38,8 +38,7 @@ func (a *Authority) ReprepareHeld(ctx context.Context, device contracts.Device) 
 }
 
 // ReprepareDevice rebuilds a dead runner for an idle device, taking the full
-// preparation occupancy itself. It backs registry-driven recovery outside a
-// run: device-page observation, capture verification, diagnostics.
+// preparation occupancy itself after a manual read releases its slot.
 // A device already write-leased by a run or a manual operation is not idle:
 // the acquisition refuses with DEVICE_BUSY, and that refusal is never the
 // failure of the call that led to the recovery.
@@ -94,46 +93,17 @@ func (a *Authority) prepareDeviceLocked(ctx context.Context, id string, preparat
 		return providers.Prepared{}, err
 	}
 	adapter := a.providers[device.Platform]
-	var registry *providers.AgentRegistry
-	var prior *providers.Agent
-	if device.Platform == "harmony" {
-		registry = nativeRegistry(adapter)
-		if registry != nil {
-			prior, _ = registry.Get(device)
-		}
-	}
 	prepared, launcherExit, err := providers.Prepare(ctx, adapter, device, preparation, func(step string, done bool, err error) {
 		a.emitPreparation(preparation.WorkspaceID, device.DeviceID, step, done, err)
 	})
-	if registry != nil {
-		// Device v0.1.2 probes Harmony after Bind. Only a changed binding
-		// proves that a failed prepare replaced the previous connection.
-		if err == nil {
-			err = ctx.Err()
-		}
-		if err == nil && launcherExit == nil && registry.Processes != nil {
-			launcherExit = registry.Processes.ExitSignal(launcherKey(prepared.Device))
-		}
-		if err == nil && launcherExit.Closed() {
-			err = providers.ErrNativeExecutionStopped
-		}
-		if err != nil {
-			current, _ := registry.Get(device)
-			if current != prior {
-				// A carrier switch can hide the previous record from LiveDevice.
-				// The preparation mutex still protects that exact device here.
-				a.mu.Lock()
-				previous := a.prepared[id]
-				a.mu.Unlock()
-				a.InvalidateSession(previous.Device)
-				if current != nil {
-					device.PreparationID = current.ConfigurationPreparationID
-					err = errors.Join(err, releasePrepared(ctx, registry, device))
-				}
+	if err != nil {
+		// Device keeps the old binding until the candidate has passed its
+		// checks. A failed replacement can still have stopped the old launcher.
+		if registry := nativeRegistry(adapter); registry != nil && device.SessionID != "" {
+			if _, lookupErr := registry.Get(device); lookupErr != nil {
+				a.InvalidateSession(device)
 			}
 		}
-	}
-	if err != nil {
 		return providers.Prepared{}, err
 	}
 	a.mu.Lock()

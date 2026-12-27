@@ -4,20 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/client"
 )
 
-var buildVersion = "0.6.5"
+var buildVersion = "0.6.6"
 
 func main() { os.Exit(run()) }
 
@@ -72,11 +70,11 @@ func takeHelp(args []string) ([]string, bool) {
 	return out, help
 }
 
-func helpCommand(args []string) int {
+func (opts cliOptions) helpCommand(args []string) int {
 	if pluginAuthorHelpCommand(os.Stdout, args) {
 		return 0
 	}
-	if err := catalogHelp(os.Stdout, args); err != nil {
+	if err := opts.catalogHelp(os.Stdout, args); err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
 	}
@@ -89,31 +87,10 @@ func run() int {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
 	}
-	f := flag.NewFlagSet("vilox", flag.ContinueOnError)
-	f.SetOutput(io.Discard)
-	root := f.String("state", client.DefaultRoot(), "state root")
-	socket := f.String("socket", "", "UDS endpoint")
-	workspace := f.String("workspace", os.Getenv("VILOX_WORKSPACE"), "workspace ID (or explicit VILOX_WORKSPACE)")
-	application := f.String("application", "", "application appId, name, or package ID")
-	_ = f.Bool("json", false, "emit JSON (the default output format)")
-	global, args := globalFlags(os.Args[1:])
-	if err := f.Parse(global); err != nil {
+	opts, args, err := parseOptions(os.Args[1:])
+	if err != nil {
 		writeCLIError(os.Stderr, errors.New("INVALID_REQUEST: "+err.Error()))
 		return 64
-	}
-	workspaceExplicit := false
-	stateExplicit := false
-	f.Visit(func(set *flag.Flag) {
-		if set.Name == "workspace" {
-			workspaceExplicit = true
-		}
-		if set.Name == "state" {
-			stateExplicit = true
-		}
-	})
-	commandWorkspace := *workspace
-	if strings.TrimSpace(*application) != "" && !workspaceExplicit {
-		commandWorkspace = ""
 	}
 	if len(args) == 0 {
 		fmt.Print(`Vilox · mobile App verification workbench
@@ -126,22 +103,22 @@ func run() int {
 		return 0
 	}
 	if args[0] == "version" {
-		return versionCommand(*root, *socket)
+		return versionCommand(opts.launch)
 	}
 	if args[0] == "help" {
 		if len(args) == 1 {
-			return helpCommand(nil)
+			return opts.helpCommand(nil)
 		}
-		return helpCommand(args[1:])
+		return opts.helpCommand(args[1:])
 	}
 	if args[0] == "mcp" {
-		return mcpCommand(os.Stdin, os.Stdout, *root, *socket, stateExplicit, args[1:])
+		return mcpCommand(os.Stdin, os.Stdout, opts.launch, args[1:])
 	}
 	if args[0] == "web" {
-		return webCommand(*root, *socket, stateExplicit, args[1:])
+		return webCommand(opts.launch, args[1:])
 	}
 	if args[0] == "status" || args[0] == "doctor" {
-		return statusCommand(*root, *socket, args[1:])
+		return statusCommand(opts.launch, args[1:])
 	}
 	// device sign-setup is a local desktop-interactive command: it drives a
 	// browser OAuth round and writes ~/.vilox/device-signing.json. Routing it
@@ -156,14 +133,14 @@ func run() int {
 			}
 		}
 		if !helpRequested {
-			return signSetupCommand(*root, args[2:])
+			return signSetupCommand(opts.launch.State, args[2:])
 		}
 	}
 	if args[0] == "init" {
-		return initCommand(*root, *socket, args[1:])
+		return initCommand(opts.launch, args[1:])
 	}
 	if args[0] == "plugin" && len(args) > 1 && pluginAuthorSubcommand(args[1]) {
-		return pluginAuthorCommand(*root, args[1:])
+		return pluginAuthorCommand(opts.launch.State, args[1:])
 	}
 	if args[0] == "exec" {
 		program, err := parseProgramCommand(args[1:])
@@ -173,16 +150,17 @@ func run() int {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		c, err := connectEngineContext(ctx, *root, *socket, stateExplicit, true)
+		c, err := connectEngineContext(ctx, opts.launch, true)
 		if err != nil {
 			writeCLIError(os.Stderr, err)
 			return cliErrorExit(err)
 		}
+		defer c.HTTP.CloseIdleConnections()
 		if err := checkEngine(ctx, c, "exec"); err != nil {
 			writeCLIError(os.Stderr, err)
 			return cliErrorExit(err)
 		}
-		resolvedWorkspace, err := resolveCommandWorkspace(ctx, c, commandWorkspace, *application, "exec", nil)
+		resolvedWorkspace, err := resolveCommandWorkspace(ctx, c, opts.workspace, opts.application, "exec", nil)
 		if err != nil {
 			writeCLIError(os.Stderr, err)
 			return cliErrorExit(err)
@@ -193,14 +171,14 @@ func run() int {
 	// must not fall through to the RPC path, which auto-starts an Engine.
 	if args[0] == "engine" {
 		if method, _ := catalogMethod(args); len(args) == 1 || localEngineCommand(args[1]) || method == "" {
-			return engineCommand(*root, *socket, stateExplicit, args[1:])
+			return engineCommand(opts.launch, args[1:])
 		}
 	}
 	// vilox test is the run alias: rewrite argv before catalog projection so
 	// every downstream mechanism (flags, --json, --wait) applies unchanged.
 	if args[0] == "test" {
 		if len(args) == 1 {
-			return helpCommand([]string{"test"})
+			return opts.helpCommand([]string{"test"})
 		}
 		if args[1] == "--help" || args[1] == "-h" {
 			// Leave the help flag in place so the alias's own help is shown.
@@ -212,59 +190,37 @@ func run() int {
 	args, help := takeHelp(args)
 	if help {
 		if len(args) == 0 {
-			return helpCommand(nil)
-		}
-		if args[0] == "service" {
-			fmt.Fprint(os.Stdout, serviceHelpText())
-			return 0
+			return opts.helpCommand(nil)
 		}
 		if args[0] == "update" {
-			return helpCommand([]string{"update"})
+			return opts.helpCommand([]string{"update"})
 		}
 		if method, _ := catalogMethod(args); method == "" && args[0] == "engine" {
 			fmt.Fprintln(os.Stdout, "vilox engine install --runtime DIR | start [--runtime DIR] [--if-needed] | status | stop [--drain] [--wait]")
 			return 0
 		}
-		return helpCommand(args)
+		return opts.helpCommand(args)
 	}
 	// The service commands own this machine's launchd registration locally.
 	// Routing them through the Engine RPC would let uninstall stop the very
 	// process serving the request.
 	if args[0] == "service" {
-		return serviceCommand(*root, args[1:])
+		return serviceCommand(opts.launch, args[1:])
 	}
 	// vilox update publishes a verified payload locally and only then nudges
 	// the Engine; the download/verify/stage chain never lives inside the RPC.
 	if args[0] == "update" {
-		return updateCommand(*root, *socket, args[1:])
+		return updateCommand(opts.launch, args[1:])
 	}
 	method, params, parseErr := catalogInvocation(args)
 	if parseErr != nil {
 		writeCLIError(os.Stderr, errors.New("INVALID_REQUEST: "+parseErr.Error()))
 		return 64
 	}
-	if method == "" {
-		// Catalog miss: enabled platform plugins project their actions
-		// onto vilox <namespace> <action>. Resolution needs one plugin.list
-		// round trip; the projection itself stays a thin plugin.invoke call.
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		c, err := connectEngineContext(ctx, *root, *socket, stateExplicit, true)
-		if err != nil {
-			writeCLIError(os.Stderr, err)
-			return cliErrorExit(err)
-		}
-		defer c.HTTP.CloseIdleConnections()
-		if err := checkEngine(ctx, c, "CLI"); err != nil {
-			writeCLIError(os.Stderr, err)
-			return cliErrorExit(err)
-		}
-		return pluginProjectionCommand(ctx, c, commandWorkspace, *application, args)
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	// engine.events observes an operator-started Engine; it must not start one.
-	c, err := connectEngineContext(ctx, *root, *socket, stateExplicit, method != "engine.events")
+	c, err := connectEngineContext(ctx, opts.launch, method != "engine.events")
 	if err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
@@ -276,7 +232,11 @@ func run() int {
 			return cliErrorExit(err)
 		}
 	}
-	resolvedWorkspace, selectedApplication, err := resolveCommandSelection(ctx, c, commandWorkspace, *application, method, params)
+	if method == "" {
+		// Resolve dynamic actions against the selected workspace's plugin.list.
+		return opts.pluginProjectionCommand(ctx, c, args)
+	}
+	resolvedWorkspace, selectedApplication, err := resolveCommandSelection(ctx, c, opts.workspace, opts.application, method, params)
 	if err != nil {
 		writeCLIError(os.Stderr, err)
 		return cliErrorExit(err)
@@ -307,9 +267,10 @@ func run() int {
 		return cliErrorExit(err)
 	}
 	if method == "run.start" && wait {
-		result, err = waitForRun(ctx, c, resolvedWorkspace, result)
+		var runID string
+		result, runID, err = waitForRun(ctx, c, resolvedWorkspace, result)
 		if err != nil {
-			writeRunWaitError(os.Stderr, result, err)
+			writeRunWaitError(os.Stderr, runID, result, err)
 			return cliErrorExit(err)
 		}
 	}

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -182,31 +181,4 @@ func cleanWorkspaceTarget(value string) (string, error) {
 func fileDigest(raw []byte) string {
 	hash := sha256.Sum256(raw)
 	return "sha256:" + hex.EncodeToString(hash[:])
-}
-
-func digestIfPresent(root string, manifest Manifest, filePath string) (string, bool, error) {
-	if filePath == ManifestName {
-		raw, err := os.ReadFile(filepath.Join(root, ManifestName))
-		if errors.Is(err, os.ErrNotExist) {
-			return "", false, nil
-		}
-		if err != nil {
-			return "", false, err
-		}
-		return fileDigest(raw), true, nil
-	}
-	for _, item := range manifest.Files {
-		if item.Path != filePath {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(item.Path)))
-		if errors.Is(err, os.ErrNotExist) {
-			return "", false, nil
-		}
-		if err != nil {
-			return "", false, err
-		}
-		return fileDigest(raw), true, nil
-	}
-	return "", false, nil
 }

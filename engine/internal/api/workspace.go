@@ -450,6 +450,16 @@ func remainingScopes(w contracts.Workspace, exclude string) []any {
 	return kept
 }
 
+// Old rows can contain null maps or retired evidence settings. Project a
+// copy so reading a workspace never rewrites its stored configuration.
+func workspaceObjects(w contracts.Workspace) contracts.Workspace {
+	if w.Apps == nil {
+		w.Apps = map[string]string{}
+	}
+	w.Evidence = map[string]any{}
+	return w
+}
+
 // Project the same declaration check used for action dispatch. The projection
 // never enters the persisted workspace or a portable workspace manifest.
 func withAutomationScopes(w contracts.Workspace) contracts.Workspace {
@@ -480,7 +490,7 @@ func withAutomationScopes(w contracts.Workspace) contracts.Workspace {
 	for _, app := range w.Applications {
 		project(app.ID)
 	}
-	return w
+	return workspaceObjects(w)
 }
 
 // workspaceDataScopeSnapshot computes the binding for one logical app from
@@ -804,6 +814,7 @@ func putWorkspaceWithVersion(ctx context.Context, db *store.Store, x map[string]
 	if err := validateWorkspace(w); err != nil {
 		return contracts.Workspace{}, err
 	}
+	w = workspaceObjects(w)
 	return w, db.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w)
 }
 

@@ -37,6 +37,12 @@ func (c *Cell) WriteFlow(flowID string, summary, detail []byte) error {
 	return errors.Join(detailErr, err, file.Close())
 }
 
+func (c *Cell) ReadFlowArtifact(flowID string) ([]byte, error) {
+	return ReadFlowArtifact(c.run.Root(), contracts.RunFlowCell{
+		RunID: c.run.ID(), CaseID: c.caseID, DeviceID: c.deviceID, Attempt: int64(c.attempt),
+	}, flowID)
+}
+
 func ReadFlowArtifact(workspaceRoot string, cell contracts.RunFlowCell, flowID string) ([]byte, error) {
 	if err := validRunID(cell.RunID); err != nil {
 		return nil, err

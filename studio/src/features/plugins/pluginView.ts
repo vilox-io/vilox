@@ -1,6 +1,7 @@
 import { StudioError } from "../../bridge";
 import type { InstalledPlugin } from "../../generated/protocol";
 import type { MarketAction, MarketCheckResult } from "./api";
+import { marketPackageKey } from "./market";
 import type {
   MarketComponentKind,
   MarketData,
@@ -24,11 +25,13 @@ export function pluginCheck(
   plugin: InstalledPlugin | undefined,
   checks: ReadonlyMap<string, MarketCheckResult>,
 ) {
-  return plugin ? checks.get(plugin.id) : undefined;
+  return plugin
+    ? checks.get(marketPackageKey(plugin.entryRef.sourceId, plugin.entryRef.entryId))
+    : undefined;
 }
 
 export function isEnabledInWorkspace(pkg: MarketPackageView) {
-  return pkg.installed && pkg.workspaceEnabled;
+  return pkg.installedPlugin?.enabled === true;
 }
 
 export function pluginHasUpdate(

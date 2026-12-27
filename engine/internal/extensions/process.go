@@ -1,6 +1,7 @@
 package extensions
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -42,7 +43,18 @@ type preparedProcess struct {
 	codes  processCodes
 }
 
+func (codes processCodes) cancellation(err error) error {
+	code := codes.cancelled
+	if errors.Is(err, context.DeadlineExceeded) {
+		code = codes.deadline
+	}
+	return fmt.Errorf("%s: %w", code, err)
+}
+
 func (m Manager) prepareProcess(ctx context.Context, p Installed, argv []string, codes processCodes) (*preparedProcess, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, codes.cancellation(err)
+	}
 	settingsEnv, err := m.settingsEnvironment(ctx, p)
 	if err != nil {
 		return nil, err
@@ -110,28 +122,31 @@ func (m Manager) execute(ctx context.Context, p Installed, argv []string, input 
 	stdout := &decoderBuffer{limit: contracts.RPCResponseBytes, cancel: proc.cancel}
 	proc.cmd.Stdout = stdout
 	runErr := proc.cmd.Run()
-	if proc.cmd.Process != nil {
-		if err := processgroup.Stop(proc.cmd.Process.Pid); err != nil {
-			return nil, errors.New(proc.codes.failed)
-		}
-	}
-	if stdout.exceeded {
-		return nil, errors.New(proc.codes.outputTooLarge)
-	}
-	if proc.stderr.exceeded {
-		return nil, errors.New(proc.codes.stderrTruncated)
-	}
-	if ctx.Err() != nil {
-		code := proc.codes.cancelled
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			code = proc.codes.deadline
-		}
-		return nil, fmt.Errorf("%s: %w", code, ctx.Err())
+	if err := proc.finish(ctx, stdout.exceeded); err != nil {
+		return nil, err
 	}
 	if runErr != nil {
-		return nil, processExecutionError(proc.codes.failed, proc.stderr.Bytes())
+		return nil, processExecutionError(codes.failed, proc.stderr.Bytes())
 	}
 	return stdout.Bytes(), nil
+}
+
+func (proc *preparedProcess) finish(ctx context.Context, outputExceeded bool) error {
+	if proc.cmd.Process != nil {
+		if err := processgroup.Stop(proc.cmd.Process.Pid); err != nil {
+			return errors.New(proc.codes.failed)
+		}
+	}
+	if outputExceeded {
+		return errors.New(proc.codes.outputTooLarge)
+	}
+	if proc.stderr.exceeded {
+		return errors.New(proc.codes.stderrTruncated)
+	}
+	if err := ctx.Err(); err != nil {
+		return proc.codes.cancellation(err)
+	}
+	return nil
 }
 
 func processExecutionError(code string, stderr []byte) error {
@@ -141,14 +156,7 @@ func processExecutionError(code string, stderr []byte) error {
 	return errors.New(code)
 }
 
-func (m Manager) executeStream(ctx context.Context, p Installed, argv []string, codes processCodes, exchange func(io.Writer, io.Reader) (bool, error)) error {
-	if err := ctx.Err(); err != nil {
-		code := codes.cancelled
-		if errors.Is(err, context.DeadlineExceeded) {
-			code = codes.deadline
-		}
-		return fmt.Errorf("%s: %w", code, err)
-	}
+func (m Manager) executeStream(ctx context.Context, p Installed, argv []string, codes processCodes, exchange func(io.Writer, *bufio.Scanner) (bool, error)) error {
 	proc, err := m.prepareProcess(ctx, p, argv, codes)
 	if err != nil {
 		return err
@@ -163,45 +171,46 @@ func (m Manager) executeStream(ctx context.Context, p Installed, argv []string, 
 		_ = stdout.Close()
 		return errors.New(codes.failed)
 	}
+	// Descendants can keep either pipe open after the decoder exits. Unblock
+	// the exchange on cancellation so Wait and group cleanup can run.
+	signal := proc.cmd.Cancel
+	proc.cmd.Cancel = func() error {
+		err := signal()
+		_ = stdin.Close()
+		_ = stdout.Close()
+		return err
+	}
 	if err := proc.cmd.Start(); err != nil {
+		if ctx.Err() != nil {
+			return codes.cancellation(ctx.Err())
+		}
 		return errors.New(codes.failed)
 	}
-	terminal, handleErr := exchange(stdin, stdout)
+	budget := &decoderStreamBudgetReader{reader: stdout, remaining: contracts.RPCResponseBytes}
+	scanner := bufio.NewScanner(budget)
+	scanner.Buffer(make([]byte, 4096), contracts.RPCResponseBytes)
+	terminal, handleErr := exchange(stdin, scanner)
 	_ = stdin.Close()
-	_ = stdout.Close()
-	if handleErr != nil || !terminal {
-		proc.cancel()
-	}
 	// A decoder must exit after the terminal frame. Keep the caller's
 	// deadline in force and only allow a short grace period for shutdown.
 	stop := time.AfterFunc(processExitGrace, proc.cancel)
+	// Include bytes already buffered with the terminal frame.
+	if terminal && (scanner.Scan() || scanner.Err() != nil) {
+		handleErr = errors.New("PLUGIN_DECODER_STREAM_OUTPUT_INVALID")
+	}
+	_ = stdout.Close()
+	// EOF before a terminal frame can be a plugin exit with a diagnostic.
+	if errors.Is(handleErr, io.EOF) {
+		handleErr = nil
+	} else if handleErr != nil || !terminal {
+		proc.cancel()
+	}
 	runErr := proc.cmd.Wait()
 	stop.Stop()
-	if proc.cmd.Process != nil {
-		if err := processgroup.Stop(proc.cmd.Process.Pid); err != nil {
-			return errors.New(codes.failed)
-		}
-	}
-	if errors.Is(handleErr, errDecoderStreamOutputLimit) {
-		return errors.New(codes.outputTooLarge)
-	}
-	if proc.stderr.exceeded {
-		return errors.New(codes.stderrTruncated)
-	}
-	if err := ctx.Err(); err != nil {
-		code := codes.cancelled
-		if errors.Is(err, context.DeadlineExceeded) {
-			code = codes.deadline
-		}
-		return fmt.Errorf("%s: %w", code, err)
+	if err := proc.finish(ctx, errors.Is(handleErr, errDecoderStreamOutputLimit)); err != nil {
+		return err
 	}
 	if handleErr != nil {
-		if errors.Is(handleErr, io.EOF) {
-			if runErr != nil {
-				return processExecutionError(codes.failed, proc.stderr.Bytes())
-			}
-			return errors.New("PLUGIN_DECODER_STREAM_OUTPUT_INVALID")
-		}
 		return handleErr
 	}
 	if runErr != nil {

@@ -1,7 +1,6 @@
 package publish
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -112,21 +111,6 @@ func (e *RemoteActionError) Error() string {
 
 func (e *RemoteActionError) Unwrap() error {
 	return e.Err
-}
-
-type Artifact struct {
-	Name    string
-	Version string
-	Path    string
-}
-
-type PackageUpload struct {
-	Artifact Artifact
-	URL      string
-}
-
-type ArtifactPublisher interface {
-	Upload(context.Context, Project, Credential, Artifact) (PackageUpload, error)
 }
 
 type Project struct {

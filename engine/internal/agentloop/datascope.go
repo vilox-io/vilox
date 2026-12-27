@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -85,7 +86,7 @@ func appActionPrimitive(method string, params map[string]any) (primitive string,
 func scopeRequestFor(session Session, method string, params map[string]any, primitive string) ScopeRequest {
 	req := ScopeRequest{
 		WorkspaceID: session.WorkspaceID,
-		DeviceID:    session.Target.DeviceID,
+		DeviceID:    firstNonEmpty(session.Target.DeviceID, stringValue(params["deviceId"])),
 		AppID:       session.Target.AppID,
 		Method:      method,
 		Primitive:   primitive,
@@ -268,7 +269,7 @@ func buildApprovalPreview(session Session, method string, params map[string]any,
 		"primitive": primitive,
 		"scope":     resolution.Scope,
 		"reason":    resolution.Reason,
-		"deviceId":  session.Target.DeviceID,
+		"deviceId":  firstNonEmpty(session.Target.DeviceID, stringValue(params["deviceId"])),
 		"appId":     session.Target.AppID,
 	}
 	if app, ok := session.Target.App.(string); ok {
@@ -302,11 +303,18 @@ func buildApprovalPreview(session Session, method string, params map[string]any,
 		}
 		impact = webImpactText(primitive)
 	}
+	preview["impact"] = impact
+	addInputPreview(preview, method, params, primitive)
+	return preview
+}
+
+func addInputPreview(preview map[string]any, method string, params map[string]any, primitive string) {
+	if primitive == "longPress" {
+		preview["durationMs"] = params["durationMs"]
+	}
 	if input := inputPreview(method, params, primitive); input != nil {
 		preview["input"] = input
 	}
-	preview["impact"] = impact
-	return preview
 }
 
 func nativePreviewTarget(session Session, params map[string]any) map[string]any {
@@ -377,15 +385,18 @@ func inputPreview(method string, params map[string]any, primitive string) map[st
 	case method == "web.fill":
 		text, _ = params["text"].(string)
 	case method == "device.act" && primitive == "type":
-		text, _ = params["text"].(string)
+		text = nativeInputText(params)
 	default:
 		return nil
 	}
-	if text == "" {
+	if text == "" && method != "device.act" {
 		return nil
 	}
 	input := map[string]any{"present": true, "length": len([]rune(text))}
-	if sensitiveText(text) || params["sensitive"] == true {
+	if method == "device.act" {
+		input["replace"] = params["replace"] == true
+	}
+	if sensitiveText(text) || sensitiveText(stringValue(params["text"])) || params["sensitive"] == true {
 		input["redacted"] = true
 		return input
 	}
@@ -404,9 +415,12 @@ func nativeImpactText(primitive string, params map[string]any) string {
 	case "tap":
 		return "将在该应用当前页面点击目标控件。" + suffix
 	case "longPress":
-		return "将在该应用当前页面长按目标控件。" + suffix
+		return fmt.Sprintf("将在该应用当前页面长按目标控件 %d 毫秒。", intParam(params["durationMs"])) + suffix
 	case "type":
-		return "将向该应用当前字段写入内容。" + suffix
+		if params["replace"] == true {
+			return "将覆盖该应用当前字段的内容。" + suffix
+		}
+		return "将在该应用当前字段末尾追加内容。" + suffix
 	case "key":
 		return "将向该应用发送按键 " + keyLabel(params["key"]) + "。" + suffix
 	case "back":
@@ -439,6 +453,23 @@ func keyLabel(value any) string {
 func publicApproval(approval Approval) *Approval {
 	if approval.Kind != ApprovalAppAction {
 		return &approval
+	}
+	// Pending actions from previous versions have only the unit length or
+	// omit the press duration. Rebuild those facts from the private action.
+	if approval.Method == "device.act" && len(approval.Params) != 0 {
+		preview, _ := approval.Data["preview"].(map[string]any)
+		input, _ := preview["input"].(map[string]any)
+		primitive := stringValue(preview["primitive"])
+		if primitive == "type" && input["replace"] == nil || primitive == "longPress" && preview["durationMs"] == nil {
+			params := decode(approval.Params)
+			if normalizeNativeAction(params, "") == nil {
+				preview = cloneMap(preview)
+				addInputPreview(preview, approval.Method, params, primitive)
+				approval.Reason = nativeImpactText(primitive, params)
+				preview["impact"] = approval.Reason
+				approval.Data = map[string]any{"preview": preview}
+			}
+		}
 	}
 	return &Approval{
 		ID:        approval.ID,
@@ -509,21 +540,35 @@ func actionOutcome(result any) string {
 	case OutcomeUnknown, OutcomeApplied, OutcomeRejectedBeforeEffect:
 		return outcome
 	}
+	if object["written"] == true || object["sent"] == true || object["partial"] == true {
+		return OutcomeUnknown
+	}
+	if object["written"] == false || object["sent"] == false {
+		return OutcomeRejectedBeforeEffect
+	}
 	return ""
 }
 
-// mutatingInterruptedCall reports whether a call left running by an engine
-// restart could have changed application state. Observations, scrolls and
-// answer-only calls settle nothing, so they never block a session.
-func mutatingInterruptedCall(call ToolCall) bool {
-	switch call.Method {
-	case "web.click", "web.fill", "agent.localInput":
+// Draft can read the session while the writer is still awaiting a receipt.
+// A previously completed step must not make that partial draft replayable.
+func (session Session) unresolvedMutation() bool {
+	if session.OutcomeBlocked {
 		return true
-	case "device.act":
-		params := decode(call.Params)
-		return stringValue(params["action"]) != "scroll"
+	}
+	for _, call := range session.Calls {
+		if (call.Status == "running" || call.Outcome == OutcomeUnknown) && mutatingInterruptedCall(call) {
+			return true
+		}
 	}
 	return false
+}
+
+func mutatingInterruptedCall(call ToolCall) bool {
+	if call.Method == "agent.localInput" {
+		return true
+	}
+	_, mutating := appActionPrimitive(call.Method, decode(call.Params))
+	return mutating
 }
 
 var errApprovalStale = errorString("AGENT_APPROVAL_STALE")

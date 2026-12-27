@@ -18,6 +18,7 @@ import { deviceSummaryLine } from "../device-display";
 import { Badge, Button, Dialog, EmptyState, SegmentedControl, Skeleton } from "../ui";
 import { RunStatusBadge } from "./LiveRun";
 import { RunQuality, type QualityWorkspace } from "./RunQuality";
+import { type RunAppOption, appOptionLabel, caseAppScopes, runMatchesApp } from "./run-applications";
 import "./RunTrends.css";
 
 const batchSize = 5;
@@ -65,8 +66,6 @@ type DurationRegression = {
   ratio: number;
 };
 
-type TrendAppOption = { key: string; appId: string; appName: string; packageIds?: string[] };
-
 function runScopeKey(workspaceId: string, runId: string) {
   return `${workspaceId}\u0000${runId}`;
 }
@@ -79,32 +78,7 @@ function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
   return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
 }
 
-function canonicalAppScope(facts: { appId?: string; appName?: string }, apps: readonly TrendAppOption[]) {
-  const ids = (facts.appId ?? "").split(",").map(value => value.trim()).filter(Boolean);
-  if (ids.length) {
-    const scopes = ids.map(id => {
-      const byId = apps.find(app => app.appId === id);
-      if (byId) return byId.key;
-      const byPackage = apps.filter(app => app.packageIds?.includes(id));
-      return byPackage.length === 1 ? byPackage[0].key : `id:${id}`;
-    });
-    const unique = [...new Set(scopes)].sort();
-    return unique.length === 1 ? unique[0] : `ids:${unique.join(",")}`;
-  }
-  const name = (facts.appName ?? "").trim();
-  if (!name) return "";
-  const byName = apps.filter(app => app.appName === name);
-  return byName.length === 1 ? byName[0].key : `name:${name}`;
-}
-
-function runMatchesApp(run: ApplicationRun, app: TrendAppOption, apps: readonly TrendAppOption[]) {
-  const scopes = run.appIds?.length
-    ? run.appIds.map(appId => canonicalAppScope({ appId }, apps))
-    : (run.appName || "").split(" · ").filter(Boolean).map(appName => canonicalAppScope({ appName }, apps));
-  return scopes.includes(app.key);
-}
-
-function trendRowMatchesApp(row: Pick<TrendRow, "appScope">, app: TrendAppOption) {
+function trendRowMatchesApp(row: Pick<TrendRow, "appScope">, app: RunAppOption) {
   return row.appScope === app.key
     || (row.appScope.startsWith("ids:") && row.appScope.slice(4).split(",").includes(app.key));
 }
@@ -170,17 +144,16 @@ function durationRegression(segment: TrendCell[]): DurationRegression | undefine
   return { cell: latest, baselineCell, increase, ratio: current / baseline };
 }
 
-function rerunsRecovered(items: TrendCell[]) {
-  const recovered: TrendCell[] = [];
-  const originalRuns = new Set(items
-    .filter(item => !item.run.rerunOf)
-    .map(item => item.run.runId));
-  for (const item of items) {
-    if (!item.run.rerunOf || !originalRuns.has(item.run.rerunOf) || item.cell.status !== "passed") continue;
-    const original = items.find(candidate => candidate.run.runId === item.run.rerunOf && needsRerun(candidate.cell.status));
-    if (original) recovered.push(item);
-  }
-  return recovered;
+function recoveredReruns(items: TrendCell[]) {
+  return items.flatMap(original => {
+    const recovery = original.run.rerunResolution?.recoveredCells?.find(ref =>
+      ref.caseId === original.cell.caseId && ref.deviceId === original.cell.deviceId);
+    if (!recovery) return [];
+    const rerun = items.find(item => item.run.runId === recovery.runId
+      && item.cell.caseId === recovery.caseId && item.cell.deviceId === recovery.deviceId
+      && item.cell.attempt === recovery.attempt);
+    return rerun ? [{ original, rerun }] : [];
+  });
 }
 
 function verdictMix(items: TrendCell[]) {
@@ -214,15 +187,15 @@ function representativeRunId(segment: TrendCell[]) {
   return segment.map(item => item.run.runId).join("\u0000");
 }
 
-function appEnvironment(detail: RunGet, deviceId: string) {
-  const device = detail.run.snapshot?.devices.find(item => item.deviceId === deviceId);
+function appEnvironment(detail: RunGet, cell: RunCell) {
+  const device = detail.run.snapshot?.devices.find(item => item.deviceId === cell.deviceId);
   return {
     platform: device?.platform ?? "",
     kind: device?.kind ?? "",
     osVersion: device?.osVersion ?? "",
     connection: device?.connection ?? "",
-    appId: device?.app?.id ?? "",
-    artifact: device?.app?.declaredArtifact ?? "",
+    packageId: cell.app?.packageId ?? "",
+    artifact: cell.app?.declaredArtifact ?? "",
     app: detail.run.app ?? {},
     environment: detail.run.environment ?? {},
     scene: detail.run.scene ?? {},
@@ -233,7 +206,7 @@ function appEnvironment(detail: RunGet, deviceId: string) {
 function environmentLabel(facts: ReturnType<typeof appEnvironment>) {
   const parts = [
     facts.platform && deviceSummaryLine({ platform: facts.platform, kind: facts.kind, osVersion: facts.osVersion }, true),
-    facts.appId,
+    facts.packageId,
     facts.artifact,
     facts.app.build && `构建 ${facts.app.build}`,
     facts.app.commit && `提交 ${facts.app.commit.slice(0, 8)}`,
@@ -275,56 +248,34 @@ function trendIdentity(workspaceId: string, appScope: string, cell: RunCell) {
   return runScopeKey(workspaceId, appScope + "\u0000" + cellKey(cell.testId || cell.caseId, cell.deviceId));
 }
 
-function trendRows(details: Record<string, Detail>, runs: ApplicationRun[], appOptions: readonly TrendAppOption[]) {
+function trendRows(details: Record<string, Detail>, runs: ApplicationRun[], appOptions: readonly RunAppOption[]) {
   const grouped = new Map<string, TrendCell[]>();
   for (const run of runs) {
     const detail = details[runKeyOf(run)];
     if (!detail || !("value" in detail)) continue;
     const { value } = detail;
-    const caseApps = new Map<string, { appId: string; appName: string }>();
-    for (const item of value.run.cases ?? []) {
-      const facts = { appId: item.appId ?? "", appName: item.appName ?? "" };
-      caseApps.set(item.caseId, facts);
-      if (item.path) caseApps.set(item.path, facts);
-    }
-    const fallbackApp = {
-      appId: run.appIds?.join(",") ?? "",
-      appName: run.appName || "未命名应用",
-    };
-    const appForCell = (cell: RunCell) =>
-      caseApps.get(cell.caseId) ?? caseApps.get(cell.casePath ?? "") ?? fallbackApp;
-    const appScopeFor = (facts: { appId: string; appName: string }) => canonicalAppScope(facts, appOptions);
-    const environments = new Map<string, { environmentKey: string; environmentLabel: string; cleanup: string[] }>();
-    for (const id of value.run.devices) {
-      const facts = appEnvironment(value, id);
-      environments.set(id, {
-        environmentKey: facts.platform ? JSON.stringify(facts) : run.runId,
-        environmentLabel: environmentLabel(facts),
-        cleanup: value.run.cleanupErrors?.filter(issue => issue.deviceId === id).map(issue => issue.code) ?? [],
-      });
-    }
+    const appForCell = caseAppScopes(value, run, appOptions);
     const attemptsByCell = new Map<string, RunCell[]>();
     for (const attempt of value.result?.cells ?? []) {
-      const app = appForCell(attempt);
-      const key = trendIdentity(run.workspaceId, appScopeFor(app), attempt);
+      const key = cellKey(attempt.caseId, attempt.deviceId);
       const list = attemptsByCell.get(key) ?? [];
       list.push(attempt);
       attemptsByCell.set(key, list);
     }
     for (const cell of value.matrix) {
-      const environment = environments.get(cell.deviceId);
-      if (!environment) continue;
-      const app = appForCell(cell);
-      const appScope = appScopeFor(app);
+      const { scope: appScope, name: appName } = appForCell(cell);
+      const facts = appEnvironment(value, cell);
       const key = trendIdentity(run.workspaceId, appScope, cell);
       const items = grouped.get(key) ?? [];
       items.push({
         run,
         cell,
         appScope,
-        appName: app.appName || fallbackApp.appName,
-        attempts: executionAttempts(attemptsByCell.get(key) ?? []),
-        ...environment,
+        appName,
+        attempts: executionAttempts(attemptsByCell.get(cellKey(cell.caseId, cell.deviceId)) ?? []),
+        environmentKey: facts.platform && facts.packageId ? JSON.stringify(facts) : run.runId,
+        environmentLabel: environmentLabel(facts),
+        cleanup: value.run.cleanupErrors?.filter(issue => issue.deviceId === cell.deviceId).map(issue => issue.code) ?? [],
       });
       grouped.set(key, items);
     }
@@ -428,7 +379,7 @@ function TrendDiagnostics({ row, onOpen }: {
 }) {
   const items = row.segments.flat();
   const regression = durationRegression(row.segments[0] ?? []);
-  const recovered = rerunsRecovered(items);
+  const recovered = recoveredReruns(items);
   const facts: string[] = [];
   const segment = row.segments[0] ?? [];
   const mix = verdictMix(segment);
@@ -456,15 +407,15 @@ function TrendDiagnostics({ row, onOpen }: {
           耗时回退 +{formatDuration(Math.round(regression.increase))} · {regression.ratio.toFixed(1)}×
         </button>
       )}
-      {recovered.slice(0, 2).map(item => (
+      {recovered.slice(0, 2).map(({ original, rerun: item }) => (
         <button
           type="button"
           className="rt-diagnostic-link is-recovered"
           key={item.run.runId}
-          title={`${item.run.runId} · 同格复跑已验证，原始结论保留在 ${item.run.rerunOf}`}
+          title={`${item.run.runId} · 同格复跑通过，原始结论保留在 ${original.run.runId}`}
           onClick={() => onOpen(item.run.workspaceId, item.run.runId, item.cell)}
         >
-          同格复跑已验证 · {relativeTime(runStartedAt(item.run) || item.run.createdAt)}
+          同格复跑通过 · {relativeTime(runStartedAt(item.run) || item.run.createdAt)}
         </button>
       ))}
     </section>
@@ -554,7 +505,7 @@ function TrendRowView({
 export function RunTrends({ onClose, runs, appOptions, onOpenCell, onOpenRun, workspaces = [] }: {
   onClose: () => void;
   runs: ApplicationRun[];
-  appOptions: TrendAppOption[];
+  appOptions: RunAppOption[];
   onOpenCell: OpenTrendCell;
   onOpenRun?: (workspaceId: string, runId: string) => void;
   workspaces?: readonly QualityWorkspace[];
@@ -675,7 +626,7 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell, onOpenRun, wo
               >
                 <option value="all">全部应用</option>
                 {appOptions.map(item => (
-                  <option key={item.key} value={item.key}>{item.appName}</option>
+                  <option key={item.key} value={item.key}>{appOptionLabel(item, appOptions)}</option>
                 ))}
               </select>
             )}

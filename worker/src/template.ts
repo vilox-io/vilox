@@ -53,7 +53,6 @@ interface PreparedTemplate extends ScalarImage {
   weights: Float64Array;
   sumWeights: number;
   variance: number;
-  constant: boolean;
   opaque: boolean;
   weightedCentered: Float64Array;
 }
@@ -221,6 +220,8 @@ function prepareTemplate(
     weightedCentered[index] = weight * centered;
     variance += weight * centered * centered;
   }
+  // Normalized correlation is undefined without visible contrast.
+  if (variance <= VARIANCE_EPSILON * sumWeights) return null;
   return {
     width: targetWidth,
     height: targetHeight,
@@ -230,7 +231,6 @@ function prepareTemplate(
     weights,
     sumWeights,
     variance,
-    constant: variance <= VARIANCE_EPSILON * sumWeights,
     opaque,
     weightedCentered,
   };
@@ -567,7 +567,8 @@ export function matchTemplate(
     const prepared = prepareTemplate(templateImage, scale, targetWidth, targetHeight);
     if (prepared) preparedTemplates.push(prepared);
   }
-  if (preparedTemplates.length === 0) return { best: null, matches: [] };
+  if (seenDimensions.size === 0) return { best: null, matches: [] };
+  if (preparedTemplates.length === 0) throw new Error("TEMPLATE_DEGENERATE");
 
   let squaredLuma: Float64Array | null = null;
   const getSquaredLuma = (): Float64Array => {
@@ -596,23 +597,6 @@ export function matchTemplate(
     const outputWidth = searchWidth - prepared.width + 1;
     const outputHeight = searchHeight - prepared.height + 1;
     const scores = new Float64Array(outputWidth * outputHeight);
-
-    if (prepared.constant) {
-      scores.fill(1);
-      collectPeaks(
-        scores,
-        outputWidth,
-        outputHeight,
-        prepared.width,
-        prepared.height,
-        prepared.scale,
-        threshold,
-        region.x,
-        region.y,
-        heap,
-      );
-      continue;
-    }
 
     const paddedWidth = nextPowerOfTwo(searchWidth);
     const maxInputRows = Math.min(searchHeight, FFT_TILE_ROWS + prepared.height - 1);

@@ -1,3 +1,4 @@
+import type { ReplayInputs } from "./replay-inputs.js";
 import type { TestOptions } from "./index.js";
 export interface ManifestTest {
   testId: string;
@@ -11,4 +12,5 @@ export interface Snapshot {
   manifest: ManifestTest[];
   config: Record<string, unknown>;
   inputRefs?: string[];
+  replayInputs?: Record<string, ReplayInputs>;
 }

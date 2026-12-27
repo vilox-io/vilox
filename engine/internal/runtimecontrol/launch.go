@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -26,8 +27,7 @@ type Launch struct {
 	Socket  string
 	Payload string
 	// StateExplicit records whether the operator named the state directory
-	// himself. Only an explicit state constrains an explicit socket: the
-	// injected default must never reject the instance the operator selected.
+	// himself. A default state must not override a socket-only selection.
 	StateExplicit bool
 	// A source checkout explicitly supplies its binaries/tools. Distribution
 	// entry points instead require the immutable installed payload manifest.
@@ -38,20 +38,6 @@ type Launch struct {
 	IOSWebInspector string
 	WebAssets       string
 	WebListen       string
-}
-
-// ResolveActive reads the published payload selection exactly the way the
-// demand-start path does and answers the launch fields for it. It is the
-// shared resolution of launch.go's own start path and the daemon's launcher
-// form — the binary started with no payload flags reads the same pointer
-// instead of requiring a wrapper. The caller holds no lock: the pointer flip
-// is atomic, and a torn read is impossible by construction.
-func (l *Launch) ResolveActive() error {
-	var installed Installed
-	if err := l.Paths.Read("active", &installed); err != nil {
-		return err
-	}
-	return l.ResolvePayload(installed.Manifest)
 }
 
 // ExplicitSocket reports whether the launch names one instance directly.
@@ -74,11 +60,11 @@ func (l Launch) operatorEndpoint() string {
 	return client.OperatorSocket(l.Socket)
 }
 
-// ValidateStateTarget rejects a live instance when the operator explicitly
-// named both socket and state and they do not belong together. Without an
-// explicit state the socket alone is the selection and nothing is checked.
-func (l Launch) ValidateStateTarget(status Status) error {
-	if !l.StateExplicit || !l.ExplicitSocket() || status.Phase == "" {
+var ErrStateMismatch = errors.New("RUNTIME_STATE_MISMATCH")
+
+// An explicit state constrains both the registry and a named endpoint.
+func (l Launch) validateStateTarget(status Status) error {
+	if !l.StateExplicit {
 		return nil
 	}
 	state, err := filepath.Abs(l.State)
@@ -87,46 +73,117 @@ func (l Launch) ValidateStateTarget(status Status) error {
 	}
 	if filepath.Clean(status.StateRoot) != filepath.Clean(state) {
 		return fmt.Errorf(
-			"RUNTIME_STATE_MISMATCH: socket %s serves state %q, this invocation targets %q",
-			l.Socket, status.StateRoot, state,
+			"%w: socket %s serves state %q, this invocation targets %q",
+			ErrStateMismatch, status.Socket, status.StateRoot, state,
 		)
 	}
 	return nil
 }
 
-// ResolvePayload fills the launch fields from the payload manifest path:
-// the binary inside its versions/ tree (never the stable-path copy, which
-// may already name a newer build) and the companion artifacts the daemon's
-// flags spell out.
-func (l *Launch) ResolvePayload(manifestPath string) error {
-	manifest, err := payload.Load(manifestPath)
+// EngineArgs binds every managed entry point to the tools and Studio from
+// the same immutable payload. Only a demand start needs a ready socket.
+func (l Launch) EngineArgs(readySocket string) []string {
+	args := []string{"--state", l.State, "--runtime-root", l.Paths.Root}
+	// A fresh daemon owns a socket pair: the spawn argument is always the
+	// restricted base path. Naming the operator endpoint selects the same
+	// instance for contact, but the process itself must bind the base so its
+	// derived operator socket matches what callers dial.
+	spawnSocket := strings.TrimSuffix(l.Socket, ".operator")
+	for _, pair := range [][2]string{
+		{"--ready-socket", readySocket},
+		{"--socket", spawnSocket},
+		{"--payload-manifest", l.Payload},
+		{"--node", l.Node},
+		{"--worker", l.Worker},
+		{"--scrcpy", l.Scrcpy},
+		{"--ios-webinspector", l.IOSWebInspector},
+		{"--web-assets", l.WebAssets},
+		{"--web-listen", l.WebListen},
+	} {
+		if pair[1] != "" {
+			args = append(args, pair[0], pair[1])
+		}
+	}
+	return args
+}
+
+// ResolveInstalled pins the daemon and its companions to one selection.
+func (l *Launch) ResolveInstalled(installed Installed) (int64, error) {
+	manifest, err := payload.Load(installed.Manifest)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	base := filepath.Dir(manifestPath)
+	if manifest.BuildID != installed.BuildID || manifest.Version != installed.Version || manifest.InstallationID != installed.InstallationID {
+		return 0, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
+	}
+	base := filepath.Dir(installed.Manifest)
+	l.Payload = installed.Manifest
 	l.Binary = filepath.Join(base, "bin", "vilox-engine")
-	l.Payload = manifestPath
-	if info, statErr := os.Stat(l.Binary); statErr != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
-		return errors.New("PAYLOAD_EXECUTABLE_REQUIRED")
-	}
-	_ = manifest
 	l.Node = filepath.Join(base, "node/bin/node")
 	l.Worker = filepath.Join(base, "worker/dist/runner.js")
 	l.Scrcpy = filepath.Join(base, "native/scrcpy-server")
 	l.IOSWebInspector = filepath.Join(base, "bin/vilox-ios-webinspector")
-	if l.WebAssets == "" {
-		l.WebAssets = filepath.Join(base, "web")
-	}
-	return nil
+	l.WebAssets = filepath.Join(base, "web")
+	return manifest.Files["bin/vilox-engine"].Size, nil
 }
 
-// The caller holds bootstrap while selecting the manifest and publishing its executable.
-func (p Paths) publishPayloadExecutable(ctx context.Context, manifestPath string) (string, error) {
-	manifest, err := payload.Load(manifestPath)
-	if err != nil {
-		return "", err
+// The caller holds bootstrap from selection through publication.
+func (l *Launch) publishActive(ctx context.Context) error {
+	var installed Installed
+	if err := l.Paths.Read("active", &installed); err != nil {
+		if os.IsNotExist(err) {
+			return errors.New("RUNTIME_NOT_INSTALLED")
+		}
+		return err
 	}
-	return p.publishExecutable(ctx, filepath.Dir(manifestPath), manifest.Files["bin/vilox-engine"].Size)
+	size, err := l.ResolveInstalled(installed)
+	if err != nil {
+		return err
+	}
+	l.Binary, err = l.Paths.publishExecutable(ctx, filepath.Dir(l.Payload), size)
+	return err
+}
+
+func (l *Launch) prepareStart(ctx context.Context, prior Instance) error {
+	if l.Binary == "" {
+		if err := l.publishActive(ctx); err != nil {
+			return err
+		}
+	}
+	if l.WebAssets != "" && l.WebListen == "" {
+		// The Engine binds the port. The launcher never probes and releases it.
+		l.WebListen = "127.0.0.1:auto"
+		if prior.WebURL != "" {
+			listen, err := publishedWebListen(prior.WebURL)
+			if err != nil {
+				return err
+			}
+			l.WebListen = listen
+		}
+	}
+	return ctx.Err()
+}
+
+// ExecActive keeps the login job's PID and launchd restart policy. The
+// launcher may be an earlier build. Only the freshly published executable
+// receives the manifest and can announce its identity.
+func (l Launch) ExecActive(ctx context.Context) error {
+	if err := l.Paths.Prepare(l.State); err != nil {
+		return err
+	}
+	lock, err := l.Paths.Lock(ctx, "bootstrap", true)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	var prior Instance
+	if err = l.Paths.Read("instance", &prior); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if err = l.prepareStart(ctx, prior); err != nil {
+		return err
+	}
+	return syscall.Exec(l.Binary, append([]string{l.Binary}, l.EngineArgs("")...), os.Environ())
 }
 
 // ReadStatus answers for the exact instance an explicit socket names: the
@@ -135,6 +192,14 @@ func (p Paths) publishPayloadExecutable(ctx context.Context, manifestPath string
 // registry record is the selection; a stopped instance has no socket to call,
 // so its last record is the answer.
 func (l Launch) ReadStatus(ctx context.Context) (Status, error) {
+	status, err := l.lookupStatus(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	return status, l.validateStateTarget(status)
+}
+
+func (l Launch) lookupStatus(ctx context.Context) (Status, error) {
 	if l.ExplicitSocket() {
 		return operatorStatus(ctx, l.operatorEndpoint())
 	}
@@ -194,13 +259,13 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 	}
 	defer lock.Close()
 	statusContext, cancelStatus := StartupContext(ctx)
-	status, statusErr := l.ReadStatus(statusContext)
+	status, statusErr := l.lookupStatus(statusContext)
 	cancelStatus()
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
 	}
 	if statusErr == nil && status.Phase != "stopped" {
-		if err = l.ValidateStateTarget(status); err != nil {
+		if err = l.validateStateTarget(status); err != nil {
 			return status, err
 		}
 		if status.ProtocolVersion == contracts.ProtocolVersion {
@@ -208,14 +273,6 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 		}
 		if err = l.stop(ctx, status); err != nil {
 			return status, err
-		}
-	}
-	if l.Payload == "" && l.Binary == "" {
-		var installed Installed
-		if err = l.Paths.Read("active", &installed); err == nil {
-			l.Payload = installed.Manifest
-		} else if !os.IsNotExist(err) {
-			return Status{}, err
 		}
 	}
 	var prior Instance
@@ -233,37 +290,7 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 	if !explicit && readErr == nil && prior.Phase == "stopped" {
 		return Status{Instance: prior}, errors.New("ENGINE_STOPPED")
 	}
-	if l.Payload != "" {
-		base := filepath.Dir(l.Payload)
-		l.Binary, err = l.Paths.publishPayloadExecutable(ctx, l.Payload)
-		if err != nil {
-			return Status{}, err
-		}
-		l.Node = filepath.Join(base, "node/bin/node")
-		l.Worker = filepath.Join(base, "worker/dist/runner.js")
-		l.Scrcpy = filepath.Join(base, "native/scrcpy-server")
-		l.IOSWebInspector = filepath.Join(base, "bin/vilox-ios-webinspector")
-		if l.WebAssets == "" {
-			l.WebAssets = filepath.Join(base, "web")
-		}
-	}
-	if l.WebAssets != "" && l.WebListen == "" {
-		if readErr == nil && prior.WebURL != "" {
-			l.WebListen, err = publishedWebListen(prior.WebURL)
-			if err != nil {
-				return Status{Instance: prior}, err
-			}
-		} else {
-			// The auto marker asks the Engine to select and bind the first
-			// available loopback port starting at 5123. The parent must not
-			// probe and release a candidate before the child binds it.
-			l.WebListen = "127.0.0.1:auto"
-		}
-	}
-	if l.Binary == "" {
-		return Status{}, errors.New("RUNTIME_NOT_INSTALLED")
-	}
-	if err = ctx.Err(); err != nil {
+	if err = l.prepareStart(ctx, prior); err != nil {
 		return Status{}, err
 	}
 	l.Binary, err = filepath.Abs(l.Binary)
@@ -276,17 +303,7 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 		return Status{}, err
 	}
 	defer listener.Close()
-	args := []string{"--state", l.State, "--runtime-root", l.Paths.Root, "--ready-socket", readySocket}
-	// A fresh daemon owns a socket pair: the spawn argument is always the
-	// restricted base path. Naming the operator endpoint selects the same
-	// instance for contact, but the process itself must bind the base so its
-	// derived operator socket matches what callers dial.
-	spawnSocket := strings.TrimSuffix(l.Socket, ".operator")
-	for _, pair := range [][2]string{{"--socket", spawnSocket}, {"--payload-manifest", l.Payload}, {"--node", l.Node}, {"--worker", l.Worker}, {"--scrcpy", l.Scrcpy}, {"--ios-webinspector", l.IOSWebInspector}, {"--web-assets", l.WebAssets}, {"--web-listen", l.WebListen}} {
-		if pair[1] != "" {
-			args = append(args, pair[0], pair[1])
-		}
-	}
+	args := l.EngineArgs(readySocket)
 	// Installing a payload may involve many durable file copies. Its duration
 	// must not consume the new process's readiness budget. Caller cancellation
 	// still bounds both phases; only this wait gets the startup deadline.
@@ -327,12 +344,12 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 	// The ready receipt is written before the HTTP listeners accept, so this
 	// bounded observation waits for the new process to serve engine.status.
 	for {
-		status, statusErr = l.ReadStatus(readyContext)
+		status, statusErr = l.lookupStatus(readyContext)
 		if statusErr == nil {
 			if status.Phase == "stopped" {
 				return status, errors.New("ENGINE_STOPPED")
 			}
-			return status, nil
+			return status, l.validateStateTarget(status)
 		}
 		select {
 		case <-readyContext.Done():
@@ -402,13 +419,13 @@ func NotifyReady(ctx context.Context, path string, instance Instance) error {
 // Discovery can reuse an existing Engine even when this entry point has no
 // bundled payload. Starting a new instance requires an installed payload or
 // an explicitly supplied development binary.
-func NewLaunch(state, socket string) (Launch, error) {
+func NewLaunch(state, socket string, stateExplicit bool) (Launch, error) {
 	paths, err := DefaultPaths()
 	if err != nil {
 		return Launch{}, err
 	}
 	state, err = filepath.Abs(state)
-	return Launch{Paths: paths, State: state, Socket: socket}, err
+	return Launch{Paths: paths, State: state, Socket: socket, StateExplicit: stateExplicit}, err
 }
 
 func StartupContext(ctx context.Context) (context.Context, context.CancelFunc) {

@@ -19,12 +19,22 @@ import { PluginActionForm } from "./PluginActionForm";
 
 type Placement = PluginActionUI["placements"][number];
 type Entry = { id: string; plugin: InstalledPlugin; action: PluginAction };
-type Inventory = { workspace: string; entries: Entry[]; error?: string };
+type Inventory = {
+  workspace: string;
+  plugins: InstalledPlugin[];
+  entries: Entry[];
+  refresh: () => Promise<void>;
+  error?: string;
+};
 const Registry = createContext<Inventory | undefined>(undefined);
 const Pins = createContext<{ ids: string[]; toggle: (id: string) => void }>({
   ids: [],
   toggle() {},
 });
+
+export function usePluginInventory() {
+  return useContext(Registry);
+}
 
 export function usePinnedPluginPages() {
   const inventory = useContext(Registry);
@@ -85,12 +95,14 @@ export function PluginUIProvider({ children }: { children: ReactNode }) {
                 action,
               }))
           );
-        setInventory({ workspace, entries });
+        setInventory({ workspace, plugins, entries, refresh });
       } catch (reason) {
         if (request === generation) {
           setInventory({
             workspace,
+            plugins: [],
             entries: [],
+            refresh,
             error: reason instanceof Error ? reason.message : String(reason),
           });
         }

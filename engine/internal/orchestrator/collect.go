@@ -18,6 +18,7 @@ import (
 )
 
 type WorkspaceSnapshot struct {
+	CaptureHosts       []string                      `json:"captureHosts"`
 	Applications       []contracts.Application       `json:"applications,omitempty"`
 	AppID              string                        `json:"appId,omitempty"`
 	NetworkEnvironment *contracts.NetworkEnvironment `json:"networkEnvironment,omitempty"`
@@ -48,7 +49,11 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 		}
 		copyConfig[k] = v
 	}
-	snapshot := WorkspaceSnapshot{Applications: w.Applications, AppID: w.AppID, Apps: maps.Clone(w.Apps), AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins, NetworkEnvironment: w.NetworkEnvironment, Policy: maps.Clone(w.Policy)}
+	snapshot := WorkspaceSnapshot{
+		Applications: w.Applications, AppID: w.AppID, Apps: maps.Clone(w.Apps),
+		AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins, Policy: maps.Clone(w.Policy),
+		NetworkEnvironment: w.NetworkEnvironment, CaptureHosts: append([]string{}, w.CaptureHosts...),
+	}
 	if project != "" {
 		copyConfig["projectSelection"] = project
 	}
@@ -73,6 +78,45 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 		return workersup.Definition{}, e
 	}
 	return d, nil
+}
+
+// Older snapshots did not include capture targets. Bind them once on
+// adoption, only in the supervisor's private copy. The new run then archives
+// this selection alongside the original bundle and environment.
+func freezeLegacyCaptureHosts(definition *workersup.Definition, hosts []string) error {
+	if definition.Config == nil {
+		definition.Config = make(map[string]any)
+	}
+	if _, exists := definition.Config["workspaceSnapshot"]; !exists {
+		// Early archives only stored the author configuration. Do not fill
+		// missing app identities or grants from today's workspace.
+		definition.Config["workspaceSnapshot"] = make(map[string]any)
+	}
+	snapshot, ok := definition.Config["workspaceSnapshot"].(map[string]any)
+	if !ok || snapshot == nil {
+		return errors.New("DEFINITION_WORKSPACE_SCOPE_INVALID")
+	}
+	if _, present := snapshot["captureHosts"]; present {
+		return nil
+	}
+	raw, err := os.ReadFile(definition.SnapshotPath)
+	if err != nil {
+		return err
+	}
+	var document map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &document); err != nil {
+		return err
+	}
+	snapshot["captureHosts"] = append([]string{}, hosts...)
+	document["config"], err = json.Marshal(definition.Config)
+	if err != nil {
+		return err
+	}
+	raw, err = json.Marshal(document)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(definition.SnapshotPath, raw, 0600)
 }
 
 type CaseParseError struct {

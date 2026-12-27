@@ -16,8 +16,11 @@ import (
 )
 
 func TargetSource(source extensions.GitSource, ref contracts.CatalogEntryRef) (contracts.CatalogSource, error) {
-	if !source.Supports(ref.Kind) || source.Publish == "" {
-		return contracts.CatalogSource{}, errors.New("PUBLISH_TARGET_SOURCE_NOT_FOUND")
+	if !source.Supports(ref.Kind) {
+		return contracts.CatalogSource{}, errors.New("PUBLISH_TARGET_KIND_INVALID")
+	}
+	if source.Publish == "" {
+		return contracts.CatalogSource{}, errors.New("PUBLISH_TARGET_SOURCE_READ_ONLY")
 	}
 	if !entryIDPattern.MatchString(ref.EntryID) {
 		return contracts.CatalogSource{}, errors.New("PUBLISH_ENTRY_ID_INVALID")
@@ -63,14 +66,6 @@ func CasePackageInput(result casepkg.PackageResult) (Input, error) {
 		EntryID: result.Manifest.ID,
 		Files:   files,
 	}, nil
-}
-
-func PluginDirectoryInput(entryID, root string) (Input, error) {
-	files, err := directoryFiles(root)
-	if err != nil {
-		return Input{}, err
-	}
-	return Input{Kind: KindPlugin, EntryID: entryID, Files: files}, nil
 }
 
 func ResourceInput(entryID string, content []byte) (Input, error) {

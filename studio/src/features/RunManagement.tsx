@@ -9,9 +9,9 @@ import {
   type RunSummary,
   runNeedsAttention,
 } from "../run-submission";
-import { runStatus, type WorkspaceView } from "../studio-state";
+import { runStatus } from "../studio-state";
 import { Badge, Button, Dialog, Drawer, EmptyState, Input, SegmentedControl, Skeleton, toast } from "../ui";
-import { listWorkspaceApplications } from "./workspace-management/app-management";
+import { type RunAppOption, appOptionLabel, canonicalAppScope, runAppOptions, runMatchesApp, workspaceAppOptions } from "./run-applications";
 import "../styles/run-management.css";
 
 export type RunUsage = RunStorageUsage;
@@ -32,8 +32,6 @@ type ManagedRow = {
   run?: ManagedRun;
   missing: boolean;
 };
-
-type ManagedAppOption = { key: string; appId: string; appName: string; packageIds?: string[] };
 
 type RunManageAction = "list" | "pin" | "unpin" | "delete";
 
@@ -118,49 +116,6 @@ function splitScopeKey(key: string) {
     : { workspaceId: key.slice(0, separator), runId: key.slice(separator + 1) };
 }
 
-function canonicalAppScope(facts: { appId?: string; appName?: string }, apps: readonly ManagedAppOption[]) {
-  const ids = (facts.appId ?? "").split(",").map(value => value.trim()).filter(Boolean);
-  if (ids.length) {
-    const scopes = ids.map(id => {
-      const byId = apps.find(app => app.appId === id);
-      if (byId) return byId.key;
-      const byPackage = apps.filter(app => app.packageIds?.includes(id));
-      return byPackage.length === 1 ? byPackage[0].key : `id:${id}`;
-    });
-    const unique = [...new Set(scopes)].sort();
-    return unique.length === 1 ? unique[0] : `ids:${unique.join(",")}`;
-  }
-  const name = (facts.appName ?? "").trim();
-  if (!name) return "";
-  const byName = apps.filter(app => app.appName === name);
-  return byName.length === 1 ? byName[0].key : `name:${name}`;
-}
-
-function runMatchesApp(run: RunSummary, app: ManagedAppOption, apps: readonly ManagedAppOption[]) {
-  const scopes = run.appIds?.length
-    ? run.appIds.map(appId => canonicalAppScope({ appId }, apps))
-    : (run.appName || "").split(" · ").filter(Boolean).map(appName => canonicalAppScope({ appName }, apps));
-  return scopes.includes(app.key);
-}
-
-function workspaceAppOptions(workspace?: WorkspaceView): ManagedAppOption[] {
-  if (!workspace) return [];
-  const apps = new Map<string, ManagedAppOption>();
-  for (const application of listWorkspaceApplications(workspace)) {
-    const appId = application.id.trim();
-    const appName = application.name.trim() || "未命名应用";
-    const key = appId ? `id:${appId}` : `name:${appName}`;
-    if (apps.has(key)) continue;
-    apps.set(key, {
-      key,
-      appId,
-      appName,
-      packageIds: [...new Set(Object.values(application.targets).map(value => value.trim()).filter(Boolean))],
-    });
-  }
-  return [...apps.values()];
-}
-
 function storageUsage(item: ManagedUsage): RunUsage {
   return {
     runId: item.runId,
@@ -221,7 +176,7 @@ function UsageBreakdown({ usage, compact = false }: { usage: RunUsage; compact?:
 export interface RunManagementProps {
   workspaceId: string;
   workspaceName?: string;
-  appFilters?: ManagedAppOption[];
+  appFilters?: RunAppOption[];
   open: boolean;
   onClose: () => void;
   online?: boolean;
@@ -244,7 +199,7 @@ export function RunManagement({
   const [runs, setRuns] = useState<ManagedRun[]>([]);
   const [pinned, setPinned] = useState<string[]>([]);
   const [usage, setUsage] = useState<ManagedUsage[]>([]);
-  const [workspaceApps, setWorkspaceApps] = useState<ManagedAppOption[]>([]);
+  const [workspaceApps, setWorkspaceApps] = useState<RunAppOption[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
@@ -257,35 +212,10 @@ export function RunManagement({
   const [deletePreview, setDeletePreview] = useState<string[]>([]);
   const readVersion = useRef(0);
 
-  const filterOptions = useMemo(() => {
-    if (appFilters?.length) return appFilters;
-    const apps = new Map<string, ManagedAppOption>();
-    for (const app of workspaceApps) apps.set(app.key, app);
-    const add = (appId: string, appName: string) => {
-      const key = appId ? `id:${appId}` : `name:${appName}`;
-      if (!apps.has(key)) {
-        apps.set(key, { key, appId, appName: appName || "未命名应用" });
-      }
-    };
-    for (const run of runs) {
-      const ids = (run.appIds ?? []).map(id => id.trim()).filter(Boolean);
-      const names = (run.appName || "").split(" · ").filter(Boolean);
-      if (ids.length) {
-        ids.forEach((id, index) => {
-          const existing = canonicalAppScope({ appId: id }, [...apps.values()]);
-          if (apps.has(existing)) return;
-          add(id, names.length === ids.length ? names[index] : names[0] || "未命名应用");
-        });
-      } else {
-        const fallbackNames = names.length ? names : [workspaceName || "未命名应用"];
-        for (const appName of fallbackNames) {
-          const existing = canonicalAppScope({ appName }, [...apps.values()]);
-          if (!apps.has(existing)) add("", appName);
-        }
-      }
-    }
-    return [...apps.values()].sort((left, right) => left.appName.localeCompare(right.appName, "zh-Hans-CN"));
-  }, [appFilters, runs, workspaceApps, workspaceName]);
+  const filterOptions = useMemo(
+    () => appFilters?.length ? appFilters : runAppOptions(workspaceApps, runs),
+    [appFilters, runs, workspaceApps],
+  );
 
   const pinnedSet = useMemo(() => new Set(pinned), [pinned]);
   const usageById = useMemo(() => {
@@ -304,7 +234,7 @@ export function RunManagement({
     setError("");
     try {
       const workspaceAppsRequest = appFilters?.length
-        ? Promise.resolve<ManagedAppOption[]>([])
+        ? Promise.resolve<RunAppOption[]>([])
         : call("workspace.list", "", {})
           .then(values => workspaceAppOptions(values.find(item => item.workspaceId === workspaceId)))
           .catch(() => []);
@@ -324,7 +254,7 @@ export function RunManagement({
         const row: ManagedRun = {
           ...run,
           workspaceId: target.workspaceId,
-          appName: run.appName || target.appName || "未命名应用",
+          appName: run.appName || "",
         };
         return [scopeKey(row.workspaceId, row.runId), row] as const;
       }))).values()];
@@ -386,7 +316,7 @@ export function RunManagement({
       return {
         key,
         workspaceId: item.workspaceId,
-        appName: run?.appName || item.appName || "未命名应用",
+        appName: (run ? run.appName : item.appName) || "未命名应用",
         usage: item,
         run,
         missing: !knownKeys.has(key),
@@ -581,7 +511,7 @@ export function RunManagement({
     return {
       key,
       workspaceId: owner,
-      appName: run?.appName || matchedUsage?.appName || "未命名应用",
+      appName: (run ? run.appName : matchedUsage?.appName) || "未命名应用",
       usage,
       run,
     };
@@ -653,7 +583,7 @@ export function RunManagement({
                 >
                   <option value="all">全部应用</option>
                   {filterOptions.map(item => (
-                    <option key={item.key} value={item.key}>{item.appName}</option>
+                    <option key={item.key} value={item.key}>{appOptionLabel(item, filterOptions)}</option>
                   ))}
                 </select>
               )}
