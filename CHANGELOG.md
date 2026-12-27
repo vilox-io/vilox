@@ -2,7 +2,7 @@
 
 ## 0.6.6
 
-- Use Vilox Device 0.1.3 for local executors, per-user Android operations, foreground checks, stream dimensions and preparation cleanup.
+- Use Vilox Device 0.1.4 for per-user Android operations, foreground checks, native input dimensions and preparation cleanup. Resolve selector geometry again when a keyboard transition invalidates a contact before dispatch.
 - Reproduce runs from private frozen inputs. Isolate each Worker attempt and include replay data referenced from authored tests.
 - Record the application and package for each attempt. Resolve failures and rerun outcomes from archived facts across history, comparison and trends.
 - Preserve the exact screenshot frame for image matching and local vision with `ctx.ui.screenshotFrame(image)`. Review and publish the image from the selected baseline candidate.
