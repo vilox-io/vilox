@@ -1,0 +1,97 @@
+# Vilox 实现导航
+
+供维护者和编码助手按任务进入代码。以 0.6.4 系列为起点，按符号检索。先读仓库根的 [工作约定](../../AGENTS.md)。本页记录现有实现，[产品与架构方向](product-direction.md) 记录待做的设计决策。
+
+## 五分钟定位改动
+
+1. 用用户能触发的入口定位方法。Studio 的调用在 `studio/src/bridge.ts`，方法、参数、权限、CLI 和 MCP 名称查 [操作目录](../../contracts/generated/operations.md)。CLI 的启动、更新和本地状态等操作另看 `engine/cmd/vilox`。
+2. 找到业务事实的写入点，再查调用者。例：运行页显示的失败可能来自尝试、矩阵聚合、后续复跑或证据缺失。先看工作区运行目录里的原始记录，再决定改哪一层。
+3. 修改契约源和调用者。当前按单用户、整套升级设计，允许直接替换旧接口，同一次变更完成调用点、生成物、示例和文档迁移。真实数据如果要变形，先用副本验证读写、迁移与恢复。
+4. 用真实入口验证结果。涉及异步操作时同时检查取消、目标切换、终态和清理。提交前查看相邻功能的历史提交和实际调用方，避免恢复已删机制。
+
+```sh
+rg -n 'run\.impact|ImpactFileRun|planImpact' contracts/schema.json engine/internal studio/src/features
+git log -S 'CaseAppID' -- engine/internal/orchestrator
+git log --follow -- engine/internal/orchestrator/run_files.go
+GOWORK=off go -C engine list -m -f '{{.Version}} {{.Dir}}' github.com/vilox-io/vilox-device
+```
+
+## 一次运行的数据流
+
+```mermaid
+flowchart TD
+  UI[Studio] --> RPC[Engine API]
+  CLI[CLI] --> RPC
+  MCP[MCP stdio] --> RPC
+  RPC --> Choose[选择工作区、应用、用例和设备]
+  Choose --> Check[运行前检查]
+  Choose --> Freeze[收集并冻结本次输入]
+  Freeze --> Queue[每设备排队与批次占用]
+  Queue --> Cell[格与尝试]
+  Cell --> Lane[Worker 执行 TypeScript]
+  Lane -->|attempt.op| Ops[Engine 操作和证据]
+  Ops --> D[Vilox Device provider 与原生执行器]
+  Ops --> N[网络代理与 Mock]
+  Ops --> Log[运行目录]
+  Log --> Matrix[矩阵、诊断与趋势]
+  Matrix --> RPC
+```
+
+一个工作区可以包含多个逻辑应用。先确定逻辑应用的 `appId`，再按平台和设备类型选实际包。设备列表是实时发现，已准备、可操作、正在占用、画面可用是不同事实。Engine 负责产品内的调度，独立 Device 客户端持有自己的本地会话。两者共用 Device 提供的底层实现。
+
+### 常改路径
+
+下表内 Go 包路径相对 `engine/internal/`，前端路径相对 `studio/src/`，Worker 路径相对 `worker/src/`。符号比行号更适合跨提交定位。
+
+| 任务 | 从哪里追 | 最容易遗漏的检查 |
+| --- | --- | --- |
+| 新方法、参数或权限 | 根目录 `contracts/schema.json` → `contracts/generate.py` → `api/rpc.go`、`api/dispatch.go`、业务 handler → CLI 的 `catalog.go`、`mcpserver/catalog.go`、`agentloop/policy.go`、Studio `bridge.ts` | 发现列表、直接调用、授权、工作区解析及结果类型分别验证，模型工具还有独立的能力范围 |
+| 首跑、工作区、应用 | `features/home/FirstRunSetup.tsx`、`StudioContext.tsx` → `api/workspace.go`、`api/app_library.go` → `orchestrator/project.go` 的 `resolveRunApp` | 多应用、包级声明、设备类型、显式与默认配置冲突；授权要核对最终目标 |
+| 用例、录制与补录 | `features/Cases.tsx`、`features/cases/RecordingDrawer.tsx` → `api/recording.go` → `orchestrator/case_scope.go` 的 `ExecuteRecordingPrefix`、`recording/` → Worker `outline.ts` | 补录另走前缀执行；逐项比较正常运行和前缀的目标、Reset、来源与写回。修改练习使用隔离工作区 |
+| 收集、动态资源、重放 | `orchestrator/collect.go` → `workersup/supervisor.go` → Worker `runner-collect.ts`、`project.ts`、`author.ts` → `casepkg/collect.go`、`archiveRunInputs`、`rundir/inputs.go` | 注册时动态引用、运行时字面量和场景有不同来源。核实现场文件变化后归档仍能独立执行 |
+| 计划、精准回归与预检 | `features/RunImpact.tsx`、`RunLauncher.tsx` → `api/test.go` → `orchestrator/impact.go`、`preflight.go`、`run_files.go` | `cells` 省略表示展开矩阵；明确传空必须拒绝。用三用例、三设备只选三格验证预检和派发一致，核对项目、平台和既有同文件测试 |
+| 启动、取消、复跑 | `StartFiles`、`RerunFileRun`、`rerunSelection`、`run_remap.go` → `run_queue.go` 的 `executeDeviceBatch` → `attempt_execution.go` 的 `ExecuteCell` | 区分使用原始输入的 reproduce 与当前输入的 current。检查排队中取消、设备重映射、并发复现和清理报告 |
+| 设备准备、动作与预览 | `Preview.tsx`、`geometry.ts`、`features/Devices.tsx` → `api/device.go`、`authority/`、`devicestream/`、`orchestrator/ops.go` → Device 仓的 `session.go`、`providers/`、`device/` | 验证源设备、观测帧、旋转、缩放、目标应用和输入结果。手动控制与运行中动作的占用入口不同 |
+| Worker 与执行器 | `workersup/lane.go` → Worker `worker-lane.ts`、`runner-attempt.ts`、`runtime.ts`、`operation.ts` → `attempt.op` → `orchestrator/ops.go` | 设备槽与 JS 进程生命周期不同；检查上一次的监听器、回调、取消及未决写入 |
+| 抓包与 Mock | `features/Network.tsx`、`features/mock/` → `api/capture.go`、`netplane/capture.go`、`capture_forward.go`、`macproxy.go`；运行看 `orchestrator/scope.go`、`network_ops.go` | 手动与批次的持有者、请求归属、打开与终止边界、HTTPS 信任和代理恢复分别核实。关闭后的观察记录应可重复核查 |
+| 视觉、基线与断言 | `features/cases/useBaselineReview.ts` → `orchestrator/case_baseline.go`、`visual.go`、`layout.go`；Worker `template.ts` | 核对检查点、选中格、设备平台、裁区、同帧证据、候选与实际发布文件。稳定只证明可重复 |
+| 诊断、趋势、资产 | `rundir.Matrix`、`rundir.ApplyRerunResolutions` → `orchestrator/trace_facts.go`、`trace_difference.go`、`diagnosis*.go`、`quality*.go` → `features/RunIssues.tsx`、`RunTrends.tsx`、`RunQuality.tsx` | 单次尝试与汇总的区别、版本标识来源、缺证和清理失败、复跑目标与被恢复格的对应 |
+| Agent、模型、任务 | `features/home/` → `api/agent.go` → `agentloop/loop.go` 的 `performTool`、`executeApproved`，`policy.go`、`model/`、`task/` | 预览参数、最终调用、操作者身份、模型输入、取消后回执和草稿引用同一动作 |
+| 插件、资源、仓库 | `features/settings/CatalogSources.tsx`、`features/plugins/` → `api/catalog.go`、`catalog_ops.go` → `extensions/`、`resources/`、`publish/`、根目录 `sdk/plugin/` | 来源预览、安装计划、发布与卸载分别核对版本、实际目标、凭据归属、挂载和回滚 |
+| 运行存储与清理 | `api/storage.go`、`api/run_manage.go` → `rundir/retention.go`；自动清理另查 Engine 启动路径 | 读策略失败、取消、固定、运行中、目录与 ID 不符、低空间。用临时归档演练 |
+| 安装、更新和发布 | `runtimecontrol/`、`selfupdate/`、`handoff/` → 根目录 `packaging/plugin.py`、`device_runtime.py`、`release.py`、`acceptance.py` | 源码树、Device 模块、已安装文件、正在运行的 Engine、候选原包逐层核对。见[发布流程](../releasing.md) |
+
+## 如何读一次失败
+
+按 `workspaceId → runId → caseId/deviceId → attempt → step` 定位。第一个失败、最近一次和矩阵代表尝试可能不同。界面标题与列表位置只能用于展示。
+
+- `runs/<runId>/run.json` 记录计划、环境与设备快照。先检查应用、设备、repeat、选中格和来源。
+- `result.json` 保存逐次记录。API 的 `matrix` 提供格级结论。单独核对 `cleanupErrors` 与 `evidenceIncomplete`。
+- `inputs/manifest.json`、`inputs/files/`、`inputs/snapshot.json` 和 `bindings.json` 分别回答文件、收集快照及绑定问题。运行时实际生效的配置也要核对。
+- `<caseId>/<deviceId>/attempts/NNN/` 里按 `steps.jsonl` 的索引查截图、树、请求、日志和 `failures.json`。缺文件时记录缺口。业务内容、凭据和设备屏幕留在本机。
+
+```sh
+vilox --workspace WORKSPACE_ID run get --run-id RUN_ID
+vilox --workspace WORKSPACE_ID run diagnose --run-id RUN_ID
+vilox --workspace WORKSPACE_ID run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 1
+vilox --workspace WORKSPACE_ID run impact --run-id RUN_ID
+vilox --workspace WORKSPACE_ID run quality --limit 30
+```
+
+前 3 条用于查看记录，`run impact` 会收集当前 TypeScript 用例。分组是排查入口。只有具备明确引用、同一版本和可核实执行条件才可报告共同原因。
+
+## 验证选择
+
+在仓库根安装 Worker、Studio 依赖，再按改动面执行以下入口。独立检出使用已锁定的 Device 模块。联调本地 Device 时遵循[集成说明](../device-integration.md)。
+
+```sh
+npm --prefix worker ci
+npm --prefix studio ci
+GOWORK=off make regression
+GOWORK=off make check
+GOWORK=off python3 contracts/generate.py --check
+GOWORK=off python3 scripts/check-layout.py
+GOWORK=off python3 scripts/check-sdk-consumer.py
+```
+
+`make check` 已包含 `make regression`，按需要择一。布局与独立 SDK 检查使用干净的受控源码。构建、安装、设备运行和公开发布分别留证。Web 页面用有数据、空工作区和窄窗口验证，至少走一遍切换目标、取消、重新打开。实机与模拟器能力分别标明。

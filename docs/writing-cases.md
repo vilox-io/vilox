@@ -269,7 +269,7 @@ const acct = await ctx.use(account);
 ```json
 {
   "dependencies": [
-    { "kind": "resource", "id": "sample-users", "as": "sample-users", "policy": "fixed" }
+    { "kind": "resource", "id": "sample-users", "policy": "fixed" }
   ]
 }
 ```

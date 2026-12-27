@@ -33,11 +33,10 @@ jobs:
       - name: Resolve pinned device module
         working-directory: engine
         run: go mod download github.com/vilox-io/vilox-device
-      - name: Check public contract compatibility and Device Runtime changes
+      - name: Verify device Runtime release
         if: github.event_name == 'pull_request'
         run: |
           git fetch --depth=1 origin "${{ github.event.pull_request.base.sha }}"
-          python3 scripts/check-contract-compatibility.py FETCH_HEAD
           if git diff --quiet FETCH_HEAD -- packaging/device_runtime.py &&
              ! git diff FETCH_HEAD -- engine/go.mod | grep -q '^[+-][[:space:]]*github.com/vilox-io/vilox-device '; then
             echo 'Selected device module unchanged; skipping release verification'
