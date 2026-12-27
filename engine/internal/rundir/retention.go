@@ -278,10 +278,17 @@ func scanRunUsageIn(runs *os.Root, runID string) (contracts.RunStorageUsage, err
 	return scanRunUsageRoot(root, runID)
 }
 
-// ReferenceUsage measures only the newest complete local run with the
-// requested number of planned attempts. Never scan every archive for a launch.
-func ReferenceUsage(workspaceRoot string, cells int64) (contracts.RunStorageUsage, error) {
+// ReferenceUsage only measures a run with the same devices, cases and repeat
+// count. A one-cell run on another device can have a very different footprint.
+func ReferenceUsage(workspaceRoot string, cells []CellRef, repeat int64) (contracts.RunStorageUsage, error) {
 	var empty contracts.RunStorageUsage
+	if len(cells) == 0 || repeat < 1 {
+		return empty, nil
+	}
+	want := make(map[CellRef]bool, len(cells))
+	for _, cell := range cells {
+		want[cell] = true
+	}
 	runs, err := openRunsRoot(workspaceRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return empty, nil
@@ -309,16 +316,74 @@ func ReferenceUsage(workspaceRoot string, cells int64) (contracts.RunStorageUsag
 		if record.Status != StatusPassed || record.EvidenceIncomplete || record.SourceRunID != "" {
 			continue
 		}
-		count := len(record.Cells)
-		if count == 0 {
-			count = len(record.Cases) * len(record.Devices)
+		if len(record.CleanupErrors) != 0 || record.ArchiveError != "" {
+			continue
 		}
-		if int64(count)*int64(max(1, record.Repeat)) != cells {
+		if int64(max(1, record.Repeat)) != repeat {
+			continue
+		}
+		if !recordCellSet(record, want) {
+			continue
+		}
+		raw, err := runs.ReadFile(filepath.Join(id, "result.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return empty, err
+		}
+		var result Result
+		if json.Unmarshal(raw, &result) != nil || result.RunID != id || result.Status != StatusPassed || result.FinishedAt == "" || result.EvidenceIncomplete || len(result.CleanupErrors) > 0 {
+			continue
+		}
+		if !completeReference(result.Cells, want, repeat) {
 			continue
 		}
 		return scanRunUsageIn(runs, id)
 	}
 	return empty, nil
+}
+
+// A passed run can include skipped slots. Count only complete, successful
+// attempts, so missing evidence cannot be mistaken for a smaller footprint.
+func completeReference(rows []CellResult, want map[CellRef]bool, repeat int64) bool {
+	if int64(len(rows)) != int64(len(want))*repeat {
+		return false
+	}
+	counts := make(map[CellRef]int, len(want))
+	for _, row := range rows {
+		ref := CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}
+		if !want[ref] || row.Status != StatusPassed || row.EvidenceIncomplete || row.Attempt != counts[ref]+1 || int64(row.Attempt) > repeat {
+			return false
+		}
+		counts[ref]++
+	}
+	return true
+}
+
+func recordCellSet(record Record, want map[CellRef]bool) bool {
+	if len(record.Cells) > 0 {
+		if len(record.Cells) != len(want) {
+			return false
+		}
+		for _, ref := range record.Cells {
+			if !want[ref] {
+				return false
+			}
+		}
+	} else {
+		if len(record.Cases)*len(record.Devices) != len(want) {
+			return false
+		}
+		for _, item := range record.Cases {
+			for _, device := range record.Devices {
+				if !want[CellRef{CaseID: item.CaseID, DeviceID: device}] {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // RunManagementSnapshot reads pins and usage under one management lock, so a

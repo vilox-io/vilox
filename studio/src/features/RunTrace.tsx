@@ -323,7 +323,7 @@ function automationMs(step: RunStep) {
 }
 
 const nativePhase = { resolve: "定位", wait: "等待", act: "执行", verify: "验证", capture: "采集" };
-const nativeEffect = { applied: "已产生操作效果", not_applied: "操作未生效", unknown: "操作结果未知" };
+const nativeEffect = { applied: "输入已发出", not_applied: "输入未生效", unknown: "操作结果未知" };
 
 function actionLabel(step: RunStep) {
   return step.nativeAction ? step.action + " · " + step.nativeAction : step.action;
@@ -726,10 +726,12 @@ export function RunTrace({
                 <code>{evidence}</code>
               </span>
             )}
-            {tone === "err" && (step.nativeDiagnostics || step.nativeEffect) && (
+            {(tone === "err" || selected) && (step.nativeDiagnostics || step.nativeEffect) && (
               <span className="s4-step-review s4-step-transfer" aria-label="设备端诊断">
                 {step.nativeDiagnostics && <span>{nativePhase[step.nativeDiagnostics.phase]}阶段</span>}
                 {step.nativeEffect && <span>{nativeEffect[step.nativeEffect]}</span>}
+                {step.nativeTarget && <span>定位区域 [{step.nativeTarget.bounds.join(", ")}]</span>}
+                {step.nativeTarget?.point && <span>输入点 ({step.nativeTarget.point.join(", ")})</span>}
                 {step.nativeDiagnostics?.exceptionType && <code>{step.nativeDiagnostics.exceptionType}</code>}
               </span>
             )}

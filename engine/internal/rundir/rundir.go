@@ -179,6 +179,7 @@ type ObservationTransfer struct {
 
 // Step is one line of steps.jsonl.
 type Step struct {
+	NativeTarget      *contracts.NativeActTargetInfo  `json:"nativeTarget,omitempty"`
 	Network           *contracts.NetworkTrace         `json:"network,omitempty"`
 	NativeTiming      *contracts.NativeActTiming      `json:"nativeTiming,omitempty"`
 	NativeEffect      string                          `json:"nativeEffect,omitempty"`

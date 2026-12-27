@@ -49,6 +49,12 @@
   margin-top: 2px;
 }
 
+.s4-failure-facts small {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
 .s4-failure-facts {
   display: grid;
   gap: var(--s1);

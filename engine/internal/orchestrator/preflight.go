@@ -12,6 +12,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
+	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
@@ -44,6 +45,7 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 	for _, test := range definition.Manifest {
 		tests[test.TestID] = test
 	}
+	pairs := []rundir.CellRef{}
 	add := func(code, level, message, deviceID, caseID string) {
 		result.Checks = append(result.Checks, contracts.RunPreflightCheck{
 			Code: code, Level: level, Message: message, DeviceID: deviceID, CaseID: caseID,
@@ -112,6 +114,7 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 		var batch []*queuedCell
 		checkedApps := map[string]bool{}
 		for _, item := range cases {
+			pair := rundir.CellRef{CaseID: item.CaseID, DeviceID: id}
 			test, ok := tests[item.TestID]
 			if !ok {
 				add("RUN_CASE_NOT_COLLECTED", "blocked", "用例未注册，请检查用例选择", id, item.CaseID)
@@ -121,6 +124,7 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 				continue
 			}
 			result.Cells += int64(request.Repeat)
+			pairs = append(pairs, pair)
 			batch = append(batch, &queuedCell{state: state, test: test})
 			if !checked[test.TestID] {
 				checked[test.TestID] = true
@@ -160,7 +164,7 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 			add("MODEL_CONFIGURED", "ok", "视觉模型已配置，服务连通性在使用时验证", "", "")
 		}
 	}
-	result.Checks = append(result.Checks, o.storageChecks(w.Root, result.Cells)...)
+	result.Checks = append(result.Checks, o.storageChecks(w.Root, pairs, int64(request.Repeat))...)
 	return result, ctx.Err()
 }
 

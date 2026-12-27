@@ -298,6 +298,9 @@ func (n *Netplane) reloadWorkspaceScene(workspace, root string) error {
 	if compiled.err != nil {
 		return compiled.err
 	}
+	if err := n.prepareMacBypass(context.Background(), "", workspace, rules); err != nil {
+		return err
+	}
 	n.capture.mu.Lock()
 	state := n.capture.workspaces[workspace]
 	if state != nil && state.root == root {
@@ -671,8 +674,10 @@ func (n *Netplane) CheckIOSSimulatorProxy(ctx context.Context, device contracts.
 	if n == nil || n.capture == nil || device.Platform != "ios" || device.Kind != "simulator" {
 		return nil
 	}
+	n.capture.macProxyMu.Lock()
+	defer n.capture.macProxyMu.Unlock()
 	n.capture.mu.Lock()
-	started := n.capture.macProxyOwner != nil && n.capture.macProxyOwner.Active
+	started := n.capture.macProxyOwner != nil && n.capture.macProxyOwner.Active && n.capture.macProxyOwner.Device.DeviceID == device.DeviceID
 	n.capture.mu.Unlock()
 	if !started {
 		return nil

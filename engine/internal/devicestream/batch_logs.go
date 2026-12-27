@@ -45,10 +45,12 @@ type deviceLogStatus struct {
 }
 
 type attemptLog struct {
-	path       string
-	start, end time.Time
-	written    int64
-	reason     string
+	path              string
+	start, end        time.Time
+	compressed        bool
+	compressionFailed bool
+	written           int64
+	reason            string
 }
 
 // One process per device batch. logcat can deliver a burst after the
@@ -130,13 +132,33 @@ func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform stri
 	scanner.Buffer(make([]byte, 64<<10), 1<<20)
 	var current *attemptLog
 	var file *os.File
-	closeFile := func() {
-		if file != nil {
-			if err := file.Close(); err != nil && current.reason == "" {
-				s.writeError(err)
+	var late []byte
+	flushLate := func() error {
+		if len(late) == 0 {
+			return nil
+		}
+		err := appendMember(file, late)
+		late = late[:0]
+		return err
+	}
+	closeFile := func(final bool) {
+		if file == nil {
+			return
+		}
+		err := errors.Join(flushLate(), file.Close())
+		file = nil
+		if err != nil {
+			s.writeError(err)
+			if current.reason == "" {
 				current.reason = "DEVICE_LOG_CLOSE_FAILED"
 			}
-			file = nil
+			return
+		}
+		s.mu.Lock()
+		finished := !current.end.IsZero()
+		s.mu.Unlock()
+		if final || finished {
+			s.compact(current)
 		}
 	}
 	var stamp time.Time
@@ -159,11 +181,15 @@ func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform stri
 		s.hasTimestamp = true
 		owner := s.owner(stamp)
 		if owner != current {
-			closeFile()
+			closeFile(false)
 			current = owner
 			if current != nil && current.reason == "" {
 				var err error
-				file, err = os.OpenFile(current.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+				if current.compressed {
+					file, err = os.OpenFile(current.path+".gz", os.O_WRONLY|os.O_APPEND, 0600)
+				} else {
+					file, err = os.OpenFile(current.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
+				}
 				if err != nil {
 					s.writeError(err)
 					current.reason = "DEVICE_LOG_OPEN_FAILED"
@@ -171,17 +197,27 @@ func (s *BatchLogSession) read(ctx context.Context, cmd *exec.Cmd, platform stri
 			}
 		}
 		if file != nil {
-			n, err := file.Write(append(sanitizeLogLine(scanner.Bytes()), '\n'))
-			current.written += int64(n)
+			record := append(sanitizeLogLine(scanner.Bytes()), '\n')
+			var err error
+			if current.compressed {
+				late = append(late, record...)
+				if len(late) >= logCompressionThreshold {
+					err = flushLate()
+				}
+			} else {
+				var n int
+				n, err = file.Write(record)
+				current.written += int64(n)
+			}
 			if err != nil {
 				s.writeError(err)
 				current.reason = "DEVICE_LOG_WRITE_FAILED"
 				slog.Warn("write device log", "error", err)
-				closeFile()
+				closeFile(false)
 			}
 		}
 	}
-	closeFile()
+	closeFile(true)
 	if ctx.Err() == nil {
 		s.mu.Lock()
 		s.streamError = "DEVICE_LOG_STREAM_EXITED"
@@ -220,10 +256,20 @@ func (s *BatchLogSession) FinishAttempt(path string) error {
 	return nil
 }
 
-func (s *BatchLogSession) archive(a *attemptLog) (deviceLogStatus, error) {
-	if a.written > 0 {
-		compactDeviceLog(a.path)
+func (s *BatchLogSession) compact(a *attemptLog) {
+	if a.compressed || a.compressionFailed || a.written < logCompressionThreshold || a.reason != "" {
+		return
 	}
+	if err := compressLog(a.path); err != nil {
+		a.compressionFailed = true
+		s.writeError(err)
+		slog.Warn("compress device log", "error", err)
+		return
+	}
+	a.compressed = true
+}
+
+func (s *BatchLogSession) archive(a *attemptLog) (deviceLogStatus, error) {
 	result := deviceLogStatus{Status: "recorded", Reason: a.reason}
 	switch {
 	case a.reason == "DEVICE_LOGS_UNSUPPORTED":
