@@ -101,9 +101,11 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 
 在原工作区执行 `vilox --workspace WORKSPACE_ID run impact --run-id RUN_ID`，或调用 MCP 的 `vilox_run`，action 为 `impact`。预览会收集当前 TypeScript 用例。默认只检查原文件，添加 `--include-workspace true` 可查找同一应用的新文件。
 
-逐格查看 `items` 的选择原因和变更路径。正文或依赖变化、上次待排查、未核实及新增的适用格会入选。移除和平台不适用的格只列出说明。参照运行只包含部分用例时，已知的未选同文件用例仍在原范围之外。
+逐格查看 `items` 的选择原因和变更路径。正文、依赖或生效配置变化、上次待排查、未核实及新增的适用格会入选。移除和平台不适用的格只列出说明。参照运行只包含部分用例时，已知的未选同文件用例仍在原范围之外。
 
-当 `cells` 非空时，将返回的 `cases`、`deviceIds`、`cells` 和非空的 `appId`、`app`、`scene` 交给 `run preflight`，核对后用相同参数 `run start`。省略 `cells` 会展开整个矩阵，显式空列表会报错。实际执行使用当前工作区内容，输入有改动时应重新预览。
+`options` 表示生效配置有变化，例如所选项目的默认超时、断言预算、测试引用的网络规则或当前设备的应用包。活动场景与显式指定的场景均按实际启用的响应比较。按名称调用 `net.mock` 时，单独检查用例选择的响应。
+
+当 `cells` 非空时，将返回的 `cases`、`deviceIds`、`cells` 和非空的 `appId`、`app`、`scene`、`project` 交给 `run preflight`，核对后用相同参数 `run start`。省略 `cells` 会展开整个矩阵，显式空列表会报错。项目来自原始收集快照。原项目被删除或注册清单不可读时，修正输入或显式新建运行。实际执行使用当前工作区内容，输入有改动时应重新预览。
 
 ### 运行诊断
 

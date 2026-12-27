@@ -23,7 +23,7 @@ function daysInput(value: number) {
 }
 
 function gigabytesInput(bytes: number) {
-  return String(Math.max(1, Math.round((bytes || 10 * 1024 ** 3) / 1024 ** 3)));
+  return String(bytes / 1024 ** 3);
 }
 
 export function Storage() {
@@ -59,16 +59,19 @@ export function Storage() {
     if (online) void read();
   }, [online]);
 
+  const days = Number(retentionDays);
+  const maxBytes = Math.round(Number(maxGigabytes) * 1024 ** 3);
+  const invalid = !status || !Number.isInteger(days) || days < 1 || days > 3650
+    || !Number.isSafeInteger(maxBytes) || maxBytes < 1024 ** 2;
+
   async function save() {
-    const days = Number(retentionDays);
-    const capacity = Number(maxGigabytes);
-    if (!Number.isFinite(days) || days < 1 || !Number.isFinite(capacity) || capacity < 1) return;
+    if (!status || invalid) return;
     setSaving(true);
     setError("");
     try {
       show(await call("engine.storageSet", "", {
-        retentionDays: Math.floor(days),
-        maxBytes: Math.floor(capacity * 1024 ** 3),
+        ...(days !== status.settings.retentionDays ? { retentionDays: days } : {}),
+        ...(maxBytes !== status.settings.maxBytes ? { maxBytes } : {}),
       }));
       toast("存储保留策略已保存", "ok");
     } catch (reason) {
@@ -92,9 +95,6 @@ export function Storage() {
   }
 
   const busy = saving || cleaning;
-  const days = Number(retentionDays);
-  const capacity = Number(maxGigabytes);
-  const invalid = !Number.isFinite(days) || days < 1 || !Number.isFinite(capacity) || capacity < 1;
 
   return (
     <section className="settings-section" aria-label="存储">
@@ -134,7 +134,7 @@ export function Storage() {
                   <span className="settings-row-note">所有应用的运行记录合计超过该值时，从最旧的已结束运行开始删除，直到低于上限。默认 10 GB。</span>
                 </div>
                 <div className="settings-row-control">
-                  <Input value={maxGigabytes} inputMode="numeric" disabled={busy} onChange={event => setMaxGigabytes(event.target.value)} />
+                  <Input value={maxGigabytes} inputMode="decimal" disabled={busy} onChange={event => setMaxGigabytes(event.target.value)} />
                 </div>
               </div>
               <div className="settings-row settings-row--note">

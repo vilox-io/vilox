@@ -47,7 +47,7 @@ flowchart TD
 | --- | --- | --- |
 | 新方法、参数或权限 | 根目录 `contracts/schema.json` → `contracts/generate.py` → `api/rpc.go`、`api/dispatch.go`、业务 handler → CLI 的 `catalog.go`、`mcpserver/catalog.go`、`agentloop/policy.go`、Studio `bridge.ts` | 发现列表、直接调用、授权、工作区解析及结果类型分别验证，模型工具还有独立的能力范围 |
 | 首跑、工作区、应用 | `features/home/FirstRunSetup.tsx`、`StudioContext.tsx` → `api/workspace.go`、`api/app_library.go` → `orchestrator/project.go` 的 `resolveRunApp` | 多应用、包级声明、设备类型、显式与默认配置冲突；授权要核对最终目标 |
-| 用例、录制与补录 | `features/Cases.tsx`、`features/cases/RecordingDrawer.tsx` → `api/recording.go` → `orchestrator/case_scope.go` 的 `ExecuteRecordingPrefix`、`recording/` → Worker `outline.ts` | 补录另走前缀执行；逐项比较正常运行和前缀的目标、Reset、来源与写回。修改练习使用隔离工作区 |
+| 用例、录制与补录 | `features/Cases.tsx`、`features/cases/RecordingDrawer.tsx` → `api/recording.go` → `orchestrator/case_scope.go` 的 `ExecuteRecordingPrefix`、`recording/` → Worker `outline.ts` | 前缀在原路径用 `recordingPrefixCase` 复用 `selectedCases`，再把逻辑应用传给 `CellJob.CaseAppID`。用主 A、副 B 检查重置与启动目标 |
 | 收集、动态资源、重放 | `orchestrator/collect.go` → `workersup/supervisor.go` → Worker `runner-collect.ts`、`project.ts`、`author.ts` → `casepkg/collect.go`、`archiveRunInputs`、`rundir/inputs.go` | 注册时动态引用、运行时字面量和场景有不同来源。核实现场文件变化后归档仍能独立执行 |
 | 计划、精准回归与预检 | `features/RunImpact.tsx`、`RunLauncher.tsx` → `api/test.go` → `orchestrator/impact.go`、`preflight.go`、`run_files.go` | `cells` 省略表示展开矩阵；明确传空必须拒绝。用三用例、三设备只选三格验证预检和派发一致，核对项目、平台和既有同文件测试 |
 | 启动、取消、复跑 | `StartFiles`、`RerunFileRun`、`rerunSelection`、`run_remap.go` → `run_queue.go` 的 `executeDeviceBatch` → `attempt_execution.go` 的 `ExecuteCell` | 区分使用原始输入的 reproduce 与当前输入的 current。检查排队中取消、设备重映射、并发复现和清理报告 |
@@ -58,8 +58,14 @@ flowchart TD
 | 诊断、趋势、资产 | `rundir.Matrix`、`rundir.ApplyRerunResolutions` → `orchestrator/trace_facts.go`、`trace_difference.go`、`diagnosis*.go`、`quality*.go` → `features/RunIssues.tsx`、`RunTrends.tsx`、`RunQuality.tsx` | 单次尝试与汇总的区别、版本标识来源、缺证和清理失败、复跑目标与被恢复格的对应 |
 | Agent、模型、任务 | `features/home/` → `api/agent.go` → `agentloop/loop.go` 的 `performTool`、`executeApproved`，`policy.go`、`model/`、`task/` | 预览参数、最终调用、操作者身份、模型输入、取消后回执和草稿引用同一动作 |
 | 插件、资源、仓库 | `features/settings/CatalogSources.tsx`、`features/plugins/` → `api/catalog.go`、`catalog_ops.go` → `extensions/`、`resources/`、`publish/`、根目录 `sdk/plugin/` | 来源预览、安装计划、发布与卸载分别核对版本、实际目标、凭据归属、挂载和回滚 |
-| 运行存储与清理 | `api/storage.go`、`api/run_manage.go` → `rundir/retention.go`；自动清理另查 Engine 启动路径 | 读策略失败、取消、固定、运行中、目录与 ID 不符、低空间。用临时归档演练 |
+| 运行存储与清理 | `api/storage.go`、`api/run_manage.go` → `rundir/retention.go`；定时与手动清理共用 `Server.CleanupStorage` | 读策略失败、取消、固定、运行中、目录与 ID 不符、低空间。用临时归档演练 |
 | 安装、更新和发布 | `runtimecontrol/`、`selfupdate/`、`handoff/` → 根目录 `packaging/plugin.py`、`device_runtime.py`、`release.py`、`acceptance.py` | 源码树、Device 模块、已安装文件、正在运行的 Engine、候选原包逐层核对。见[发布流程](../releasing.md) |
+
+### 检查受影响的格
+
+从 `ImpactFileRun` 查 `archivedRegistration` 与 Worker 收集结果。沿用归档中的项目名称，按测试比较生效选项、断言预算和引用的网络规则，按格核对平台包与重置策略。用到相同项目默认值的测试可以有自己的覆盖值。`traceHistory.comparableCell` 使用同一比较逻辑核对参照。缺少注册快照时，预览会报错。
+
+文件变化看 `inspectRunInputs`。场景由 `netplane.InspectRunScene` 编译，启用的响应影响全轮。显式的 `net.mock` 还可以单独引用暂停规则中的响应。根据 `casepkg.Collect` 收集的名称和响应判断受影响入口，动态引用无法定位时保留未知。运行诊断和资产列表读取文件与场景，精准回归还会重新收集 Worker 注册信息。
 
 ## 如何读一次失败
 
@@ -95,3 +101,10 @@ GOWORK=off python3 scripts/check-sdk-consumer.py
 ```
 
 `make check` 已包含 `make regression`，按需要择一。布局与独立 SDK 检查使用干净的受控源码。构建、安装、设备运行和公开发布分别留证。Web 页面用有数据、空工作区和窄窗口验证，至少走一遍切换目标、取消、重新打开。实机与模拟器能力分别标明。
+
+直接复查应用、选格和存储三条链路时，先构建 Worker。下面的集成检查使用临时工作区、实际 Worker 或实际存储。补录核对到目标包解析，设备动作仍须另行验收。
+
+```sh
+npm --prefix worker run -s build
+GOWORK=off go -C engine test -count=1 -run '^Test(WorkerRunInputs|ProjectImpact|WorkspaceRetention)Integration$' ./internal/orchestrator ./internal/api
+```

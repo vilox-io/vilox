@@ -34,6 +34,7 @@ type ImpactReason = ImpactItem["reasons"][number];
 const REASON_LABELS: Record<ImpactReason, string> = {
   source: "源码变更",
   dependency: "依赖变更",
+  options: "生效配置变化",
   unverified: "无法判定",
   previousFailure: "上次待排查",
   added: "新增",
@@ -45,6 +46,7 @@ const REASON_LABELS: Record<ImpactReason, string> = {
 const REASON_TONES: Record<ImpactReason, BadgeTone> = {
   source: "warn",
   dependency: "warn",
+  options: "warn",
   unverified: "warn",
   previousFailure: "err",
   added: "info",
@@ -65,6 +67,7 @@ function impactRunParams(impact: RunImpact, overrides: ReadonlyMap<string, boole
     cases: Array.from(new Set(cells.map(cell => cell.caseId))),
     deviceIds: Array.from(new Set(cells.map(cell => cell.deviceId))),
     cells,
+    ...(impact.project ? { project: impact.project } : {}),
     ...(impact.appId ? { appId: impact.appId } : {}),
     ...(impact.scene ? { scene: impact.scene } : {}),
     ...(Object.values(impact.app).some(Boolean) ? { app: impact.app } : {}),
@@ -216,7 +219,7 @@ export function RunImpactDialog({
         <section className="s4-launcher-section">
           <div className="s4-launcher-heading">
             <h3>收集范围</h3>
-            <span>运行 {runId}</span>
+            <span>运行 {runId}{impact?.project && ` · 项目 ${impact.project}`}</span>
           </div>
           <Switch
             checked={includeWorkspace}
