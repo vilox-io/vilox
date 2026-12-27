@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.1
+
+- Link failed checks to the preceding input receipt and target geometry. Show the author failure stage when no step was recorded, and identify overlapping network observations without adding their counts.
+- Archive layout evidence from the checked frame and compare baseline stability within the recorded crop.
+- Select disk references using the same cases, devices and repeat count. Compress completed attempt logs during the batch and preserve late records.
+- Preserve the worker deadline when cancellation interrupts a read.
+- Account for macOS proxy exceptions when capturing explicitly selected iOS Simulator hosts. Restore the settings owned by Vilox when capture ends.
+- Release acceptance covers all 65 reviewed Lab cases on Android, iOS and HarmonyOS simulators.
+
 ## 0.5.0
 
 - Check devices, enabled plugins, selected mock scenes, baseline inputs and host disk space before a run with Studio or `vilox run preflight`. Stop dispatch when the host runs out of space or exceeds its quota.
