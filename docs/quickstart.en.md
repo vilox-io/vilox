@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide covers the development version of Vilox 0.5.1. Check your installed version with `vilox version` and use the
+This guide covers Vilox 0.5.1. Check your installed version with `vilox version` and use the
 matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
