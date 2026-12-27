@@ -9,6 +9,7 @@ import type {
   CaseHistoryVersions,
   CaseStep,
   DeviceSummary,
+  MethodParams,
   TaskPlanCheck,
 } from "../../generated/protocol";
 
@@ -356,15 +357,14 @@ export const caseApi = {
   list: (workspace: string, collect = false) =>
     invoke("case.list", workspace, { collect }) as Promise<CaseSummary[]>,
   read: (workspace: string, path: string) =>
-    invoke("case.read", workspace, { path }) as Promise<CaseDetail>,
+    call("case.read", workspace, { path }),
   history,
-  saveSource: (workspace: string, path: string, source: string, options?: { createOnly?: boolean; draftRequest?: AgentDraftRequest }) =>
-    invoke("case.save", workspace, {
-      path,
-      source,
-      ...(options?.createOnly ? { createOnly: true } : {}),
-      ...(options?.draftRequest ? { draftRequest: options.draftRequest } : {}),
-    }) as Promise<CaseDetail>,
+  saveSource: (
+    workspace: string,
+    path: string,
+    source: string,
+    condition: { createOnly: true; draftRequest?: AgentDraftRequest } | { expectedVersion: string },
+  ) => call("case.save", workspace, { path, source, ...condition }),
   check: (workspace: string, path: string) =>
     invoke("case.check", workspace, { path }) as Promise<CaseCheck>,
   qualify: (workspace: string, path: string, deviceIds: string[]) =>
@@ -386,8 +386,8 @@ export const caseApi = {
       deviceIds,
       ...(options?.requireDevicesIdle ? { requireDevicesIdle: true } : {}),
     }) as Promise<{ runId: string }>,
-  taskPlan: (workspace: string, text: string, sessionId?: string) =>
-    invoke("task.plan", workspace, { text, ...(sessionId ? { sessionId } : {}) }) as Promise<TaskPlan>,
+  taskPlan: (workspace: string, params: MethodParams<"task.plan">) =>
+    invoke("task.plan", workspace, params) as Promise<TaskPlan>,
   taskStart: (
     workspace: string,
     taskId: string,

@@ -69,6 +69,14 @@ func (s *Service) read(ctx context.Context, workspace string) (document, error) 
 	return value, nil
 }
 
+func (s *Service) Entry(ctx context.Context, workspace, key string) (contracts.EnvVarEntry, error) {
+	value, err := s.read(ctx, workspace)
+	if err != nil {
+		return contracts.EnvVarEntry{}, err
+	}
+	return value.Values[key], nil
+}
+
 func (s *Service) Resolve(ctx context.Context, workspace string) (map[string]string, error) {
 	value, err := s.read(ctx, workspace)
 	if err != nil {
@@ -92,7 +100,7 @@ func (s *Service) Status(ctx context.Context, workspace string) (contracts.EnvVa
 func status(value document) contracts.EnvVarValues {
 	out := contracts.EnvVarValues{Values: map[string]contracts.EnvVarStatus{}}
 	for key, entry := range value.Values {
-		out.Values[key] = contracts.EnvVarStatus{Set: true, Secret: entry.Secret, Length: int64(len(entry.Value)), UpdatedAt: entry.UpdatedAt}
+		out.Values[key] = contracts.EnvVarStatus{Set: true, Secret: entry.Secret, Length: int64(len(entry.Value)), UpdatedAt: entry.UpdatedAt, PublishOrigin: entry.PublishOrigin}
 	}
 	return out
 }

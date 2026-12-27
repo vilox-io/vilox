@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 type installPlan struct {
@@ -66,6 +67,21 @@ type batchTransaction struct {
 	createdDirs  []string
 }
 
+// LockFiles serializes case edits with package conflict checks, writes and
+// rollback. Lock the workspace directory since package files are replaced by
+// rename and a lock on an individual file would stay on the old inode.
+func LockFiles(workspace string) (*os.File, error) {
+	dir, err := os.Open(workspace)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return dir, nil
+}
+
 // ApplyBatch with a nil commit previews conflicts without changing files.
 func ApplyBatch(workspaceRoot string, packageDirs []string, removeIDs []string, commit func() error) error {
 	workspace, err := filepath.EvalSymlinks(workspaceRoot)
@@ -84,6 +100,13 @@ func ApplyBatch(workspaceRoot string, packageDirs []string, removeIDs []string, 
 			return nil
 		}
 		return commit()
+	}
+	if commit != nil {
+		lock, err := LockFiles(workspace)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
 	}
 
 	records := map[string]InstallRecord{}

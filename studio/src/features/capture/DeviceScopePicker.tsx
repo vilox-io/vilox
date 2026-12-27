@@ -3,7 +3,7 @@ import { ChevronDown, MonitorSmartphone, X } from "lucide-react";
 import type { DeviceView } from "../../studio-state";
 import { captureCALabel, connectionLabel, deviceKindLabel, deviceName, deviceStatus, platformLabel } from "../../device-display";
 import { StatusDot, toast } from "../../ui";
-import type { CaptureOwner } from "./session";
+import type { CaptureOwner } from "../../generated/protocol";
 
 const PLATFORM_ORDER = ["android", "ios", "harmony"];
 
@@ -15,11 +15,20 @@ type Props = {
   errors: Record<string, string>;
   busyDeviceIds: string[];
   captureReady: boolean;
-  targetAppName: string;
+  workspaceName: string;
+  labels: Map<string, string>;
   onSelect: (deviceId: string) => void;
   onStart: (deviceIds: string[]) => void;
   onStop: (deviceIds: string[]) => void;
 };
+
+function ownerLabel(owner: CaptureOwner) {
+  if (owner.pending) return "代理待恢复";
+  if (owner.borrowed) return "运行借用中";
+  if (owner.kind === "run") return "运行";
+  if (owner.kind === "manual") return "手动抓包";
+  return owner.canStop ? "本页会话" : "其他会话";
+}
 
 function groups(devices: DeviceView[]) {
   const known = PLATFORM_ORDER
@@ -42,7 +51,8 @@ export function DeviceScopePicker({
   errors,
   busyDeviceIds,
   captureReady,
-  targetAppName,
+  workspaceName,
+  labels,
   onSelect,
   onStart,
   onStop,
@@ -50,7 +60,7 @@ export function DeviceScopePicker({
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const selected = devices.find(device => device.deviceId === selectedId);
-  const activeCount = devices.filter(device => owners[device.deviceId]).length;
+  const activeCount = devices.filter(device => owners[device.deviceId] && !owners[device.deviceId].pending).length;
   const onlineCount = devices.filter(device => device.connection !== "offline").length;
   const selectedOwner = selected ? owners[selected.deviceId] : undefined;
   const selectedState = selected ? deviceStatus(selected) : null;
@@ -58,7 +68,7 @@ export function DeviceScopePicker({
   const triggerLabel = selected ? deviceName(selected) : "全部设备";
   const triggerDetail = selected
     ? selectedOwner
-      ? `抓包中 · ${selectedOwner.appName}${selectedOwner.proxy ? ` · ${selectedOwner.proxy}` : ""}`
+      ? `${selectedOwner.pending ? "待恢复" : "抓包中"} · ${labels.get(selectedOwner.workspaceId) ?? "其他工作区"}${selectedOwner.proxy ? ` · ${selectedOwner.proxy}` : ""}`
       : `${platformLabel(selected.platform)} · ${deviceKindLabel(selected.kind)} · ${connectionLabel(selected.connection)}`
     : `${onlineCount} 台在线 · ${activeCount} 台抓包中`;
 
@@ -104,7 +114,7 @@ export function DeviceScopePicker({
           <strong>{triggerLabel}</strong>
           <small>{triggerDetail}</small>
         </span>
-        <StatusDot tone={triggerTone} label={selectedOwner ? "抓包中" : selectedState?.label ?? "范围"} />
+        <StatusDot tone={triggerTone} label={selectedOwner ? selectedOwner.pending ? "待恢复" : "抓包中" : selectedState?.label ?? "范围"} />
         <ChevronDown size={13} strokeWidth={1.75} />
       </button>
       {open && (
@@ -112,7 +122,7 @@ export function DeviceScopePicker({
           <header>
             <div>
               <strong>设备与代理归属</strong>
-              <span>目标应用：{targetAppName}。这里只展示当前工作区的流量和规则；其他工作区的代理会保留归属，本页不会停止它们。</span>
+              <span>工作区「{workspaceName}」的应用共用流量和规则。运行借用期间由运行管理代理。</span>
             </div>
             <button type="button" className="mock-icon-button" aria-label="关闭设备范围" onClick={() => setOpen(false)}>
               <X size={14} strokeWidth={1.75} />
@@ -141,13 +151,8 @@ export function DeviceScopePicker({
                 const busy = busyDeviceIds.includes(device.deviceId);
                 const online = device.connection !== "offline";
                 const otherWorkspace = Boolean(owner && owner.workspaceId !== currentWorkspace);
-                const ownerScope = owner?.source === "studio"
-                  ? "本页会话"
-                  : otherWorkspace
-                    ? "其他工作区"
-                    : owner
-                      ? "其他会话或运行"
-                      : "";
+                const ownerName = owner ? labels.get(owner.workspaceId) ?? "其他工作区" : "";
+                const ownerScope = owner && ownerLabel(owner);
                 return (
                   <div className={"capture-scope-device" + (device.deviceId === selectedId ? " is-selected" : "")} key={device.deviceId}>
                     <button
@@ -158,8 +163,8 @@ export function DeviceScopePicker({
                     >
                       <StatusDot
                         tone={owner ? "info" : status.tone}
-                        label={owner ? "抓包中" : status.label}
-                        title={owner ? `代理由「${owner.appName}」持有${proxy ? ` · ${proxy}` : ""}` : status.detail}
+                        label={owner ? owner.pending ? "待恢复" : "抓包中" : status.label}
+                        title={owner ? `代理由「${ownerName}」持有${proxy ? ` · ${proxy}` : ""}` : status.detail}
                       />
                       <span className="capture-scope-device-copy">
                         <strong>{deviceName(device)}</strong>
@@ -167,8 +172,8 @@ export function DeviceScopePicker({
                           {deviceKindLabel(device.kind)} · {connectionLabel(device.connection)} · CA {captureCALabel(device.ca)}
                         </small>
                         {owner ? (
-                          <small title={proxy ? `${owner.appName} · ${proxy}` : owner.appName}>
-                            归属 {owner.appName}
+                          <small title={proxy ? `${ownerName} · ${proxy}` : ownerName}>
+                            归属 {ownerName}
                             {ownerScope ? ` · ${ownerScope}` : ""}
                             {proxy ? ` · ${proxy}` : ""}
                           </small>
@@ -182,24 +187,14 @@ export function DeviceScopePicker({
                           {proxy}
                         </button>
                       ) : null}
-                      {owner?.source === "studio" ? (
-                        <button
-                          type="button"
-                          className="capture-device-action"
-                          disabled={busy}
-                          onClick={() => onStop([device.deviceId])}
-                        >
-                          {busy ? "处理中..." : "停止"}
-                        </button>
-                      ) : owner?.source === "conflict" && online ? (
+                      {owner?.canStop ? (
                         <button
                           type="button"
                           className="capture-device-action"
                           disabled={busy || !captureReady}
-                          title={`代理由「${owner.appName}」占用；若已释放，可重试开始`}
-                          onClick={() => onStart([device.deviceId])}
+                          onClick={() => onStop([device.deviceId])}
                         >
-                          {busy ? "处理中..." : "重试"}
+                          {busy ? "处理中..." : owner.pending ? "恢复代理" : "停止"}
                         </button>
                       ) : owner ? (
                         <button
@@ -207,7 +202,7 @@ export function DeviceScopePicker({
                           className="capture-device-action"
                           disabled
                           title={otherWorkspace
-                            ? `由「${owner.appName}」占用，请切换到对应工作区停止`
+                            ? `由「${ownerName}」占用，请切换到对应工作区停止`
                             : "由其他会话或运行占用，不能在这里停止"}
                         >
                           占用中
@@ -217,7 +212,7 @@ export function DeviceScopePicker({
                           type="button"
                           className="capture-device-action"
                           disabled={busy || !captureReady}
-                          title={`为「${targetAppName}」开始抓包`}
+                          title={`为「${workspaceName}」开始抓包`}
                           onClick={() => onStart([device.deviceId])}
                         >
                           {busy ? "处理中..." : "开始"}

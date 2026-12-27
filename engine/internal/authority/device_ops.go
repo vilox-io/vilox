@@ -104,11 +104,14 @@ func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Ob
 	if tree {
 		projection = contracts.ObserveCombined
 	}
-	return a.ObserveProjection(ctx, id, projection)
+	return a.ObserveProjection(ctx, id, projection, nil)
 }
 
-// ObserveProjection shares the device read lease and recovery policy with Studio.
-func (a *Authority) ObserveProjection(ctx context.Context, id string, projection contracts.ObservationProjection) (Observation, error) {
+// A live frame handler may answer a system dialog. Hold Operate from the
+// first lookup through the answer. Run evidence is always read-only.
+type LiveFrameAction func(contracts.Device, providers.Provider, providers.RawObservation)
+
+func (a *Authority) ObserveProjection(ctx context.Context, id string, projection contracts.ObservationProjection, action LiveFrameAction) (Observation, error) {
 	// A run owns both the device screen and the executor's single UI read
 	// slot; reading beside it would either race the executor or return a
 	// frame the run is about to replace. The run's validated evidence is the
@@ -116,7 +119,7 @@ func (a *Authority) ObserveProjection(ctx context.Context, id string, projection
 	if a.occupancy.WriteOwner(id).Run != "" {
 		return a.runEvidence(id)
 	}
-	native, device, err := a.nativeObserve(ctx, id, projection)
+	native, device, err := a.nativeObserve(ctx, id, projection, action)
 	if err == nil {
 		return liveObservation(native), nil
 	}
@@ -146,7 +149,7 @@ func (a *Authority) ObserveProjection(ctx context.Context, id string, projection
 		return Observation{}, errors.Join(err, reprepareErr)
 	}
 	slog.InfoContext(ctx, "reprepare_succeeded", "deviceId", device.DeviceID, "stage", "observe")
-	native, _, retryErr := a.nativeObserve(ctx, id, projection)
+	native, _, retryErr := a.nativeObserve(ctx, id, projection, action)
 	if retryErr != nil {
 		return Observation{}, errors.Join(err, retryErr)
 	}
@@ -156,8 +159,14 @@ func (a *Authority) ObserveProjection(ctx context.Context, id string, projection
 // nativeObserve performs one live device read while owning the executor's
 // observation slot for the entire sequence. LiveDevice stays inside the hold
 // so a recovery retry cannot use a session snapshot replaced by preparation.
-func (a *Authority) nativeObserve(ctx context.Context, id string, projection contracts.ObservationProjection) (providers.RawObservation, contracts.Device, error) {
-	release, err := a.occupancy.AcquireNativeRead(id, "studio")
+func (a *Authority) nativeObserve(ctx context.Context, id string, projection contracts.ObservationProjection, action LiveFrameAction) (providers.RawObservation, contracts.Device, error) {
+	var release func()
+	var err error
+	if action != nil {
+		release, err = a.AcquireOperation(id, "agent")
+	} else {
+		release, err = a.occupancy.AcquireNativeRead(id)
+	}
 	if err != nil {
 		return providers.RawObservation{}, contracts.Device{}, err
 	}
@@ -167,7 +176,11 @@ func (a *Authority) nativeObserve(ctx context.Context, id string, projection con
 		return providers.RawObservation{}, contracts.Device{}, err
 	}
 	options := providers.CaptureOptions{Keyboard: true, FollowForeground: device.Platform == "ios", ExternalRecovery: true}
-	native, err := providers.ObserveStable(ctx, a.providers[device.Platform], device, projection, options)
+	provider := a.providers[device.Platform]
+	native, err := providers.ObserveStable(ctx, provider, device, projection, options)
+	if err == nil && action != nil && ctx.Err() == nil {
+		action(device, provider, native)
+	}
 	return native, device, err
 }
 
@@ -217,7 +230,7 @@ func (a *Authority) runEvidence(deviceID string) (Observation, error) {
 }
 
 func (a *Authority) ActDevice(ctx context.Context, id string, request ActRequest) (ActResult, error) {
-	release, err := a.holdDevice(id, "studio")
+	release, err := a.AcquireOperation(id, "studio")
 	if err != nil {
 		return ActResult{}, err
 	}
@@ -332,7 +345,7 @@ func (a *Authority) ConnectDevice(ctx context.Context, platform, address, pairin
 	return device, nil
 }
 
-func (a *Authority) holdDevice(deviceID, owner string) (func(), error) {
+func (a *Authority) AcquireOperation(deviceID, owner string) (func(), error) {
 	return a.occupancy.Acquire(deviceID, owner, occupy.Operate)
 }
 

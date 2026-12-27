@@ -195,11 +195,20 @@ vilox run import --file path/to/run.vilox.zip
 
 RPC、传输和参数错误的输出是 JSON（`error.code` + `message`），退出码按错误分类：64 是用法/参数类，77 是权限类（`FORBIDDEN`/`HUMAN_REQUIRED`），130 是取消，69/70/75 是 Engine 与运行状态类。完整错误码见 [troubleshooting.md](troubleshooting.md)。
 
-「device act」派发失败时会返回 RPC 错误。请读取错误码及可用的执行结果（error.data）。结果为 unknown 时，先核对设备实际状态，避免重复输入。「device prepare」返回 ok=false 或「case record stop」缺少有效 path 时，CLI 保留原始结果并返回 69。
+「device act」派发失败时会返回 RPC 错误。请读取错误码及可用的执行结果（error.data）。结果为 unknown 时，先核对设备实际状态，避免重复输入。「device prepare」返回 ok=false 或「case record stop」返回 saved=true 且缺少有效 path 时，CLI 保留原始结果并返回 69。
+
+用 `case.save` 新建文件时指定 `createOnly: true`，同路径已存在会返回 `CASE_ALREADY_EXISTS`。编辑和补录已有文件时，传入所依据的 `case.read` 或 `case.save` 结果中的 `version` 作为 `expectedVersion`。文件已被修改或删除会返回 `CASE_VERSION_CONFLICT`，需要保留本地编辑并重新核对。补录可用 `case.record.stop` 的 `discard: true` 取消，`saved: false` 表示没有写入。
 
 ## 探索与回放的启动参数
 
-在「设置 → 工作区与应用」中为使用可重置测试数据的应用开启「自主探索」。本机操作员也可以通过 CLI 单独设置某个应用，例如 `vilox workspace set-data-scope --workspace <工作区ID> --json '{"application":{"appId":"shop","enabled":true}}'`。应用映射、后端来源或网络环境变化后，在应用设置中重新确认。其他应用的授权独立生效。
+在「设置 → 工作区与应用」中为使用可重置测试数据的应用开启「自主探索」。本机操作员也可以运行 `vilox workspace list`，核对目标工作区的应用包名、后端来源和网络环境。将以下示例中的 `FINGERPRINT` 换成该次结果中对应 `appId` 的 `automationScopes[].fingerprint`。
+
+```sh
+vilox --workspace WORKSPACE_ID workspace set-data-scope --json '{"application":{"appId":"shop","enabled":true,"fingerprint":"FINGERPRINT"}}'
+vilox --workspace WORKSPACE_ID workspace set-data-scope --json '{"application":{"appId":"shop","enabled":false}}'
+```
+
+单项开启或关闭只影响该应用。整体替换授权列表时传入 `applications` 数组，每项包含已核对的 `appId` 和 `fingerprint`。范围变化会返回 `WORKSPACE_DATA_SCOPE_CHANGED`，请重新核对。用 `{"clear":true}` 清空授权。
 
 `agent.get` 的 `draftAvailability` 表示当前轨迹能否生成用例。用 `agent.evidence` 读取同一工作区和会话下的截图、界面树或 DOM 快照，参数为 `sessionId` 和 `evidenceId`。保存新用例时，把原始 `agent.draft` 参数及返回的 `sessionRevision` 放入 `case.save` 的 `draftRequest`，并设置 `createOnly: true`。在 `case.read` 返回的 `draftOrigin` 中可查看该版源码对应的探索来源及是否经过编辑。
 
@@ -254,6 +263,8 @@ vilox mcp
 ```
 
 在宿主中看 `tools/list` 返回的工具与参数。`vilox_device` 负责设备准备和观察，`vilox_case` 管理用例，`vilox_run` 运行用例和读取证据，`vilox_capture` 和 `vilox_mock` 负责抓包与 Mock。`vilox_catalog` 用于浏览和安装目录条目，`vilox_plugin` 用于调用已安装插件的动作。完整映射见[操作目录](../contracts/generated/operations.md)。
+
+MCP 的工具发现和调用共用契约中的公开映射。实际业务请求使用受限套接字，以 MCP 身份连接 Engine。
 
 `agent.approve` 和 `workspace.setDataScope` 由本机操作员在 Studio 或 CLI 完成。会话代填 `agent.localInput` 通过 Studio 提交。MCP 宿主遇到等待确认或代填的会话时，应交给用户处理。
 

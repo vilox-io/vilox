@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.5
+
+- Save case edits against the version read by the editor. Use `createOnly` for imports and preserve the original TypeScript when adding recorded steps.
+- Revalidate application changes, reviewed automation scopes, simulator choices and the final device pairs selected for a rerun.
+- Use the restricted MCP endpoint and show the impact of an approval before an operator confirms it.
+- Bind model edits and publication credentials to their reviewed destinations. Protect previously secret plugin settings across upgrades.
+- Publish only reviewed source, branch and file revisions. Report partial results when a later remote operation fails.
+- Show capture ownership from the Engine and release temporary observations with their originating operation.
+- Keep concurrent update downloads isolated and replace only verified build output directories.
+
 ## 0.6.4
 
 - Resolve the recording target from the original case and application before resetting or launching a device app.

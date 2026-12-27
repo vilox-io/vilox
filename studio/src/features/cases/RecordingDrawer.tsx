@@ -3,6 +3,7 @@ import { ArrowLeft, CircleDot, Home, Keyboard, Square } from "lucide-react";
 import { Button, Drawer, Field, toast } from "../../ui";
 import {
   applyCaseRecordingEvent,
+  discardCaseRecording,
   startCaseRecording,
   stopCaseRecording,
   useCaseRecordings,
@@ -15,24 +16,24 @@ import { Preview } from "../../Preview";
 import { canvasPoint } from "../../geometry";
 
 export function RecordingDrawer({
-  open,
   onClose,
   workspace,
   online,
   devices,
   path,
+  version,
   steps,
   onFinished,
   subscribeEngineEvents,
 }: {
-  open: boolean;
   onClose: () => void;
   workspace: string;
   online: boolean;
   devices: DeviceLite[];
   path: string;
+  version: string;
   steps: CaseStep[];
-  onFinished: (path: string) => void;
+  onFinished: () => void;
   subscribeEngineEvents: (listener: (event: { kind?: string; data?: unknown }) => void) => () => void;
 }) {
   const [deviceId, setDeviceId] = useState(devices[0]?.deviceId ?? "");
@@ -62,10 +63,8 @@ export function RecordingDrawer({
         : undefined;
   const stage = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
-  const openRef = useRef(open);
-  const contextRef = useRef({ workspace, path });
   const actionsEnabled = useRef(false);
-  const ownedRecording = useRef<{ workspaceId: string; recordingId: string; path: string } | null>(null);
+  const ownedRecording = useRef("");
   const gesture = useRef<{
     pointerId: number;
     startX: number;
@@ -73,84 +72,51 @@ export function RecordingDrawer({
     startedAt: number;
     point: { x: number; y: number };
   } | undefined>(undefined);
-  openRef.current = open;
-  contextRef.current = { workspace, path };
   actionsEnabled.current = Boolean(recordingId && !busy && !stopping && state === "recording");
 
   function close() {
-    if (recording) void stop();
+    if (recording) void stop("discard");
     else onClose();
   }
 
   useEffect(() => {
-    if (!open) return;
-    setSelectedStep(undefined);
-    setText("");
-    setError("");
-    setScreenSize([0, 0]);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open || !recording || busy) return;
+    if (!recording || busy) return;
     setDeviceId(recording.deviceId);
-  }, [open, recording?.recordingId, recording?.deviceId, busy]);
+  }, [recording?.recordingId, recording?.deviceId, busy]);
 
   useEffect(() => {
-    if (!open || recordingId || busy) return;
+    if (recordingId || busy) return;
     setDeviceId(current => devices.some(device => device.deviceId === current)
       ? current
       : devices[0]?.deviceId ?? "");
-  }, [open, devices, recordingId, busy]);
+  }, [devices, recordingId, busy]);
 
   useEffect(() => {
     return subscribeEngineEvents(applyCaseRecordingEvent);
   }, [subscribeEngineEvents]);
 
   useEffect(() => {
-    const owned = ownedRecording.current;
-    if (!owned) return;
-    if (open && owned.workspaceId === workspace && owned.path === path) return;
-    ownedRecording.current = null;
-    gesture.current = undefined;
-    void stopCaseRecording(owned.workspaceId, owned.recordingId).catch(() => {});
-  }, [open, workspace, path]);
-
-  useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      const owned = ownedRecording.current;
-      ownedRecording.current = null;
-      gesture.current = undefined;
-      if (owned) void stopCaseRecording(owned.workspaceId, owned.recordingId).catch(() => {});
+      discardCaseRecording(workspace, ownedRecording.current);
     };
-  }, []);
+  }, [workspace]);
 
   async function start() {
     if (!deviceId || busy || !online || fromStep === undefined) return;
-    const targetWorkspace = workspace;
-    const targetPath = path;
-    const targetDeviceId = deviceId;
     actionsEnabled.current = false;
     setBusy(true);
     setError("");
     try {
-      const result = await startCaseRecording(targetWorkspace, {
-        deviceId: targetDeviceId,
-        path: targetPath,
+      const result = await startCaseRecording(workspace, {
+        deviceId,
+        path,
+        expectedVersion: version,
         fromStep,
       });
-      const context = contextRef.current;
-      if (!mounted.current || !openRef.current
-        || context.workspace !== targetWorkspace || context.path !== targetPath) {
-        void stopCaseRecording(targetWorkspace, result.recordingId).catch(() => {});
-        return;
-      }
-      ownedRecording.current = {
-        workspaceId: targetWorkspace,
-        recordingId: result.recordingId,
-        path: targetPath,
-      };
+      if (mounted.current) ownedRecording.current = result.recordingId;
+      else discardCaseRecording(workspace, result.recordingId);
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : "开始录制失败");
     } finally {
@@ -158,19 +124,18 @@ export function RecordingDrawer({
     }
   }
 
-  async function stop() {
+  async function stop(action: "save" | "discard") {
     if (!recording || busy || recording.stopping) return;
     actionsEnabled.current = false;
     gesture.current = undefined;
     setBusy(true);
     setError("");
     try {
-      const result = await stopCaseRecording(recording.workspaceId, recording.recordingId);
-      if (ownedRecording.current?.recordingId === recording.recordingId) ownedRecording.current = null;
+      const result = await stopCaseRecording(recording.workspaceId, recording.recordingId, action);
       if (!mounted.current) return;
-      onFinished(result.path);
+      if (result.saved) onFinished();
       onClose();
-      if (result.skipped.length) {
+      if (action === "save" && result.skipped.length) {
         toast(`${result.skipped.length} 个操作未录成代码：${result.skipped.map(item => `${item.action}（${item.reason}）`).join("、")}`, "info");
       }
     } catch (cause) {
@@ -246,7 +211,7 @@ export function RecordingDrawer({
 
   return (
     <Drawer
-      open={open}
+      open
       onClose={close}
       title="补录操作"
       width={620}
@@ -255,7 +220,7 @@ export function RecordingDrawer({
           <span className="case-footer-hint">{path}</span>
           <Button variant="secondary" onClick={close} disabled={busy || stopping}>关闭</Button>
           {recordingId
-            ? <Button variant="primary" icon={<Square size={16} strokeWidth={1.75} />} disabled={busy || stopping} disabledReason={stopping ? "正在停止录制" : undefined} onClick={() => void stop()}>{stopping ? "正在停止…" : busy ? "处理中…" : state === "preparing" ? "停止回放" : "结束并保存"}</Button>
+            ? <Button variant="primary" icon={<Square size={16} strokeWidth={1.75} />} disabled={busy || stopping} disabledReason={stopping ? "正在停止录制" : undefined} onClick={() => void stop(state === "recording" ? "save" : "discard")}>{stopping ? "正在停止…" : busy ? "处理中…" : state === "preparing" ? "停止回放" : state === "failed" ? "结束录制" : "结束并保存"}</Button>
             : <Button variant="primary" icon={<CircleDot size={16} strokeWidth={1.75} />} disabled={busy} disabledReason={startDisabledReason} onClick={() => void start()}>{busy ? "开始中…" : "开始录制"}</Button>}
         </>
       }
@@ -283,7 +248,7 @@ export function RecordingDrawer({
         ))}
         {errorText && <p className="case-error-text" role="alert">{errorText}</p>}
         {recordingId && state === "preparing" && (
-          <p className="case-muted-line">正在执行前缀步骤，完成后自动开始录制；也可以停止回放并保存。</p>
+          <p className="case-muted-line">正在回放到所选步骤，完成后自动开始录制。停止回放将取消补录。</p>
         )}
         {recordingId && (
           <>

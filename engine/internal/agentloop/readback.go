@@ -33,38 +33,14 @@ func (s *Service) verifySetting(ctx context.Context, workspace, method string, p
 	mismatch := errors.New("AGENT_SETTING_NOT_CONFIRMED")
 	switch method {
 	case "model.set":
-		if len(params) != 1 || document["workspaceId"] != workspace {
-			return nil, mismatch
-		}
+		role, expected, valid := modelBinding(params)
 		bindings, ok := document["bindings"].(map[string]any)
-		if !ok {
+		if !valid || document["workspaceId"] != workspace || !ok {
 			return nil, mismatch
 		}
-		roles := map[string]string{"bindGenerate": "generate", "bindDecide": "decide", "bindVision": "vision"}
-		for field, raw := range params {
-			role, known := roles[field]
-			expected, isString := raw.(string)
-			if !known || !isString {
-				return nil, mismatch
-			}
-			expected = strings.TrimSpace(expected)
-			if role == "generate" && expected == "" {
-				return nil, mismatch
-			}
-			actual, exists := bindings[role]
-			if expected == "" {
-				if exists {
-					value, isString := actual.(string)
-					if !isString || value != "" {
-						return nil, mismatch
-					}
-				}
-				continue
-			}
-			value, isString := actual.(string)
-			if !exists || !isString || value != expected {
-				return nil, mismatch
-			}
+		actual, exists := bindings[role]
+		if (exists && actual != expected) || (!exists && expected != "") {
+			return nil, mismatch
 		}
 		// Keep connection headers and credentials out of the receipt.
 		return map[string]any{"bindings": bindings, "revision": document["revision"], "verified": true}, nil

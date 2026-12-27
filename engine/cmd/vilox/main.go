@@ -17,7 +17,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/client"
 )
 
-var buildVersion = "0.6.4"
+var buildVersion = "0.6.5"
 
 func main() { os.Exit(run()) }
 
@@ -135,7 +135,7 @@ func run() int {
 		return helpCommand(args[1:])
 	}
 	if args[0] == "mcp" {
-		return mcpCommand(os.Stdin, os.Stdout, *root, *socket, args[1:])
+		return mcpCommand(os.Stdin, os.Stdout, *root, *socket, stateExplicit, args[1:])
 	}
 	if args[0] == "web" {
 		return webCommand(*root, *socket, stateExplicit, args[1:])

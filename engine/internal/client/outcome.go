@@ -12,9 +12,10 @@ func NativeFailed(method string, raw json.RawMessage) bool {
 		return json.Unmarshal(raw, &result) != nil || !result.OK
 	case "case.record.stop":
 		var result struct {
-			Path string `json:"path"`
+			Saved *bool  `json:"saved"`
+			Path  string `json:"path"`
 		}
-		return json.Unmarshal(raw, &result) != nil || result.Path == ""
+		return json.Unmarshal(raw, &result) != nil || result.Saved == nil || *result.Saved && result.Path == ""
 	}
 	return false
 }

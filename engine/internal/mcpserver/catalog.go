@@ -2,7 +2,8 @@
 package mcpserver
 
 import (
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -35,38 +36,37 @@ func Action(tool, method string) string {
 	return strings.TrimPrefix(method, prefix)
 }
 
-func Resolve(tool, action string) string {
+// Both discovery and dispatch use the public contract mapping. A method
+// without a tool belongs to another entry point.
+var toolActions = func() map[string]map[string]string {
+	index := make(map[string]map[string]string)
 	for method, info := range contracts.Methods {
-		if info.MCP == tool && Action(tool, method) == action {
-			return method
+		if info.MCP == "" {
+			continue
 		}
+		if index[info.MCP] == nil {
+			index[info.MCP] = make(map[string]string)
+		}
+		index[info.MCP][Action(info.MCP, method)] = method
 	}
-	return ""
+	return index
+}()
+
+func Resolve(tool, action string) string {
+	return toolActions[tool][action]
 }
 
 // Tools derives each action schema and annotations from the method contract.
 func Tools() []any {
-	groups := map[string][]string{}
-	for method, info := range contracts.Methods {
-		if info.MCP != "" {
-			groups[info.MCP] = append(groups[info.MCP], method)
-		}
-	}
-	names := make([]string, 0, len(groups))
-	for name := range groups {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	tools := []any{}
-	for _, name := range names {
-		methods := groups[name]
-		sort.Slice(methods, func(i, j int) bool { return Action(name, methods[i]) < Action(name, methods[j]) })
-		actions := []string{}
-		variants := []any{}
+	tools := make([]any, 0, len(toolActions))
+	for _, name := range slices.Sorted(maps.Keys(toolActions)) {
+		actions := slices.Sorted(maps.Keys(toolActions[name]))
+		variants := make([]any, 0, len(actions))
 		definitions := map[string]any{}
 		readOnly, destructive := true, false
-		for _, method := range methods {
-			action, info := Action(name, method), contracts.Methods[method]
+		for _, action := range actions {
+			method := Resolve(name, action)
+			info := contracts.Methods[method]
 			params := contracts.MethodParameters(method)
 			if defs, ok := params["$defs"].(map[string]any); ok {
 				for key, value := range defs {
@@ -74,7 +74,6 @@ func Tools() []any {
 				}
 				delete(params, "$defs")
 			}
-			actions = append(actions, action)
 			variant := map[string]any{
 				"description": info.Description,
 				"properties":  map[string]any{"action": map[string]any{"const": action}, "params": params},

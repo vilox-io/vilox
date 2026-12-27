@@ -327,18 +327,21 @@ func readManifest(directory string, verifyFiles bool) (Manifest, error) {
 				}
 			}
 		}
-		seenSettings := map[string]bool{}
-		for _, setting := range m.Settings {
-			if !settingKey.MatchString(setting.Key) || seenSettings[setting.Key] || strings.TrimSpace(setting.Label) == "" || setting.Label != strings.TrimSpace(setting.Label) || setting.Hint != strings.TrimSpace(setting.Hint) {
+		declaredSettings := map[string]*Setting{}
+		for i := range m.Settings {
+			setting := &m.Settings[i]
+			if !settingKey.MatchString(setting.Key) || declaredSettings[setting.Key] != nil || strings.TrimSpace(setting.Label) == "" || setting.Label != strings.TrimSpace(setting.Label) || setting.Hint != strings.TrimSpace(setting.Hint) {
 				return m, errors.New("PLUGIN_SETTING_INVALID")
 			}
-			seenSettings[setting.Key] = true
+			declaredSettings[setting.Key] = setting
 		}
 		if m.Requires != nil {
 			for _, requirement := range m.Requires.Settings {
-				if !seenSettings[requirement.Key] {
+				setting := declaredSettings[requirement.Key]
+				if setting == nil {
 					return m, errors.New("PLUGIN_SETTING_UNKNOWN")
 				}
+				setting.Secret = setting.Secret || requirement.Secret
 			}
 		}
 		if err = validateActionsContract(m); err != nil {

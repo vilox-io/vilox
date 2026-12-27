@@ -178,9 +178,7 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	n.Descriptors = protocolSources
 	defer func() { result = errors.Join(result, n.Close()) }()
 	n.ProxyPlatforms = runtime.Platforms
-	n.LiveDevice = a.LiveDevice
-	n.AcquireDevice = a.AcquireDevice
-	n.NativeSequence = a.NextNativeSequence
+	n.Authority = a
 	a.SetProxyPlanner(func(device contracts.Device) (contracts.DeviceProxy, bool) {
 		proxy, err := n.DeviceProxyPlan(device)
 		if err != nil {

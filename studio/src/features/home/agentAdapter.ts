@@ -50,6 +50,7 @@ interface AgentMessage {
 }
 
 interface AgentApproval {
+  risk?: HomeConfirmEntry["risk"];
   id?: string;
   kind?: string;
   reason?: string;
@@ -263,13 +264,6 @@ export async function fetchAgentEvidence(
   return { kind, mediaType, bodyBase64 };
 }
 
-function riskOf(kind?: string): HomeConfirmEntry["risk"] {
-  if (kind === "install_app" || kind === "install_ca" || kind === "occupancy_conflict") return "high";
-  if (kind === "overwrite_case" || kind === "new_case" || kind === "new_mock") return "medium";
-  if (kind === "app_action") return "high";
-  return "low";
-}
-
 const DEMONSTRATION_PENDING_KINDS = new Set(["answer", "step_budget"]);
 
 function screenSnapshot(raw?: AgentScreen | null): HomeScreenSnapshot | undefined {
@@ -420,7 +414,7 @@ function approvalEntry(pending: AgentApproval): HomeConfirmEntry | undefined {
     id: pending.id,
     question: pending.reason || "这个操作需要你的确认。",
     detail: pending.kind === "app_action" ? undefined : approvalDetail(pending),
-    risk: riskOf(pending.kind),
+    risk: pending.risk,
     options: approvalOptions(pending),
   };
   if (pending.kind === "app_action") {

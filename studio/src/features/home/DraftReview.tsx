@@ -3,7 +3,7 @@ import { CheckCircle2, ShieldCheck, Sparkles } from "lucide-react";
 import { call, StudioError } from "../../bridge";
 import { useStudio } from "../../StudioContext";
 import { Badge, Button, Drawer, Field, Input, Skeleton, toast } from "../../ui";
-import type { CaseCheck, CasePlatform } from "../cases/api";
+import { caseApi, type CaseCheck, type CasePlatform } from "../cases/api";
 import {
   ExplorationCheckEditor,
   ExplorationDraftPreview,
@@ -242,16 +242,9 @@ export function DraftReview({
     setPlatforms([]);
     setSelectedDevices([]);
     try {
-      await call("case.save", workspace, {
-        path: target,
-        source,
+      await caseApi.saveSource(workspace, target, source, {
         createOnly: true,
-        // Original agent.draft inputs from the preview; Engine attaches the
-        // session's recorded actions and checks as provenance and keeps them
-        // distinct from whatever the author edited in the drawer.
-        ...(explorationDraft.preview.draftRequest
-          ? { draftRequest: explorationDraft.preview.draftRequest }
-          : {}),
+        draftRequest: explorationDraft.preview.draftRequest,
       });
       if (context !== contextRef.current || visit !== actionVisit.current) return;
       setSavedPath(target);

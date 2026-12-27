@@ -6,20 +6,66 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
-// SettingValue is the status of one declared setting. Value is present only
-// for non-secret settings that are set.
-type SettingValue struct {
-	Key   string `json:"key"`
-	Set   bool   `json:"set"`
-	Value string `json:"value,omitempty"`
+type storedSetting struct {
+	Value  string `json:"value"`
+	Secret bool   `json:"secret"`
 }
 
-type Settings struct {
-	AccountID string         `json:"accountId,omitempty"`
-	Values    []SettingValue `json:"values"`
+// Legacy strings have no trustworthy write-time declaration. Only an
+// explicit replacement can make such a value visible.
+func (s *storedSetting) UnmarshalJSON(data []byte) error {
+	*s = storedSetting{Secret: true}
+	if data[0] == '"' {
+		return json.Unmarshal(data, &s.Value)
+	}
+	type record storedSetting
+	return json.Unmarshal(data, (*record)(s))
+}
+
+type storedSettings map[string]storedSetting
+
+func settingChanges(declared []Setting, values map[string]string) (storedSettings, error) {
+	changes := make(storedSettings, len(values))
+	for _, setting := range declared {
+		if value, ok := values[setting.Key]; ok {
+			changes[setting.Key] = storedSetting{Value: value, Secret: setting.Secret}
+		}
+	}
+	if len(changes) != len(values) {
+		return nil, errors.New("PLUGIN_SETTING_UNKNOWN")
+	}
+	return changes, nil
+}
+
+func (stored storedSettings) apply(changes storedSettings) storedSettings {
+	if stored == nil {
+		stored = make(storedSettings)
+	}
+	for key, change := range changes {
+		if change.Value == "" {
+			delete(stored, key)
+		} else {
+			stored[key] = change
+		}
+	}
+	return stored
+}
+
+func (stored storedSettings) project(declared []Setting) []contracts.PluginSettingValue {
+	result := make([]contracts.PluginSettingValue, 0, len(declared))
+	for _, setting := range declared {
+		entry := stored[setting.Key]
+		item := contracts.PluginSettingValue{Key: setting.Key, Set: entry.Value != ""}
+		if item.Set && !entry.Secret && !setting.Secret {
+			item.Value = entry.Value
+		}
+		result = append(result, item)
+	}
+	return result
 }
 
 func (m Manager) ListForScope(ctx context.Context, workspaceID string) ([]Installed, error) {
@@ -55,14 +101,14 @@ func findDeclaredPlugin(plugins []Installed, id string) (Installed, error) {
 
 const pluginSettingsKind = "plugin_settings"
 
-func (m Manager) readSettings(ctx context.Context, workspace string, plugin Installed) (map[string]json.RawMessage, int64, error) {
+func (m Manager) readPrivateSettings(ctx context.Context, workspace string, plugin Installed) (storedSettings, int64, error) {
 	if strings.TrimSpace(workspace) == "" {
 		return nil, 0, errors.New("WORKSPACE_REQUIRED")
 	}
 	if m.WorkspaceStore == nil {
 		return nil, 0, errors.New("WORKSPACE_REQUIRED")
 	}
-	data := map[string]json.RawMessage{}
+	data := storedSettings{}
 	revision, err := m.WorkspaceStore.GetInWorkspace(ctx, pluginSettingsKind, workspace+":"+plugin.ID, workspace, &data)
 	if errors.Is(err, store.ErrNotFound) {
 		return data, 0, nil
@@ -70,67 +116,50 @@ func (m Manager) readSettings(ctx context.Context, workspace string, plugin Inst
 	return data, revision, err
 }
 
-// ReadSettings reports which declared settings are set. Secret values are
-// never returned. Plugins without declared settings have no readable status.
-func (m Manager) ReadSettings(ctx context.Context, workspaceID, id string) (Settings, error) {
+func (m Manager) effectiveSettings(ctx context.Context, workspaceID string, plugin Installed) (string, storedSettings, error) {
+	accountID, account, bound, err := m.workspaceAccount(ctx, plugin.ID, workspaceID)
+	if err != nil || bound {
+		return accountID, account.Values, err
+	}
+	stored, _, err := m.readPrivateSettings(ctx, workspaceID, plugin)
+	return "", stored, err
+}
+
+// ReadSettings reports only presence for protected values.
+func (m Manager) ReadSettings(ctx context.Context, workspaceID, id string) (contracts.PluginSettings, error) {
 	plugin, err := m.declaredSettingsPlugin(ctx, workspaceID, id)
 	if err != nil {
-		return Settings{}, err
+		return contracts.PluginSettings{}, err
 	}
-	accountID, account, bound, err := m.workspaceAccount(ctx, plugin.ID, workspaceID)
+	accountID, stored, err := m.effectiveSettings(ctx, workspaceID, plugin)
 	if err != nil {
-		return Settings{}, err
+		return contracts.PluginSettings{}, err
 	}
-	if bound {
-		return Settings{
-			AccountID: accountID,
-			Values:    accountSettingValues(plugin.Settings, account.Values),
-		}, nil
-	}
-	stored, _, err := m.readSettings(ctx, workspaceID, plugin)
-	if err != nil {
-		return Settings{}, err
-	}
-	return settingValues(plugin.Settings, stored), nil
+	return contracts.PluginSettings{AccountID: accountID, Values: stored.project(plugin.Settings)}, nil
 }
 
 // Settings are stored only in the specified workspace.
-func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values map[string]string) (Settings, error) {
+func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values map[string]string) (contracts.PluginSettings, error) {
 	plugin, err := m.declaredSettingsPlugin(ctx, workspaceID, id)
 	if err != nil {
-		return Settings{}, err
+		return contracts.PluginSettings{}, err
 	}
-	declared := map[string]bool{}
-	for _, setting := range plugin.Settings {
-		declared[setting.Key] = true
-	}
-	for key := range values {
-		if !declared[key] {
-			return Settings{}, errors.New("PLUGIN_SETTING_UNKNOWN")
-		}
+	changes, err := settingChanges(plugin.Settings, values)
+	if err != nil {
+		return contracts.PluginSettings{}, err
 	}
 	accountID, _, _, err := m.workspaceAccount(ctx, plugin.ID, workspaceID)
 	if err != nil {
-		return Settings{}, err
+		return contracts.PluginSettings{}, err
 	}
 	if accountID != "" {
-		return Settings{}, errors.New("PLUGIN_SETTINGS_ACCOUNT_BOUND")
+		return contracts.PluginSettings{}, errors.New("PLUGIN_SETTINGS_ACCOUNT_BOUND")
 	}
-	stored, revision, err := m.readSettings(ctx, workspaceID, plugin)
+	stored, revision, err := m.readPrivateSettings(ctx, workspaceID, plugin)
 	if err != nil {
-		return Settings{}, err
+		return contracts.PluginSettings{}, err
 	}
-	for key, value := range values {
-		if value == "" {
-			delete(stored, key)
-			continue
-		}
-		raw, err := json.Marshal(value)
-		if err != nil {
-			return Settings{}, err
-		}
-		stored[key] = raw
-	}
+	stored = stored.apply(changes)
 	doc := store.Doc{Kind: pluginSettingsKind, ID: workspaceID + ":" + plugin.ID, Workspace: workspaceID, Value: stored}
 	if revision == 0 {
 		doc.CreateOnly = true
@@ -138,9 +167,9 @@ func (m Manager) SetSettings(ctx context.Context, workspaceID, id string, values
 		doc.Expected = &revision
 	}
 	if err := m.WorkspaceStore.Batch(ctx, []store.Doc{doc}, "plugin.settings.changed", plugin.ID, nil); err != nil {
-		return Settings{}, err
+		return contracts.PluginSettings{}, err
 	}
-	return settingValues(plugin.Settings, stored), nil
+	return contracts.PluginSettings{Values: stored.project(plugin.Settings)}, nil
 }
 
 func (m Manager) settingsEnvironment(ctx context.Context, plugin Installed) (string, error) {
@@ -150,47 +179,22 @@ func (m Manager) settingsEnvironment(ctx context.Context, plugin Installed) (str
 	if strings.TrimSpace(m.WorkspaceID) == "" {
 		return "", errors.New("WORKSPACE_REQUIRED")
 	}
-	_, account, bound, err := m.workspaceAccount(ctx, plugin.ID, m.WorkspaceID)
-	if err != nil {
-		return "", err
-	}
-	if bound {
-		if plugin.Requires != nil {
-			for _, setting := range plugin.Requires.Settings {
-				if setting.Required && account.Values[setting.Key] == "" {
-					return "", errors.New("PLUGIN_REQUIRES_SETTING_MISSING: " + setting.Key)
-				}
-			}
-		}
-		declared := map[string]string{}
-		for _, setting := range plugin.Settings {
-			if value := account.Values[setting.Key]; value != "" {
-				declared[setting.Key] = value
-			}
-		}
-		data, err := json.Marshal(declared)
-		if err != nil {
-			return "", err
-		}
-		return "VILOX_PLUGIN_SETTINGS_JSON=" + string(data), nil
-	}
-	stored, _, err := m.readSettings(ctx, m.WorkspaceID, plugin)
+	_, stored, err := m.effectiveSettings(ctx, m.WorkspaceID, plugin)
 	if err != nil {
 		return "", err
 	}
 	if plugin.Requires != nil {
 		for _, setting := range plugin.Requires.Settings {
-			var value string
-			if setting.Required && (json.Unmarshal(stored[setting.Key], &value) != nil || value == "") {
+			if setting.Required && stored[setting.Key].Value == "" {
 				return "", errors.New("PLUGIN_REQUIRES_SETTING_MISSING: " + setting.Key)
 			}
 		}
 	}
 	// Only currently declared keys are visible, including after an upgrade.
-	declared := map[string]json.RawMessage{}
+	declared := make(map[string]string, len(plugin.Settings))
 	for _, setting := range plugin.Settings {
-		if raw, ok := stored[setting.Key]; ok {
-			declared[setting.Key] = raw
+		if value := stored[setting.Key].Value; value != "" {
+			declared[setting.Key] = value
 		}
 	}
 	data, err := json.Marshal(declared)
@@ -198,19 +202,4 @@ func (m Manager) settingsEnvironment(ctx context.Context, plugin Installed) (str
 		return "", err
 	}
 	return "VILOX_PLUGIN_SETTINGS_JSON=" + string(data), nil
-}
-
-func settingValues(declared []Setting, stored map[string]json.RawMessage) Settings {
-	result := Settings{Values: []SettingValue{}}
-	for _, setting := range declared {
-		var value string
-		raw, exists := stored[setting.Key]
-		set := exists && json.Unmarshal(raw, &value) == nil && value != ""
-		item := SettingValue{Key: setting.Key, Set: set}
-		if set && !setting.Secret {
-			item.Value = value
-		}
-		result.Values = append(result.Values, item)
-	}
-	return result
 }

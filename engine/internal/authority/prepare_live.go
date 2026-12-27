@@ -94,9 +94,45 @@ func (a *Authority) prepareDeviceLocked(ctx context.Context, id string, preparat
 		return providers.Prepared{}, err
 	}
 	adapter := a.providers[device.Platform]
+	var registry *providers.AgentRegistry
+	var prior *providers.Agent
+	if device.Platform == "harmony" {
+		registry = nativeRegistry(adapter)
+		if registry != nil {
+			prior, _ = registry.Get(device)
+		}
+	}
 	prepared, launcherExit, err := providers.Prepare(ctx, adapter, device, preparation, func(step string, done bool, err error) {
 		a.emitPreparation(preparation.WorkspaceID, device.DeviceID, step, done, err)
 	})
+	if registry != nil {
+		// Device v0.1.2 probes Harmony after Bind. Only a changed binding
+		// proves that a failed prepare replaced the previous connection.
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err == nil && launcherExit == nil && registry.Processes != nil {
+			launcherExit = registry.Processes.ExitSignal(launcherKey(prepared.Device))
+		}
+		if err == nil && launcherExit.Closed() {
+			err = providers.ErrNativeExecutionStopped
+		}
+		if err != nil {
+			current, _ := registry.Get(device)
+			if current != prior {
+				// A carrier switch can hide the previous record from LiveDevice.
+				// The preparation mutex still protects that exact device here.
+				a.mu.Lock()
+				previous := a.prepared[id]
+				a.mu.Unlock()
+				a.InvalidateSession(previous.Device)
+				if current != nil {
+					device.PreparationID = current.ConfigurationPreparationID
+					err = errors.Join(err, releasePrepared(ctx, registry, device))
+				}
+			}
+		}
+	}
 	if err != nil {
 		return providers.Prepared{}, err
 	}
@@ -109,23 +145,20 @@ func (a *Authority) prepareDeviceLocked(ctx context.Context, id string, preparat
 // InstallDeviceCA owns the device for the entire platform-specific install.
 // Restarting adbd severs the instrumentation's UiAutomation Binder even when
 // the app process still answers hello. Publish a fresh session only on success.
-func (a *Authority) InstallDeviceCA(ctx context.Context, device contracts.Device, install func(context.Context, *contracts.Device) (map[string]any, error)) (map[string]any, error) {
-	lock := a.PrepareLock(device.DeviceID)
+func (a *Authority) InstallDeviceCA(ctx context.Context, deviceID string, install func(context.Context, *contracts.Device) (map[string]any, error)) (map[string]any, error) {
+	lock := a.PrepareLock(deviceID)
 	lock.Lock()
 	defer lock.Unlock()
-	release, err := a.holdDeviceExecute(device.DeviceID, "studio")
+	release, err := a.holdDeviceExecute(deviceID, "studio")
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	if device.Platform != "android" || device.Kind != "simulator" {
-		return install(ctx, &device)
-	}
-	latest, err := a.LiveDevice(ctx, device.DeviceID)
+	latest, err := a.LiveDevice(ctx, deviceID)
 	if err != nil {
 		return nil, err
 	}
-	if latest.SessionID == "" {
+	if latest.Platform != "android" || latest.Kind != "simulator" || latest.SessionID == "" {
 		return install(ctx, &latest)
 	}
 	probe, ok := a.providers[latest.Platform].(interface {
@@ -142,14 +175,14 @@ func (a *Authority) InstallDeviceCA(ctx context.Context, device contracts.Device
 		return install(ctx, &latest)
 	}
 	a.mu.Lock()
-	input := a.prepared[device.DeviceID].input
-	delete(a.prepared, device.DeviceID)
+	input := a.prepared[deviceID].input
+	delete(a.prepared, deviceID)
 	a.mu.Unlock()
 	result, err := install(ctx, &latest)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := a.prepareDeviceLocked(ctx, device.DeviceID, input); err != nil {
+	if _, err := a.prepareDeviceLocked(ctx, deviceID, input); err != nil {
 		return nil, err
 	}
 	return result, nil

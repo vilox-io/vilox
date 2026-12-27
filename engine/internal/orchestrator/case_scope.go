@@ -43,8 +43,10 @@ type CaseView struct {
 	DraftOrigin *contracts.CaseDraftOrigin `json:"draftOrigin,omitempty"`
 	Path        string                     `json:"path"`
 	Source      string                     `json:"source"`
+	Version     string                     `json:"version"`
 	Steps       []recording.Step           `json:"steps,omitempty"`
 	Editable    bool                       `json:"editable"`
+	outline     CaseOutline
 }
 
 type CaseCheck struct {
@@ -341,9 +343,9 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 	return items, nil
 }
 
-// Case history can revisit an older file. Only attach the reviewed trace to
-// the exact source version that the author saved in this workspace.
-func draftOriginKey(workspace, path string, body []byte) string {
+// The same workspace/path/content identity binds editor writes and draft
+// attribution. Keep the stored case_draft keys valid across upgrades.
+func caseFileVersion(workspace, path string, body []byte) string {
 	return rundir.HashBytes([]byte(workspace + "\x00" + path + "\x00" + rundir.HashBytes(body)))
 }
 
@@ -361,13 +363,20 @@ func (o *Orchestrator) ReadCase(ctx context.Context, workspace, original string)
 	if err != nil {
 		return CaseView{}, err
 	}
-	outline, err := o.outlineCase(ctx, filepath.Join(w.Root, filepath.FromSlash(name)))
+	return o.describeCase(ctx, workspace, w.Root, name, string(body))
+}
+
+func (o *Orchestrator) describeCase(ctx context.Context, workspace, root, name, source string) (CaseView, error) {
+	outline, err := o.outlineCase(ctx, filepath.Join(root, filepath.FromSlash(name)), source)
 	if err != nil {
 		return CaseView{}, err
 	}
-	view := CaseView{Path: name, Source: string(body), Editable: outline.Editable}
+	view := CaseView{
+		Path: name, Source: source, Editable: outline.Editable, outline: outline,
+		Version: caseFileVersion(workspace, name, []byte(source)),
+	}
 	var origin contracts.CaseDraftOrigin
-	if _, err := o.Store.GetInWorkspace(ctx, "case_draft", draftOriginKey(workspace, name, body), workspace, &origin); err == nil {
+	if _, err := o.Store.GetInWorkspace(ctx, "case_draft", view.Version, workspace, &origin); err == nil {
 		view.DraftOrigin = &origin
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return CaseView{}, err
@@ -379,26 +388,14 @@ func (o *Orchestrator) ReadCase(ctx context.Context, workspace, original string)
 }
 
 func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original, project string) (CaseCheck, error) {
-	w, root, err := o.caseRoot(ctx, workspace)
+	view, err := o.ReadCase(ctx, workspace, original)
 	if err != nil {
 		return CaseCheck{}, err
 	}
-	defer root.Close()
-	name, err := NormalizeCasePath(w.Root, original)
-	if err != nil {
-		return CaseCheck{}, err
+	if len(view.outline.Errors) > 0 {
+		return CaseCheck{OK: false, Errors: view.outline.Errors}, nil
 	}
-	if _, err := root.Stat(filepath.FromSlash(name)); err != nil {
-		return CaseCheck{}, err
-	}
-	outline, err := o.outlineCase(ctx, filepath.Join(w.Root, filepath.FromSlash(name)))
-	if err != nil {
-		return CaseCheck{}, err
-	}
-	if len(outline.Errors) > 0 {
-		return CaseCheck{OK: false, Errors: outline.Errors}, nil
-	}
-	definition, err := o.Collect(ctx, workspace, []string{name}, nil, project)
+	definition, err := o.Collect(ctx, workspace, []string{view.Path}, nil, project)
 	o.Workers.ReleaseDefinition(definition)
 	if err != nil {
 		return CaseCheck{OK: false, Errors: []CaseParseError{collectCaseError(err)}}, nil
@@ -435,6 +432,14 @@ func (o *Orchestrator) DeleteCase(ctx context.Context, workspace, original strin
 	if err != nil {
 		return err
 	}
+	lock, err := casepkg.LockFiles(w.Root)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	info, err := root.Stat(filepath.FromSlash(name))
 	if err != nil {
 		return err
@@ -445,15 +450,23 @@ func (o *Orchestrator) DeleteCase(ctx context.Context, workspace, original strin
 	return root.Remove(filepath.FromSlash(name))
 }
 
-func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string, source *string, steps []recording.Step, createOnly bool) (CaseView, error) {
-	return o.saveCase(ctx, workspace, original, source, steps, createOnly, nil)
+type CaseWrite struct {
+	Source          *string
+	Steps           []recording.Step
+	CreateOnly      bool
+	ExpectedVersion string
+	Origin          *contracts.CaseDraftOrigin
+	Recording       bool
+	FromStep        int
 }
 
-func (o *Orchestrator) SaveDraft(ctx context.Context, workspace, original, source string, origin contracts.CaseDraftOrigin) (CaseView, error) {
-	return o.saveCase(ctx, workspace, original, &source, nil, true, &origin)
-}
-
-func (o *Orchestrator) saveCase(ctx context.Context, workspace, original string, source *string, steps []recording.Step, createOnly bool, origin *contracts.CaseDraftOrigin) (CaseView, error) {
+func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string, edit CaseWrite) (CaseView, error) {
+	if edit.CreateOnly && edit.ExpectedVersion != "" {
+		return CaseView{}, errors.New("CASE_WRITE_CONDITIONS_EXCLUSIVE")
+	}
+	if !edit.CreateOnly && edit.ExpectedVersion == "" {
+		return CaseView{}, errors.New("CASE_VERSION_REQUIRED")
+	}
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return CaseView{}, err
@@ -463,76 +476,212 @@ func (o *Orchestrator) saveCase(ctx context.Context, workspace, original string,
 	if err != nil {
 		return CaseView{}, err
 	}
-	if createOnly && source == nil {
-		return CaseView{}, errors.New("CASE_SOURCE_REQUIRED")
-	}
-	if source != nil {
-		if steps != nil {
-			return CaseView{}, errors.New("CASE_SOURCE_AND_STEPS_EXCLUSIVE")
-		}
-		finishWrite := executiontrace.Stage(ctx, "case.save.write")
-		if createOnly {
-			// Publish the complete source only if no other editor has
-			// created this case since the draft was previewed.
-			temp := path.Join(path.Dir(name), store.ID(".draft"))
-			if err := writeCaseFile(root, temp, []byte(*source)); err != nil {
-				return CaseView{}, err
-			}
-			defer root.Remove(filepath.FromSlash(temp))
-			if err := root.Link(filepath.FromSlash(temp), filepath.FromSlash(name)); err != nil {
-				if errors.Is(err, fs.ErrExist) {
-					return CaseView{}, errors.New("CASE_ALREADY_EXISTS")
-				}
-				return CaseView{}, err
-			}
-		} else if err := writeCaseFile(root, name, []byte(*source)); err != nil {
-			return CaseView{}, err
-		}
-		finishWrite()
-		if origin != nil {
-			// The exclusive link committed the file. Complete its attribution
-			// even when the client closes the preview immediately afterwards.
-			key := draftOriginKey(workspace, name, []byte(*source))
-			if err := o.Store.Put(context.WithoutCancel(ctx), "case_draft", key, workspace, origin); err != nil {
-				return CaseView{}, &errs.CaseCreatedError{Cause: fmt.Errorf("CASE_SAVED_ORIGIN_WRITE_FAILED: %w", err)}
-			}
-		}
-		view, err := o.ReadCase(ctx, workspace, name)
-		if err != nil && createOnly {
-			return CaseView{}, &errs.CaseCreatedError{Cause: err}
-		}
-		return view, err
-	}
-	if steps == nil {
+	var source string
+	switch {
+	case edit.Source != nil && edit.Steps != nil:
+		return CaseView{}, errors.New("CASE_SOURCE_AND_STEPS_EXCLUSIVE")
+	case edit.Source != nil:
+		source = *edit.Source
+	case edit.Steps == nil:
 		return CaseView{}, errors.New("CASE_SOURCE_OR_STEPS_REQUIRED")
-	}
-	existing, readErr := root.ReadFile(filepath.FromSlash(name))
-	var generated string
-	if errors.Is(readErr, os.ErrNotExist) {
-		title := strings.TrimSuffix(path.Base(name), ".vilox.ts")
-		generated, err = recording.Source(title, steps)
-		if err != nil {
-			return CaseView{}, err
+	case edit.CreateOnly:
+		source, err = recording.Source(strings.TrimSuffix(path.Base(name), ".vilox.ts"), edit.Steps)
+	default:
+		current, readErr := o.readLinearCase(ctx, workspace, name, edit.ExpectedVersion)
+		if readErr != nil {
+			return CaseView{}, readErr
 		}
-	} else if readErr != nil {
-		return CaseView{}, readErr
-	} else {
-		outline, err := o.outlineCase(ctx, filepath.Join(w.Root, filepath.FromSlash(name)))
-		if err != nil {
-			return CaseView{}, err
-		}
-		if !outline.Editable {
-			return CaseView{}, errors.New("CASE_NOT_LINEAR")
-		}
-		generated, err = replaceCaseBody(string(existing), outline, steps)
-		if err != nil {
-			return CaseView{}, err
+		if edit.Recording {
+			source, err = current.insertSteps(edit.FromStep, edit.Steps)
+		} else {
+			source, err = replaceCaseBody(current.Source, current.outline, edit.Steps)
 		}
 	}
-	if err := writeCaseFile(root, name, []byte(generated)); err != nil {
+	if err != nil {
 		return CaseView{}, err
 	}
-	return o.ReadCase(ctx, workspace, name)
+	// Describe the proposed bytes before publication. A second disk read after
+	// committing could otherwise acknowledge another client's newer edit.
+	view, err := o.describeCase(ctx, workspace, w.Root, name, source)
+	if err != nil {
+		return CaseView{}, err
+	}
+	if edit.Recording || edit.Steps != nil {
+		if err := view.checkDiagnostics(); err != nil {
+			return CaseView{}, err
+		}
+	}
+	if err := commitCase(ctx, root, workspace, view, edit.ExpectedVersion); err != nil {
+		return CaseView{}, err
+	}
+	if edit.Origin != nil {
+		// The exclusive link committed the file. Finish attributing this exact
+		// version even when the client closes the preview immediately afterwards.
+		if err := o.Store.Put(context.WithoutCancel(ctx), "case_draft", view.Version, workspace, edit.Origin); err != nil {
+			return CaseView{}, &errs.CaseCreatedError{Cause: fmt.Errorf("CASE_SAVED_ORIGIN_WRITE_FAILED: %w", err)}
+		}
+		view.DraftOrigin = edit.Origin
+	}
+	return view, nil
+}
+
+func commitCase(ctx context.Context, root *os.Root, workspace string, view CaseView, expected string) error {
+	defer executiontrace.Stage(ctx, "case.save.write")()
+	lock, err := casepkg.LockFiles(root.Name())
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	name := filepath.FromSlash(view.Path)
+	mode := fs.FileMode(0644)
+	if expected == "" {
+		if err := root.MkdirAll(filepath.Dir(name), 0755); err != nil {
+			return err
+		}
+	} else {
+		info, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return errors.New("CASE_VERSION_CONFLICT")
+		}
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("CASE_FILE_TARGET_NOT_FILE")
+		}
+		mode = info.Mode().Perm()
+	}
+	temp := filepath.Join(filepath.Dir(name), store.ID(".draft"))
+	f, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(temp)
+	_, writeErr := f.WriteString(view.Source)
+	if err := errors.Join(writeErr, f.Close(), ctx.Err()); err != nil {
+		return err
+	}
+	if expected == "" {
+		err := root.Link(temp, name)
+		if errors.Is(err, fs.ErrExist) {
+			return errors.New("CASE_ALREADY_EXISTS")
+		}
+		return err
+	}
+	current, err := root.ReadFile(name)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && caseFileVersion(workspace, view.Path, current) != expected {
+		return errors.New("CASE_VERSION_CONFLICT")
+	}
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return root.Rename(temp, name)
+}
+
+func (view CaseView) checkDiagnostics() error {
+	if len(view.outline.Errors) != 0 {
+		first := view.outline.Errors[0]
+		return fmt.Errorf("CASE_DIAGNOSTICS: %s:%d: %s", view.Path, first.Line, first.Message)
+	}
+	return nil
+}
+
+func (o *Orchestrator) readLinearCase(ctx context.Context, workspace, name, version string) (CaseView, error) {
+	view, err := o.ReadCase(ctx, workspace, name)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && view.Version != version {
+		return CaseView{}, errors.New("CASE_VERSION_CONFLICT")
+	}
+	if err != nil {
+		return CaseView{}, err
+	}
+	if !view.Editable {
+		return CaseView{}, errors.New("CASE_NOT_LINEAR")
+	}
+	return view, nil
+}
+
+func (view CaseView) recordingStatement(fromStep int) (caseStatement, error) {
+	outline := view.outline
+	if err := view.checkDiagnostics(); err != nil {
+		return caseStatement{}, err
+	}
+	if outline.Bindings.UI == "" && outline.Bindings.App == "" {
+		return caseStatement{}, errors.New("RECORDING_CONTEXT_REQUIRED")
+	}
+	if fromStep < -1 || fromStep >= len(view.Steps) {
+		return caseStatement{}, errors.New("RECORDING_FROM_STEP_INVALID")
+	}
+	if fromStep == -1 {
+		fromStep = len(view.Steps) - 1
+	}
+	if len(outline.Statements) != len(view.Steps) || outline.BodyStart < 0 || outline.BodyEnd > len(view.Source) {
+		return caseStatement{}, errors.New("CASE_BODY_UNAVAILABLE")
+	}
+	statement := caseStatement{Start: outline.BodyStart, End: outline.BodyStart}
+	if fromStep >= 0 {
+		statement = outline.Statements[fromStep]
+	}
+	if statement.Start < outline.BodyStart || statement.Start > statement.End || statement.End > outline.BodyEnd {
+		return caseStatement{}, errors.New("CASE_BODY_UNAVAILABLE")
+	}
+	return statement, nil
+}
+
+func (view CaseView) newline() string {
+	if strings.Contains(view.Source, "\r\n") {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// PrepareRecording uses the same statement boundary for replay and insertion.
+// Only the suffix of the callback is omitted from the temporary replay.
+func (o *Orchestrator) PrepareRecording(ctx context.Context, workspace string, target *recording.Target) (string, error) {
+	view, err := o.readLinearCase(ctx, workspace, target.Path, target.Version)
+	if err != nil {
+		return "", err
+	}
+	statement, err := view.recordingStatement(target.FromStep)
+	if err != nil {
+		return "", err
+	}
+	target.Source = view.Source
+	if target.FromStep == -1 {
+		return "", nil
+	}
+	if target.FromStep == len(view.Steps)-1 {
+		return view.Source, nil
+	}
+	return view.Source[:statement.End] + view.newline() + view.Source[view.outline.BodyEnd:], nil
+}
+
+func (view CaseView) insertSteps(fromStep int, steps []recording.Step) (string, error) {
+	statement, err := view.recordingStatement(fromStep)
+	if err != nil {
+		return "", err
+	}
+	line := strings.LastIndexByte(view.Source[:statement.Start], '\n') + 1
+	indent := view.Source[line:statement.Start]
+	if strings.TrimSpace(indent) != "" {
+		indent = view.outline.Indent
+	}
+	body, err := view.outline.Bindings.RenderBody(steps, indent)
+	if err != nil {
+		return "", err
+	}
+	nl := view.newline()
+	addition := nl + strings.ReplaceAll(body, "\n", nl)
+	tail := view.Source[statement.End:]
+	if !strings.HasPrefix(strings.TrimLeft(tail, " \t"), nl) {
+		addition += nl
+	}
+	return view.Source[:statement.End] + addition + tail, nil
 }
 
 func recordingPrefixCase(w contracts.Workspace, name, appID string, definition workersup.Definition) (rundir.Case, error) {
@@ -556,28 +705,9 @@ func recordingPrefixCase(w contracts.Workspace, name, appID string, definition w
 // ExecuteRecordingPrefix replays the selected step and everything before it
 // through the normal TypeScript executor. The temporary run lives below
 // .vilox so a recording gesture never becomes a visible run.
-func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, original, deviceID, appID string, fromStep int) error {
-	w, root, err := o.caseRoot(ctx, workspace)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	name, err := NormalizeCasePath(w.Root, original)
-	if err != nil {
-		return err
-	}
-	body, err := root.ReadFile(filepath.FromSlash(name))
-	if err != nil {
-		return err
-	}
-	outline, err := o.outlineCase(ctx, filepath.Join(w.Root, filepath.FromSlash(name)))
-	if err != nil {
-		return err
-	}
-	if !outline.Editable || fromStep < 0 || fromStep >= len(outline.Steps) {
-		return errors.New("RECORDING_FROM_STEP_INVALID")
-	}
-	prefix, err := replaceCaseBody(string(body), outline, outline.Steps[:fromStep+1])
+func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recording.Session, prefix string) error {
+	workspace, deviceID, name := session.WorkspaceID, session.DeviceID, session.Path
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return err
 	}
@@ -586,20 +716,9 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 		return err
 	}
 	defer o.Workers.ReleaseDefinition(definition)
-	item, err := recordingPrefixCase(w, name, appID, definition)
+	item, err := recordingPrefixCase(w, name, session.AppID, definition)
 	if err != nil {
 		return err
-	}
-	device, err := o.Authority.LiveDevice(ctx, deviceID)
-	if err != nil {
-		return err
-	}
-	if _, err := resolveRunApp(definition, device, item.AppID); err != nil {
-		return err
-	}
-	provider := o.Providers[device.Platform]
-	if provider == nil {
-		return errors.New("PROVIDER_UNAVAILABLE")
 	}
 	cacheRoot := filepath.Join(w.Root, ".vilox")
 	if err := os.MkdirAll(cacheRoot, 0755); err != nil {
@@ -610,7 +729,7 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 		return err
 	}
 	defer os.RemoveAll(tempRoot)
-	item.CaseID, item.Title = name, outline.Title
+	item.CaseID = name
 	run, err := rundir.Create(tempRoot, rundir.Plan{
 		Kind:    "recording",
 		Cases:   []rundir.Case{item},
@@ -626,6 +745,17 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 	}
 	defer release()
 	defer o.clearRunObservation(deviceID)
+	device, err := o.Authority.LiveDevice(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	if _, err := resolveRunApp(definition, device, item.AppID); err != nil {
+		return err
+	}
+	provider := o.Providers[device.Platform]
+	if provider == nil {
+		return errors.New("PROVIDER_UNAVAILABLE")
+	}
 	if err := run.Begin(); err != nil {
 		return err
 	}
@@ -633,14 +763,14 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, workspace, or
 		// Recording owns its capture session like a run batch does: establish
 		// before the cell, release after it. Cells never create capture sessions
 		// themselves anymore.
-		if _, err := o.Net.EnsureRunDevice(ctx, device, workspace, run.ID()); err != nil {
-			return err
-		}
 		defer func() {
 			if err := o.Net.StopRunDevice(context.WithoutCancel(ctx), deviceID, workspace, run.ID()); err != nil {
 				slog.Error("release recording prefix proxy", "runId", run.ID(), "deviceId", deviceID, "error", err)
 			}
 		}()
+		if _, err := o.Net.EnsureRunDevice(ctx, device, workspace, run.ID()); err != nil {
+			return err
+		}
 	}
 	cell := run.Cell(item.CaseID, deviceID)
 	if err := o.ExecuteCell(ctx, CellJob{
@@ -671,7 +801,7 @@ func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step)
 	if outline.BodyStart < 0 || outline.BodyEnd < outline.BodyStart || outline.BodyEnd > len(source) {
 		return "", errors.New("CASE_BODY_UNAVAILABLE")
 	}
-	body, err := recording.RenderBody(steps, outline.Indent)
+	body, err := outline.Bindings.RenderBody(steps, outline.Indent)
 	if err != nil {
 		return "", err
 	}

@@ -2,6 +2,7 @@ package agentloop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"path"
@@ -136,6 +137,9 @@ func (s *Service) webOperation(ctx context.Context, session *Session, method str
 			return nil, err
 		}
 		capture, ok := raw.(contracts.WebInspection)
+		if ok && s.Evidence != nil {
+			s.Evidence.Delete(capture.EvidenceRef)
+		}
 		if !ok || capture.Binding.DocumentID != frame.Binding.DocumentID || !capture.Complete || len(capture.Elements) != 1 {
 			return nil, errors.New("AGENT_WEB_TARGET_CHANGED")
 		}
@@ -273,6 +277,29 @@ func displayWebURL(value string) string {
 		return address + "#" + fragment
 	}
 	return address
+}
+
+// Tool logs can contain ordinary query values that generic credential
+// redaction preserves. Expose the same address shape as the live Web screen.
+func publicWebFields(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	fields := decode(raw)
+	if address, ok := fields["url"].(string); ok {
+		fields["url"] = displayWebURL(address)
+	}
+	if title, ok := fields["title"].(string); ok {
+		fields["title"] = screenText(title)
+	}
+	roots, _ := fields["rootPath"].([]any)
+	for _, item := range roots {
+		root, _ := item.(map[string]any)
+		if address, ok := root["expectedUrl"].(string); ok {
+			root["expectedUrl"] = displayWebURL(address)
+		}
+	}
+	return encode(fields)
 }
 
 func (s *Service) beginWeb(ctx context.Context, session *Session) error {

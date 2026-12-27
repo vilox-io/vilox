@@ -138,17 +138,3 @@ export async function launchApp(workspace: string, deviceId: string, appId: stri
 export async function stopApp(workspace: string, deviceId: string, appId: string) {
   return await featureCall("app.stop", workspace, { deviceId, appId });
 }
-
-export async function startRecording(
-  workspace: string,
-  deviceId: string,
-  path?: string,
-): Promise<string> {
-  const value = await featureCall("case.record.start", workspace, {
-    deviceId,
-    ...(path ? { path } : {}),
-  });
-  if (!value || typeof value !== "object" || typeof (value as { recordingId?: unknown }).recordingId !== "string")
-    throw new StudioError("RECORDING_START_INVALID", "录制没有返回有效编号。");
-  return (value as { recordingId: string }).recordingId;
-}

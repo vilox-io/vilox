@@ -42,7 +42,7 @@ import {
 } from "./market-data";
 import "./market.css";
 
-type CasePlanAction = "install" | "upgrade" | "remove";
+export type CasePlanAction = "install" | "upgrade" | "remove";
 type CaseDrawerMode = CasePlanAction | "installed";
 
 interface CaseRow {
@@ -474,7 +474,7 @@ function CaseDetailDrawer({
     const request = mode === "remove"
       ? planRemove(workspace, row.installed!.entry)
       : mode === "upgrade"
-        ? planUpgrade(workspace, row.detail.entry, true)
+        ? planUpgrade(workspace, row.detail.entry)
         : planInstall(workspace, row.detail.entry);
     void request
       .then(value => { if (active) setPlan(value); })
@@ -833,12 +833,12 @@ export function CaseCenter({
   workspace,
   online,
   onConfigure,
-  onInstalled,
+  onChanged,
 }: {
   workspace: string;
   online: boolean;
   onConfigure: () => void;
-  onInstalled: (packageId: string) => void;
+  onChanged: (action: CasePlanAction, packageId: string) => void;
 }) {
   const studio = useStudio();
   const workspaceInfo = studio.workspaceInfo as WorkspaceApplicationsView | undefined;
@@ -1190,7 +1190,7 @@ export function CaseCenter({
           onChanged={(action, packageId) => {
             setSelectedKey("");
             setReloadKey(value => value + 1);
-            if (action === "install") onInstalled(packageId);
+            onChanged(action, packageId);
           }}
         />
       )}

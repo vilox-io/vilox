@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -290,7 +291,7 @@ func buildApprovalPreview(session Session, method string, params map[string]any,
 	} else {
 		surface := map[string]any{"kind": "web"}
 		if session.Web != nil {
-			surface["title"] = session.Web.Title
+			surface["title"] = screenText(session.Web.Title)
 			if address := displayWebURL(session.Web.Binding.URL); address != "" {
 				surface["url"] = address
 			}
@@ -442,6 +443,7 @@ func publicApproval(approval Approval) *Approval {
 	return &Approval{
 		ID:        approval.ID,
 		Kind:      approval.Kind,
+		Risk:      approval.Risk,
 		Reason:    approval.Reason,
 		Method:    approval.Method,
 		Data:      approval.Data,
@@ -453,6 +455,20 @@ func publicApproval(approval Approval) *Approval {
 // copy leaving the engine. The stored record keeps exact pending params for
 // the single approved dispatch; nothing reading a session can reach them.
 func projectSession(session Session) Session {
+	session.Title = redactSensitiveText(session.Title)
+	session.Web = session.Web.modelView()
+	session.WebOwner = ""
+	session.WebPort = 0
+	// Stored calls can predate the public projection. Drafts read this same
+	// copy, while approval and fill readback still use the private binding.
+	session.Calls = slices.Clone(session.Calls)
+	for i := range session.Calls {
+		call := &session.Calls[i]
+		if call.Method == "web.observe" || isWebInput(call.Method) {
+			call.Params = publicWebFields(call.Params)
+			call.Result = publicWebFields(call.Result)
+		}
+	}
 	if session.Pending != nil && session.Pending.Kind == ApprovalAppAction {
 		session.Pending = publicApproval(*session.Pending)
 	}

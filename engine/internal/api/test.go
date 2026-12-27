@@ -62,8 +62,11 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			}
 			steps = decoded
 		}
+		edit := orchestrator.CaseWrite{
+			Source: source, Steps: steps, CreateOnly: boolean(x, "createOnly"), ExpectedVersion: str(x, "expectedVersion"),
+		}
 		if request, ok := x["draftRequest"].(map[string]any); ok {
-			if source == nil || steps != nil || !boolean(x, "createOnly") {
+			if source == nil || steps != nil || !edit.CreateOnly {
 				return nil, errors.New("CASE_DRAFT_NEW_SOURCE_REQUIRED")
 			}
 			draft, err := (&agentloop.Service{Store: s.Store}).Draft(ctx, ws, request)
@@ -74,10 +77,9 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			if err != nil {
 				return nil, err
 			}
-			origin := contracts.CaseDraftOrigin{Provenance: provenance, Edited: draft["source"] != *source}
-			return s.Orchestrator.SaveDraft(ctx, ws, str(x, "path"), *source, origin)
+			edit.Origin = &contracts.CaseDraftOrigin{Provenance: provenance, Edited: draft["source"] != *source}
 		}
-		return s.Orchestrator.SaveCase(ctx, ws, str(x, "path"), source, steps, boolean(x, "createOnly"))
+		return s.Orchestrator.SaveCase(ctx, ws, str(x, "path"), edit)
 	case "case.delete":
 		if err := s.Orchestrator.DeleteCase(ctx, ws, str(x, "path")); err != nil {
 			return nil, err
@@ -180,7 +182,9 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		if err != nil {
 			return nil, err
 		}
-		runID, err := s.Orchestrator.RerunFileRun(ctx, ws, str(x, "runId"), cells, str(x, "mode"), deviceMap)
+		runID, err := s.Orchestrator.RerunFileRun(
+			ctx, ws, str(x, "runId"), cells, str(x, "mode"), deviceMap, agentloop.ToolSessionDeviceID(ctx),
+		)
 		if err != nil {
 			return nil, err
 		}

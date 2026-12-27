@@ -75,65 +75,37 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 				if s.Net == nil {
 					return nil, errors.New("NETPLANE_UNAVAILABLE")
 				}
-				id := str(params, "deviceId")
-				owner := str(params, "studioSessionId")
-				if method == "capture.stop" {
-					err := s.Net.StopStudioDevice(callCtx, id, ws, owner)
-					return map[string]any{"ok": err == nil}, err
-				}
-				device, err := s.Authority.LiveDevice(callCtx, id)
-				if err != nil {
-					return nil, err
-				}
-				proxy, err := s.Net.EnsureStudioDevice(callCtx, device, ws, owner)
-				return map[string]any{"proxy": proxy}, err
+				return s.changeCapture(callCtx, method, ws, params)
 			}
-			if method == "device.observe" && !boolean(params, "pixels") {
-				observation, err := s.Authority.ObserveProjection(callCtx, str(params, "deviceId"), contracts.ObserveTree)
+			if method == "device.observe" {
+				projection := contracts.ObserveTree
+				if boolean(params, "pixels") {
+					projection = contracts.ObserveCombined
+				}
+				observation, systemForeground, err := s.Orchestrator.ObserveAgentFrame(
+					callCtx, ws, str(params, "deviceId"), projection, boolean(params, "readOnly"),
+				)
 				if err != nil {
 					return nil, err
 				}
-				// Agent sessions settle declared system dialogs at the same
-				// point capture runs do: on the frame the read just paid for,
-				// through the platform's own answering channel, under the
-				// workspace systemDialogs policy both lanes share. The frame
-				// itself is returned as read — the caller's convergence loop
-				// discards it for what it is and the next read observes the
-				// settled screen, exactly as a step's re-read does. The
-				// foreground-ownership fact is exposed for the caller's
-				// terminal error classification; it never reaches the model
-				// projection.
-				// Only a live frame may be answered: a run-evidence replay of
-				// an executing run belongs to that run's own dialog policy,
-				// and tapping beside it would double-drive the device.
-				// Business frames skip even the device lookup — the
-				// cross-platform package gate is a string comparison.
-				systemForeground := false
-				// Diagnostic readback after an uncertain write must never answer a dialog.
-				if observation.Source == "live" && !boolean(params, "readOnly") && orchestrator.SystemDialogOwnerCandidate(observation.AppID) {
-					// The candidate gate already proves a system package owns
-					// the foreground; the exact device lookup refines it and
-					// performs the answer. A failed lookup still owes the
-					// caller the ownership fact for classification.
-					systemForeground = true
-					if device, deviceErr := s.Authority.LiveDevice(callCtx, str(params, "deviceId")); deviceErr == nil {
-						settle, settleErr := s.Orchestrator.AnswerAgentDialogs(callCtx, ws, device, observation.AppID, observation.Tree)
-						systemForeground = settle.SystemForeground
-						if settleErr != nil {
-							slog.WarnContext(callCtx, "agent system dialog settle failed", "error", settleErr)
-						}
-					}
-				}
-				return map[string]any{
+				result := map[string]any{
 					"tree": observation.Tree, "treeComplete": observation.TreeComplete,
 					"appId": observation.AppID, "stale": observation.Stale,
 					"source": observation.Source, "capturedAt": observation.CapturedAt,
 					"systemForeground": systemForeground,
-				}, nil
+				}
+				if projection == contracts.ObserveCombined {
+					result["screenshot"] = base64.StdEncoding.EncodeToString(observation.Screenshot)
+					if observation.Source == "run-evidence" {
+						result["observationId"], result["runId"] = observation.ObservationID, observation.RunID
+						result["caseId"], result["casePath"] = observation.CaseID, observation.CasePath
+					}
+				}
+				return result, nil
 			}
 			if method == "app.launch" {
-				callCtx = authority.WithAppLaunchDialogWatch(callCtx, func(watchCtx context.Context, device contracts.Device, provider providers.Provider) {
-					s.Orchestrator.WatchLaunchDialogs(watchCtx, ws, device, provider)
+				callCtx = authority.WithAppLaunchDialogWatch(callCtx, func(watchCtx context.Context, device contracts.Device, provider providers.Provider) func() {
+					return s.Orchestrator.WatchLaunchDialogs(watchCtx, ws, device, provider)
 				})
 			}
 			// Agent tools stay inside the session workspace. A normal project

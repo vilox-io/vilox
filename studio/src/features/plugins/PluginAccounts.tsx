@@ -58,11 +58,20 @@ function errorMessage(reason: unknown) {
   return reason instanceof Error ? reason.message : String(reason);
 }
 
-function fieldHint(field: PluginSetting, editing: boolean) {
-  if (!field.secret || !editing) return field.hint;
-  return [field.hint, "密钥不会回显；留空保留原值。"]
-    .filter(Boolean)
-    .join(" ");
+export function settingHint(
+  field: PluginSetting,
+  status: PluginSettingValue | undefined,
+  editingAccount = false,
+) {
+  if (field.secret && editingAccount) {
+    return [field.hint, "密钥不会回显；留空保留原值。"].filter(Boolean).join(" ");
+  }
+  if (!field.secret && status?.set && status.value === undefined) {
+    return [field.hint, "原值已隐藏，留空保留。替换后，新值将按普通字段显示。"]
+      .filter(Boolean)
+      .join(" ");
+  }
+  return field.hint;
 }
 
 function AccountEditorDialog({
@@ -85,7 +94,7 @@ function AccountEditorDialog({
   const [draftValues, setDraftValues] = useState<Record<string, string>>(() =>
     Object.fromEntries(fields.map((field) => [
       field.key,
-      field.secret ? "" : initialStatus[field.key]?.value ?? "",
+      initialStatus[field.key]?.value ?? "",
     ]))
   );
   const [cleared, setCleared] = useState<Record<string, boolean>>({});
@@ -118,14 +127,10 @@ function AccountEditorDialog({
     for (const field of fields) {
       const key = field.key;
       const draft = draftValues[key] ?? "";
-      const previous = initialStatus[key];
-      if (cleared[key]) {
+      if (cleared[key] === true) {
         payload[key] = "";
-      } else if (field.secret) {
-        if (draft !== "") payload[key] = draft;
-      } else {
-        const previousValue = previous?.set ? previous.value ?? "" : "";
-        if (draft !== previousValue) payload[key] = draft;
+      } else if (draft !== "" && draft !== initialStatus[key]?.value) {
+        payload[key] = draft;
       }
     }
     const targetWorkspace = workspace;
@@ -224,7 +229,7 @@ function AccountEditorDialog({
                       </Badge>
                     </span>
                   }
-                  hint={fieldHint(field, Boolean(account))}
+                  hint={settingHint(field, initialStatus[field.key], Boolean(account))}
                 >
                   <Input
                     type={field.secret ? "password" : "text"}
@@ -276,9 +281,7 @@ function AccountEditorDialog({
                         }));
                         setDraftValues((previous) => ({
                           ...previous,
-                          [field.key]: field.secret
-                            ? ""
-                            : initialStatus[field.key]?.value ?? "",
+                          [field.key]: initialStatus[field.key]?.value ?? "",
                         }));
                         return;
                       }

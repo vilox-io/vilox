@@ -1015,11 +1015,12 @@ export function AiTaskDrawer({
     setExpectations({});
     setCheckDecisions({});
     try {
-      const result = await caseApi.taskPlan(
-        workspace,
-        `当前用例：${path}\n\n${source}\n\n修改要求：${instruction.trim()}`,
-        selectedSession?.id,
-      );
+      const result = await caseApi.taskPlan(workspace, {
+        text: instruction.trim(),
+        casePath: path,
+        caseSource: source,
+        sessionId: selectedSession?.id,
+      });
       if (visit === taskVisit.current) setPlan(result);
     } catch (cause) {
       if (visit === taskVisit.current) setError(cause instanceof Error ? cause.message : "生成计划失败");

@@ -2,6 +2,7 @@ package publish
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"path"
@@ -14,24 +15,31 @@ import (
 
 var entryIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
-func PreviewPublish(ctx context.Context, config Config, input Input) (Preview, error) {
-	if err := validateInput(input); err != nil {
-		return Preview{}, err
-	}
-	if config.Repository == "" {
-		config.Repository = input.TargetSource.Repository
-	}
-	if config.Branch == "" {
-		config.Branch = input.TargetSource.Branch
-	}
+// BindTarget checks the credential destination before collecting the package,
+// which can itself require a catalog checkout.
+func BindTarget(ctx context.Context, config Config, source contracts.CatalogSource) (Target, error) {
+	config.Repository = source.Repository
+	config.Branch = source.Branch
 	prepared, err := prepareConfig(ctx, config)
 	if err != nil {
-		return Preview{}, err
+		return Target{}, err
 	}
 	client, err := newClient(prepared)
 	if err != nil {
+		return Target{}, err
+	}
+	return Target{workspaceID: config.WorkspaceID, source: source, client: client}, nil
+}
+
+func (t Target) PreviewPublish(ctx context.Context, input Input) (Preview, error) {
+	input, err := input.withTarget(t.source)
+	if err != nil {
 		return Preview{}, err
 	}
+	if err := validateInput(input, t.source); err != nil {
+		return Preview{}, err
+	}
+	client := *t.client
 	writer, err := client.currentUser(ctx)
 	if err != nil {
 		return Preview{}, err
@@ -40,7 +48,12 @@ func PreviewPublish(ctx context.Context, config Config, input Input) (Preview, e
 	if err != nil {
 		return Preview{}, err
 	}
-	branchName := strings.TrimSpace(prepared.Branch)
+	if writer.ID <= 0 || writer.Name == "" || project.ID <= 0 {
+		return Preview{}, errors.New("PUBLISH_GITLAB_RESPONSE_INVALID")
+	}
+	// A path can be reassigned. Pin all subsequent reads and writes to the resolved project.
+	client.projectPath = fmt.Sprint(project.ID)
+	branchName := t.source.Branch
 	if branchName == "" {
 		branchName = project.DefaultBranch
 	}
@@ -54,21 +67,29 @@ func PreviewPublish(ctx context.Context, config Config, input Input) (Preview, e
 		}
 		return Preview{}, err
 	}
+	if target.Commit.ID == "" || target.Name != branchName {
+		return Preview{}, errors.New("PUBLISH_BRANCH_BASELINE_INVALID")
+	}
 	protected, err := client.protectedBranches(ctx)
 	if err != nil {
 		return Preview{}, err
 	}
 	rule := findProtectedBranch(protected, branchName)
-	direct := target.CanPush && !input.ForceMergeRequest
+	direct := target.CanPush && t.source.Publish == "gitlab"
+	writeMode, commitBranch := "direct", branchName
+	if !direct {
+		writeMode = "merge-request"
+		commitBranch = "vilox/publish/" + string(input.Kind) + "/" + input.EntryID
+	}
 	sorted := sortedFiles(input.Files)
 	files := make([]File, 0, len(sorted))
-	previewFiles := make([]map[string]any, 0, len(sorted))
+	previewFiles := make([]contracts.PublishFile, 0, len(sorted))
 	for _, file := range sorted {
 		filePath, err := cleanPath(file.Path)
 		if err != nil {
 			return Preview{}, err
 		}
-		state, exists, err := currentFile(ctx, client, filePath, branchName)
+		state, exists, err := currentFile(ctx, &client, filePath, target.Commit.ID)
 		if err != nil {
 			return Preview{}, err
 		}
@@ -97,6 +118,9 @@ func PreviewPublish(ctx context.Context, config Config, input Input) (Preview, e
 		}
 		file.Path = filePath
 		if exists {
+			if state.LastCommitID == "" || state.Path != filePath {
+				return Preview{}, fmt.Errorf("PUBLISH_FILE_BASELINE_INVALID: %s", filePath)
+			}
 			file.lastCommitID = state.LastCommitID
 		}
 		change := string(file.Action)
@@ -107,14 +131,23 @@ func PreviewPublish(ctx context.Context, config Config, input Input) (Preview, e
 			change = "modify"
 		}
 		files = append(files, file)
-		previewFiles = append(previewFiles, map[string]any{"path": filePath, "change": change})
+		review := contracts.PublishFile{Path: filePath, Change: change, LastCommitID: file.lastCommitID}
+		if file.Action != ActionDelete {
+			review.ContentDigest = fmt.Sprintf("sha256:%x", sha256.Sum256(file.Content))
+		}
+		previewFiles = append(previewFiles, review)
 	}
 	rules := branchRules(rule, direct)
-	source := input.TargetSource
+	source := t.source
 	source.Branch = branchName
 	return Preview{
 		Contract: contracts.PublishPreview{
+			WorkspaceID:  t.workspaceID,
 			TargetSource: source,
+			ProjectID:    client.projectPath,
+			WriteMode:    writeMode,
+			CommitBranch: commitBranch,
+			BaseCommit:   target.Commit.ID,
 			Files:        previewFiles,
 			BranchRules:  rules,
 			Writer: map[string]any{
@@ -123,13 +156,13 @@ func PreviewPublish(ctx context.Context, config Config, input Input) (Preview, e
 				"email": writer.Email,
 			},
 		},
-		Files:    files,
-		Direct:   direct,
-		StartSHA: target.Commit.ID,
+		files:   files,
+		client:  &client,
+		message: commitMessage(input),
 	}, nil
 }
 
-func validateInput(input Input) error {
+func validateInput(input Input, source contracts.CatalogSource) error {
 	switch input.Kind {
 	case KindCase, KindResource, KindPlugin:
 	default:
@@ -141,10 +174,10 @@ func validateInput(input Input) error {
 	if !entryIDPattern.MatchString(input.EntryID) {
 		return errors.New("PUBLISH_ENTRY_ID_INVALID")
 	}
-	if input.TargetSource.Kind != string(input.Kind) {
+	if source.Kind != string(input.Kind) {
 		return errors.New("PUBLISH_TARGET_KIND_INVALID")
 	}
-	manifestPath, err := cleanPath(input.TargetSource.ManifestPath)
+	manifestPath, err := cleanPath(source.ManifestPath)
 	if err != nil {
 		return err
 	}

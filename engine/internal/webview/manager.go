@@ -133,7 +133,7 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 			value.mu.Unlock()
 			return value, nil
 		}
-		err := m.closeBrowser(value)
+		err := m.closeBrowser(ctx, value)
 		if err == nil {
 			m.forgetClosedBrowser(value)
 		}
@@ -283,13 +283,7 @@ func (m *Manager) bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 			// A fresh top-level bind supersedes the older bindings sharing this
 			// debugger connection: their document/root objects are replaced by
 			// the new document below and must not accept later input.
-			m.mu.Lock()
-			for id, entry := range m.bindings {
-				if entry.owner == browser && entry.pageKey == pageKey {
-					delete(m.bindings, id)
-				}
-			}
-			m.mu.Unlock()
+			m.dropBindings(ctx, browser, pageKey)
 		}
 		if page == nil {
 			// The inventory supplies the private protocol descriptor for this
@@ -365,7 +359,7 @@ func callParams(entry *boundContext, function string, args []any, byValue bool) 
 func objectArg(id string) map[string]any { return map[string]any{"objectId": id} }
 func valueArg(value any) map[string]any  { return map[string]any{"value": value} }
 
-func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request InspectRequest) (Inspection, error) {
+func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request InspectRequest) (inspection Inspection, err error) {
 	if err := m.validate(s, d, anchor); err != nil {
 		return Inspection{}, err
 	}
@@ -383,6 +377,9 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	if entry.owner.closed {
 		return Inspection{}, errors.New("WEBVIEW_OWNER_CLOSED")
 	}
+	if entry.captures == nil {
+		return Inspection{}, errors.New("WEBVIEW_CONTEXT_STALE_OR_OUT_OF_SCOPE")
+	}
 	config := map[string]any{"url": entry.documentURL, "rootPath": entry.localRoots, "selector": request.Selector}
 	raw, err := entry.page.Call(ctx, "Runtime.callFunctionOn", callParams(entry, inspectFunction, []any{objectArg(entry.rootObject), valueArg(config)}, false), false)
 	if err != nil {
@@ -392,6 +389,11 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	if err != nil {
 		return Inspection{}, err
 	}
+	defer func() {
+		if err != nil {
+			entry.releaseObject(ctx, object)
+		}
+	}()
 	raw, err = entry.page.Call(ctx, "Runtime.callFunctionOn", map[string]any{"objectId": object, "functionDeclaration": snapshotFunction, "returnByValue": true}, false)
 	if err != nil {
 		return Inspection{}, err
@@ -405,18 +407,25 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 		return Inspection{}, errors.New("WEBVIEW_INSPECTION_INVALID")
 	}
 	for index := range snapshot.Elements {
-		visible, _, err := projectFramePoint(ctx, entry.frames, snapshot.Elements[index].Bounds)
+		element := &snapshot.Elements[index]
+		// The debugger response crosses a process boundary. Never retain
+		// protected content in the capture cache, evidence, or Worker reply.
+		if element.Protected {
+			element.Value, element.ValueAvailable = nil, false
+			element.Text, element.TextComplete = "", false
+		}
+		visible, _, err := projectFramePoint(ctx, entry.frames, element.Bounds)
 		if err != nil {
 			return Inspection{}, err
 		}
-		snapshot.Elements[index].Visible = snapshot.Elements[index].Visible && visible
+		element.Visible = element.Visible && visible
 	}
 	if err := m.validate(s, d, anchor); err != nil {
 		return Inspection{}, err
 	}
 	binding := entry.binding
 	binding.NativeAnchorID = anchor.AnchorID
-	inspection := Inspection{Binding: binding, CaptureID: store.ID("dom"), Complete: snapshot.Complete, Total: int64(snapshot.Total), Elements: snapshot.Elements}
+	inspection = Inspection{Binding: binding, CaptureID: store.ID("dom"), Complete: snapshot.Complete, Total: int64(snapshot.Total), Elements: snapshot.Elements}
 	for index := range inspection.Elements {
 		inspection.Elements[index].NodeID = fmt.Sprintf("%s:%d", inspection.CaptureID, index)
 	}
@@ -430,6 +439,7 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	}
 	inspection.EvidenceRef = item.EvidenceID
 	if err := contracts.Validate("WebInspection", inspection); err != nil {
+		m.evidence.Delete(item.EvidenceID)
 		return Inspection{}, errors.New("WEBVIEW_INSPECTION_CONTRACT_INVALID")
 	}
 	entry.order = append(entry.order, inspection.CaptureID)
@@ -438,7 +448,8 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 		entry.order = entry.order[1:]
 		value := entry.captures[old]
 		delete(entry.captures, old)
-		_, _ = entry.page.Call(ctx, "Runtime.releaseObject", map[string]any{"objectId": value.objectID}, false)
+		m.evidence.Delete(value.inspection.EvidenceRef)
+		entry.releaseObject(ctx, value.objectID)
 	}
 	entry.captures[inspection.CaptureID] = captured{inspection: inspection, selector: request.Selector, objectID: object, inputStateHash: anchor.InputStateHash}
 	return inspection, nil
@@ -605,7 +616,7 @@ func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device strin
 	var failures []error
 	for _, browser := range browsers {
 		browser.mu.Lock()
-		if err := m.closeBrowser(browser); err != nil {
+		if err := m.closeBrowser(ctx, browser); err != nil {
 			failures = append(failures, err)
 		} else {
 			m.forgetClosedBrowser(browser)
@@ -613,11 +624,6 @@ func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device strin
 		browser.mu.Unlock()
 	}
 	m.mu.Lock()
-	for id, binding := range m.bindings {
-		if binding.scope.WorkspaceID == workspace && binding.scope.OwnerID == owner && (device == "" || binding.binding.DeviceID == device) {
-			delete(m.bindings, id)
-		}
-	}
 	if len(failures) == 0 {
 		delete(m.closed, key)
 	}

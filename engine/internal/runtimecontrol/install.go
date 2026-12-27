@@ -22,7 +22,10 @@ type Installed struct {
 	InstallationID string `json:"installationId"`
 }
 
-func (p Paths) publishInstalled(installed Installed) (Installed, error) {
+func (p Paths) publishInstalled(ctx context.Context, installed Installed) (Installed, error) {
+	if err := ctx.Err(); err != nil {
+		return Installed{}, err
+	}
 	return installed, p.Write("active", installed)
 }
 
@@ -34,12 +37,8 @@ func (p Paths) publishInstalled(installed Installed) (Installed, error) {
 // is a separate operator action; the managed runtime is published even when
 // no Engine runs afterwards.
 func (p Paths) Install(ctx context.Context, source string) (Installed, error) {
-	lock, err := p.Lock(ctx, "bootstrap", true)
-	if err != nil {
-		return Installed{}, err
-	}
-	defer lock.Close()
-	return p.install(ctx, source, true)
+	installed, _, err := p.install(ctx, source, true, nil)
+	return installed, err
 }
 
 // InstallUpdate publishes a verified update payload beside a running Engine.
@@ -49,56 +48,64 @@ func (p Paths) Install(ctx context.Context, source string) (Installed, error) {
 // whether the Engine restarts into the new build is the update state
 // machine's decision — never the installer's. Every payload validation
 // (payload.Load, preserveSigningIdentity, fsync chain, atomic rename) is
-// identical to Install's.
-func (p Paths) InstallUpdate(ctx context.Context, source string) (Installed, error) {
-	lock, err := p.Lock(ctx, "bootstrap", true)
-	if err != nil {
-		return Installed{}, err
-	}
-	defer lock.Close()
-	return p.install(ctx, source, false)
+// identical to Install's. A feed supplies its version ordering. A nil
+// comparator selects an explicit local runtime, including an older one.
+// The second result reports that the active runtime was already current.
+func (p Paths) InstallUpdate(ctx context.Context, source string, newer func(candidate, active string) bool) (Installed, bool, error) {
+	return p.install(ctx, source, false, newer)
 }
 
-// The caller holds bootstrap throughout selection and publication. An
-// unchanged build is republished in place; a different build is only copied
-// when no Engine owns the state directory.
-func (p Paths) install(ctx context.Context, source string, requireStopped bool) (Installed, error) {
-	var zero Installed
-	source, err := filepath.Abs(source)
+func (p Paths) install(ctx context.Context, source string, requireStopped bool, newer func(candidate, active string) bool) (Installed, bool, error) {
+	lock, err := p.Lock(ctx, "bootstrap", true)
 	if err != nil {
-		return zero, err
+		return Installed{}, false, err
+	}
+	defer lock.Close()
+	source, err = filepath.Abs(source)
+	if err != nil {
+		return Installed{}, false, err
 	}
 	if err = localDirectory(source); err != nil {
-		return zero, err
+		return Installed{}, false, err
 	}
 	manifest, err := payload.Load(filepath.Join(source, "manifest.json"))
 	if err != nil {
-		return zero, err
+		return Installed{}, false, err
 	}
 	var active Installed
-	reuse := false
-	previousExecutables := []string{filepath.Join(p.Root, "Vilox Engine")}
 	if readErr := p.Read("active", &active); readErr == nil {
 		expected := filepath.Join(p.Root, "versions", active.Version+"-"+active.InstallationID, "manifest.json")
 		if active.InstallationID == "" || active.Manifest != expected {
-			return zero, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
+			return Installed{}, false, errors.New("RUNTIME_INSTALLED_IDENTITY_INVALID")
 		}
-		if active.BuildID == manifest.BuildID && active.Version == manifest.Version {
-			if _, err := payload.Load(active.Manifest); err != nil {
-				return zero, err
-			}
-			reuse = true
+		// A different CLI may have selected a newer build during the download.
+		if newer != nil && !newer(manifest.Version, active.Version) {
+			return active, true, nil
 		}
-		previousExecutables = append(previousExecutables, filepath.Join(filepath.Dir(active.Manifest), "bin", "vilox-engine"))
 	} else if !os.IsNotExist(readErr) {
-		return zero, readErr
+		return Installed{}, false, readErr
 	}
-	if reuse {
+	installed, err := p.installLocked(ctx, source, manifest, active, requireStopped)
+	return installed, false, err
+}
+
+// The caller holds bootstrap throughout selection and publication.
+func (p Paths) installLocked(ctx context.Context, source string, manifest payload.Manifest, active Installed, requireStopped bool) (Installed, error) {
+	var zero Installed
+	var err error
+	previousExecutables := []string{filepath.Join(p.Root, "Vilox Engine")}
+	if active.Manifest != "" {
+		previousExecutables = append(previousExecutables, filepath.Join(filepath.Dir(active.Manifest), "bin", "vilox-engine"))
+	}
+	if active.BuildID == manifest.BuildID && active.Version == manifest.Version {
+		if _, err = payload.Load(active.Manifest); err != nil {
+			return zero, err
+		}
 		base := filepath.Dir(active.Manifest)
 		if err = preserveSigningIdentity(ctx, []string{filepath.Join(base, "bin", "vilox-engine"), filepath.Join(base, "bin", "vilox")}, previousExecutables...); err != nil {
 			return zero, err
 		}
-		return p.publishInstalled(active)
+		return p.publishInstalled(ctx, active)
 	}
 	if requireStopped {
 		// The engine lock is the liveness fact: a running Engine holds it
@@ -124,7 +131,7 @@ func (p Paths) install(ctx context.Context, source string, requireStopped bool) 
 			return zero, err
 		}
 		installed := Installed{Manifest: filepath.Join(source, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
-		return p.publishInstalled(installed)
+		return p.publishInstalled(ctx, installed)
 	}
 	versions := filepath.Join(p.Root, "versions")
 	if err = os.MkdirAll(versions, 0700); err != nil {
@@ -172,6 +179,9 @@ func (p Paths) install(ctx context.Context, source string, requireStopped bool) 
 		return zero, err
 	}
 	destination := filepath.Join(versions, manifest.Version+"-"+manifest.InstallationID)
+	if err = ctx.Err(); err != nil {
+		return zero, err
+	}
 	if err = os.Rename(staging, destination); err != nil {
 		return zero, err
 	}
@@ -184,7 +194,7 @@ func (p Paths) install(ctx context.Context, source string, requireStopped bool) 
 	}
 	installed := Installed{Manifest: filepath.Join(destination, "manifest.json"), Version: manifest.Version, BuildID: manifest.BuildID, InstallationID: manifest.InstallationID}
 	warmSecurityValidation(destination)
-	return p.publishInstalled(installed)
+	return p.publishInstalled(ctx, installed)
 }
 
 // macOS verifies an adhoc-signed binary synchronously on its first execution:

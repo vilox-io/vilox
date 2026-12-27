@@ -53,15 +53,37 @@ func (s *workspaceCatalog) workspaceCatalogInput(ctx context.Context, workspace 
 	return manager.ResolveDependencies(ctx, workspace, readSource, requested, applying)
 }
 
-func requestedCatalogPlan(params map[string]any) (contracts.CatalogPlan, error) {
-	if raw := params["plan"]; raw != nil {
-		return decodeParams[contracts.CatalogPlan](raw)
+// A remote commit and a workspace selection cannot be committed atomically.
+// Require separate plans before dependency resolution or mount preparation.
+func requestedCatalogPlan(params map[string]any) (contracts.CatalogPlan, bool, error) {
+	raw, applying := params["plan"]
+	if !applying {
+		raw = params
 	}
-	return decodeParams[contracts.CatalogPlan](params)
+	plan, err := decodeParams[contracts.CatalogPlan](raw)
+	if err != nil {
+		return contracts.CatalogPlan{}, false, err
+	}
+	for _, item := range plan.Items {
+		if item.Action != "publish" {
+			continue
+		}
+		if len(plan.Items) != 1 || len(plan.Bindings) != 0 {
+			return contracts.CatalogPlan{}, false, errors.New("PUBLISH_SEPARATE_PLAN_REQUIRED")
+		}
+		if applying && plan.PublishPreview.TargetSource.SourceID == "" {
+			return contracts.CatalogPlan{}, false, errors.New("PUBLISH_PREVIEW_REQUIRED")
+		}
+		return plan, true, nil
+	}
+	if plan.PublishPreview.TargetSource.SourceID != "" || params["publishLocalPath"] != nil || params["publishTargetSourceId"] != nil {
+		return contracts.CatalogPlan{}, false, errors.New("PUBLISH_ACTION_REQUIRED")
+	}
+	return plan, false, nil
 }
 
 func (s *workspaceCatalog) catalogPlan(ctx context.Context, r contracts.APIRequest) (any, error) {
-	requested, err := requestedCatalogPlan(r.Params)
+	requested, publishing, err := requestedCatalogPlan(r.Params)
 	if err != nil {
 		return nil, err
 	}
@@ -84,32 +106,26 @@ func (s *workspaceCatalog) catalogPlan(ctx context.Context, r contracts.APIReque
 	if err != nil {
 		return nil, err
 	}
-	if hasPublishAction(requested.Items) {
-		publishInput, found, err := s.catalogPublishInput(ctx, r.WorkspaceID, requested, r.Params)
+	if publishing {
+		preview, err := s.publishPreview(ctx, r.WorkspaceID, plan.Items[0].Entry,
+			str(r.Params, "publishTargetSourceId"), str(r.Params, "publishLocalPath"), nil)
 		if err != nil {
 			return nil, err
 		}
-		if !found {
-			return nil, errors.New("PUBLISH_SOURCE_NOT_FOUND")
-		}
-		plan.PublishPreview, err = PreviewPublishInput(ctx, s, r.WorkspaceID, publishInput)
-		if err != nil {
-			return nil, err
-		}
+		plan.PublishPreview = preview.Contract
 	}
 	return plan, nil
 }
 
 func (s *workspaceCatalog) catalogApply(ctx context.Context, r contracts.APIRequest) (any, error) {
-	requested, err := requestedCatalogPlan(r.Params)
+	requested, publishing, err := requestedCatalogPlan(r.Params)
 	if err != nil {
 		return nil, err
+	}
+	if publishing {
+		return s.applyPublish(ctx, r.WorkspaceID, requested)
 	}
 	input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, &requested, true)
-	if err != nil {
-		return nil, err
-	}
-	publishInput, publish, err := s.catalogPublishInput(ctx, r.WorkspaceID, requested, r.Params)
 	if err != nil {
 		return nil, err
 	}
@@ -148,20 +164,5 @@ func (s *workspaceCatalog) catalogApply(ctx context.Context, r contracts.APIRequ
 		return nil, err
 	}
 	_ = s.Store.Append(context.WithoutCancel(ctx), r.WorkspaceID, "plugin.inventory.changed", "", nil)
-	var publishResult *contracts.PublishResult
-	if publish {
-		publishResult, err = ApplyPublishInput(ctx, s, r.WorkspaceID, publishInput)
-		if err != nil {
-			return nil, err
-		}
-		plan.PublishPreview = requested.PublishPreview
-		s.sources.mu.Lock()
-		delete(s.sources.batches, requested.PublishPreview.TargetSource.SourceID)
-		s.sources.mu.Unlock()
-	}
-	result := map[string]any{"plan": plan}
-	if publishResult != nil {
-		result["publishResult"] = publishResult
-	}
-	return result, nil
+	return map[string]any{"plan": plan}, nil
 }

@@ -204,74 +204,18 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		}
 		return map[string]any{"workspaceId": target}, nil
 	case "workspace.update":
-		s.mutation.Lock()
-		defer s.mutation.Unlock()
 		target := str(x, "workspaceId")
 		if target == "" {
 			target = ws
 		}
-		w, e := s.storedWorkspace(ctx, target)
-		if e != nil {
-			return nil, e
-		}
-		labWorkspace := isLabWorkspace(w)
-		var labEntries map[string]labInstalledPlatform
-		labVersion := ""
-		if labWorkspace {
-			state, err := s.loadLabWorkspaceState(ctx, p, target)
-			if err != nil {
-				return nil, err
-			}
-			if err := validateLabWorkspaceUpdate(x, state.record.Platforms); err != nil {
-				return nil, err
-			}
-			labEntries = state.record.Platforms
-			labVersion = state.record.Version
-		}
-		if x["name"] != nil {
-			w.Name = str(x, "name")
-		}
-		if x["appId"] != nil {
-			w.AppID = str(x, "appId")
-		}
-		if x["applications"] != nil {
-			w.Applications, e = decodeParams[[]contracts.Application](x["applications"])
-			if e != nil {
-				return nil, e
-			}
-		}
-		if x["apps"] != nil {
-			w.Apps, e = decodeParams[map[string]string](x["apps"])
-			if e != nil {
-				return nil, e
-			}
-		}
-		environmentChanged := false
-		if raw, exists := x["environment"]; exists {
-			value, err := decodeParams[contracts.NetworkEnvironment](raw)
-			if err != nil {
-				return nil, err
-			}
-			w.NetworkEnvironment = &value
-			w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{}
-			environmentChanged = true
-		}
-		if labWorkspace {
-			w, _ = projectLabWorkspace(w, labEntries, labVersion)
-		} else {
-			w.ExampleVersion = ""
-		}
-		if w.Policy["dataScope"] != nil && (x["appId"] != nil || x["applications"] != nil) {
-			setScopeEntries(&w, remainingScopes(w, ""))
-		}
-		if err := validateWorkspace(w); err != nil {
+		w, err := s.mutateWorkspace(ctx, target, func(w *contracts.Workspace) error {
+			return s.applyWorkspaceUpdate(ctx, p, w, x)
+		})
+		if err != nil {
 			return nil, err
 		}
-		if err := s.Store.Put(ctx, "workspace", target, target, w); err != nil {
-			return nil, err
-		}
-		if environmentChanged {
-			if _, err := s.Net.ApplyEnvironment(ctx, target); err != nil {
+		if x["environment"] != nil {
+			if err := s.Net.ReloadScene(target); err != nil {
 				return nil, err
 			}
 		}
@@ -283,12 +227,131 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		if !p.IsOperator() {
 			return nil, errors.New("HUMAN_REQUIRED")
 		}
-		s.mutation.Lock()
-		defer s.mutation.Unlock()
-		return s.setWorkspaceDataScope(ctx, x, ws)
+		w, err := s.mutateWorkspace(ctx, ws, func(w *contracts.Workspace) error {
+			return setWorkspaceDataScope(w, x)
+		})
+		if err != nil {
+			return nil, err
+		}
+		return withAutomationScopes(projectWorkspaceExampleVersion(w)), nil
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
+}
+
+// Mutations start from the current row, never from a plugin or UI snapshot.
+// Extension selection also writes this row outside mutation, so condition the
+// update on the store revision just read, as the selection writer does.
+func (s *Server) mutateWorkspace(ctx context.Context, id string, change func(*contracts.Workspace) error) (contracts.Workspace, error) {
+	s.mutation.Lock()
+	defer s.mutation.Unlock()
+	var w contracts.Workspace
+	revision, err := s.Store.GetInWorkspace(ctx, "workspace", id, id, &w)
+	if err != nil {
+		return contracts.Workspace{}, err
+	}
+	if err := change(&w); err != nil {
+		return contracts.Workspace{}, err
+	}
+	if err := validateWorkspace(w); err != nil {
+		return contracts.Workspace{}, err
+	}
+	err = s.Store.Batch(ctx, []store.Doc{{
+		Kind: "workspace", ID: id, Workspace: id, Value: w, Expected: &revision,
+	}}, "workspace.updated", id, nil)
+	if errors.Is(err, store.ErrConflict) {
+		return contracts.Workspace{}, errors.New("WORKSPACE_CHANGED")
+	}
+	return w, err
+}
+
+func (s *Server) applyWorkspaceUpdate(ctx context.Context, p authz.Principal, w *contracts.Workspace, x map[string]any) error {
+	if x["applications"] != nil {
+		return errors.New("APPLICATION_CHANGE_REQUIRED: use applicationChange.before and after")
+	}
+	if raw := x["expectedPrimary"]; raw != nil {
+		before, err := decodeParams[contracts.Application](raw)
+		if err != nil {
+			return err
+		}
+		if before.ID != w.AppID || before.Name != w.Name || !maps.Equal(before.Targets, w.Apps) {
+			return errors.New("APPLICATION_CHANGED")
+		}
+	}
+	if x["name"] != nil {
+		w.Name = str(x, "name")
+	}
+	if x["appId"] != nil {
+		w.AppID = str(x, "appId")
+	}
+	if raw := x["apps"]; raw != nil {
+		apps, err := decodeParams[map[string]string](raw)
+		if err != nil {
+			return err
+		}
+		w.Apps = apps
+	}
+	if raw := x["applicationChange"]; raw != nil {
+		if err := changeAdditionalApplication(w, raw); err != nil {
+			return err
+		}
+	}
+	if raw := x["environment"]; raw != nil {
+		value, err := decodeParams[contracts.NetworkEnvironment](raw)
+		if err != nil {
+			return err
+		}
+		w.NetworkEnvironment = &value
+		w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{}
+	}
+	if isLabWorkspace(*w) {
+		state, err := s.loadLabWorkspaceState(ctx, p, w.WorkspaceID)
+		if err != nil {
+			return err
+		}
+		if err := validateLabWorkspaceUpdate(x, state.record.Platforms); err != nil {
+			return err
+		}
+		*w, _ = projectLabWorkspace(*w, state.record.Platforms, state.record.Version)
+	} else {
+		w.ExampleVersion = ""
+	}
+	if w.Policy["dataScope"] != nil && (x["appId"] != nil || x["applicationChange"] != nil) {
+		setScopeEntries(w, remainingScopes(*w, ""))
+	}
+	return nil
+}
+
+func changeAdditionalApplication(w *contracts.Workspace, raw any) error {
+	change, err := decodeParams[struct {
+		Before *contracts.Application
+		After  *contracts.Application
+	}](raw)
+	if err != nil {
+		return err
+	}
+	if change.Before == nil {
+		if change.After == nil {
+			return errors.New("APPLICATION_CHANGE_REQUIRED")
+		}
+		w.Applications = append(w.Applications, *change.After)
+		return nil
+	}
+	index := slices.IndexFunc(w.Applications, func(app contracts.Application) bool {
+		return app.ID == change.Before.ID
+	})
+	if index < 0 {
+		return fmt.Errorf("APPLICATION_NOT_FOUND: %s", change.Before.ID)
+	}
+	if !reflect.DeepEqual(w.Applications[index], *change.Before) {
+		return fmt.Errorf("APPLICATION_CHANGED: %s", change.Before.ID)
+	}
+	if change.After == nil {
+		w.Applications = slices.Delete(w.Applications, index, index+1)
+	} else {
+		w.Applications[index] = *change.After
+	}
+	return nil
 }
 
 // workspaceDataScopeEntry is one operator-declared resettable test scope.
@@ -304,56 +367,60 @@ type workspaceDataScopeEntry struct {
 
 // Change one application without renewing another application's stale scope.
 // CLI callers can also explicitly replace or clear the entire selection.
-func (s *Server) setWorkspaceDataScope(ctx context.Context, x map[string]any, ws string) (any, error) {
+func setWorkspaceDataScope(w *contracts.Workspace, x map[string]any) error {
+	invalid := errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID")
 	if len(x) != 1 {
-		return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: choose application, appIds or clear")
-	}
-	w, err := s.workspace(ctx, ws)
-	if err != nil {
-		return nil, err
+		return invalid
 	}
 	var entries []any
-	var declare []string
+	var reviewed []map[string]any
 	switch {
 	case x["application"] != nil:
-		change, ok := x["application"].(map[string]any)
+		change := object(x, "application")
 		id := str(change, "appId")
-		enabled, hasFlag := change["enabled"].(bool)
-		if !ok || len(change) != 2 || id == "" || !hasFlag {
-			return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID")
+		enabled, ok := change["enabled"].(bool)
+		if id == "" || !ok || (!enabled && len(change) != 2) || (enabled && len(change) != 3) {
+			return invalid
 		}
-		entries = remainingScopes(w, id)
+		entries = remainingScopes(*w, id)
 		if enabled {
-			declare = []string{id}
+			reviewed = append(reviewed, change)
 		}
-	case x["appIds"] != nil:
-		declare, err = decodeParams[[]string](x["appIds"])
-		if err != nil || len(declare) == 0 {
-			return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID: appIds must be a non-empty string array")
+	case x["applications"] != nil:
+		var err error
+		reviewed, err = decodeParams[[]map[string]any](x["applications"])
+		if err != nil || len(reviewed) == 0 {
+			return invalid
+		}
+		for _, item := range reviewed {
+			if len(item) != 2 {
+				return invalid
+			}
 		}
 	case x["clear"] == true:
 	default:
-		return nil, errors.New("WORKSPACE_DATA_SCOPE_PARAMS_INVALID")
+		return invalid
 	}
-	for _, appID := range declare {
-		entry, found := workspaceDataScopeSnapshot(w, appID)
+	for _, item := range reviewed {
+		appID, fingerprint := str(item, "appId"), str(item, "fingerprint")
+		if appID == "" || fingerprint == "" {
+			return invalid
+		}
+		entry, found := workspaceDataScopeSnapshot(*w, appID)
 		if !found {
-			return nil, fmt.Errorf("APPLICATION_NOT_FOUND: application %q is not configured in this workspace", appID)
+			return fmt.Errorf("APPLICATION_NOT_FOUND: application %q is not configured in this workspace", appID)
+		}
+		if dataScopeFingerprint(entry) != fingerprint {
+			return fmt.Errorf("WORKSPACE_DATA_SCOPE_CHANGED: %s", appID)
 		}
 		stored, err := decodeParams[map[string]any](entry)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		entries = append(entries, stored)
 	}
-	setScopeEntries(&w, entries)
-	if err := validateWorkspace(w); err != nil {
-		return nil, err
-	}
-	if err := s.Store.Put(ctx, "workspace", w.WorkspaceID, w.WorkspaceID, w); err != nil {
-		return nil, err
-	}
-	return withAutomationScopes(w), nil
+	setScopeEntries(w, entries)
+	return nil
 }
 
 func setScopeEntries(w *contracts.Workspace, entries []any) {
@@ -389,16 +456,29 @@ func withAutomationScopes(w contracts.Workspace) contracts.Workspace {
 	w.AutomationScopes = nil
 	scope, _ := w.Policy["dataScope"].(map[string]any)
 	entries, _ := scope["resettableTest"].([]any)
+	declared := make(map[string]workspaceDataScopeEntry, len(entries))
 	for _, raw := range entries {
-		entry, err := decodeWorkspaceDataScopeEntry(raw)
-		if err != nil {
-			continue
+		if entry, err := decodeWorkspaceDataScopeEntry(raw); err == nil {
+			declared[entry.AppID] = entry
 		}
-		status := "stale"
-		if current, found := workspaceDataScopeSnapshot(w, entry.AppID); found && dataScopeEntriesEqual(entry, current) {
-			status = "active"
+	}
+	project := func(id string) {
+		current, found := workspaceDataScopeSnapshot(w, id)
+		if !found {
+			return
 		}
-		w.AutomationScopes = append(w.AutomationScopes, contracts.AutomationScope{AppID: entry.AppID, Status: status})
+		scope := contracts.AutomationScope{AppID: id, Fingerprint: dataScopeFingerprint(current)}
+		if entry, ok := declared[id]; ok {
+			scope.Status = "stale"
+			if dataScopeEntriesEqual(entry, current) {
+				scope.Status = "active"
+			}
+		}
+		w.AutomationScopes = append(w.AutomationScopes, scope)
+	}
+	project(w.AppID)
+	for _, app := range w.Applications {
+		project(app.ID)
 	}
 	return w
 }
