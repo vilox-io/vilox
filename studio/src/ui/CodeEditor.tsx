@@ -2,16 +2,16 @@ import { basicSetup } from "codemirror";
 import { json } from "@codemirror/lang-json";
 import { foldEffect, HighlightStyle, syntaxHighlighting, syntaxTree, unfoldAll } from "@codemirror/language";
 import { Diagnostic, linter, lintGutter } from "@codemirror/lint";
-import { Compartment, EditorState, Prec, StateEffect, StateField, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, keymap, type DecorationSet } from "@codemirror/view";
+import {
+  closeSearchPanel, findNext, findPrevious, getSearchQuery, openSearchPanel,
+  search, SearchQuery, setSearchQuery,
+} from "@codemirror/search";
+import { Compartment, EditorState, Prec, type Extension } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
+import { createPortal } from "react-dom";
 import { tags } from "@lezer/highlight";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ChevronsDownUp, Search, X } from "lucide-react";
-
-interface SearchResult {
-  from: number;
-  to: number;
-}
 
 const jsonHighlight = HighlightStyle.define([
   { tag: tags.propertyName, class: "cm-json-property" },
@@ -22,22 +22,31 @@ const jsonHighlight = HighlightStyle.define([
   { tag: tags.invalid, class: "cm-json-invalid" },
 ]);
 
-const setSearchMarks = StateEffect.define<readonly SearchResult[]>();
-const searchMarks = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    let next = value.map(transaction.changes);
-    for (const effect of transaction.effects) {
-      if (!effect.is(setSearchMarks)) continue;
-      next = Decoration.set(
-        effect.value.map((match) => Decoration.mark({ class: "cm-code-search" }).range(match.from, match.to)),
-        true,
-      );
+function searchStatus(state: EditorState) {
+  const query = getSearchQuery(state);
+  let index = 0;
+  let total = 0;
+  if (query.valid) {
+    const cursor = query.getCursor(state);
+    const selection = state.selection.main;
+    for (let match = cursor.next(); !match.done; match = cursor.next()) {
+      total++;
+      if (match.value.from === selection.from && match.value.to === selection.to) index = total;
     }
-    return next;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
+  }
+  return { text: query.search, index, total };
+}
+
+function changeSearch(editor: EditorView, text: string) {
+  const query = new SearchQuery({ search: text, literal: true });
+  const first = query.valid ? query.getCursor(editor.state).next() : null;
+  const match = first && !first.done ? first.value : null;
+  editor.dispatch({
+    effects: setSearchQuery.of(query),
+    selection: match ? { anchor: match.from, head: match.to } : undefined,
+    scrollIntoView: !!match,
+  });
+}
 
 function escapePointer(segment: string) {
   return segment.replace(/~/g, "~0").replace(/\//g, "~1");
@@ -173,6 +182,9 @@ export function CodeEditor({
   readOnly = false,
   jsonLanguage = true,
   ariaLabel,
+  id,
+  "aria-describedby": describedBy,
+  "aria-invalid": invalid,
   minHeight = 180,
   className = "",
 }: {
@@ -185,74 +197,32 @@ export function CodeEditor({
   readOnly?: boolean;
   jsonLanguage?: boolean;
   ariaLabel: string;
+  id?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean | "true" | "false";
   minHeight?: number;
   className?: string;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const readOnlyCompartment = useRef(new Compartment());
+  const contentCompartment = useRef(new Compartment());
+  const contentOptions = useMemo(() => [
+    EditorState.readOnly.of(readOnly),
+    EditorView.editable.of(!readOnly),
+    EditorView.contentAttributes.of({
+      "aria-label": ariaLabel,
+      ...(id && { id }),
+      ...(describedBy && { "aria-describedby": describedBy }),
+      ...(invalid !== undefined && { "aria-invalid": String(invalid) }),
+    }),
+  ], [readOnly, ariaLabel, id, describedBy, invalid]);
   const callbacks = useRef({ onChange, onBlur, onPointer, onSave, onComposition });
   callbacks.current = { onChange, onBlur, onPointer, onSave, onComposition };
   const editing = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  const matching = useRef<SearchResult[]>([]);
-  const activeMatch = useRef(-1);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [searchState, setSearchState] = useState({ index: 0, total: 0 });
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const [searchState, setSearchState] = useState({ text: "", index: 0, total: 0 });
   const [foldDepth, setFoldDepth] = useState("2");
-
-  function moveToMatch(index: number) {
-    const editor = view.current;
-    const matches = matching.current;
-    if (!editor || !matches.length) {
-      setSearchState({ index: 0, total: 0 });
-      return;
-    }
-    const bounded = (index + matches.length) % matches.length;
-    activeMatch.current = bounded;
-    const match = matches[bounded];
-    editor.dispatch({
-      selection: { anchor: match.from, head: match.to },
-      effects: EditorView.scrollIntoView(match.from, { y: "center" }),
-    });
-    setSearchState({ index: bounded + 1, total: matches.length });
-  }
-
-  function runSearch(text: string, useSelection = false) {
-    const editor = view.current;
-    if (!editor) return;
-    const needle = text.trim().toLowerCase();
-    const source = editor.state.doc.toString();
-    if (!needle) {
-      matching.current = [];
-      activeMatch.current = -1;
-      editor.dispatch({ effects: setSearchMarks.of([]) });
-      setSearchState({ index: 0, total: 0 });
-      return;
-    }
-    const matches: SearchResult[] = [];
-    for (let at = 0; at <= source.length - needle.length;) {
-      const found = source.toLowerCase().indexOf(needle, at);
-      if (found < 0) break;
-      matches.push({ from: found, to: found + needle.length });
-      at = found + Math.max(needle.length, 1);
-    }
-    matching.current = matches;
-    editor.dispatch({ effects: setSearchMarks.of(matches) });
-    if (!matches.length) {
-      activeMatch.current = -1;
-      setSearchState({ index: 0, total: 0 });
-      return;
-    }
-    let index = 0;
-    if (useSelection) {
-      const head = editor.state.selection.main.head;
-      index = matches.findIndex((match) => match.from >= head);
-      if (index < 0) index = 0;
-    }
-    moveToMatch(index);
-  }
 
   useEffect(() => {
     if (!host.current) return;
@@ -261,11 +231,27 @@ export function CodeEditor({
       jsonLanguage ? json() : [],
       jsonLanguage ? syntaxHighlighting(jsonHighlight) : [],
       jsonLanguage ? [linter(jsonDiagnostics), lintGutter()] : [],
-      searchMarks,
-      readOnlyCompartment.current.of([
-        EditorState.readOnly.of(readOnly),
-        EditorView.editable.of(!readOnly),
-      ]),
+      search({
+        literal: true,
+        createPanel(editor) {
+          const dom = document.createElement("div");
+          return {
+            dom,
+            top: true,
+            mount() {
+              setPanel(dom);
+              setSearchState(searchStatus(editor.state));
+            },
+            update(update) {
+              if (update.docChanged || update.selectionSet || getSearchQuery(update.startState) !== getSearchQuery(update.state)) {
+                setSearchState(searchStatus(update.state));
+              }
+            },
+            destroy() { setPanel(null); },
+          };
+        },
+      }),
+      contentCompartment.current.of(contentOptions),
       EditorView.lineWrapping,
       EditorView.theme({
         "&": {
@@ -274,6 +260,7 @@ export function CodeEditor({
           fontSize: "12px",
           height: "100%",
         },
+        ".cm-panels-top": { borderBottom: "none" },
         ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.65" },
         ".cm-content": { padding: "8px 0", caretColor: "var(--accent)" },
         ".cm-line": { padding: "0 10px" },
@@ -291,43 +278,26 @@ export function CodeEditor({
       EditorView.updateListener.of((update) => {
         if (update.docChanged && editing.current) {
           callbacks.current.onChange?.(update.state.doc.toString());
-          if (query) runSearch(query);
         }
       }),
       EditorView.domEventHandlers({
         blur: () => { callbacks.current.onBlur?.(); },
         compositionstart: () => { callbacks.current.onComposition?.(true); },
         compositionend: () => { callbacks.current.onComposition?.(false); },
-        mousedown: (event) => {
-          if (!readOnly || !callbacks.current.onPointer) return;
-          const position = view.current?.posAtCoords({ x: event.clientX, y: event.clientY });
-          if (position === null || position === undefined) return;
-          const hit = valueAtPoint(view.current!.state, position);
+        mousedown: (event, editor) => {
+          if (!editor.state.readOnly || !callbacks.current.onPointer) return;
+          const position = editor.posAtCoords({ x: event.clientX, y: event.clientY });
+          if (position === null) return;
+          const hit = valueAtPoint(editor.state, position);
           if (hit) callbacks.current.onPointer(hit.pointer, hit.value);
         },
       }),
       Prec.high(keymap.of([
-        {
-          key: "Mod-f",
-          run: () => {
-            setSearchOpen(true);
-            requestAnimationFrame(() => searchRef.current?.select());
-            return true;
-          },
-        },
+        { key: "Escape", run: closeSearchPanel },
         {
           key: "Mod-s",
           run: () => {
             callbacks.current.onSave?.();
-            return true;
-          },
-        },
-        {
-          key: "Escape",
-          run: () => {
-            if (!searchOpen) return false;
-            setSearchOpen(false);
-            runSearch("");
             return true;
           },
         },
@@ -351,31 +321,44 @@ export function CodeEditor({
     editing.current = false;
     editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: value } });
     editing.current = true;
-    if (searchOpen && query) runSearch(query);
-  }, [value, searchOpen, query]);
+  }, [value]);
 
   useEffect(() => {
     const editor = view.current;
     if (!editor) return;
     editor.dispatch({
-      effects: readOnlyCompartment.current.reconfigure([
-        EditorState.readOnly.of(readOnly),
-        EditorView.editable.of(!readOnly),
-      ]),
+      effects: contentCompartment.current.reconfigure(contentOptions),
     });
-  }, [readOnly]);
+  }, [contentOptions]);
 
   useEffect(() => {
-    if (searchOpen) requestAnimationFrame(() => searchRef.current?.focus());
-  }, [searchOpen]);
+    if (panel) {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    }
+  }, [panel]);
 
-  function closeSearch() {
-    setSearchOpen(false);
-    runSearch("");
+  function toggleSearch() {
+    const editor = view.current;
+    if (!editor) return;
+    if (panel) {
+      closeSearchPanel(editor);
+      editor.focus();
+    } else openSearchPanel(editor);
+  }
+
+  function move(backwards: boolean) {
+    const editor = view.current;
+    if (editor && searchState.total) (backwards ? findPrevious : findNext)(editor);
   }
 
   return <div className={"ui-code-editor" + (readOnly ? " is-readonly" : "") + (className ? " " + className : "")}
-    style={{ minHeight }} data-code-editor>
+    style={{ minHeight }} data-code-editor
+    onKeyDown={event => {
+      if (!panel || event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      toggleSearch();
+    }}>
     <div className="code-editor-tools">
       <button type="button" className="code-editor-tool" title="全部折叠到第 1 层"
         onClick={() => view.current && foldToDepth(view.current, 1)}>
@@ -390,32 +373,32 @@ export function CodeEditor({
           {[1, 2, 3, 4, 5, 6].map((depth) => <option key={depth} value={depth}>{depth} 层</option>)}
         </select>
       </label>
-      <button type="button" className={"code-editor-tool" + (searchOpen ? " is-active" : "")} title="搜索（⌘F）"
-        onClick={() => setSearchOpen((open) => !open)}>
+      <button type="button" className={"code-editor-tool" + (panel ? " is-active" : "")} title="搜索（⌘F）"
+        onClick={toggleSearch}>
         <Search size={14} strokeWidth={1.75} /> 搜索
       </button>
       <span className="code-editor-spacer" />
       <span className="code-editor-mode">{readOnly ? "只读" : "可编辑"}</span>
     </div>
-    {searchOpen && <div className="code-editor-search" role="search">
+    {panel && createPortal(<div className="code-editor-search" role="search">
       <Search size={14} strokeWidth={1.75} />
-      <input ref={searchRef} value={query} placeholder="搜索正文"
-        onChange={(event) => { setQuery(event.target.value); runSearch(event.target.value); }}
+      <input ref={searchRef} main-field="true" value={searchState.text} placeholder="搜索正文"
+        onChange={(event) => { if (view.current) changeSearch(view.current, event.target.value); }}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
           if (event.key === "Enter") {
             event.preventDefault();
-            moveToMatch(activeMatch.current + (event.shiftKey ? -1 : 1));
-          } else if (event.key === "Escape") {
-            event.preventDefault();
-            closeSearch();
+            move(event.shiftKey);
           }
         }} />
-      <span className="code-editor-count">{searchState.total ? `${searchState.index} / ${searchState.total}` : "无结果"}</span>
-      <button type="button" className="code-editor-tool" aria-label="上一个结果" onClick={() => moveToMatch(activeMatch.current - 1)}><ChevronUp size={14} strokeWidth={1.75} /></button>
-      <button type="button" className="code-editor-tool" aria-label="下一个结果" onClick={() => moveToMatch(activeMatch.current + 1)}><ChevronDown size={14} strokeWidth={1.75} /></button>
-      <button type="button" className="code-editor-tool" aria-label="关闭搜索" onClick={closeSearch}><X size={14} strokeWidth={1.75} /></button>
-    </div>}
-    <div className="code-editor-host" ref={host} aria-label={ariaLabel} />
+      <span className="code-editor-count">
+        {searchState.index ? `${searchState.index} / ${searchState.total}` : searchState.total ? `共 ${searchState.total} 项` : "无结果"}
+      </span>
+      <button type="button" className="code-editor-tool" aria-label="上一个结果" onClick={() => move(true)}><ChevronUp size={14} strokeWidth={1.75} /></button>
+      <button type="button" className="code-editor-tool" aria-label="下一个结果" onClick={() => move(false)}><ChevronDown size={14} strokeWidth={1.75} /></button>
+      <button type="button" className="code-editor-tool" aria-label="关闭搜索" onClick={toggleSearch}><X size={14} strokeWidth={1.75} /></button>
+    </div>, panel)}
+    <div className="code-editor-host" ref={host} />
   </div>;
 }
 

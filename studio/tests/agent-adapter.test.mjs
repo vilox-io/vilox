@@ -61,11 +61,12 @@ async function captureCreate(context) {
   }
 }
 
-test("create sends liveOnly only for non-library sessions with a device and app package", async () => {
+test("create sends liveOnly only for exploration with a device and app package", async () => {
   const base = {
     workspaceId: "ws-home",
     mainConnectionId: "conn_main",
     text: "open the app",
+    intent: "explore",
   };
   const cases = [
     {
@@ -88,7 +89,7 @@ test("create sends liveOnly only for non-library sessions with a device and app 
     },
     {
       name: "library stays read-only",
-      context: { ...base, library: true },
+      context: { ...base, intent: "library" },
       check(params) {
         assert.equal(params.library, true);
         assert.equal("liveOnly" in params, false);
@@ -98,7 +99,7 @@ test("create sends liveOnly only for non-library sessions with a device and app 
     },
     {
       name: "library ignores device and app fields",
-      context: { ...base, library: true, deviceId: "dev-1", app: "dev.vilox.mobile", appId: "mobile-lab" },
+      context: { ...base, intent: "library", deviceId: "dev-1", app: "dev.vilox.mobile", appId: "mobile-lab" },
       check(params) {
         assert.equal(params.library, true);
         assert.equal("liveOnly" in params, false);

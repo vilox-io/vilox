@@ -30,20 +30,22 @@ import "./sidebar-sessions.css";
 const STATUS_FILTERS: ReadonlyArray<{ value: SessionStatusFilter; label: string }> = [
   { value: "all", label: "全部状态" },
   { value: "attention", label: "需要处理" },
-  { value: "waiting", label: "待确认" },
+  { value: "waiting", label: "待确认或指示" },
   { value: "active", label: "进行中" },
   { value: "done", label: "已结束" },
   { value: "failed", label: "失败" },
+  { value: "cancelled", label: "已取消" },
 ];
 
 const GROUP_LABELS = {
   attention: "需要我处理",
   active: "进行中",
   done: "已结束",
+  cancelled: "已取消",
 } as const;
 
 interface SessionGroup {
-  key: "attention" | "active" | "done" | "results";
+  key: keyof typeof GROUP_LABELS | "results";
   label?: string;
   items: HomeSessionListItem[];
 }
@@ -133,15 +135,16 @@ export function SidebarSessions({ controller, floating, onSelect }: {
   let groups: SessionGroup[] = [];
   if (sessions.length) {
     if (filtersOpen && !showArchived && !searching && statusFilter === "all") {
-      const buckets: Record<"attention" | "active" | "done", HomeSessionListItem[]> = {
+      const buckets: Record<keyof typeof GROUP_LABELS, HomeSessionListItem[]> = {
         attention: [],
         active: [],
         done: [],
+        cancelled: [],
       };
       for (const session of sessions) {
         buckets[sessionListGroup(session)].push(session);
       }
-      groups = (["attention", "active", "done"] as const)
+      groups = (["attention", "active", "done", "cancelled"] as const)
         .filter(key => buckets[key].length > 0)
         .map(key => ({ key, label: GROUP_LABELS[key], items: buckets[key] }));
     } else {
@@ -269,7 +272,7 @@ export function SidebarSessions({ controller, floating, onSelect }: {
             )}
           </span>
           <span className="sidebar-session-item-meta">
-            <span>{SESSION_STATUS_LABEL[tone]}</span>
+            <span>{session.waitingForInput ? "等待指示" : SESSION_STATUS_LABEL[tone]}</span>
             {ownership && <span className="sidebar-session-device" title={ownership}>{ownership}</span>}
             <span className="sidebar-session-time">{relativeTime(session.updatedAt)}</span>
           </span>

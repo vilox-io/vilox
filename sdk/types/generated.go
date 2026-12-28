@@ -75,6 +75,7 @@ type MockRule struct {
 type MockScene struct {
 	SceneID    string         `json:"sceneId"`
 	Name       string         `json:"name"`
+	Paused     bool           `json:"paused,omitempty,omitzero"`
 	Selections map[string]any `json:"selections"`
 }
 type NetworkEnvironment struct {

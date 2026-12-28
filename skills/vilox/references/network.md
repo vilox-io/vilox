@@ -58,7 +58,8 @@ root、不安装:
 Mock 规则文件在 `mocks/<host>/<规则名>.mock.json`,场景在 `mocks/scenes.json`。
 当前场景只有一份,修改后立即作用于所有已抓包设备。`mock.fromFlow` 从一条
 真实流量生成规则;`mock.select` 在当前场景里为规则选响应(`responseId` 为
-null 停用该规则);`mock.scene --action save|activate|delete` 管理场景。
+null 停用该规则)。`mock.scene` 支持 save、activate、delete。pause、resume 要同时传入
+`mock.list` 当前场景的 name 和 sceneId，场景暂停期间保留每条规则的响应选择。
 运行中的用例用 `context.net.mock(规则名, 响应名)` 声明的规则只在本次尝试内优先，
 结束即撤销。
 

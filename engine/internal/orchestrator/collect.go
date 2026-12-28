@@ -130,6 +130,7 @@ type caseStatement struct {
 }
 
 type CaseOutline struct {
+	UsesVision *bool              `json:"usesVision,omitempty"`
 	Editable   bool               `json:"editable"`
 	Steps      []recording.Step   `json:"steps"`
 	BodyStart  int                `json:"bodyStart"`

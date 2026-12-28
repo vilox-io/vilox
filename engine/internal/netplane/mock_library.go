@@ -254,7 +254,7 @@ func InspectRunScene(ctx context.Context, root, name string) (ScenePreview, erro
 	if err != nil {
 		return ScenePreview{}, err
 	}
-	rules, err := compileMockScene(ctx, state.Library, scene.Selections)
+	rules, err := compileMockScene(ctx, state.Library, scene)
 	if err != nil {
 		return ScenePreview{}, err
 	}
@@ -278,7 +278,7 @@ func RunSceneInputs(ctx context.Context, root, name string) (map[string][]byte, 
 		return nil, err
 	}
 	files := make(map[string][]byte)
-	if len(chosen.Selections) == 0 && name == "" {
+	if !chosen.Paused && len(chosen.Selections) == 0 && name == "" {
 		return files, nil
 	}
 	raw, err := json.Marshal(mockScenesDocument{Scenes: []contracts.MockScene{*chosen}, ActiveSceneID: chosen.SceneID})
@@ -508,7 +508,7 @@ func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash str
 		}
 		err = validateMockLibrary(ctx, state)
 		if err == nil {
-			_, err = compileMockScene(ctx, state.Library, scene.Selections)
+			_, err = compileMockScene(ctx, state.Library, scene)
 		}
 	}
 	var hash string
@@ -588,50 +588,57 @@ func (n *Netplane) DeleteMockRule(ctx context.Context, workspace, ruleID, expect
 	return contracts.MockAck{Ok: true}, nil
 }
 
-func (n *Netplane) SelectMockResponse(ctx context.Context, workspace, ruleID string, responseID *string) (contracts.MockScene, error) {
+func (n *Netplane) editMockScene(ctx context.Context, workspace string, edit func(*contracts.MockLibrary, *contracts.MockScene) (*contracts.MockScene, error)) (contracts.MockScene, error) {
 	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
 		return contracts.MockScene{}, err
 	}
 	mockWriteMu.Lock()
+	defer mockWriteMu.Unlock()
 	state, err := n.loadMockLibrary(ctx, workspace)
 	if err != nil {
-		mockWriteMu.Unlock()
 		return contracts.MockScene{}, err
 	}
-	rule := findMockRule(state.Library.Rules, ruleID)
-	if rule == nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, errors.New("NOT_FOUND")
+	current, err := activeMockScene(&state.Library)
+	if err != nil {
+		return contracts.MockScene{}, err
 	}
-	if responseID != nil && findMockResponse(rule.Responses, *responseID) == nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, errors.New("NOT_FOUND")
+	result, err := edit(&state.Library, current)
+	if err != nil {
+		return contracts.MockScene{}, err
 	}
-	scene, err := activeMockScene(&state.Library)
-	if err == nil {
+	if err := validateMockLibrary(ctx, state); err != nil {
+		return contracts.MockScene{}, err
+	}
+	if err := n.reloadScene(workspace, state); err != nil {
+		return contracts.MockScene{}, err
+	}
+	n.resetMockHits(workspace, state.Library)
+	return *result, nil
+}
+
+func (n *Netplane) SelectMockResponse(ctx context.Context, workspace, ruleID string, responseID *string) (contracts.MockScene, error) {
+	return n.editMockScene(ctx, workspace, func(library *contracts.MockLibrary, scene *contracts.MockScene) (*contracts.MockScene, error) {
+		rule := findMockRule(library.Rules, ruleID)
+		if rule == nil || responseID != nil && findMockResponse(rule.Responses, *responseID) == nil {
+			return nil, errors.New("NOT_FOUND")
+		}
 		if responseID == nil {
 			scene.Selections[ruleID] = nil
 		} else {
 			scene.Selections[ruleID] = *responseID
 		}
-		err = validateMockLibrary(ctx, state)
-	}
-	if err == nil {
-		err = n.writeMockScenes(state)
-	}
-	var result contracts.MockScene
-	if err == nil {
-		result = *scene
-	}
-	mockWriteMu.Unlock()
-	if err != nil {
-		return contracts.MockScene{}, err
-	}
-	n.resetMockHits(workspace, state.Library)
-	if err := n.ReloadScene(workspace); err != nil {
-		return result, err
-	}
-	return result, nil
+		return scene, nil
+	})
+}
+
+func (n *Netplane) SetMockScenePaused(ctx context.Context, workspace, name, sceneID string, paused bool) (contracts.MockScene, error) {
+	return n.editMockScene(ctx, workspace, func(_ *contracts.MockLibrary, scene *contracts.MockScene) (*contracts.MockScene, error) {
+		if scene.SceneID != sceneID || scene.Name != name {
+			return nil, errors.New("MOCK_SCENE_CHANGED")
+		}
+		scene.Paused = paused
+		return scene, nil
+	})
 }
 
 func (n *Netplane) SaveMockScene(ctx context.Context, workspace, name string) (contracts.MockScene, error) {
@@ -639,140 +646,53 @@ func (n *Netplane) SaveMockScene(ctx context.Context, workspace, name string) (c
 	if name == "" {
 		return contracts.MockScene{}, errors.New("MOCK_SCENE_NAME_REQUIRED")
 	}
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockScene{}, err
-	}
-	mockWriteMu.Lock()
-	state, err := n.loadMockLibrary(ctx, workspace)
-	if err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	current, err := activeMockScene(&state.Library)
-	if err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	selections := cloneMockSelections(current.Selections)
-	var scene *contracts.MockScene
-	for index := range state.Library.Scenes {
-		if state.Library.Scenes[index].Name == name {
-			scene = &state.Library.Scenes[index]
-			scene.Selections = selections
-			break
+	return n.editMockScene(ctx, workspace, func(library *contracts.MockLibrary, current *contracts.MockScene) (*contracts.MockScene, error) {
+		saved := *current
+		saved.Selections = cloneMockSelections(current.Selections)
+		saved.Name = name
+		for index, scene := range library.Scenes {
+			if scene.Name == name {
+				saved.SceneID = scene.SceneID
+				library.Scenes[index] = saved
+				return &saved, nil
+			}
 		}
-	}
-	if scene == nil {
-		created := contracts.MockScene{SceneID: store.ID("mock_scene"), Name: name, Selections: selections}
-		state.Library.Scenes = append(state.Library.Scenes, created)
-		scene = &state.Library.Scenes[len(state.Library.Scenes)-1]
-	}
-	if err := validateMockLibrary(ctx, state); err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	if err := n.writeMockScenes(state); err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	result := *scene
-	mockWriteMu.Unlock()
-	if err := n.ReloadScene(workspace); err != nil {
-		return result, err
-	}
-	return result, nil
+		saved.SceneID = store.ID("mock_scene")
+		library.Scenes = append(library.Scenes, saved)
+		return &saved, nil
+	})
 }
 
 func (n *Netplane) ActivateMockScene(ctx context.Context, workspace, name string) (contracts.MockScene, error) {
 	name = strings.TrimSpace(name)
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockScene{}, err
-	}
-	mockWriteMu.Lock()
-	state, err := n.loadMockLibrary(ctx, workspace)
-	if err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	var scene *contracts.MockScene
-	for index := range state.Library.Scenes {
-		if state.Library.Scenes[index].Name == name {
-			scene = &state.Library.Scenes[index]
-			break
+	return n.editMockScene(ctx, workspace, func(library *contracts.MockLibrary, _ *contracts.MockScene) (*contracts.MockScene, error) {
+		for index, scene := range library.Scenes {
+			if scene.Name == name {
+				library.ActiveSceneID = scene.SceneID
+				return &library.Scenes[index], nil
+			}
 		}
-	}
-	if scene == nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, errors.New("NOT_FOUND")
-	}
-	state.Library.ActiveSceneID = scene.SceneID
-	if err := validateMockLibrary(ctx, state); err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	if err := n.writeMockScenes(state); err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	result := *scene
-	mockWriteMu.Unlock()
-	n.resetMockHits(workspace, state.Library)
-	if err := n.ReloadScene(workspace); err != nil {
-		return result, err
-	}
-	return result, nil
+		return nil, errors.New("NOT_FOUND")
+	})
 }
 
 func (n *Netplane) DeleteMockScene(ctx context.Context, workspace, name string) (contracts.MockScene, error) {
-	if err := n.ensureMockWatcher(ctx, workspace); err != nil {
-		return contracts.MockScene{}, err
-	}
-	mockWriteMu.Lock()
-	state, err := n.loadMockLibrary(ctx, workspace)
-	if err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	index := -1
-	for candidate := range state.Library.Scenes {
-		if state.Library.Scenes[candidate].Name == name {
-			index = candidate
-			break
+	return n.editMockScene(ctx, workspace, func(library *contracts.MockLibrary, _ *contracts.MockScene) (*contracts.MockScene, error) {
+		for index, scene := range library.Scenes {
+			if scene.Name != name {
+				continue
+			}
+			if len(library.Scenes) == 1 {
+				return nil, errors.New("MOCK_SCENE_REQUIRED")
+			}
+			library.Scenes = append(library.Scenes[:index], library.Scenes[index+1:]...)
+			if library.ActiveSceneID == scene.SceneID {
+				library.ActiveSceneID = library.Scenes[0].SceneID
+			}
+			return activeMockScene(library)
 		}
-	}
-	if index < 0 {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, errors.New("NOT_FOUND")
-	}
-	if len(state.Library.Scenes) == 1 {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, errors.New("MOCK_SCENE_REQUIRED")
-	}
-	removed := state.Library.Scenes[index]
-	state.Library.Scenes = append(state.Library.Scenes[:index], state.Library.Scenes[index+1:]...)
-	if state.Library.ActiveSceneID == removed.SceneID {
-		state.Library.ActiveSceneID = state.Library.Scenes[0].SceneID
-	}
-	if err := validateMockLibrary(ctx, state); err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	if err := n.writeMockScenes(state); err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	scene, err := activeMockScene(&state.Library)
-	if err != nil {
-		mockWriteMu.Unlock()
-		return contracts.MockScene{}, err
-	}
-	result := *scene
-	mockWriteMu.Unlock()
-	n.resetMockHits(workspace, state.Library)
-	if err := n.ReloadScene(workspace); err != nil {
-		return result, err
-	}
-	return result, nil
+		return nil, errors.New("NOT_FOUND")
+	})
 }
 
 func (n *Netplane) writeChangedMockRule(state *mockLibraryState, rule *contracts.MockRule) (string, error) {
@@ -1069,7 +989,11 @@ func validateMockResponse(ctx context.Context, response contracts.MockResponse) 
 	return nil
 }
 
-func compileMockScene(ctx context.Context, library contracts.MockLibrary, selections map[string]any) ([]Rule, error) {
+func compileMockScene(ctx context.Context, library contracts.MockLibrary, scene *contracts.MockScene) ([]Rule, error) {
+	if scene.Paused {
+		return []Rule{}, nil
+	}
+	selections := scene.Selections
 	known := map[string]bool{}
 	rules := []Rule{}
 	for _, mockRule := range library.Rules {

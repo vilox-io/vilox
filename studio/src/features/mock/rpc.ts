@@ -2,6 +2,7 @@ import { call } from "../../bridge";
 import type {
   Flow,
   MethodName,
+  MethodParams,
   MockRule,
   MockScene,
   NetworkCA,
@@ -104,10 +105,11 @@ export function mockSelect(workspace: string, ruleId: string, responseId: string
 
 export function mockScene(
   workspace: string,
-  action: "save" | "activate" | "delete",
+  action: MethodParams<"mock.scene">["action"],
   name: string,
+  sceneId?: string,
 ) {
-  return rpcCall<unknown>("mock.scene", workspace, { action, name });
+  return call("mock.scene", workspace, { action, name, sceneId });
 }
 
 export function mockFromFlow(workspace: string, flowId: string, options?: { patch?: MockFlowPatch; runCell?: RunFlowCell }) {

@@ -223,7 +223,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     workspace: string;
     promise: Promise<RunSummary[] | undefined>;
   } | undefined>(undefined);
-  const mount = useRef(0);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
   const eventCursor = useRef("0");
 
@@ -243,16 +242,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   // A dropped event stream only re-checks reachability, so an Engine the user
   // stopped stays stopped until the user explicitly reconnects.
-  const connect = useCallback(async () => {
-    const visit = ++mount.current;
-    setConnection("connecting");
-    try {
-      await loadWorkspaces();
-      if (visit !== mount.current) return;
+  // Start the check after "connecting" commits so even an immediate RPC
+  // result cannot batch away the old stream's cleanup and resubscription.
+  useEffect(() => {
+    if (connection !== "connecting") return;
+    let active = true;
+    void loadWorkspaces().then(() => {
+      if (!active) return;
       if (errorFromConnection.current) setConnectionError("");
       setConnection("online");
-    } catch (reason) {
-      if (visit !== mount.current) return;
+    }).catch(reason => {
+      if (!active) return;
       workspaceRequest.current++;
       setConnection("offline");
       workspacesRef.current = [];
@@ -263,15 +263,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       // 连接失败已经由统一的 Engine 离线条表达。只有 Engine 返回的结构化错误
       // 才值得在页面里重复展示；代理断开时的非 JSON 文本属于传输实现细节。
       setConnectionError(reason instanceof StudioError ? reason.message : "");
-    }
-  }, [loadWorkspaces, setConnectionError]);
-
-  useEffect(() => {
-    void connect();
-    return () => {
-      mount.current++;
-    };
-  }, [connect]);
+    });
+    return () => { active = false; };
+  }, [connection, loadWorkspaces, setConnectionError]);
 
   const loadDevices = useCallback(async (options?: {
     reportError?: boolean;
@@ -307,8 +301,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [setError]);
 
   const refreshRuns = useCallback(async (): Promise<RunSummary[] | undefined> => {
-    if (!online || !workspace) return undefined;
-    const sourceWorkspace = workspace;
+    const sourceWorkspace = workspaceRef.current;
+    if (!online || !sourceWorkspace) return undefined;
     const request = ++runRequest.current;
     const promise = (async () => {
       try {
@@ -336,7 +330,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     })();
     runLatest.current = { request, workspace: sourceWorkspace, promise };
     return await promise;
-  }, [online, workspace, setError]);
+  }, [online, setError]);
 
   useEffect(() => {
     if (!online) {
@@ -353,14 +347,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void refreshRuns();
-  }, [refreshRuns, workspaces]);
+  }, [refreshRuns, workspace, workspaces]);
 
   useEffect(() => {
     if (!online) return;
     let dispose: (() => void) | undefined;
     let disposed = false;
     let timer = 0;
-    const pending = { device: false, run: false };
+    const pending = { device: false, runWorkspace: "" };
     let pendingWorkspace = false;
     const refresh = (event: EngineEvent) => {
       if (event.workspaceId && event.workspaceId !== workspaceRef.current) return;
@@ -371,35 +365,33 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       // the timer per event: a dense stream (capture.flow) must not starve the
       // flush, and a later event must not erase an earlier event's scope.
       if (!kind || kind.includes("device") || kind.includes("app")) pending.device = true;
-      if (!kind || (kind.includes("run") && !runCell)) pending.run = true;
+      if (!kind || (kind.includes("run") && !runCell)) pending.runWorkspace = workspaceRef.current;
       if (!kind || kind === "workspace.updated" || kind === "workspace.extensions.updated") {
         pendingWorkspace = true;
       }
-      if (!pending.device && !pending.run && !pendingWorkspace) return;
+      if (!pending.device && !pending.runWorkspace && !pendingWorkspace) return;
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
         if (disposed) return;
-        const scope = { device: pending.device, run: pending.run };
+        const { device, runWorkspace } = pending;
         pending.device = false;
-        pending.run = false;
+        pending.runWorkspace = "";
         const reloadWorkspaces = pendingWorkspace;
         pendingWorkspace = false;
-        if (scope.device) void loadDevices();
-        if (scope.run) void refreshRuns();
+        if (device) void loadDevices();
+        if (runWorkspace && runWorkspace === workspaceRef.current) void refreshRuns();
         if (reloadWorkspaces) void loadWorkspaces();
       }, 200);
     };
     // A single operator event stream follows all applications across navigation.
-    void subscribe("", refresh, lastEventId => {
-      eventCursor.current = lastEventId;
-      if (!disposed) {
-        // The event stream ending proves only that the notification channel
-        // stopped, not that Engine is unreachable. Re-check the RPC fact once.
-        // connect() starts no subscription when this check fails, so a failed
-        // reconnect cannot emit vilox:offline and loop back here.
-        void connect();
-      }
+    void subscribe("", (event, lastEventId) => {
+      if (disposed) return;
+      refresh(event);
+      // Resume after the last successfully dispatched (or scoped-out) event.
+      if (lastEventId) eventCursor.current = lastEventId;
+    }, () => {
+      if (!disposed) setConnection("connecting");
     }, eventCursor.current).then(value => {
       if (disposed) value();
       else dispose = value;
@@ -411,7 +403,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(timer);
       dispose?.();
     };
-  }, [online, connect, loadDevices, refreshRuns, loadWorkspaces]);
+  }, [online, loadDevices, refreshRuns, loadWorkspaces]);
 
   const subscribeEngineEvents = useCallback((listener: (event: EngineEvent) => void) => {
     eventListeners.current.add(listener);
@@ -508,7 +500,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       busy,
       error,
       setError,
-      reconnect: () => { void connect(); },
+      reconnect: () => setConnection("connecting"),
       workspaces,
       workspace,
       workspaceInfo,

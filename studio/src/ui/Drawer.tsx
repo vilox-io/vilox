@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   type CSSProperties,
   type ReactNode,
@@ -9,19 +10,44 @@ import {
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
-const focusableSelector = [
-  "a[href]",
-  "button:not([disabled])",
-  "textarea:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "[tabindex]:not([tabindex='-1'])",
-].join(",");
+function focusableElements(node: HTMLElement) {
+  const candidates = node.querySelectorAll<HTMLElement>(
+    "a[href],button,textarea,input,select,summary,[tabindex],[contenteditable=true]",
+  );
+  return Array.from(candidates).filter(element =>
+    element.tabIndex >= 0 && !element.matches(":disabled") &&
+    !element.closest("[inert],[aria-hidden=true]") &&
+    element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible");
+}
 
-function focusableElements(node: HTMLElement | null) {
-  if (!node) return [];
-  return Array.from(node.querySelectorAll<HTMLElement>(focusableSelector))
-    .filter(element => !element.hasAttribute("hidden") && element.getAttribute("aria-hidden") !== "true");
+interface ModalLayer {
+  node: HTMLElement;
+  close: () => void;
+  prior: Element | null;
+}
+
+const layers: ModalLayer[] = [];
+let previousOverflow = "";
+
+function modalKeydown(event: KeyboardEvent) {
+  const layer = layers.at(-1);
+  if (!layer || event.defaultPrevented || event.isComposing) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    layer.close();
+    return;
+  }
+  if (event.key !== "Tab") return;
+  const { node } = layer;
+  const focusable = focusableElements(node);
+  const first = focusable[0] ?? node;
+  const last = focusable.at(-1) ?? node;
+  const active = document.activeElement;
+  if (!node.contains(active) || active === node || active === (event.shiftKey ? first : last)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
 }
 
 export function useModalBehavior(
@@ -31,55 +57,55 @@ export function useModalBehavior(
 ) {
   const close = useRef(onClose);
   close.current = onClose;
+  // React autoFocus moves focus during the commit, before effects can read the opener.
+  const prior = useMemo(() => open ? document.activeElement : null, [open]);
 
   useEffect(() => {
-    if (!open) return;
-    const prior = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
     const node = dialogRef.current;
-    const focusable = focusableElements(node);
-    const initial = node?.querySelector<HTMLElement>("[autofocus]") ??
-      focusable.find(element => !element.classList.contains("ui-overlay-close")) ??
-      focusable[0] ??
-      node;
+    if (!open || !node) return;
+    const parent = layers.at(-1);
+    if (parent) {
+      parent.node.inert = true;
+    } else {
+      previousOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+      document.addEventListener("keydown", modalKeydown);
+    }
+    const layer = { node, prior, close: () => close.current() };
+    layers.push(layer);
     const frame = requestAnimationFrame(() => {
-      if (!node?.contains(document.activeElement)) initial?.focus();
+      if (layers.at(-1) !== layer || node.contains(document.activeElement)) return;
+      const focusable = focusableElements(node);
+      const initial = focusable.find(element => element.hasAttribute("autofocus")) ??
+        focusable.find(element => !element.classList.contains("ui-overlay-close")) ??
+        focusable[0] ?? node;
+      initial.focus();
     });
 
-    function keydown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close.current();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const focusable = focusableElements(dialogRef.current);
-      if (!focusable.length) {
-        event.preventDefault();
-        dialogRef.current?.focus();
-        return;
-      }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const active = document.activeElement;
-      if (event.shiftKey && (active === first || !dialogRef.current?.contains(active))) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (active === last || !dialogRef.current?.contains(active))) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-
-    document.addEventListener("keydown", keydown);
     return () => {
       cancelAnimationFrame(frame);
-      document.removeEventListener("keydown", keydown);
-      document.body.style.overflow = previousOverflow;
-      if (prior?.isConnected) prior.focus();
+      const index = layers.indexOf(layer);
+      layers.splice(index, 1);
+      const child = layers[index];
+      if (child) {
+        child.prior = layer.prior;
+        return;
+      }
+      const parent = layers.at(-1);
+      if (parent) {
+        parent.node.inert = false;
+      } else {
+        document.removeEventListener("keydown", modalKeydown);
+        document.body.style.overflow = previousOverflow;
+      }
+      if (!node.isConnected) {
+        const opener = layer.prior;
+        const target = opener instanceof HTMLElement && opener.isConnected && !opener.matches(":disabled")
+          ? opener : parent?.node;
+        target?.focus();
+      }
     };
-  }, [open, dialogRef]);
+  }, [open, dialogRef, prior]);
 }
 
 export interface DrawerProps {
