@@ -109,36 +109,8 @@ func (walker *caseDependencyWalker) walkCase(manifest casepkg.Manifest, entry ex
 		if err := validateLockedDependency(requirement, reference, dependency); err != nil {
 			return err
 		}
-		switch dependency.Kind {
-		case "plugin":
-			plugin, err := dependencyPluginEntry(walker.selection, dependency)
-			if err != nil {
-				return err
-			}
-			if err := walker.addPlugin(plugin); err != nil {
-				return err
-			}
-			if err := walker.requirePluginActions(plugin, requirement.Actions); err != nil {
-				return err
-			}
-		case "resource":
-			if err := walker.addResourceRequirement(requirement, dependency); err != nil {
-				return err
-			}
-		case "case":
-			nested, err := dependencyCaseEntry(walker.selection, dependency)
-			if err != nil {
-				return err
-			}
-			nestedManifest, err := walker.loadCaseManifest(nested.Entry.EntryID)
-			if err != nil {
-				return err
-			}
-			if err := walker.walkCase(nestedManifest, nested); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("RUN_BINDING_DEPENDENCY_KIND_INVALID: %s", dependency.Kind)
+		if err := walker.bindRequirement(requirement, dependency); err != nil {
+			return err
 		}
 	}
 	for dependencyKey, dependency := range locked {
@@ -151,6 +123,86 @@ func (walker *caseDependencyWalker) walkCase(manifest casepkg.Manifest, entry ex
 	}
 	walker.completed[key] = entry.Entry
 	return nil
+}
+
+// A local package has no catalog lock. Its external dependencies must
+// resolve uniquely in the workspace and satisfy the same requirements as
+// installed packages. A local sibling may only satisfy an unpinned case.
+func (walker *caseDependencyWalker) walkLocalCase(manifest casepkg.Manifest) error {
+	installed, err := casepkg.IsInstalled(walker.root, manifest.ID)
+	if err != nil {
+		return err
+	}
+	if installed {
+		return fmt.Errorf("CASE_BINDING_NOT_SELECTED: %s", manifest.ID)
+	}
+	if walker.visiting[manifest.ID] {
+		return fmt.Errorf("RUN_BINDING_DEPENDENCY_CYCLE: %s", manifest.ID)
+	}
+	walker.visiting[manifest.ID] = true
+	defer delete(walker.visiting, manifest.ID)
+	for _, requirement := range manifest.Dependencies {
+		var selected contracts.CatalogEntryRef
+		for _, candidate := range walker.selection.Entries {
+			ref := candidate.Entry
+			if ref.Kind != requirement.Kind || ref.EntryID != requirement.ID ||
+				requirement.SourceID != "" && ref.SourceID != requirement.SourceID {
+				continue
+			}
+			if selected.EntryID != "" {
+				return fmt.Errorf("RUN_BINDING_DEPENDENCY_AMBIGUOUS: %s", requirement.ID)
+			}
+			selected = ref
+		}
+		if selected.EntryID == "" {
+			if requirement.Kind != "case" || requirement.SourceID != "" || requirement.Revision != "" || requirement.Version != "" {
+				return fmt.Errorf("RUN_BINDING_DEPENDENCY_MISSING: %s", requirement.ID)
+			}
+			sibling, err := walker.loadCaseManifest(requirement.ID)
+			if err != nil {
+				return err
+			}
+			if err := walker.walkLocalCase(sibling); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := validateLockedDependency(requirement, requirement.Reference(selected.SourceID), selected); err != nil {
+			return err
+		}
+		if err := walker.bindRequirement(requirement, selected); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (walker *caseDependencyWalker) bindRequirement(requirement casepkg.Dependency, dependency contracts.CatalogEntryRef) error {
+	switch dependency.Kind {
+	case "plugin":
+		plugin, err := dependencyPluginEntry(walker.selection, dependency)
+		if err != nil {
+			return err
+		}
+		if err := walker.addPlugin(plugin); err != nil {
+			return err
+		}
+		return walker.requirePluginActions(plugin, requirement.Actions)
+	case "resource":
+		return walker.addResourceRequirement(requirement, dependency)
+	case "case":
+		nested, err := dependencyCaseEntry(walker.selection, dependency)
+		if err != nil {
+			return err
+		}
+		nestedManifest, err := walker.loadCaseManifest(nested.Entry.EntryID)
+		if err != nil {
+			return err
+		}
+		return walker.walkCase(nestedManifest, nested)
+	default:
+		return fmt.Errorf("RUN_BINDING_DEPENDENCY_KIND_INVALID: %s", dependency.Kind)
+	}
 }
 
 func validateLockedDependency(requirement casepkg.Dependency, expected, locked contracts.CatalogEntryRef) error {

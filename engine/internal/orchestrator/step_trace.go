@@ -22,6 +22,7 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
+	ReferencePixels   []byte
 	Network           *contracts.NetworkTrace
 	NativeTarget      *contracts.NativeActTargetInfo
 	NativeTiming      *contracts.NativeActTiming
@@ -132,6 +133,13 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 	if !outcome.SkipEvidence && status != rundir.StatusCancelled && (status == rundir.StatusFailed || status == rundir.StatusUnverified || outcome.Assertion != nil) {
 		operationMs := finished.Sub(started).Milliseconds()
 		c.saveStepEvidence(ctx, &step, outcome)
+		if len(outcome.ReferencePixels) > 0 {
+			path, err := c.cell.File(fmt.Sprintf("reference-%03d.png", index), outcome.ReferencePixels)
+			if err != nil {
+				return err
+			}
+			step.Review.ReferenceImage = path
+		}
 		finished = time.Now()
 		step.EvidenceTiming.DurationMs = finished.Sub(started).Milliseconds() - operationMs
 	}
@@ -267,7 +275,13 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 		observation = stepTreeObservation(outcome.CheckedUIObservation)
 	}
 	if shotErr == nil {
-		step.Screenshot, shotErr = c.writeStepScreenshot(step.Index, observation.Screenshot)
+		// A later explicit update must use the reviewed pixels, without a
+		// lossy intermediate encoding or a second screen capture.
+		if step.Review != nil && step.Review.ReferenceKey != "" && bytes.HasPrefix(observation.Screenshot, []byte("\x89PNG\r\n\x1a\n")) {
+			step.Screenshot, shotErr = c.cell.File(fmt.Sprintf("step-%03d.png", step.Index), observation.Screenshot)
+		} else {
+			step.Screenshot, shotErr = c.writeStepScreenshot(step.Index, observation.Screenshot)
+		}
 	}
 	step.Tree, treeErr = c.writeStepTree(step.Index, observation)
 	step.Facts = stepProfileFacts(string(c.device.Platform), observation.Viewport, observation.Screenshot)

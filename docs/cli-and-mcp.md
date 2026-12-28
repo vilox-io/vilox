@@ -145,6 +145,17 @@ MCP 在 `vilox_run` 工具中选择 `preflight` 或 `triage`，参数放入 `par
 
 历史对照要求同一用例和设备、相同的归档输入清单与文件摘要、相同应用来源和已记录的构建或提交、相同运行时及环境配置，并且参照格每次执行都通过。缺少依据时，`comparison.reason` 会说明原因。结构化事实中仅保留简短数字、布尔值和标准计数，详细内容可查看归档步骤。
 
+### 历史步骤复核
+
+从 `run get` 获取已结束运行的 `caseId`、`deviceId` 和尝试序号。将两项 ID 用 `/` 拼成 `cellId`。CLI 示例使用归档参考图和当时的实际画面，结果单独保存在原尝试目录。
+
+```sh
+vilox --workspace WORKSPACE_ID run review --json '{"current":{"runId":"RUN_ID","cellId":"CASE_ID/DEVICE_ID","attempt":1,"step":6},"expectation":"核对标题、按钮和显示的数量","useArchivedReference":true}'
+vilox --workspace WORKSPACE_ID run reviews --json '{"frame":{"runId":"RUN_ID","cellId":"CASE_ID/DEVICE_ID","attempt":1,"step":6}}'
+```
+
+MCP 使用 `vilox_run` 的 `review` 和 `reviews` 动作，把上述 JSON 放入 `params`。省略 `useArchivedReference` 可检查单图，指定 `reference` 可选用另一步骤。默认由视觉模型提取描述，决策模型逐项判断。传入 `direct: true` 可用原图联合复核。原运行的断言结果和独立复核分别展示。
+
 ### 诊断运行耗时
 
 Studio 的「运行 → 耗时」、CLI 的 `run get` 和 MCP 的 `vilox_run` 读取同一组毫秒数据。先看整轮耗时，再按设备、尝试和步骤定位慢点。
@@ -153,11 +164,11 @@ Studio 的「运行 → 耗时」、CLI 的 `run get` 和 MCP 的 `vilox_run` �
 | --- | --- |
 | `timingSummary.wallMs` | 从运行开始至收尾结束的实际时间。 |
 | `timingSummary.automationMs` | 各设备批量耗时减去本机模型并发占用后的自动化执行累计。并行设备相加，因此可能超过整轮墙钟时间。 |
-| `aiTiming.durationMs`、`aiTiming.cumulativeMs` 与 `aiTiming.intervals` | 前者是已完成模型审查时间区间的并集，表示并发墙钟占用；后者是逐次调用耗时之和，并发调用重复计入；`intervals` 保留排序后的原始区间。 |
+| `aiTiming.durationMs`、`aiTiming.cumulativeMs` 与 `aiTiming.intervals` | 前者是已完成模型审查时间区间的并集，表示并发墙钟占用；后者是逐次审查耗时之和，并发调用重复计入；`intervals` 保留排序后的原始区间。 |
 | `deviceStats[]` | `batchDurationMs` 含准备和收尾，`durationMs` 覆盖首格到末格。`automationStats` 汇总通过和失败的每次尝试，给出样本数、P50、P95、最大值及最慢用例。 |
 | `timings[]` | 每设备各阶段的累计时间和可用的逐次分布。阶段可能重叠。 |
 | `result.cells[]` | 同一尝试的 `durationMs = automationMs + aiTiming.durationMs`。原始尝试保留重复执行的差异。 |
-| `steps.jsonl` | `review.startedAt`、`review.durationMs` 和 `review.failed` 记录一次模型审查的开始、时长及服务结果。 |
+| `steps.jsonl` | `review.startedAt`、`review.durationMs` 和 `review.failed` 记录一次模型审查的开始、时长及服务结果。`aiTiming.requests` 按审查计数，`review.modelCalls` 逐次记录模型调用、耗时和可用的 Token 用量。 |
 | `steps.jsonl` 中的 `evidenceTiming` | 有此字段时，步骤 `durationMs` 包含操作结束后用于取证和归档的 `evidenceTiming.durationMs`。两者之差为操作耗时，包含操作内部的采集和模型等待。 |
 | `steps.jsonl` 中的 `transfers[]` | 每次原生观察记录等待响应头的 `waitMs`、读取响应体的 `readMs`、实际接收的 `receivedBytes` 和声明的 `expectedBytes`。等待包含设备端采集。字节数按传输编码计算。 |
 
@@ -169,7 +180,7 @@ Studio 的「运行 → 耗时」、CLI 的 `run get` 和 MCP 的 `vilox_run` �
 
 `evidenceTiming.source` 标明证据来源。`operation` 使用操作所依据的观察，`postOperation` 在操作返回后另行采集，`checkedTree` 表示后续采集失败时保留了断言读取的树。检查 `evidenceError` 和文件引用可确认实际保存结果。补采画面只能说明补采时的状态。缺少来源字段的旧记录无法据此推断采集时机。
 
-模型等待从证据组装完成后的调用开始，覆盖响应解析及格式校验。截图、界面树、证据准备与写盘归入自动化。模型判定业务失败时，断言失败，AI 服务调用仍算成功。服务拒绝、超时或无效输出计入 `aiTiming.failures`。服务返回 HTTP 错误时，步骤中的 `review.httpStatus` 记录状态码。执行中的 `aiTiming.inFlight` 表示尚未返回的请求数，完成后计入分布。单格、单设备和整轮都同时保留调用累计 `cumulativeMs` 与并发墙钟占用 `durationMs`：后者按时间区间并集计算，单次延迟按独立样本统计；自动化耗时只扣除并发占用 `durationMs`。
+模型等待从证据组装完成后的调用开始，覆盖响应解析及格式校验。截图、界面树、证据准备与写盘归入自动化。模型判定业务失败时，断言失败，AI 服务调用仍算成功。服务拒绝、超时或无效输出计入 `aiTiming.failures`。服务返回 HTTP 错误时，步骤中的 `review.httpStatus` 记录状态码。执行中的 `aiTiming.inFlight` 表示正在进行的审查数，完成后计入分布。单格、单设备和整轮都同时保留调用累计 `cumulativeMs` 与并发墙钟占用 `durationMs`：后者按时间区间并集计算，单次延迟按独立样本统计；自动化耗时只扣除并发占用 `durationMs`。
 
 完整导出包含 `result/timings.json`，单格导出只携带对应尝试和步骤。旧记录缺少计时字段时，AI 耗时未知。可用下列命令定位最慢的自动化尝试。
 

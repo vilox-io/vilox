@@ -8,7 +8,6 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authority"
-	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
@@ -64,19 +63,13 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 		}
 		add(blockedReason(err, "PLUGIN_CHECK_FAILED"), level, "请核对工作区已启用的插件版本和本机安装状态", "", "")
 	}
+	if _, err := collectCaseDependencies(ctx, manager, workspace, w.Root, entries); err != nil {
+		add(blockedReason(err, "RUN_BINDING_INVALID"), "blocked", "请核对用例包和依赖的安装版本："+err.Error(), "", "")
+	}
 	inputs, err := collectRunInputs(w.Root, entries, definition)
 	if err != nil {
 		add(blockedReason(err, "RUN_INPUTS_INVALID"), "blocked", "请检查用例依赖文件和资源路径", "", "")
 	} else {
-		baselines := 0
-		for _, file := range inputs.Files {
-			if file.Kind == casepkg.KindBaseline {
-				baselines++
-			}
-		}
-		if baselines > 0 {
-			add("BASELINE_INPUTS", "ok", fmt.Sprintf("找到 %d 个基线文件，设备渲染配置在执行时匹配", baselines), "", "")
-		}
 		if issues := inputs.AuthorConfirmations; len(issues) > 0 {
 			first := issues[0]
 			add("INPUT_CONFIRMATION_REQUIRED", "unknown", fmt.Sprintf("%d 处依赖需核实，首处位于 %s 第 %d 行，%s", len(issues), first.File, first.Line, first.Reason), "", "")

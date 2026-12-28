@@ -699,6 +699,22 @@
           "type": "string",
           "minLength": 1,
           "description": "Review one immutable settled screenshot from this attempt."
+        },
+        "reference": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$",
+          "description": "Reference key inside the owning case package. Resolve a platform image before the shared image."
+        },
+        "referenceScope": {
+          "type": "string",
+          "enum": [
+            "platform"
+          ],
+          "description": "Require the platform-specific image. Do not use a shared image."
+        },
+        "requireExisting": {
+          "type": "boolean",
+          "description": "Only compare against an existing image; never create one from this check."
         }
       },
       "required": [
@@ -711,7 +727,41 @@
           "observationId",
           "observations"
         ]
-      }
+      },
+      "allOf": [
+        {
+          "not": {
+            "required": [
+              "reference",
+              "observations"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "referenceScope"
+            ]
+          },
+          "then": {
+            "required": [
+              "reference"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "requireExisting"
+            ]
+          },
+          "then": {
+            "required": [
+              "reference"
+            ]
+          }
+        }
+      ]
     },
     "AttemptArtifactAttach": {
       "type": "object",
@@ -1362,27 +1412,6 @@
       ],
       "additionalProperties": false
     },
-    "AttemptCheckVisual": {
-      "type": "object",
-      "properties": {
-        "attemptId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "operation": {
-          "const": "check.visual"
-        },
-        "params": {
-          "$ref": "#/$defs/AttemptCheckVisualParams"
-        }
-      },
-      "required": [
-        "attemptId",
-        "operation",
-        "params"
-      ],
-      "additionalProperties": false
-    },
     "AttemptCheckVisualHealth": {
       "type": "object",
       "properties": {
@@ -1419,25 +1448,6 @@
       ],
       "additionalProperties": false,
       "description": "Deterministic visual health check. It measures the current frame only and never reads or writes a baseline image."
-    },
-    "AttemptCheckVisualParams": {
-      "type": "object",
-      "properties": {
-        "obligationId": {
-          "type": "string"
-        },
-        "baseline": {
-          "type": "string"
-        },
-        "options": {
-          "$ref": "#/$defs/VisualCompareOptions"
-        }
-      },
-      "required": [
-        "obligationId",
-        "baseline"
-      ],
-      "additionalProperties": false
     },
     "AttemptCheckWeb": {
       "type": "object",
@@ -2789,9 +2799,6 @@
         },
         {
           "$ref": "#/$defs/AttemptCheckValue"
-        },
-        {
-          "$ref": "#/$defs/AttemptCheckVisual"
         },
         {
           "$ref": "#/$defs/AttemptCheckVisualHealth"
@@ -4353,42 +4360,6 @@
       ],
       "additionalProperties": false
     },
-    "AuthorPlanCheckVisualParams": {
-      "type": "object",
-      "properties": {
-        "obligationId": {
-          "type": "string"
-        },
-        "baseline": {
-          "type": "string"
-        },
-        "options": {
-          "$ref": "#/$defs/VisualCompareOptions"
-        }
-      },
-      "required": [
-        "obligationId",
-        "baseline"
-      ],
-      "additionalProperties": false
-    },
-    "AuthorPlanCheckVisualStep": {
-      "type": "object",
-      "properties": {
-        "operation": {
-          "type": "string",
-          "const": "check.visual"
-        },
-        "params": {
-          "$ref": "#/$defs/AuthorPlanCheckVisualParams"
-        }
-      },
-      "required": [
-        "operation",
-        "params"
-      ],
-      "additionalProperties": false
-    },
     "AuthorPlanInterruptionParams": {
       "oneOf": [
         {
@@ -5274,9 +5245,6 @@
         },
         {
           "$ref": "#/$defs/AuthorPlanCheckValueStep"
-        },
-        {
-          "$ref": "#/$defs/AuthorPlanCheckVisualStep"
         },
         {
           "$ref": "#/$defs/AuthorPlanCheckVisualHealthStep"
@@ -6255,7 +6223,6 @@
                   "case",
                   "helper",
                   "data",
-                  "baseline",
                   "mock",
                   "protocol",
                   "code",
@@ -6264,7 +6231,7 @@
                   "mock-rules",
                   "dataset"
                 ],
-                "description": "Component classification owned by the source. Plugins emit action or command; cases emit file roles case/helper/data/baseline/mock; resources emit the asset kind protocol/code/knowledge/protobuf-descriptor-set/mock-rules/dataset. Closed enum so scan output and frontend rendering stay consistent."
+                "description": "Component classification owned by the source. Plugins emit action or command; cases emit file roles case/helper/data/mock; resources emit the asset kind protocol/code/knowledge/protobuf-descriptor-set/mock-rules/dataset. Closed enum so scan output and frontend rendering stay consistent."
               },
               "name": {
                 "type": "string",
@@ -7895,6 +7862,22 @@
         },
         "evidenceRoles": {
           "$ref": "#/$defs/ExecutedAgentObservationEvidenceRoles"
+        },
+        "reference": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$",
+          "description": "Reference key inside the owning case package. Resolve a platform image before the shared image."
+        },
+        "referenceScope": {
+          "type": "string",
+          "enum": [
+            "platform"
+          ],
+          "description": "Require the platform-specific image. Do not use a shared image."
+        },
+        "requireExisting": {
+          "type": "boolean",
+          "description": "Only compare against an existing image; never create one from this check."
         }
       },
       "required": [
@@ -7925,6 +7908,38 @@
                 "evidenceRoles"
               ]
             }
+          }
+        },
+        {
+          "not": {
+            "required": [
+              "reference",
+              "observations"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "referenceScope"
+            ]
+          },
+          "then": {
+            "required": [
+              "reference"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "requireExisting"
+            ]
+          },
+          "then": {
+            "required": [
+              "reference"
+            ]
           }
         }
       ]
@@ -8019,10 +8034,6 @@
           "$ref": "#/$defs/ExecutedValueAssertion",
           "x-preserve-presence": true
         },
-        "visual": {
-          "$ref": "#/$defs/ExecutedVisualAssertion",
-          "x-preserve-presence": true
-        },
         "web": {
           "$ref": "#/$defs/ExecutedWebAssertion",
           "x-preserve-presence": true
@@ -8049,7 +8060,6 @@
             "network": false,
             "backend": false,
             "value": false,
-            "visual": false,
             "web": false,
             "agent": false,
             "networkRequest": false
@@ -8067,7 +8077,6 @@
             "ui": false,
             "backend": false,
             "value": false,
-            "visual": false,
             "web": false,
             "agent": false,
             "networkRequest": false
@@ -8085,7 +8094,6 @@
             "ui": false,
             "network": false,
             "value": false,
-            "visual": false,
             "web": false,
             "agent": false,
             "networkRequest": false
@@ -8103,7 +8111,6 @@
             "ui": false,
             "network": false,
             "backend": false,
-            "visual": false,
             "web": false,
             "agent": false,
             "networkRequest": false
@@ -8122,25 +8129,6 @@
             "network": false,
             "backend": false,
             "value": false,
-            "web": false,
-            "agent": false,
-            "networkRequest": false
-          },
-          "required": [
-            "visual"
-          ]
-        },
-        {
-          "properties": {
-            "state": {
-              "const": "available"
-            },
-            "reason": false,
-            "ui": false,
-            "network": false,
-            "backend": false,
-            "value": false,
-            "visual": false,
             "agent": false,
             "networkRequest": false
           },
@@ -8158,7 +8146,6 @@
             "network": false,
             "backend": false,
             "value": false,
-            "visual": false,
             "web": false,
             "networkRequest": false
           },
@@ -8175,7 +8162,6 @@
             "network": false,
             "backend": false,
             "value": false,
-            "visual": false,
             "web": false,
             "agent": false,
             "networkRequest": false
@@ -8190,7 +8176,6 @@
             "network": false,
             "backend": false,
             "value": false,
-            "visual": false,
             "web": false,
             "agent": false,
             "reason": false,
@@ -8442,28 +8427,6 @@
       },
       "required": [
         "expected"
-      ],
-      "additionalProperties": false
-    },
-    "ExecutedVisualAssertion": {
-      "type": "object",
-      "properties": {
-        "baseline": {
-          "type": "string"
-        },
-        "evidenceId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "hash": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$"
-        }
-      },
-      "required": [
-        "baseline",
-        "evidenceId",
-        "hash"
       ],
       "additionalProperties": false
     },
@@ -18961,6 +18924,135 @@
       "additionalProperties": false,
       "description": "On-disk result.json content. run.get adds attachments alongside these fields."
     },
+    "RunReviewFrame": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cellId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact caseId/deviceId from the run matrix."
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "runId",
+        "cellId",
+        "attempt",
+        "step"
+      ],
+      "additionalProperties": false
+    },
+    "RunReviewRequest": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/RunReviewFrame"
+        },
+        "reference": {
+          "$ref": "#/$defs/RunReviewFrame"
+        },
+        "expectation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Fixed visual expectation for the selected archived evidence.",
+          "maxLength": 4000
+        },
+        "useArchivedReference": {
+          "type": "boolean",
+          "description": "Use the original packaged image saved with this step."
+        },
+        "direct": {
+          "type": "boolean",
+          "description": "Request a fresh joint image assessment instead of separate captions and a text judgment."
+        }
+      },
+      "required": [
+        "current",
+        "expectation"
+      ],
+      "additionalProperties": false,
+      "not": {
+        "required": [
+          "reference",
+          "useArchivedReference"
+        ]
+      }
+    },
+    "RunReviewResult": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "$ref": "#/$defs/RunReviewFrame"
+        },
+        "reference": {
+          "$ref": "#/$defs/RunReviewFrame"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail",
+            "unverified"
+          ]
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inputTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outputTokens": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "details": {
+          "$ref": "#/$defs/VisualReviewDetails"
+        },
+        "reviewId": {
+          "type": "string"
+        },
+        "reviewedAt": {
+          "type": "string"
+        },
+        "expectation": {
+          "type": "string"
+        },
+        "direct": {
+          "type": "boolean"
+        },
+        "useArchivedReference": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "current",
+        "status",
+        "explanation",
+        "reviewId",
+        "reviewedAt",
+        "expectation"
+      ],
+      "additionalProperties": false
+    },
     "RunSnapshot": {
       "type": "object",
       "properties": {
@@ -20460,99 +20552,30 @@
       ],
       "additionalProperties": false
     },
-    "VisualCompareOptions": {
+    "VisualFinding": {
       "type": "object",
       "properties": {
-        "comparator": {
+        "name": {
+          "type": "string"
+        },
+        "status": {
           "type": "string",
           "enum": [
-            "pixel",
-            "exact",
-            "perceptual"
-          ],
-          "description": "pixel uses odiff tolerance comparison and is the default; exact preserves strict equality for fully controlled surfaces; perceptual compares aHash, dHash and pHash similarity."
+            "pass",
+            "fail",
+            "unverified"
+          ]
         },
-        "threshold": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1,
-          "description": "For pixel, the odiff color distance threshold per pixel (default 0.1). For perceptual, the minimum combined hash similarity (default 0.98)."
-        },
-        "antialiasing": {
-          "type": "boolean",
-          "description": "Exclude antialiased pixels from the diff. Defaults to true for the pixel comparator."
-        },
-        "maxDiffRatio": {
-          "type": "number",
-          "minimum": 0,
-          "maximum": 1,
-          "description": "Maximum ratio of differing pixels tolerated. Defaults to 0."
-        },
-        "cropMargins": {
-          "type": "array",
-          "minItems": 4,
-          "maxItems": 4,
-          "items": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "description": "Edge margins as fractions of width or height in order left, right, top, bottom. Cropping applies to baseline and actual before comparison."
-        },
-        "ignoreRegions": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "x1": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              },
-              "y1": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              },
-              "x2": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              },
-              "y2": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              }
-            },
-            "required": [
-              "x1",
-              "y1",
-              "x2",
-              "y2"
-            ],
-            "additionalProperties": false
-          },
-          "description": "Regions excluded from comparison as fractions of the cropped image dimensions."
-        },
-        "target": {
-          "$ref": "#/$defs/VisualTarget"
-        },
-        "canonicalProfiles": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "description": "Render profile keys, or platform shorthands android, ios and harmony, that execute pixel comparison. Other profiles pass without reading a baseline when allowProfileSkip is not false. The pass is profile-skipped and records pixelComparisonExecuted=false."
-        },
-        "allowProfileSkip": {
-          "type": "boolean",
-          "description": "When canonicalProfiles is non-empty, skip pixel comparison for a profile outside that list. Defaults to true. False keeps the normal baseline lookup, including BASELINE_PROFILE_NOT_FOUND."
+        "reason": {
+          "type": "string"
         }
       },
-      "additionalProperties": false,
-      "description": "Visual comparison options. Omitted fields use pixel comparator defaults tuned for real mobile rendering. A target binds the comparison to one element and requires a component baseline manifest."
+      "required": [
+        "name",
+        "status",
+        "reason"
+      ],
+      "additionalProperties": false
     },
     "VisualHealthOptions": {
       "type": "object",
@@ -20627,6 +20650,27 @@
       },
       "additionalProperties": false,
       "description": "Zero-baseline visual health thresholds. Omitted fields use defaults that reject blank or near-solid regions without a reference image."
+    },
+    "VisualReviewDetails": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/VisualFinding"
+          }
+        }
+      },
+      "required": [
+        "current"
+      ],
+      "additionalProperties": false
     },
     "VisualTarget": {
       "type": "object",
@@ -22476,238 +22520,6 @@
         "additionalProperties": false
       }
     },
-    "case.baseline": {
-      "scope": "run",
-      "mutates": true,
-      "human": false,
-      "params": {
-        "type": "object",
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "Workspace-relative case file path."
-          },
-          "runId": {
-            "type": "string",
-            "description": "Run containing the screenshot."
-          },
-          "cellId": {
-            "type": "string",
-            "description": "Result cell ID inside the run."
-          },
-          "step": {
-            "type": "integer",
-            "description": "Step whose screenshot supplies the candidate."
-          },
-          "attempt": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "One-based attempt. Defaults to the representative attempt in the matrix."
-          },
-          "requireStable": {
-            "type": "boolean",
-            "description": "When true, reject capture unless an adjacent same-attempt screenshot or secondRunId frame stays within maxDiffRatio. When omitted, compare a same-state adjacent frame when one exists."
-          },
-          "maxDiffRatio": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1,
-            "description": "Maximum differing-pixel ratio for stability. Defaults to 0.02 for secondRunId and 0.01 for an adjacent frame."
-          },
-          "secondRunId": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Finished run whose same step screenshot must match this capture before a candidate is written."
-          },
-          "secondAttempt": {
-            "type": "integer",
-            "minimum": 1,
-            "description": "Attempt inside secondRunId. Defaults to the attempt being captured."
-          },
-          "action": {
-            "type": "string",
-            "enum": [
-              "capture",
-              "list",
-              "approve",
-              "reject"
-            ],
-            "description": "Defaults to capture. Only approve publishes a baseline."
-          },
-          "baseline": {
-            "type": "string",
-            "minLength": 1
-          },
-          "candidateId": {
-            "type": "string",
-            "minLength": 1
-          },
-          "replace": {
-            "type": "boolean"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "target": {
-            "$ref": "#/$defs/VisualTarget"
-          }
-        },
-        "additionalProperties": false,
-        "oneOf": [
-          {
-            "properties": {
-              "path": {},
-              "runId": {},
-              "cellId": {},
-              "step": {},
-              "attempt": {},
-              "requireStable": {},
-              "maxDiffRatio": {},
-              "secondRunId": {},
-              "secondAttempt": {},
-              "baseline": {},
-              "target": {},
-              "action": {
-                "const": "capture"
-              }
-            },
-            "required": [
-              "path",
-              "runId",
-              "cellId",
-              "step"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "properties": {
-              "path": {},
-              "action": {
-                "const": "list"
-              }
-            },
-            "required": [
-              "action"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "properties": {
-              "path": {},
-              "candidateId": {},
-              "replace": {},
-              "baseline": {},
-              "action": {
-                "const": "approve"
-              }
-            },
-            "required": [
-              "action",
-              "candidateId"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "properties": {
-              "path": {},
-              "candidateId": {},
-              "reason": {},
-              "action": {
-                "const": "reject"
-              }
-            },
-            "required": [
-              "action",
-              "candidateId"
-            ],
-            "additionalProperties": false
-          }
-        ]
-      },
-      "workspace": "required",
-      "cli": "case baseline",
-      "mcp": "vilox_case",
-      "description": "Capture a baseline candidate, list candidates, approve or reject a candidate.",
-      "mcpPolicy": "run",
-      "result": {
-        "type": "object",
-        "properties": {
-          "file": {
-            "type": "string"
-          },
-          "candidateId": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          },
-          "manifest": {
-            "type": "string"
-          },
-          "profileKey": {
-            "type": "string"
-          },
-          "sha256": {
-            "type": "string"
-          },
-          "sourceCandidate": {
-            "type": "string"
-          },
-          "approvedAt": {
-            "type": "string"
-          },
-          "manifestPath": {
-            "type": "string"
-          },
-          "imagePath": {
-            "type": "string"
-          },
-          "variant": {
-            "type": "string"
-          },
-          "replacedBackup": {
-            "type": "string"
-          },
-          "rejectedAt": {
-            "type": "string"
-          },
-          "action": {
-            "const": "list"
-          },
-          "candidates": {
-            "type": "array",
-            "items": {
-              "type": "object"
-            }
-          },
-          "profile": {
-            "type": "object"
-          },
-          "source": {
-            "type": "object"
-          },
-          "replaced": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false,
-        "oneOf": [
-          {
-            "required": [
-              "action",
-              "candidates"
-            ]
-          },
-          {
-            "required": [
-              "candidateId",
-              "status",
-              "file"
-            ]
-          }
-        ]
-      }
-    },
     "case.record.start": {
       "scope": "control.manual",
       "mutates": true,
@@ -22908,6 +22720,11 @@
             },
             "minItems": 1,
             "description": "Exact caseId and deviceId pairs. Must cover the selected cases and devices. Omit for the full matrix."
+          },
+          "referenceDeviceId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Authoring only: create missing local case reference images from this selected device after an independent semantic check. Never replace a file."
           }
         },
         "required": [
@@ -23013,6 +22830,11 @@
             },
             "minItems": 1,
             "description": "Exact caseId and deviceId pairs. Must cover the selected cases and devices. Omit for the full matrix."
+          },
+          "referenceDeviceId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Authoring only: create missing local case reference images from this selected device after an independent semantic check. Never replace a file."
           }
         },
         "required": [
@@ -26611,6 +26433,124 @@
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/CatalogSourcePreview"
+      }
+    },
+    "run.review": {
+      "lifetime": "caller",
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "current": {
+            "$ref": "#/$defs/RunReviewFrame"
+          },
+          "reference": {
+            "$ref": "#/$defs/RunReviewFrame"
+          },
+          "expectation": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Fixed visual expectation for the selected archived evidence.",
+            "maxLength": 4000
+          },
+          "useArchivedReference": {
+            "type": "boolean",
+            "description": "Use the original packaged image saved with this step."
+          },
+          "direct": {
+            "type": "boolean",
+            "description": "Request a fresh joint image assessment instead of separate captions and a text judgment."
+          }
+        },
+        "required": [
+          "current",
+          "expectation"
+        ],
+        "additionalProperties": false,
+        "not": {
+          "required": [
+            "reference",
+            "useArchivedReference"
+          ]
+        }
+      },
+      "workspace": "required",
+      "cli": "run review",
+      "mcp": "vilox_run",
+      "description": "Ask the configured vision model to judge one archived step against an explicit expectation, optionally comparing a reference step in this workspace. A new assessment leaves the original verdict intact and never operates a device.",
+      "mcpPolicy": "run",
+      "result": {
+        "$ref": "#/$defs/RunReviewResult"
+      }
+    },
+    "case.reference": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "$ref": "#/$defs/RunReviewFrame"
+          },
+          "expectedVersion": {
+            "type": "string",
+            "pattern": "^([a-f0-9]{64})?$",
+            "description": "Version recorded on the visual step. Empty only creates a missing reference."
+          }
+        },
+        "required": [
+          "frame",
+          "expectedVersion"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "case reference",
+      "mcp": "vilox_case",
+      "description": "Explicitly update the owning case package reference from a completed visual step. Does not publish to a remote repository.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "run.reviews": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "frame": {
+            "$ref": "#/$defs/RunReviewFrame"
+          }
+        },
+        "required": [
+          "frame"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "run reviews",
+      "mcp": "vilox_run",
+      "description": "List independent visual reviews recorded for this exact archived step. Original run status is separate.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/RunReviewResult"
+        }
       }
     }
   },

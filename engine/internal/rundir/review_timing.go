@@ -10,11 +10,17 @@ import (
 // Review describes the provider work within one step. A valid negative
 // verdict is a successful request and a failed assertion.
 type Review struct {
-	HTTPStatus int              `json:"httpStatus,omitempty"`
-	StartedAt  string           `json:"startedAt"`
-	DurationMs int64            `json:"durationMs"`
-	Failed     bool             `json:"failed"`
-	ModelCalls []map[string]any `json:"modelCalls,omitempty"`
+	Details           *contracts.VisualReviewDetails `json:"details,omitempty"`
+	ReferenceKey      string                         `json:"referenceKey,omitempty"`
+	ReferenceImage    string                         `json:"referenceImage,omitempty"`
+	ReferenceVersion  string                         `json:"referenceVersion,omitempty"`
+	ReferencePlatform string                         `json:"referencePlatform,omitempty"`
+	ReferenceCreated  bool                           `json:"referenceCreated,omitempty"`
+	HTTPStatus        int                            `json:"httpStatus,omitempty"`
+	StartedAt         string                         `json:"startedAt"`
+	DurationMs        int64                          `json:"durationMs"`
+	Failed            bool                           `json:"failed"`
+	ModelCalls        []map[string]any               `json:"modelCalls,omitempty"`
 }
 
 type reviewInterval struct {

@@ -1,18 +1,18 @@
 {
-  "schemaHash": "67f3fcdf8256d8debf12dc5c55b7bf0558b8524e1c91f47ffe97365860634802",
+  "schemaHash": "fa34daf5d2fc9a95c69873638887485e9cb22bf1ac38294e167d3bbc053c216c",
   "protocolVersion": "2.0.0",
   "nativeSchemaHash": "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441",
   "nativeProtocolVersion": "2.0.0",
   "files": {
-    "contracts/generated/operations.md": "418f44e6e5eedbc3da1dca5a47ead83cb2932cf6f1497ffd54ad9bf63dd67ba7",
+    "contracts/generated/operations.md": "b8ccb230665d092b9a0af545aee2eda6fac975073d04560d8e34f1bbb948b677",
     "sdk/types/generated.go": "63923567c5df0da69cfd1e4821000e600ad315ce29395ba0c657771698e5815f",
-    "engine/contracts/generated.go": "5edeb8bdb4e5efcff6bf40b1daccf057629743c13538b241621d8398fbf8fe74",
-    "engine/contracts/schema.json": "67f3fcdf8256d8debf12dc5c55b7bf0558b8524e1c91f47ffe97365860634802",
-    "contracts/generated/protocol.ts": "e67fcb03068151b4c77ee32199c3a333411051843f351306674273e6ead3eb8c",
-    "contracts/generated/schema.json": "67f3fcdf8256d8debf12dc5c55b7bf0558b8524e1c91f47ffe97365860634802",
+    "engine/contracts/generated.go": "cc773c8b657593eba649af4677a618bee469009e33741c194987cd13f57a41dc",
+    "engine/contracts/schema.json": "fa34daf5d2fc9a95c69873638887485e9cb22bf1ac38294e167d3bbc053c216c",
+    "contracts/generated/protocol.ts": "4601f7412e1fe69c0c6ff36235ed0029fb1725cee53d9744d80d4891e376b119",
+    "contracts/generated/schema.json": "fa34daf5d2fc9a95c69873638887485e9cb22bf1ac38294e167d3bbc053c216c",
     "contracts/generated/native-schema.json": "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441",
-    "worker/src/generated/protocol.ts": "e67fcb03068151b4c77ee32199c3a333411051843f351306674273e6ead3eb8c",
-    "worker/src/generated/schema.json": "67f3fcdf8256d8debf12dc5c55b7bf0558b8524e1c91f47ffe97365860634802",
-    "studio/src/generated/protocol.ts": "e67fcb03068151b4c77ee32199c3a333411051843f351306674273e6ead3eb8c"
+    "worker/src/generated/protocol.ts": "4601f7412e1fe69c0c6ff36235ed0029fb1725cee53d9744d80d4891e376b119",
+    "worker/src/generated/schema.json": "fa34daf5d2fc9a95c69873638887485e9cb22bf1ac38294e167d3bbc053c216c",
+    "studio/src/generated/protocol.ts": "4601f7412e1fe69c0c6ff36235ed0029fb1725cee53d9744d80d4891e376b119"
   }
 }

@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,37 +10,10 @@ import (
 	_ "image/jpeg"
 	"image/png"
 	"math"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 
-	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/casepkg"
 )
-
-// checkVisual compares the current frame with a baseline asset. Logical
-// baselines live in directories named <key>/ carrying baseline.json with
-// profile variants recorded in a reviewed baseline.json manifest. Baselines
-// are never auto-created or self-compared: a missing manifest or profile
-// variant is an explicit error.
-
-type visualOptions struct {
-	Comparator    string
-	Threshold     *float64
-	Antialiasing  *bool
-	MaxDiffRatio  *float64
-	CropMargins   []float64
-	IgnoreRegions []visualIgnoreRegion
-	Target        *visualTarget
-	// CanonicalProfiles lists render profile keys or platform shorthands
-	// (android, ios, harmony) that must execute pixel comparison.
-	CanonicalProfiles []string
-	// AllowProfileSkip defaults to true when nil. False keeps a non-canonical
-	// profile on the normal baseline path.
-	AllowProfileSkip *bool
-}
 
 type visualTarget struct {
 	Selector         json.RawMessage   `json:"selector"`
@@ -73,147 +45,6 @@ type visualIgnoreRegion struct {
 	Y1 float64 `json:"y1"`
 	X2 float64 `json:"x2"`
 	Y2 float64 `json:"y2"`
-}
-
-func getVisualOptions(params map[string]any) (visualOptions, error) {
-	out := visualOptions{Comparator: "pixel"}
-	raw, ok := params["options"]
-	if !ok || raw == nil {
-		return out, nil
-	}
-	body, err := json.Marshal(raw)
-	if err != nil {
-		return out, errors.New("VISUAL_OPTIONS_INVALID")
-	}
-	var parsed struct {
-		Comparator        string               `json:"comparator"`
-		Threshold         *float64             `json:"threshold"`
-		Antialiasing      *bool                `json:"antialiasing"`
-		MaxDiffRatio      *float64             `json:"maxDiffRatio"`
-		CropMargins       []float64            `json:"cropMargins"`
-		IgnoreRegions     []visualIgnoreRegion `json:"ignoreRegions"`
-		Target            *visualTarget        `json:"target"`
-		CanonicalProfiles []string             `json:"canonicalProfiles"`
-		AllowProfileSkip  *bool                `json:"allowProfileSkip"`
-	}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return out, errors.New("VISUAL_OPTIONS_INVALID")
-	}
-	if parsed.Comparator != "" {
-		if parsed.Comparator != "pixel" && parsed.Comparator != "exact" && parsed.Comparator != "perceptual" {
-			return out, errors.New("VISUAL_COMPARATOR_UNSUPPORTED:" + parsed.Comparator)
-		}
-		out.Comparator = parsed.Comparator
-	}
-	if parsed.Threshold != nil {
-		if math.IsNaN(*parsed.Threshold) || math.IsInf(*parsed.Threshold, 0) || *parsed.Threshold < 0 || *parsed.Threshold > 1 {
-			return out, errors.New("VISUAL_THRESHOLD_INVALID")
-		}
-	}
-	if parsed.MaxDiffRatio != nil {
-		if math.IsNaN(*parsed.MaxDiffRatio) || math.IsInf(*parsed.MaxDiffRatio, 0) || *parsed.MaxDiffRatio < 0 || *parsed.MaxDiffRatio > 1 {
-			return out, errors.New("VISUAL_MAX_DIFF_RATIO_INVALID")
-		}
-	}
-	out.Threshold = parsed.Threshold
-	out.Antialiasing = parsed.Antialiasing
-	out.MaxDiffRatio = parsed.MaxDiffRatio
-	if out.Comparator == "perceptual" && out.MaxDiffRatio == nil {
-		defaultRatio := 0.02
-		out.MaxDiffRatio = &defaultRatio
-	}
-	if !validCropMargins(parsed.CropMargins) {
-		return out, errors.New("VISUAL_CROP_MARGINS_INVALID")
-	}
-	out.CropMargins = parsed.CropMargins
-	for _, region := range parsed.IgnoreRegions {
-		values := []float64{region.X1, region.Y1, region.X2, region.Y2}
-		for _, value := range values {
-			if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 1 {
-				return out, errors.New("VISUAL_IGNORE_REGION_INVALID")
-			}
-		}
-		if region.X2 <= region.X1 || region.Y2 <= region.Y1 {
-			return out, errors.New("VISUAL_IGNORE_REGION_INVALID")
-		}
-	}
-	out.IgnoreRegions = parsed.IgnoreRegions
-	for _, entry := range parsed.CanonicalProfiles {
-		if strings.TrimSpace(entry) == "" {
-			return out, errors.New("VISUAL_CANONICAL_PROFILES_INVALID")
-		}
-	}
-	out.CanonicalProfiles = parsed.CanonicalProfiles
-	out.AllowProfileSkip = parsed.AllowProfileSkip
-	if parsed.Target != nil {
-		if err := parsed.Target.validate("VISUAL_TARGET"); err != nil {
-			return out, err
-		}
-		out.Target = parsed.Target
-	}
-	return out, nil
-}
-
-func canonicalProfileMatches(profile renderProfile, entries []string) bool {
-	key := profile.key()
-	platform := profile.platform()
-	for _, entry := range entries {
-		token := strings.TrimSpace(entry)
-		if token == key {
-			return true
-		}
-		shorthand := sanitizeProfileToken(token)
-		if shorthand == platform && (shorthand == "android" || shorthand == "ios" || shorthand == "harmony") {
-			return true
-		}
-	}
-	return false
-}
-
-// canonicalProfileSkip reports a pass that did not read or compare a baseline.
-// A non-empty canonical list skips only when the current profile is outside it
-// and allowProfileSkip is not explicitly false.
-func canonicalProfileSkip(options visualOptions, profile renderProfile) (map[string]any, bool) {
-	if len(options.CanonicalProfiles) == 0 {
-		return nil, false
-	}
-	if options.AllowProfileSkip != nil && !*options.AllowProfileSkip {
-		return nil, false
-	}
-	if canonicalProfileMatches(profile, options.CanonicalProfiles) {
-		return nil, false
-	}
-	facts := map[string]any{
-		"skippedProfile":          true,
-		"pixelComparisonExecuted": false,
-		"reason":                  "NON_CANONICAL_PROFILE",
-		"currentProfile":          profile.key(),
-		"canonicalProfiles":       append([]string(nil), options.CanonicalProfiles...),
-	}
-	mergeProfileFacts(facts, profile)
-	return facts, true
-}
-
-func validCropMargins(margins []float64) bool {
-	if len(margins) == 0 {
-		return true
-	}
-	if len(margins) != 4 {
-		return false
-	}
-	for _, margin := range margins {
-		if margin < 0 || margin >= 1 {
-			return false
-		}
-	}
-	return margins[0]+margins[1] < 1 && margins[2]+margins[3] < 1
-}
-
-func visualComponentBaseline(baseline string) bool {
-	clean := filepath.ToSlash(filepath.Clean(filepath.FromSlash(baseline)))
-	return strings.HasPrefix(clean, "components/") &&
-		!strings.HasPrefix(clean, "../") &&
-		!strings.Contains(clean, "/../")
 }
 
 func visualNodes(observation contracts.Observation, raw json.RawMessage, visibleOnly bool) ([]contracts.UINode, error) {
@@ -466,12 +297,9 @@ func (p renderProfile) key() string {
 	return fmt.Sprintf("%s-%s-%dx%ddp-d%s-font%s-%s-locale.%s",
 		p.platform(), p.orientation(), width, height,
 		formatBucket(p.density()), formatBucket(p.fontScale()), p.theme(), p.locale())
+
 }
 
-// renderProfile is the logical rendering configuration shared by devices.
-// It is derived from executor viewport facts. Device IDs, models and OS
-// versions never enter the profile; physical pixel size is kept only as
-// provenance only and never enter the production profile key.
 func formatBucket(value float64) string {
 	rounded := math.Round(value*100) / 100
 	if math.Abs(rounded-math.Round(rounded)) < 1e-9 {
@@ -541,25 +369,7 @@ func (p renderProfile) provenance() map[string]any {
 	return sources
 }
 
-// manifest returns the persisted profile description stored under
-// baseline.json profiles[profileKey].
-func (p renderProfile) manifest() map[string]any {
-	width, height := p.logicalSize()
-	return map[string]any{
-		"platform":        p.platform(),
-		"orientation":     p.orientation(),
-		"logicalViewport": map[string]any{"width": width, "height": height},
-		"densityBucket":   p.densityLabel(),
-		"fontScaleBucket": p.fontScale(),
-		"theme":           p.theme(),
-		"locale":          p.locale(),
-		"key":             p.key(),
-		"facts":           p.provenance(),
-	}
-}
-
-// facts returns the render profile facts recorded in step and checkVisual
-// assertion JSON.
+// facts returns the render profile facts recorded in step assertion JSON.
 func (p renderProfile) facts() map[string]any {
 	width, height := p.logicalSize()
 	return map[string]any{
@@ -582,79 +392,6 @@ func mergeProfileFacts(dst map[string]any, profile renderProfile) {
 	dst["profile"] = profile.key()
 }
 
-type baselineManifest struct {
-	SchemaVersion int                  `json:"schemaVersion,omitempty"`
-	Status        string               `json:"status,omitempty"`
-	IgnoreRegions []visualIgnoreRegion `json:"ignoreRegions,omitempty"`
-	Variants      map[string]string    `json:"variants"`
-	Profiles      map[string]any       `json:"profiles,omitempty"`
-	Provenance    map[string]any       `json:"provenance,omitempty"`
-}
-
-type baselineResolution struct {
-	ImagePath  string
-	Variant    string
-	Manifest   *baselineManifest
-	ProfileKey string
-}
-
-func hasPathSegment(value, segment string) bool {
-	clean := "/" + strings.Trim(filepath.ToSlash(filepath.Clean(value)), "/") + "/"
-	return strings.Contains(clean, "/"+segment+"/")
-}
-
-// resolveBaseline reads only the manifest and exact profile frozen for this run.
-func resolveBaseline(root, casePath, baseline string, profile renderProfile) (baselineResolution, error) {
-	fail := baselineResolution{}
-	key := profile.key()
-	manifest, err := casepkg.ResolveBaselineManifest(root, casePath, baseline)
-	if err != nil {
-		return fail, err
-	}
-	manifestPath := filepath.Join(root, filepath.FromSlash(manifest))
-	resolved := filepath.Dir(manifestPath)
-	manifestBytes, err := os.ReadFile(manifestPath)
-	if err != nil {
-		return fail, errors.New("BASELINE_MANIFEST_MISSING:" + filepath.Base(resolved))
-	}
-	var parsed baselineManifest
-	if err := json.Unmarshal(manifestBytes, &parsed); err != nil {
-		return fail, errors.New("BASELINE_MANIFEST_INVALID:" + filepath.Base(resolved))
-	}
-	status := strings.ToLower(strings.TrimSpace(parsed.Status))
-	if status != "" && status != "approved" {
-		return fail, errors.New("BASELINE_MANIFEST_UNPUBLISHED:" + filepath.Base(resolved))
-	}
-	if len(parsed.Variants) == 0 {
-		return fail, errors.New("BASELINE_VARIANTS_EMPTY:" + filepath.Base(resolved))
-	}
-	parseVariant := func(variantKey, file string) (baselineResolution, error) {
-		relative, err := casepkg.BaselineVariantPath(filepath.ToSlash(filepath.Dir(manifest)), file)
-		if err != nil {
-			return fail, err
-		}
-		imagePath := filepath.Join(root, filepath.FromSlash(relative))
-		if info, statErr := os.Stat(imagePath); statErr != nil || info.IsDir() {
-			return fail, errors.New("BASELINE_NOT_FOUND:variant-file=" + file)
-		}
-		return baselineResolution{
-			ImagePath:  imagePath,
-			Variant:    variantKey,
-			Manifest:   &parsed,
-			ProfileKey: key,
-		}, nil
-	}
-	if file, ok := parsed.Variants[key]; ok {
-		return parseVariant(key, file)
-	}
-	available := make([]string, 0, len(parsed.Variants))
-	for name := range parsed.Variants {
-		available = append(available, name)
-	}
-	sort.Strings(available)
-	return fail, fmt.Errorf("BASELINE_PROFILE_NOT_FOUND:%s:available=%s", key, strings.Join(available, ","))
-}
-
 // encodePNG8 normalizes JPEG or 16-bit PNG sources into 8-bit PNG for the worker
 // comparator, which expects standard PNG pixel data.
 func encodePNG8(data []byte) ([]byte, error) {
@@ -667,228 +404,6 @@ func encodePNG8(data []byte) ([]byte, error) {
 		return nil, err
 	}
 	return out.Bytes(), nil
-}
-
-func (o *Orchestrator) checkVisual(ctx context.Context, c *cellRun, params map[string]any) (outcome stepOutcome) {
-	id, baseline := getString(params, "obligationId"), getString(params, "baseline")
-	target := baseline
-	assertion := rundirAssertion(id, "visual", baseline, "")
-	if baseline == "" {
-		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("BASELINE_REQUIRED")}
-	}
-	options, err := getVisualOptions(params)
-	if err != nil {
-		return stepOutcome{Target: target, Assertion: assertion, Err: err}
-	}
-	observation, raw, err := c.observeCombined(ctx)
-	if err != nil {
-		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("SCREENSHOT_UNAVAILABLE: " + err.Error())}
-	}
-	if len(raw.Screenshot) == 0 {
-		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("SCREENSHOT_UNAVAILABLE")}
-	}
-	// Archive the exact frame used by the assertion, including failure evidence.
-	defer func() { outcome.RawObservation = &raw }()
-	profile := profileFromObservation(string(c.device.Platform), raw.Viewport, raw.Screenshot)
-	facts := map[string]any{}
-	mergeProfileFacts(facts, profile)
-	if options.Target != nil {
-		facts["visualTarget"] = options.Target
-	}
-	if len(options.CropMargins) != 0 {
-		facts["cropMargins"] = options.CropMargins
-	}
-	updateFacts := func() {
-		encoded, _ := json.Marshal(facts)
-		assertion.Actual = string(encoded)
-	}
-	updateFacts()
-	if skipFacts, skip := canonicalProfileSkip(options, profile); skip {
-		for key, value := range skipFacts {
-			facts[key] = value
-		}
-		updateFacts()
-		return stepOutcome{Target: target, Assertion: assertion, Value: typedCheckResult(c, id, "visual", "deterministic", "profile-skipped", "pass")}
-	}
-	resolution, err := resolveBaseline(c.inputsRoot, c.casePath, baseline, profile)
-	if err != nil {
-		facts["error"] = err.Error()
-		updateFacts()
-		return stepOutcome{Target: target, Assertion: assertion, Err: err}
-	}
-	manifest := resolution.Manifest
-	facts["variant"] = resolution.Variant
-	updateFacts()
-	actualBytes := raw.Screenshot
-	// Approved run candidates are cropped from archived step JPEGs. Project
-	// the same frame to that pixel grid before resolving the target bounds.
-	provenance, _ := manifest.Provenance[resolution.Variant].(map[string]any)
-	if source, _ := provenance["sourceCandidate"].(string); source != "" {
-		actualBytes, err = screenshotJPEG(raw.Screenshot)
-		if err != nil {
-			return stepOutcome{Target: target, Assertion: assertion, Err: err}
-		}
-		facts["comparisonSource"] = "step-jpeg"
-	}
-	var targetBounds *[4]int
-	if options.Target != nil {
-		if !visualComponentBaseline(baseline) {
-			facts["error"] = "COMPONENT_BASELINE_PATH_REQUIRED"
-			updateFacts()
-			return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("COMPONENT_BASELINE_PATH_REQUIRED")}
-		}
-		if manifest == nil {
-			facts["error"] = "COMPONENT_BASELINE_MANIFEST_REQUIRED"
-			updateFacts()
-			return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("COMPONENT_BASELINE_MANIFEST_REQUIRED")}
-		}
-		cropped, bounds, err := cropVisualTarget(observation, actualBytes, options.Target)
-		if err != nil {
-			facts["error"] = err.Error()
-			updateFacts()
-			return stepOutcome{Target: target, Assertion: assertion, Err: err}
-		}
-		actualBytes = cropped
-		targetBounds = &bounds
-		facts["targetBounds"] = bounds[:]
-		updateFacts()
-	}
-	// Manifest-declared dynamic regions apply on top of assertion options.
-	if manifest != nil && len(manifest.IgnoreRegions) != 0 && len(options.IgnoreRegions) == 0 {
-		options.IgnoreRegions = manifest.IgnoreRegions
-	}
-	// Baselines are read-only inputs. Only the expected file below is read from
-	// c.inputsRoot; the current frame is written to an OS temp directory.
-	expected, err := os.ReadFile(resolution.ImagePath)
-	if err != nil {
-		return stepOutcome{Target: target, Assertion: assertion, Err: err}
-	}
-	dir, err := os.MkdirTemp("", "vilox-visual-")
-	if err != nil {
-		return stepOutcome{Target: target, Assertion: assertion, Err: err}
-	}
-	defer os.RemoveAll(dir)
-	expectedPath, actualPath, diffPath := filepath.Join(dir, "baseline.png"), filepath.Join(dir, "actual.png"), filepath.Join(dir, "diff.png")
-	expectedPNG, err := encodePNG8(expected)
-	if err != nil {
-		facts["error"] = "BASELINE_IMAGE_DECODE_FAILED"
-		updateFacts()
-		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("BASELINE_IMAGE_DECODE_FAILED")}
-	}
-	actualPNG, err := encodePNG8(actualBytes)
-	if err != nil {
-		facts["error"] = "ACTUAL_IMAGE_DECODE_FAILED"
-		updateFacts()
-		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("ACTUAL_IMAGE_DECODE_FAILED")}
-	}
-	if err := os.WriteFile(expectedPath, expectedPNG, 0600); err != nil {
-		return stepOutcome{Target: target, Assertion: assertion, Err: err}
-	}
-	if err := os.WriteFile(actualPath, actualPNG, 0600); err != nil {
-		return stepOutcome{Target: target, Assertion: assertion, Err: err}
-	}
-	wire := map[string]any{"comparator": options.Comparator}
-	if options.Threshold != nil {
-		wire["threshold"] = *options.Threshold
-	}
-	if options.Antialiasing != nil {
-		wire["antialiasing"] = *options.Antialiasing
-	}
-	if options.MaxDiffRatio != nil {
-		wire["maxDiffRatio"] = *options.MaxDiffRatio
-	}
-	if len(options.CropMargins) != 0 {
-		wire["cropMargins"] = options.CropMargins
-	}
-	if len(options.IgnoreRegions) != 0 {
-		wire["ignoreRegions"] = options.IgnoreRegions
-	}
-	optionsJSON, err := json.Marshal(wire)
-	if err != nil {
-		return stepOutcome{Target: target, Assertion: assertion, Err: err}
-	}
-	output, err := providers.Run(ctx, providers.Command{Tool: o.Workers.Node, Args: []string{filepath.Join(filepath.Dir(o.Workers.Bootstrap), "visual.js"), expectedPath, actualPath, diffPath, string(optionsJSON)}})
-	if err != nil {
-		return stepOutcome{Target: target, Assertion: assertion, Err: err}
-	}
-	var result struct {
-		Equal          bool     `json:"equal"`
-		Valid          bool     `json:"valid"`
-		Comparator     string   `json:"comparator"`
-		DiffCount      *int     `json:"diffCount"`
-		DiffPercentage *float64 `json:"diffPercentage"`
-		PixelDiffRatio *float64 `json:"pixelDiffRatio"`
-		MaxDiffRatio   *float64 `json:"maxDiffRatio"`
-		Score          *float64 `json:"score"`
-		Reason         string   `json:"reason"`
-		Error          string   `json:"error"`
-	}
-	if json.Unmarshal(output, &result) != nil || !result.Valid {
-		detail := result.Error
-		if detail == "" {
-			detail = "unparseable comparator output"
-		}
-		facts["error"] = detail
-		updateFacts()
-		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New("VISUAL_COMPARISON_INVALID:" + detail)}
-	}
-	facts["pixelComparisonExecuted"] = true
-	facts["comparator"] = result.Comparator
-	if targetBounds != nil {
-		facts["targetBounds"] = targetBounds[:]
-	}
-	if options.MaxDiffRatio != nil {
-		facts["maxDiffRatio"] = *options.MaxDiffRatio
-	}
-	if result.MaxDiffRatio != nil {
-		facts["maxDiffRatio"] = *result.MaxDiffRatio
-	}
-	if result.DiffCount != nil {
-		facts["diffCount"] = *result.DiffCount
-	}
-	if result.DiffPercentage != nil {
-		facts["diffPercentage"] = *result.DiffPercentage
-	}
-	if result.PixelDiffRatio != nil {
-		facts["pixelDiffRatio"] = *result.PixelDiffRatio
-	}
-	if result.Score != nil {
-		facts["score"] = *result.Score
-	}
-	if result.Reason != "" {
-		facts["reason"] = result.Reason
-	}
-	if encoded, readErr := os.ReadFile(diffPath); readErr == nil && len(encoded) != 0 {
-		if item, putErr := c.putEvidence("visual-diff", encoded); putErr == nil {
-			facts["diffEvidenceId"] = item.EvidenceID
-		}
-	}
-	updateFacts()
-	if !result.Equal {
-		summary := "ASSERTION_FAILED: screenshot differs from baseline"
-		if result.DiffPercentage != nil {
-			summary = fmt.Sprintf("ASSERTION_FAILED: screenshot differs from baseline by %.2f%%", *result.DiffPercentage)
-		}
-		return stepOutcome{Target: target, Assertion: assertion, Err: errors.New(summary)}
-	}
-	strength := "odiff"
-	if result.Comparator == "exact" {
-		strength = "exact"
-	} else if result.Comparator == "perceptual" {
-		strength = "perceptual"
-	}
-	return stepOutcome{Target: target, Assertion: assertion, Value: typedCheckResult(c, id, "visual", "deterministic", strength, "pass")}
-}
-
-func viewportInt(viewport map[string]any, key string, index int) int {
-	width, height := viewportPair(viewport, key)
-	if index == 0 {
-		return width
-	}
-	if index == 1 {
-		return height
-	}
-	return 0
 }
 
 func viewportPair(viewport map[string]any, key string) (int, int) {

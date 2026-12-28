@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { AuthorOperationRunner } from "./runtime.js";
 import type { ObservationProjection, AttemptAgentCheckParams, CheckResult } from "./generated/protocol.js";
 
-export type AgentCheckOptions = Pick<AttemptAgentCheckParams, "observations" | "observationId">;
+export type AgentCheckOptions = Pick<AttemptAgentCheckParams, "observations" | "observationId" | "reference" | "referenceScope" | "requireExisting">;
 export interface AgentWaitOptions {
   readonly timeoutMs?: number;
   readonly intervalMs?: number;
@@ -26,8 +26,8 @@ export class Agent {
 
   async check(expectation: string, obligationId: string, options: AgentCheckOptions = {}): Promise<CheckResult> {
     if (!expectation.trim() || !obligationId.trim()) throw new Error("AGENT_CHECK_REQUIRES_EXPECTATION_AND_OBLIGATION");
-    const { observations, observationId } = options;
-    return op<CheckResult>("agent.check", { obligationId, expectation, observations, observationId });
+    const { observations, observationId, reference, referenceScope, requireExisting } = options;
+    return op<CheckResult>("agent.check", { obligationId, expectation, observations, observationId, reference, referenceScope, requireExisting });
   }
 
   async waitFor<T = unknown>(predicate: (observation: unknown) => T | false | Promise<T | false>, options: AgentWaitOptions = {}): Promise<T> {

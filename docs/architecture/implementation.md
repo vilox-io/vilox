@@ -54,7 +54,7 @@ flowchart TD
 | 设备准备、动作与预览 | `Preview.tsx`、`geometry.ts`、`features/Devices.tsx` → `api/device.go`、`authority/`、`devicestream/`、`orchestrator/ops.go` → Device 仓的 `session.go`、`providers/`、`device/` | 验证源设备、观测帧、旋转、缩放、目标应用和输入结果。手动控制与运行中动作的占用入口不同 |
 | Worker 与执行器 | `workersup/lane.go` → Worker `worker-lane.ts`、`runner-attempt.ts`、`runtime.ts`、`operation.ts` → `attempt.op` → `orchestrator/ops.go` | 设备槽与 JS 进程生命周期不同；检查上一次的监听器、回调、取消及未决写入 |
 | 抓包与 Mock | `features/Network.tsx`、`features/mock/` → `api/capture.go`、`netplane/capture.go`、`capture_forward.go`、`macproxy.go`；运行看 `orchestrator/scope.go`、`network_ops.go` | 手动与批次的持有者、请求归属、打开与终止边界、HTTPS 信任和代理恢复分别核实。关闭后的观察记录应可重复核查 |
-| 视觉、基线与断言 | `features/cases/useBaselineReview.ts` → `orchestrator/case_baseline.go`、`visual.go`、`layout.go`；Worker `template.ts` | 核对检查点、选中格、设备平台、裁区、同帧证据、候选与实际发布文件。稳定只证明可重复 |
+| 视觉验证与参考图 | `worker/src/agent.ts` → `orchestrator/agent_check.go` → `model/visual_review.go`。参考图收集、写入由 `casepkg/reference*.go` 管理，历史入口为 `orchestrator/run_review.go` 和 `features/RunStepReview.tsx` | 核对原步骤的图与树、参考图版本、各项判断、保护范围与未验证原因。首图建立和独立回归分别留证。 |
 | 诊断、趋势、资产 | `rundir.Matrix`、`rundir.ApplyRerunResolutions` → `orchestrator/trace_facts.go`、`trace_difference.go`、`diagnosis*.go`、`quality*.go` → `features/RunIssues.tsx`、`RunTrends.tsx`、`RunQuality.tsx` | 单次尝试与汇总的区别、版本标识来源、缺证和清理失败、复跑目标与被恢复格的对应 |
 | Agent、模型、任务 | `features/home/` → `api/agent.go` → `agentloop/loop.go` 的 `performTool`、`executeApproved`，`policy.go`、`model/`、`task/` | 预览参数、最终调用、操作者身份、模型输入、取消后回执和草稿引用同一动作 |
 | 插件、资源、仓库 | `features/settings/CatalogSources.tsx`、`features/plugins/` → `api/catalog.go`、`catalog_ops.go` → `extensions/`、`resources/`、`publish/`、根目录 `sdk/plugin/` | 来源预览、安装计划、发布与卸载分别核对版本、实际目标、凭据归属、挂载和回滚 |

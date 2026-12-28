@@ -90,7 +90,7 @@ func ValidateManifest(manifest Manifest) error {
 			return invalid("CASE_FILE_PATH_RESERVED", cleanPath)
 		}
 		switch item.Kind {
-		case KindCase, KindHelper, KindData, KindBaseline, KindMock:
+		case KindCase, KindHelper, KindData, KindMock:
 		default:
 			return invalid("CASE_FILE_KIND_INVALID", item.Kind)
 		}

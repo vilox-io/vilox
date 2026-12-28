@@ -5,7 +5,6 @@ import {
   FileClock,
   FileText,
   Folder,
-  Image as ImageIcon,
   Play,
   RefreshCw,
   Search,
@@ -36,7 +35,6 @@ import { platformLabel } from "../device-display";
 import { runStatus } from "../studio-state";
 import { AiTaskDrawer, type ExplorationDraft } from "./cases/AiTaskDrawer";
 import { CaseCenter, type CasePlanAction } from "./cases/CaseCenter";
-import { BaselineDialog } from "./cases/BaselineDialog";
 import { CodeView } from "./cases/CodeView";
 import { RecordingDrawer } from "./cases/RecordingDrawer";
 import { RunDrawer } from "./cases/RunDrawer";
@@ -44,7 +42,7 @@ import { VersionDrawer } from "./cases/VersionDrawer";
 import { ResizeHandle, usePanelResize } from "../resizable";
 import "./cases/cases.css";
 
-type Modal = "run" | "qualify" | "record" | "ai" | "version" | "baseline" | "check";
+type Modal = "run" | "qualify" | "record" | "ai" | "version" | "check";
 
 interface ScopedCase extends CaseSummary {
   workspaceId: string;
@@ -257,7 +255,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   const [detailError, setDetailError] = useState("");
   const [modal, setModal] = useState<Modal | null>(null);
   const [check, setCheck] = useState<CaseCheck>();
-  const [baselineFile, setBaselineFile] = useState("");
   const [activeRunId, setActiveRunId] = useState("");
   const [actionError, setActionError] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -608,7 +605,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     setSaveError("");
     setActionError("");
     setCheck(undefined);
-    setBaselineFile("");
     setActiveRunId("");
     setModal(null);
     setImportOpen(false);
@@ -784,7 +780,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       editorSource.current = value.source;
       editor.current.dirty = false;
       setDirty(false);
-      setBaselineFile("");
     } catch (cause) {
       if (visit !== detailVisit.current || !current()) return;
       setDetailError(cause instanceof Error ? cause.message : "读取用例失败");
@@ -962,7 +957,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     : [];
   const latestRunId = (runsForCase.find(run => run.status !== "running" && run.status !== "queued") ?? runsForCase[0])?.runId ?? "";
   const visibleLastRunId = activeRunId || latestRunId || lastRunId || "";
-  const baselineRunId = latestRunId || lastRunId || "";
   const runSummary = studio.allRuns.find(run =>
     run.workspaceId === selectedWorkspace && run.runId === visibleLastRunId
   );
@@ -1830,22 +1824,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                 )}
               </section>
               <section className="case-property-section">
-                <h3>基线截图</h3>
-                {baselineFile ? (
-                  <p className="case-baseline-file"><ImageIcon size={14} strokeWidth={1.75} /><code>{baselineFile}</code></p>
-                ) : (
-                  <p className="case-muted-line">候选在暂存区，发布后写入正式基线。</p>
-                )}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={<ImageIcon size={16} strokeWidth={1.75} />}
-                  disabled={!online}
-                  disabledReason={!online ? "引擎未连接" : undefined}
-                  onClick={() => setModal("baseline")}
-                >审核基线</Button>
-              </section>
-              <section className="case-property-section">
                 <h3>操作</h3>
                 <div className="case-property-actions">
                   <Button size="sm" variant="secondary" icon={<FileClock size={16} strokeWidth={1.75} />} disabled={!online} disabledReason={!online ? "引擎未连接" : undefined} onClick={() => void openModal("version")}>版本对比</Button>
@@ -1911,19 +1889,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
             path={detail.path}
             source={source}
             online={online}
-          />
-          <BaselineDialog
-            open={modal === "baseline"}
-            onClose={() => setModal(null)}
-            workspace={selectedWorkspace}
-            path={detail.path}
-            runId={baselineRunId}
-            online={online}
-            onSaved={file => {
-              if (editor.current.workspace !== selectedWorkspace) return;
-              setBaselineFile(file);
-              toast("已发布基线", "ok");
-            }}
           />
           {modal === "record" && <RecordingDrawer
             key={selectedFileKey + "\u0000" + detail.version}

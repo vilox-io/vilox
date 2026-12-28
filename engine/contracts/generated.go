@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "67f3fcdf8256d8debf12dc5c55b7bf0558b8524e1c91f47ffe97365860634802"
+const SchemaHash = "fa34daf5d2fc9a95c69873638887485e9cb22bf1ac38294e167d3bbc053c216c"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -155,10 +155,13 @@ type AttemptAgentCheck struct {
 	Params    AttemptAgentCheckParams `json:"params"`
 }
 type AttemptAgentCheckParams struct {
-	ObligationID  string                 `json:"obligationId"`
-	Expectation   string                 `json:"expectation"`
-	Observations  AgentCheckObservations `json:"observations,omitempty,omitzero"`
-	ObservationID string                 `json:"observationId,omitempty,omitzero"`
+	ObligationID    string                 `json:"obligationId"`
+	Expectation     string                 `json:"expectation"`
+	Observations    AgentCheckObservations `json:"observations,omitempty,omitzero"`
+	ObservationID   string                 `json:"observationId,omitempty,omitzero"`
+	Reference       string                 `json:"reference,omitempty,omitzero"`
+	ReferenceScope  string                 `json:"referenceScope,omitempty,omitzero"`
+	RequireExisting bool                   `json:"requireExisting,omitempty,omitzero"`
 }
 type AttemptArtifactAttach struct {
 	AttemptID string                      `json:"attemptId"`
@@ -275,11 +278,6 @@ type AttemptCheckValueParams struct {
 	RejectedStep     int64   `json:"rejectedStep,omitempty,omitzero"`
 	ObservationSteps []int64 `json:"observationSteps,omitempty,omitzero"`
 }
-type AttemptCheckVisual struct {
-	AttemptID string                   `json:"attemptId"`
-	Operation any                      `json:"operation"`
-	Params    AttemptCheckVisualParams `json:"params"`
-}
 type AttemptCheckVisualHealth struct {
 	AttemptID string                         `json:"attemptId"`
 	Operation any                            `json:"operation"`
@@ -288,11 +286,6 @@ type AttemptCheckVisualHealth struct {
 type AttemptCheckVisualHealthParams struct {
 	ObligationID string              `json:"obligationId"`
 	Options      VisualHealthOptions `json:"options,omitempty,omitzero"`
-}
-type AttemptCheckVisualParams struct {
-	ObligationID string               `json:"obligationId"`
-	Baseline     string               `json:"baseline"`
-	Options      VisualCompareOptions `json:"options,omitempty,omitzero"`
 }
 type AttemptCheckWeb struct {
 	AttemptID string                `json:"attemptId"`
@@ -820,15 +813,6 @@ type AuthorPlanCheckVisualHealthStep struct {
 	Operation string                            `json:"operation"`
 	Params    AuthorPlanCheckVisualHealthParams `json:"params"`
 }
-type AuthorPlanCheckVisualParams struct {
-	ObligationID string               `json:"obligationId"`
-	Baseline     string               `json:"baseline"`
-	Options      VisualCompareOptions `json:"options,omitempty,omitzero"`
-}
-type AuthorPlanCheckVisualStep struct {
-	Operation string                      `json:"operation"`
-	Params    AuthorPlanCheckVisualParams `json:"params"`
-}
 type AuthorPlanInterruptionParams = any
 type AuthorPlanInterruptionStep struct {
 	Operation string                       `json:"operation"`
@@ -1299,10 +1283,13 @@ type EvidenceItem struct {
 	AppContext   string `json:"appContext,omitempty,omitzero"`
 }
 type ExecutedAgentAssertion struct {
-	Expectation   string                                `json:"expectation"`
-	Observations  AgentCheckObservations                `json:"observations,omitempty,omitzero"`
-	ObservationID string                                `json:"observationId,omitempty,omitzero"`
-	EvidenceRoles ExecutedAgentObservationEvidenceRoles `json:"evidenceRoles,omitempty,omitzero"`
+	Expectation     string                                `json:"expectation"`
+	Observations    AgentCheckObservations                `json:"observations,omitempty,omitzero"`
+	ObservationID   string                                `json:"observationId,omitempty,omitzero"`
+	EvidenceRoles   ExecutedAgentObservationEvidenceRoles `json:"evidenceRoles,omitempty,omitzero"`
+	Reference       string                                `json:"reference,omitempty,omitzero"`
+	ReferenceScope  string                                `json:"referenceScope,omitempty,omitzero"`
+	RequireExisting bool                                  `json:"requireExisting,omitempty,omitzero"`
 }
 type ExecutedAgentObservationEvidence struct {
 	ObservationID string `json:"observationId"`
@@ -1325,7 +1312,6 @@ type ExecutedCheckAssertion struct {
 	Network        *ExecutedNetworkAssertion        `json:"network,omitempty,omitzero"`
 	Backend        *ExecutedBackendAssertion        `json:"backend,omitempty,omitzero"`
 	Value          *ExecutedValueAssertion          `json:"value,omitempty,omitzero"`
-	Visual         *ExecutedVisualAssertion         `json:"visual,omitempty,omitzero"`
 	Web            *ExecutedWebAssertion            `json:"web,omitempty,omitzero"`
 	Agent          *ExecutedAgentAssertion          `json:"agent,omitempty,omitzero"`
 	NetworkRequest *ExecutedNetworkRequestAssertion `json:"networkRequest,omitempty,omitzero"`
@@ -1351,11 +1337,6 @@ type ExecutedUIAssertion struct {
 }
 type ExecutedValueAssertion struct {
 	Expected any `json:"expected"`
-}
-type ExecutedVisualAssertion struct {
-	Baseline   string `json:"baseline"`
-	EvidenceID string `json:"evidenceId"`
-	Hash       string `json:"hash"`
 }
 type ExecutedWebAssertion struct {
 	ContextID string      `json:"contextId"`
@@ -2477,6 +2458,35 @@ type RunResult struct {
 	Cells              []RunCell         `json:"cells"`
 	EvidenceIncomplete bool              `json:"evidenceIncomplete,omitempty,omitzero"`
 }
+type RunReviewFrame struct {
+	RunID   string `json:"runId"`
+	CellID  string `json:"cellId"`
+	Attempt int64  `json:"attempt"`
+	Step    int64  `json:"step"`
+}
+type RunReviewRequest struct {
+	Current              RunReviewFrame `json:"current"`
+	Reference            RunReviewFrame `json:"reference,omitempty,omitzero"`
+	Expectation          string         `json:"expectation"`
+	UseArchivedReference bool           `json:"useArchivedReference,omitempty,omitzero"`
+	Direct               bool           `json:"direct,omitempty,omitzero"`
+}
+type RunReviewResult struct {
+	Current              RunReviewFrame      `json:"current"`
+	Reference            RunReviewFrame      `json:"reference,omitempty,omitzero"`
+	Status               string              `json:"status"`
+	Explanation          string              `json:"explanation"`
+	Model                string              `json:"model,omitempty,omitzero"`
+	DurationMs           int64               `json:"durationMs,omitempty,omitzero"`
+	InputTokens          int64               `json:"inputTokens,omitempty,omitzero"`
+	OutputTokens         int64               `json:"outputTokens,omitempty,omitzero"`
+	Details              VisualReviewDetails `json:"details,omitempty,omitzero"`
+	ReviewID             string              `json:"reviewId"`
+	ReviewedAt           string              `json:"reviewedAt"`
+	Expectation          string              `json:"expectation"`
+	Direct               bool                `json:"direct,omitempty,omitzero"`
+	UseArchivedReference bool                `json:"useArchivedReference,omitempty,omitzero"`
+}
 type RunSnapshot struct {
 	Runtime map[string]any      `json:"runtime"`
 	Devices []RunDeviceSnapshot `json:"devices"`
@@ -2664,16 +2674,10 @@ type Verdict struct {
 	Reasons  []string `json:"reasons"`
 	Flags    []string `json:"flags"`
 }
-type VisualCompareOptions struct {
-	Comparator        string           `json:"comparator,omitempty,omitzero"`
-	Threshold         float64          `json:"threshold,omitempty,omitzero"`
-	Antialiasing      bool             `json:"antialiasing,omitempty,omitzero"`
-	MaxDiffRatio      float64          `json:"maxDiffRatio,omitempty,omitzero"`
-	CropMargins       []float64        `json:"cropMargins,omitempty,omitzero"`
-	IgnoreRegions     []map[string]any `json:"ignoreRegions,omitempty,omitzero"`
-	Target            VisualTarget     `json:"target,omitempty,omitzero"`
-	CanonicalProfiles []string         `json:"canonicalProfiles,omitempty,omitzero"`
-	AllowProfileSkip  bool             `json:"allowProfileSkip,omitempty,omitzero"`
+type VisualFinding struct {
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Reason string `json:"reason"`
 }
 type VisualHealthOptions struct {
 	Target           VisualTarget     `json:"target,omitempty,omitzero"`
@@ -2682,6 +2686,11 @@ type VisualHealthOptions struct {
 	MinUniqueColors  int64            `json:"minUniqueColors,omitempty,omitzero"`
 	MinContrast      float64          `json:"minContrast,omitempty,omitzero"`
 	IgnoreRegions    []map[string]any `json:"ignoreRegions,omitempty,omitzero"`
+}
+type VisualReviewDetails struct {
+	Current   string          `json:"current"`
+	Reference string          `json:"reference,omitempty,omitzero"`
+	Checks    []VisualFinding `json:"checks,omitempty,omitzero"`
 }
 type VisualTarget struct {
 	Selector         Selector   `json:"selector"`
@@ -2838,7 +2847,6 @@ var Methods = map[string]MethodInfo{
 	"case.delete":            {"run", true, false, "required", "case delete", "vilox_case", "run", "Delete a case file.", "rpc", true},
 	"case.check":             {"view", false, false, "required", "case check", "vilox_case", "view", "Type-check and collect a case file.", "rpc", false},
 	"case.qualify":           {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run a case twice without a model to verify it.", "rpc", false},
-	"case.baseline":          {"run", true, false, "required", "case baseline", "vilox_case", "run", "Capture a baseline candidate, list candidates, approve or reject a candidate.", "rpc", false},
 	"case.record.start":      {"control.manual", true, false, "required", "case record start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
 	"case.record.stop":       {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording. Save only new actions from a ready recording unless discard is set.", "rpc", false},
 	"run.preflight":          {"view", false, false, "required", "run preflight", "vilox_run", "view", "Check the selected tests, live devices, dependencies and host disk space without preparing devices or starting a run. Checks reflect the current state and do not reserve devices.", "rpc", false},
@@ -2936,4 +2944,7 @@ var Methods = map[string]MethodInfo{
 	"run.impact":             {"view", false, false, "required", "run impact", "vilox_run", "view", "Collect current registrations with the archived project and preview affected cells. Submit the returned cases, deviceIds, nonempty cells, project, scene and application settings together to preflight and start.", "rpc", false},
 	"run.quality":            {"view", false, false, "required", "run quality", "vilox_run", "view", "Review recent version trends and case assets in a workspace. Build and commit are declared values. Unknown versions stay separate. Incomplete evidence is a separate count. Use run.get or run.impact on a representative run.", "rpc", false},
 	"catalog.source.preview": {"view", false, false, "required", "catalog source preview", "vilox_catalog", "view", "Fetch the proposed Git source into the local catalog cache and inspect its revision, valid entries and problems without saving configuration or installing packages.", "rpc", false},
+	"run.review":             {"run", true, false, "required", "run review", "vilox_run", "run", "Ask the configured vision model to judge one archived step against an explicit expectation, optionally comparing a reference step in this workspace. A new assessment leaves the original verdict intact and never operates a device.", "caller", false},
+	"case.reference":         {"run", true, false, "required", "case reference", "vilox_case", "run", "Explicitly update the owning case package reference from a completed visual step. Does not publish to a remote repository.", "rpc", false},
+	"run.reviews":            {"view", false, false, "required", "run reviews", "vilox_run", "view", "List independent visual reviews recorded for this exact archived step. Original run status is separate.", "rpc", false},
 }

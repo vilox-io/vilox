@@ -38,6 +38,7 @@ import (
 )
 
 type RunRequest struct {
+	ReferenceDeviceID  string
 	AppID              string
 	Cases              []string
 	Devices            []string
@@ -247,6 +248,9 @@ func (request *RunRequest) normalize() error {
 	}
 	if request.Repeat < 1 || (request.Kind == "qualify" && request.Repeat != 2) {
 		return errors.New("RUN_REPEAT_INVALID")
+	}
+	if request.ReferenceDeviceID != "" && (!slices.Contains(request.Devices, request.ReferenceDeviceID) || request.Kind != "run" || request.RerunOf != "") {
+		return errors.New("RUN_REFERENCE_DEVICE_INVALID")
 	}
 	if request.Order == "" {
 		request.Order = "sequential"
@@ -536,6 +540,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		return "", err
 	}
 	state := o.registerFileRun(workspace, run, definition)
+	state.referenceDeviceID = request.ReferenceDeviceID
 	admission.releaseLocked()
 	o.runMu.Unlock()
 	if deviceAdmission != nil {

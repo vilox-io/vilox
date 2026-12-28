@@ -31,7 +31,8 @@ vilox case record stop --recording-id RECORDING_ID    # 返回 {saved, path, sou
 
 `case.qualify --path ... --device-ids '["ID"]'` 是一次 `kind=qualify, repeat=2`
 的运行,不调用模型,返回 `{runId}`;验证结论以运行结果为准,不另存验证状态。
-`case.baseline` 把某次运行某一步的截图存为用例基线;`case.history` 读用例的
+`run.review` 以 `current`（runId、cellId、attempt、step）和 `expectation` 对归档画面独立复核。`run.reviews` 用 `frame` 查看历史。仅在用户明确更新时使用 `case.reference`，传 `frame` 和步骤记录的 `expectedVersion`。新建本地运行可指定 `referenceDeviceId` 建立缺失参考图，仍需另一次运行比对。
+`case.history` 读用例的
 git 历史或指定提交的内容;`case.delete` 删除用例文件。
 
 ## 运行与证据

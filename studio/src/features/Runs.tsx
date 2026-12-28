@@ -82,6 +82,7 @@ import {
 import { LiveRun, RunStats, RunStatusBadge, countCells } from "./LiveRun";
 import { DeviceMatrixHeadCell, DeviceTimingDrawer } from "./RunDeviceStats";
 import { RunIssues, FailureSummary } from "./RunIssues";
+import { RunStepReview } from "./RunStepReview";
 import { RunTrace, useEngineFile } from "./RunTrace";
 import { CodeView } from "./cases/CodeView";
 import { RunBindingsDrawer } from "./cases/RunBindingsDrawer";
@@ -1361,9 +1362,9 @@ function RunDetail({
               <span>自动化 {formatDuration(cell.automationMs)}</span>
               <span>AI 并发占用 {formatDuration(cell.aiTiming.durationMs)}</span>
               {cell.aiTiming.cumulativeMs !== cell.aiTiming.durationMs && (
-                <span>AI 调用累计 {formatDuration(cell.aiTiming.cumulativeMs)}</span>
+                <span>AI 审查累计 {formatDuration(cell.aiTiming.cumulativeMs)}</span>
               )}
-              <span>{cell.aiTiming.requests} 次审查{cell.aiTiming.failures ? ` · ${cell.aiTiming.failures} 次请求失败` : ""}</span>
+              <span>{cell.aiTiming.requests} 次审查{cell.aiTiming.failures ? ` · ${cell.aiTiming.failures} 次审查失败` : ""}</span>
             </div>
           )}
           {attempts.length > 1 && (
@@ -1456,21 +1457,33 @@ function RunDetail({
                 }
               />
             ) : (
-              <RunTrace
-                steps={steps}
-                loading={stepsLoading}
-                error=""
-                cellStatus={cell.status}
-                laterOutcome={laterOutcome}
-                selectedIndex={selectedStepIndex}
-                onSelect={setSelectedStepIndex}
-                onFlow={openFlow}
-                attachmentsByStep={attachmentsByStep}
-                onOpenEvidence={(step, kind) => {
-                  setSelectedStepIndex(step.index);
-                  setTab(kind);
-                }}
-              />
+              <>
+                <RunTrace
+                  steps={steps}
+                  loading={stepsLoading}
+                  error=""
+                  cellStatus={cell.status}
+                  laterOutcome={laterOutcome}
+                  selectedIndex={selectedStepIndex}
+                  onSelect={setSelectedStepIndex}
+                  onFlow={openFlow}
+                  attachmentsByStep={attachmentsByStep}
+                  onOpenEvidence={(step, kind) => {
+                    setSelectedStepIndex(step.index);
+                    setTab(kind);
+                  }}
+                />
+                {selectedStep && (selectedStep.screenshot || selectedStep.tree) && !isRunActive(cell.status) && (
+                  <RunStepReview
+                    key={cellDirectory(run.runId, cell) + ":" + selectedStep.index}
+                    workspace={workspace}
+                    runId={run.runId}
+                    cell={cell}
+                    step={selectedStep}
+                    steps={steps}
+                  />
+                )}
+              </>
             )
           )}
           {tab === "screenshot" && (
@@ -2467,7 +2480,7 @@ export default function RunsPage() {
                 ...(loaded?.timingSummary && !isRunActive(statsRun.status) ? [
                   { label: "自动化 · 设备累计", value: formatDuration(loaded.timingSummary.automationMs) },
                   { label: "AI 并发占用", value: formatDuration(loaded.timingSummary.aiTiming.durationMs) },
-                  { label: "AI 调用累计", value: formatDuration(loaded.timingSummary.aiTiming.cumulativeMs) },
+                  { label: "AI 审查累计", value: formatDuration(loaded.timingSummary.aiTiming.cumulativeMs) },
                 ] : []),
               ]}
             />

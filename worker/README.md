@@ -66,7 +66,7 @@ WebView 通过 `ctx.web` 访问，DOM 元素同样使用定位器；跨 frame �
 - `expect(ctx.net.request(match), id).toHaveBeenCalled()`：检查已捕获请求。
 - `ctx.agent.check(expectation, id)`：视觉断言；结果在报告中标为“模型判断”。
 
-模型可参与任务规划、探索决策、用例编写和 `agent.check` 的视觉判断。普通 selector 操作、UI/网络断言和确定性图像比较不调用模型。
+模型可参与任务规划、探索决策、用例编写和 `agent.check` 的视觉判断。普通 selector 操作、UI/网络断言和画面健康检查不调用模型。
 
 ## 网络与 Mock
 
@@ -91,8 +91,8 @@ await expect(ctx.net.request({ method: 'POST', path: '/orders' }), 'order-reques
 
 `ctx.net.capture()` 返回第一条完整匹配请求；`ctx.net.decode()` 按插件或显式协议描述符解码 flow。请求体匹配中的缺失字段与 `null` 不等价，数组逐元素比较。
 
-## 数据与视觉基线
+## 数据与视觉参考图
 
-注册阶段通过 `asset(path)` 读取的文件随运行输入归档。执行阶段从暂存的输入目录读取资产，动态计算的路径应在注册时读取，确保文件进入归档。`test.each(data.csv(...))` 可以展开数据行。视觉断言的基线图片保存在用例目录旁的 `__baselines__/` 中，并可用 `vilox case baseline` 从一次真实运行的截图更新。
+注册阶段通过 `asset(path)` 读取的文件随运行输入归档。执行阶段从暂存的输入目录读取资产，动态计算的路径应在注册时读取，确保文件进入归档。`test.each(data.csv(...))` 可以展开数据行。参考图随用例包的 `references/` 目录发布。使用 `ctx.agent.check("广告标题可读且操作按钮未遮挡", "card", { reference: "card" })`，详见[用例指南](../docs/writing-cases.md)。
 
 作者编译、模块加载或执行错误保留原始阶段、消息和栈，公开错误码与详细诊断分开返回。普通 Node 进程不能直接执行这些文件；用例必须由 Vilox 的收集与运行路径执行。

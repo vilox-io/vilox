@@ -12,11 +12,10 @@ import (
 const ManifestName = "case.json"
 
 const (
-	KindCase     = "case"
-	KindHelper   = "helper"
-	KindData     = "data"
-	KindBaseline = "baseline"
-	KindMock     = "mock"
+	KindCase   = "case"
+	KindHelper = "helper"
+	KindData   = "data"
+	KindMock   = "mock"
 )
 
 type App struct {
