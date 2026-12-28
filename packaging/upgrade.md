@@ -223,12 +223,25 @@ from the verified archive payload only in isolated runtime and state
 directories, run device acceptance on that installation, and record the
 managed runtime's `active.json` `version`, `buildId`, and `installationId`.
 
-### One full Lab run per release candidate
+### Impact-based acceptance
 
-During development, exercise affected cases and run the normal PR checks.
-Use the downloaded candidate for the full matrix. A performance investigation
-can add a separate previous-version baseline. A normal release only needs the
-candidate run.
+Preview with `python3 packaging/acceptance.py plan` from a committed checkout
+with release tags. The build compares the latest stable product tag to the
+candidate commit, including removed files. It records the diff paths,
+affected simulator roles, groups and exact case IDs in `lab-plan.json`.
+Use `plan --full` for a full preview. Only on explicit request, set
+`-f full_lab=true` when **building** to select all 65 cases on three simulators.
+Promotion reads the original build artifact. Review the plan before testing.
+
+The mapping lives in `packaging/lab_plan.py` and the reviewed case groups in
+`packaging/lab-cases.json`. Each affected platform gets a cold launch. Shared
+runtime changes apply to all three platforms. Multiple paths contribute a
+union of groups and platforms. Unknown runtime paths include an end-to-end
+flow. Device module upgrades cover shared device behavior. The host checks
+verify the installed CLI, Engine and Worker inventory. Studio changes also
+render the candidate shell in headless Chrome (set `VILOX_CHROME` to override
+the executable). CLI, MCP and contract changes probe MCP discovery.
+For UI changes exercise the affected user interaction before merging.
 
 Set `LAB_ROOT` to a clean [Vilox Lab checkout](https://github.com/vilox-io/vilox-lab),
 `LAB_WORKSPACE` to its workspace ID, and `VILOX_RUNTIME` to the installed directory
@@ -252,73 +265,48 @@ Set `CANDIDATE_STATE` to the actual isolated state path if it differs. The
 launcher must select the same runtime installation and running Engine used for
 preparation. Coordinate access to shared simulators before starting the Engine.
 
-### Version-scoped acceptance
-
-The default scope requires a simulator and a physical device for each platform.
-A version-specific scope listed in `ACCEPTANCE_SCOPES` selects the approved
-matrix for that version. For example, Vilox 0.6.8 accepts one Android, one iOS
-and one HarmonyOS simulator. All 195 cells must pass together.
+Inspect `$STAGE/lab-plan.json` from the downloaded artifact. Supply one
+prepared simulator ID for each listed role. The following Bash example selects the listed roles.
 
 ```sh
+devices=()
+for role in $(python3 -c 'import json,sys; print(*json.load(open(sys.argv[1]))["roles"])' "$STAGE/lab-plan.json"); do
+  case "$role" in
+    android/simulator) devices+=(--device "${ANDROID_ID:?}") ;;
+    ios/simulator) devices+=(--device "${IOS_ID:?}") ;;
+    harmony/simulator) devices+=(--device "${HARMONY_ID:?}") ;;
+    *) exit 1 ;;
+  esac
+done
 python3 packaging/acceptance.py qualify --stage "$STAGE" --lab "$LAB_ROOT" \
   --runtime "$VILOX_RUNTIME" --vilox "$STAGE/candidate-cli" \
-  --workspace "$LAB_WORKSPACE" --scope simulators-v0.6.8 \
-  --device "$ANDROID_ID" --device "$IOS_ID" --device "$HARMONY_ID"
+  --workspace "$LAB_WORKSPACE" "${devices[@]}"
 ```
 
-Use the scope declared for the release. For the default matrix omit `--scope`
-and supply six `--device` arguments. Lab builds its fixture apps by default.
-Use `--no-build` only when the fixture artifacts have already been verified
-against the same revision.
+With no simulator roles, qualification runs only the host checks.
+Lab builds its fixtures by default. Supply `--no-build` only for verified
+current fixtures. The candidate Worker collects the complete independent
+Lab inventory. The runner receives individual case IDs. A file can register
+other tests in the frozen snapshot, but the executed matrix must contain
+exactly the planned cases on the selected devices. Missing logs, failed
+checks, incomplete attempts or cleanup, and substituted artifacts block release.
 
-The command verifies the archive against the signed checksums and compares the result
-with `verify.json`, checks the
-selected build, ready Engine, device roles and reviewed case inventory, then
-invokes Lab's own `run.py`. It saves `lab-cases.json`, `lab-report.json`,
-`quality.json` and, on success, `acceptance.json`. Review the local quality
-report for slow cells, unexpected errors and missing logs. Keep the raw run
-under `$LAB_ROOT/runs/` for review. The acceptance receipt is the only Lab
-file supplied to promotion.
+Keep `lab-cases.json`, `lab-report.json`, `quality.json`, and the raw run in
+the Lab checkout for device runs. Repeat the qualify command to recheck an
+existing report offline. An interrupted submission with an inventory requires
+the original report via `--report PATH` and, if moved, `--run-dir PATH`.
 
-Recheck the same report without the CLI, Engine or devices:
+Timing is compared by case and simulator with a passing run from the base
+version when available. Use `--baseline PATH` to point to that raw run.
+Aggregate P95 is diagnostic. A case taking at least twice as long and at
+least five seconds longer appears under `severeSlowdowns`. Investigate the
+step evidence and machine load. Supply `--confirmation PATH` for a separate
+targeted run on the same candidate and devices. Reproduced severe slowdowns
+block promotion. Keep the first report intact. Review the timing assessment
+before publishing. Full performance studies use a separate controlled run.
 
-```sh
-python3 packaging/acceptance.py qualify --stage "$STAGE" --lab "$LAB_ROOT"
-```
-
-If the command was interrupted after submission, check the original run before
-taking any further action. Supply its saved report with `--report PATH` and, if
-the raw directory moved, `--run-dir PATH`. An existing inventory without a
-report prevents another submission. A failed run remains available for
-diagnosis. Use a fresh stage for a new candidate or a deliberate new attempt
-after resolving a failure.
-
-The individual `collect`, `audit`, `summary` and `check` commands remain available.
-For per-case comparisons, pass `--baseline /path/to/previous/run` to `audit` with
-the existing report and raw run directory.
-
-Earlier simulator scopes remain bound to the corresponding release versions.
-For the 0.4.1 simulator preflight, collect with `--scope simulators-v0.4.1`
-and save the inventory and summary separately. The promotion command rejects
-this preflight summary. Collect without a scope for the full six-device run.
-
-The audit and summary commands are unchanged. The scope recorded in the
-inventory flows into the summary, and the promotion-time `check` re-validates it
-against the verified candidate version, so a run must cover exactly the scoped
-devices: a missing simulator role, an additional physical device, a scope whose
-version does not match the candidate, or a build or archive digest from another
-candidate all fail the gate. Case identity and digest, per-role timing baselines,
-overlapping device windows, evidence completeness, cleanup, and attempt matrix
-coverage are enforced exactly as in the default matrix. The same scope cannot be
-reused by a later version; narrowing another release requires a new named entry.
-Running the full six-device matrix remains a valid acceptance for every version,
-including v0.4.0.
-
-The summary carries the run ID, device roles, case and pass counts, build
-ID and archive digest. Keep the raw run directory for review. The workflow
-checks the maintainer-supplied summary against the signed candidate and records
-the accepted run in the Actions job summary. It cannot independently attest to
-the underlying device execution.
+The workflow checks the submitted receipt against its own candidate plan,
+build and archive digest. Raw device evidence stays with the maintainer.
 
 After device acceptance and explicit release approval, promote the same
 candidate bytes while the default branch still points at the accepted source

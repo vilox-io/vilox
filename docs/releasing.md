@@ -19,22 +19,20 @@ layout, and migration behavior are documented in
    This updates the product and package versions and regenerates contracts.
    Check with `scripts/bump-version.py --check-only X.Y.Z`. Native executor
    versions belong to the separately released Vilox Device module.
-2. Run the affected Lab scenarios during development and the standard CI
-   checks on the pull request. Reserve the full release matrix for the
-   signed candidate. For an explicit performance comparison, measure the
-   previous release separately on the same hosts, devices and Lab revision.
-3. Merge reviewed source into `main`. Dispatch `release.yml` once with empty
-   inputs. Record the run ID and commit. The workflow checks both Go modules
-   and an independent SDK consumer, builds the payload, signs the checksums
-   and uploads `source-manifest.json` and `release/`.
-4. Follow [Publish a GitHub release](../packaging/upgrade.md#publish-a-github-release).
-   Run `packaging/acceptance.py qualify` on the verified installation.
-   It checks candidate identity and device roles before running the full
-   Lab matrix once. Keep the stage directory. Subsequent checks read its
-   saved report and raw archive offline. After approval, dispatch promotion
-   with the same build run ID, verified SHA-256 and `acceptance.json`.
-   The workflow publishes those exact assets while `main` points to the
-   verified commit.
+2. Keep development, integration and release separate. Run the standard
+   PR checks. With release tags fetched, preview the candidate with
+   `python3 packaging/acceptance.py plan`. Inspect the selected paths, case
+   groups and platforms. Adjust the reviewed mapping before merge if a
+   changed capability needs additional cases.
+3. Dispatch `release.yml` on main when a release is requested. The default
+   builds an impact plan. Only an explicit user request for the entire
+   simulator matrix warrants `-f full_lab=true`. The job uploads
+   `lab-plan.json`, `source-manifest.json` and the signed `release/` assets.
+4. Follow [Impact-based acceptance](../packaging/upgrade.md#impact-based-acceptance).
+   Run `packaging/acceptance.py qualify` against the installed archive. Reuse
+   that report and raw run on recheck. Promote the same workflow artifact
+   with the candidate run ID, SHA-256 and acceptance receipt. Promotion
+   checks the plan from the original build and releases its exact assets.
 5. The same promotion run then executes the `verify_public_sdk` job. It creates
    a clean external Go module, resolves `github.com/vilox-io/vilox@vX.Y.Z`
    through the public module proxy and checksum database, builds every published

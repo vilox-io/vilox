@@ -3,6 +3,10 @@ name: Release
 on:
   workflow_dispatch:
     inputs:
+      full_lab:
+        description: "Build with all 65 Lab cases on every simulator (only on explicit request)"
+        type: boolean
+        default: false
       checkout_ssh:
         description: "Fetch the candidate via the release Mac's configured GitHub SSH identity"
         type: boolean
@@ -108,9 +112,20 @@ jobs:
       - name: Prepare pinned Node
         run: python3 scripts/prepare-node.py
       - name: Record candidate source
+        env:
+          FULL_LAB: ${{ inputs.full_lab }}
         run: |
           mkdir -p dist
           python3 scripts/source-manifest.py dist/source-manifest.json
+          flags=()
+          if [ "$FULL_LAB" = true ]; then flags+=(--full); fi
+          python3 packaging/acceptance.py plan "${flags[@]}" > dist/lab-plan.json
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          plan = json.load(open("dist/lab-plan.json"))
+          print(f"Lab {plan['mode']} since {plan['base']} · {len(plan['cases'])} cases · {len(plan['roles'])} simulator roles")
+          print(", ".join(plan["groups"]) or "Host checks only")
+          PY
       - name: Build payload
         run: |
           python3 packaging/plugin.py build --release \
@@ -150,6 +165,7 @@ jobs:
           name: vilox-release-${{ github.sha }}
           path: |
             dist/source-manifest.json
+            dist/lab-plan.json
             dist/release/vilox-*.tar.gz
             dist/release/SHA256SUMS
             dist/release/SHA256SUMS.sig
@@ -240,7 +256,7 @@ jobs:
             echo "archive digest differs from the accepted candidate" >&2
             exit 1
           fi
-          python3 packaging/acceptance.py check --verify verify.json >> "$GITHUB_STEP_SUMMARY"
+          python3 packaging/acceptance.py check --verify verify.json --plan dist/lab-plan.json >> "$GITHUB_STEP_SUMMARY"
           echo "verified_tag=$verified_tag" >> "$GITHUB_OUTPUT"
           echo "archive=$archive" >> "$GITHUB_OUTPUT"
       - name: Publish GitHub release
