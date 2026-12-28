@@ -17,11 +17,10 @@ import type {
   HomeReportEntry,
   HomeScreenNode,
   HomeScreenSnapshot,
-  HomeSessionAdapter,
   HomeSessionContext,
-  HomeSessionSummary,
   HomeToolEntry,
 } from "./session";
+import { sessionIsRunning } from "./session";
 
 interface AgentEvidenceRef {
   kind?: string;
@@ -90,6 +89,7 @@ export interface AgentSession {
   library?: boolean;
   title?: string;
   status?: string;
+  waitingForInput?: boolean;
   mainConnectionId?: string;
   messages?: AgentMessage[];
   calls?: AgentToolCall[];
@@ -467,11 +467,6 @@ function reportEntry(message: AgentMessage, owner?: EvidenceOwner): HomeReportEn
   };
 }
 
-interface Translation {
-  entries: HomeConversationEntry[];
-  userMessageIds: Set<string>;
-}
-
 function sessionFailureText(session: AgentSession) {
   if (!session.outcomeBlocked) return `会话失败：${session.error}`;
   const detail = session.error === "TEXT_MUTATION_UNCONFIRMED"
@@ -480,9 +475,8 @@ function sessionFailureText(session: AgentSession) {
   return `${detail}。为避免重复操作，会话已停止。请先查看设备状态。`;
 }
 
-function translate(session: AgentSession, workspaceId: string): Translation {
+function translate(session: AgentSession, workspaceId: string) {
   const entries: HomeConversationEntry[] = [];
-  const userMessageIds = new Set<string>();
   const seen = new Set<string>();
   const push = (entry: HomeConversationEntry | undefined) => {
     if (!entry || seen.has(entry.id)) return;
@@ -500,7 +494,6 @@ function translate(session: AgentSession, workspaceId: string): Translation {
   for (const message of session.messages ?? []) {
     if (!message.id) continue;
     if (message.role === "user") {
-      userMessageIds.add(message.id);
       push({
         kind: "text",
         id: message.id,
@@ -548,15 +541,33 @@ function translate(session: AgentSession, workspaceId: string): Translation {
     });
   }
 
-  return { entries, userMessageIds };
+  return entries;
 }
 
 export interface AgentAdapterDeps {
   subscribeEngineEvents?: (listener: (event: EngineEvent) => void) => () => void;
 }
 
-export interface AgentAdapter extends Omit<HomeSessionAdapter, "create" | "subscribe"> {
+export interface AgentAdapter {
   create(context: HomeSessionContext & { mainConnectionId: string; text: string }): Promise<{ sessionId: string }>;
+  attach(sessionId: string, workspaceId: string): Promise<void>;
+  send(sessionId: string, text: string): Promise<void>;
+  confirm(sessionId: string, entryId: string, optionId: string): Promise<void>;
+  demonstrate(
+    sessionId: string,
+    observationId: string,
+    nodeRef: number,
+    action: HomeDemonstrateAction,
+  ): Promise<void>;
+  localInput(
+    sessionId: string,
+    observationId: string,
+    nodeRef: number,
+    text: string,
+    replace: boolean,
+    slot?: string,
+  ): Promise<void>;
+  cancel(sessionId: string): Promise<void>;
   subscribe(
     sessionId: string,
     onEntry: (entry: HomeConversationEntry) => void,
@@ -569,14 +580,12 @@ export interface AgentAdapter extends Omit<HomeSessionAdapter, "create" | "subsc
   disconnect(): void;
 }
 
-export function createAgentAdapter(deps: AgentAdapterDeps = {}): AgentAdapter {
+export function homeSessionAdapter(deps: AgentAdapterDeps = {}): AgentAdapter {
   interface SessionState {
     workspaceId: string;
     engineId: string;
-    mainConnectionId: string;
     notify?: () => void;
     pushed: Map<string, string>;
-    userMessages: Set<string>;
     active: boolean;
   }
 
@@ -595,40 +604,33 @@ export function createAgentAdapter(deps: AgentAdapterDeps = {}): AgentAdapter {
     if (session.workspaceId && session.workspaceId !== state.workspaceId) {
       throw new Error("AGENT_WORKSPACE_SWITCH_DENIED");
     }
-    state.mainConnectionId = session.mainConnectionId ?? "";
     return session;
   }
 
-function entryFingerprint(entry: HomeConversationEntry): string {
-  if (entry.kind === "tool") {
-    return ["tool", entry.status, entry.summary ?? "", entry.detail ?? "", entry.params ?? "", entry.result ?? "", entry.evidence?.map(item => `${item.kind}:${item.ref ?? ""}:${item.runId ?? ""}`).join(",") ?? "", entry.durationMs ?? 0].join("|");
+  function entryFingerprint(entry: HomeConversationEntry): string {
+    if (entry.kind === "tool") {
+      return ["tool", entry.status, entry.summary ?? "", entry.detail ?? "", entry.params ?? "", entry.result ?? "", entry.evidence?.map(item => `${item.kind}:${item.ref ?? ""}:${item.runId ?? ""}`).join(",") ?? "", entry.durationMs ?? 0].join("|");
+    }
+    if (entry.kind === "confirm") {
+      return [
+        "confirm",
+        entry.question,
+        entry.resolvedOptionId ?? "",
+        JSON.stringify(entry.preview ?? null),
+      ].join("|");
+    }
+    if (entry.kind === "report") {
+      return ["report", entry.summary ?? "", entry.items.map(item => `${item.kind}:${item.ref ?? ""}:${item.runId ?? ""}`).join(",")].join("|");
+    }
+    return ["text", entry.text].join("|");
   }
-  if (entry.kind === "confirm") {
-    return [
-      "confirm",
-      entry.question,
-      entry.resolvedOptionId ?? "",
-      JSON.stringify(entry.preview ?? null),
-    ].join("|");
-  }
-  if (entry.kind === "report") {
-    return ["report", entry.summary ?? "", entry.items.map(item => `${item.kind}:${item.ref ?? ""}:${item.runId ?? ""}`).join(",")].join("|");
-  }
-  return ["text", entry.text].join("|");
-}
 
   function publish(
-    state: {
-      workspaceId: string;
-      pushed: Map<string, string>;
-      userMessages: Set<string>;
-      },
+    state: SessionState,
     session: AgentSession,
     onEntry: (entry: HomeConversationEntry) => void,
   ) {
-    const { entries, userMessageIds } = translate(session, state.workspaceId);
-    for (const id of userMessageIds) state.userMessages.add(id);
-    for (const entry of entries) {
+    for (const entry of translate(session, state.workspaceId)) {
       const fingerprint = entryFingerprint(entry);
       if (state.pushed.get(entry.id) === fingerprint) continue;
       state.pushed.set(entry.id, fingerprint);
@@ -637,8 +639,6 @@ function entryFingerprint(entry: HomeConversationEntry): string {
   }
 
   return {
-    available: true,
-
     disconnect() {
       for (const dispose of subscriptions) dispose();
       for (const state of sessions.values()) state.active = false;
@@ -652,7 +652,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         mainConnectionId: context.mainConnectionId,
         background: true,
       };
-      if (context.library) {
+      if (context.intent === "library") {
         params.library = true;
       } else {
         const deviceId = context.deviceId?.trim() ?? "";
@@ -663,16 +663,13 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         if (deviceId) target.deviceId = deviceId;
         if (app) target.app = app;
         if (Object.keys(target).length > 0) params.target = target;
-        if (deviceId && app) params.liveOnly = true;
+        if (context.intent === "explore" && deviceId && app) params.liveOnly = true;
       }
       const created = await call("agent.create", context.workspaceId, params) as AgentSession;
       if (!created.id) throw new Error("AGENT_SESSION_ID_MISSING");
       if (created.workspaceId && created.workspaceId !== context.workspaceId) {
         throw new Error("AGENT_WORKSPACE_SWITCH_DENIED");
       }
-      await this.attach(created.id, context.workspaceId);
-      const state = stateFor(created.id);
-      state.mainConnectionId = context.mainConnectionId;
       return { sessionId: created.id };
     },
 
@@ -688,30 +685,9 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       sessions.set(sessionId, {
         workspaceId,
         engineId: sessionId,
-        mainConnectionId: "",
         pushed: new Map(),
-        userMessages: new Set(),
         active: true,
       });
-    },
-
-    async list(workspaceId: string) {
-      if (!workspaceId) return [];
-      const rows = await call("agent.list", workspaceId, { summary: true }) as AgentSession[];
-      const summaries: HomeSessionSummary[] = [];
-      for (const row of Array.isArray(rows) ? rows : []) {
-        if (!row.id || (row.workspaceId && row.workspaceId !== workspaceId)) continue;
-        summaries.push({
-          id: row.id,
-          title: row.title?.trim() || "未命名会话",
-          status: row.status ?? "",
-          updatedAt: row.updatedAt ?? "",
-          ...(row.target?.deviceId ? { deviceId: row.target.deviceId } : {}),
-          ...(row.pending?.id ? { pending: true } : {}),
-        });
-      }
-      summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-      return summaries;
     },
 
     async send(sessionId: string, text: string) {
@@ -821,8 +797,7 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       let dirty = false;
       let reportedMainConnection: string | undefined;
       let reportedModelCalls: string | undefined;
-      const reportMainConnection = () => {
-        const mainConnectionId = state.mainConnectionId;
+      const reportMainConnection = (mainConnectionId: string) => {
         if (reportedMainConnection === mainConnectionId) return;
         reportedMainConnection = mainConnectionId;
         onMainConnection?.(mainConnectionId);
@@ -848,9 +823,9 @@ function entryFingerprint(entry: HomeConversationEntry): string {
         inflight = true;
         void fetchSession(state).then(session => {
           if (disposed || !state.active || !session) return;
-          settled = ["done", "failed", "cancelled", "waiting_user"].includes(session.status ?? "");
+          settled = !sessionIsRunning(session);
           onStatus?.(session);
-          reportMainConnection();
+          reportMainConnection(session.mainConnectionId ?? "");
           reportModelCalls(session);
           publish(state, session, onEntry);
           reportDemonstration(session);
@@ -893,11 +868,4 @@ function entryFingerprint(entry: HomeConversationEntry): string {
       return dispose;
     },
   };
-}
-
-// Factory used by the home page. Kept here rather than in session.ts so the
-// type module stays dependency-free; the deps argument lets Home.tsx inject
-// the engine event bus it owns through useStudio().
-export function homeSessionAdapter(deps: AgentAdapterDeps = {}): AgentAdapter {
-  return createAgentAdapter(deps);
 }

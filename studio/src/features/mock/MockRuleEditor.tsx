@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import {
   AlertTriangle,
   Braces,
@@ -12,20 +12,25 @@ import { StudioError } from "../../bridge";
 import { toast } from "../../ui";
 import { CodeEditor } from "../../ui/CodeEditor";
 import type { JSONPatchOperation, MockResponse, MockRule, ProtoPatch } from "../../generated/protocol";
-import { cloneRule, headerRows, newResponse, rowsToHeaders } from "./model";
-import { mockSave, type MockSaveResult } from "./rpc";
+import { activeScene, cloneRule, headerRows, newResponse, rowsToHeaders } from "./model";
+import { mockSave, type MockList } from "./rpc";
 
 interface HeaderRow {
   name: string;
   value: string;
 }
 
-interface ResponseDraft {
-  response: MockResponse;
-  headers: HeaderRow[];
+type PatchDraft<P> = P & { key: string; text?: string };
+
+interface EditableResponse extends MockResponse {
+  jsonPatches?: PatchDraft<JSONPatchOperation>[];
+  patches?: PatchDraft<ProtoPatch>[];
 }
 
-type PatchText = Record<string, string>;
+interface ResponseDraft {
+  response: EditableResponse;
+  headers: HeaderRow[];
+}
 
 function ruleQueryRows(rule: MockRule): HeaderRow[] {
   return Object.entries(rule.match.queryContains ?? {}).map(([name, value]) => ({ name, value }));
@@ -40,16 +45,30 @@ function rowsToQuery(rows: HeaderRow[]): Record<string, string> {
   return result;
 }
 
-function jsonPatchKey(responseIndex: number, patchIndex: number) {
-  return `json:${responseIndex}:${patchIndex}`;
+function draftPatch<P extends JSONPatchOperation | ProtoPatch>(patch: P): PatchDraft<P> {
+  return { ...patch, key: crypto.randomUUID() };
 }
 
-function protoPatchKey(responseIndex: number, patchIndex: number) {
-  return `proto:${responseIndex}:${patchIndex}`;
+function patchValue(patch: PatchDraft<JSONPatchOperation | ProtoPatch>) {
+  return patch.text ?? (patch.value === undefined ? "" : JSON.stringify(patch.value, null, 2));
 }
 
-function responseDrafts(rule: MockRule): ResponseDraft[] {
-  return rule.responses.map((response) => ({ response: structuredClone(response), headers: headerRows(response.headers) }));
+function savedPatch<P extends JSONPatchOperation | ProtoPatch>({ key, text, ...patch }: PatchDraft<P>) {
+  if (text !== undefined && ["add", "replace", "test", "set"].includes(patch.op)) {
+    patch.value = JSON.parse(text);
+  }
+  return patch;
+}
+
+function responseDraft(response: MockResponse, previous?: EditableResponse): ResponseDraft {
+  return {
+    response: {
+      ...response,
+      jsonPatches: previous?.jsonPatches ?? response.jsonPatches?.map(draftPatch),
+      patches: previous?.patches ?? response.patches?.map(draftPatch),
+    },
+    headers: headerRows(response.headers),
+  };
 }
 
 function jsonBodyIsValid(response: MockResponse): string {
@@ -64,64 +83,57 @@ function jsonBodyIsValid(response: MockResponse): string {
   }
 }
 
-function validatePatches(response: MockResponse, text: PatchText, responseIndex: number): string {
+function validatePatches(response: EditableResponse): string {
   if (response.kind !== "patch") return "";
   for (const [index, patch] of (response.jsonPatches ?? []).entries()) {
     if (!patch.path.startsWith("/")) return `第 ${index + 1} 个改字段路径必须是 JSON Pointer`;
     if (["add", "replace", "test"].includes(patch.op)) {
-      const raw = text[jsonPatchKey(responseIndex, index)] ?? (patch.value === undefined ? "" : JSON.stringify(patch.value));
-      if (!raw.trim()) return `第 ${index + 1} 个改字段缺少值`;
-      try {
-        JSON.parse(raw);
-      } catch {
-        return `第 ${index + 1} 个改字段的值不是合法 JSON`;
-      }
+      const error = validateValue(patchValue(patch), `第 ${index + 1} 个改字段`);
+      if (error) return error;
     }
   }
   for (const [index, patch] of (response.patches ?? []).entries()) {
     if (!patch.path.length) return `第 ${index + 1} 个 Protobuf 字段缺少路径`;
-    if (patch.op === "set") {
-      const raw = text[protoPatchKey(responseIndex, index)];
-      if (raw !== undefined) {
-        if (!raw.trim()) return `第 ${index + 1} 个 Protobuf 字段缺少值`;
-        try {
-          JSON.parse(raw);
-        } catch {
-          return `第 ${index + 1} 个 Protobuf 字段的值不是合法 JSON`;
-        }
-      }
+    if (patch.op === "set" && patch.text !== undefined) {
+      const error = validateValue(patch.text, `第 ${index + 1} 个 Protobuf 字段`);
+      if (error) return error;
     }
   }
   return "";
+}
+
+function validateValue(text: string, label: string) {
+  if (!text.trim()) return label + "缺少值";
+  try {
+    JSON.parse(text);
+    return "";
+  } catch {
+    return label + "的值不是合法 JSON";
+  }
 }
 
 export function MockRuleEditor({
   rule,
   workspace,
   online,
-  fileChanged,
-  onReload,
-  onFileChanged,
-  onSaved,
+  refreshLibrary,
   onClose,
 }: {
   rule: MockRule;
   workspace: string;
   online: boolean;
-  fileChanged: boolean;
-  onReload: () => void;
-  onFileChanged: () => void;
-  onSaved: (result: MockSaveResult) => Promise<void>;
+  refreshLibrary: () => Promise<MockList | null>;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<MockRule>(() => cloneRule(rule));
-  const [responses, setResponses] = useState<ResponseDraft[]>(() => responseDrafts(rule));
-  const [active, setActive] = useState(0);
+  const [responses, setResponses] = useState(() => rule.responses.map(item => responseDraft(item)));
+  const [activeId, setActiveId] = useState(rule.responses[0]?.responseId);
   const [queryRows, setQueryRows] = useState<HeaderRow[]>(() => ruleQueryRows(rule));
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [validation, setValidation] = useState("");
-  const [patchText, setPatchText] = useState<PatchText>({});
+  const [fileChanged, setFileChanged] = useState(false);
+  const [loadedHash, setLoadedHash] = useState(rule.hash);
   const baseHash = useRef(rule.hash ?? "");
   const composition = useRef(false);
   const savingRef = useRef(false);
@@ -130,28 +142,31 @@ export function MockRuleEditor({
   const draftRef = useRef(draft);
   const responsesRef = useRef(responses);
   const queryRowsRef = useRef(queryRows);
-  const patchTextRef = useRef(patchText);
   dirtyRef.current = dirty;
   draftRef.current = draft;
   responsesRef.current = responses;
   queryRowsRef.current = queryRows;
-  patchTextRef.current = patchText;
 
-  useEffect(() => {
-    setDraft(cloneRule(rule));
-    setResponses(responseDrafts(rule));
-    setActive(0);
-    setQueryRows(ruleQueryRows(rule));
+  async function reload() {
+    const library = await refreshLibrary();
+    const latest = library?.rules.find(item => item.ruleId === rule.ruleId);
+    if (!latest) return;
+    setDraft(cloneRule(latest));
+    setResponses(latest.responses.map(item => responseDraft(item)));
+    setActiveId(id => latest.responses.some(item => item.responseId === id) ? id : latest.responses[0]?.responseId);
+    setQueryRows(ruleQueryRows(latest));
     setDirty(false);
     setValidation("");
-    setPatchText({});
-    baseHash.current = rule.hash ?? "";
+    setFileChanged(false);
+    setLoadedHash(latest.hash);
+    baseHash.current = latest.hash ?? "";
     dirtyRef.current = false;
-  }, [rule.ruleId]);
+  }
 
-  const current: ResponseDraft | undefined = responses[active];
+  const active = responses.findIndex(item => item.response.responseId === activeId);
+  const current = responses[active];
   const jsonError = current ? jsonBodyIsValid(current.response) : "";
-  const patchError = current ? validatePatches(current.response, patchText, active) : "";
+  const patchError = current ? validatePatches(current.response) : "";
 
   function markDirty() {
     dirtyRef.current = true;
@@ -160,7 +175,7 @@ export function MockRuleEditor({
 
   function change(mutator: (next: MockRule, nextResponses: ResponseDraft[]) => void) {
     const next = structuredClone(draftRef.current);
-    const nextResponses = responsesRef.current.map((item) => ({ response: structuredClone(item.response), headers: item.headers.map((row) => ({ ...row })) }));
+    const nextResponses = structuredClone(responsesRef.current);
     mutator(next, nextResponses);
     draftRef.current = next;
     responsesRef.current = nextResponses;
@@ -169,9 +184,9 @@ export function MockRuleEditor({
     markDirty();
   }
 
-  function changeResponse(updater: (response: MockResponse) => void) {
+  function changeResponse(updater: (response: EditableResponse) => void) {
     change((_next, nextResponses) => {
-      const item = nextResponses[active];
+      const item = nextResponses.find(item => item.response.responseId === activeId);
       if (item) updater(item.response);
     });
   }
@@ -183,26 +198,16 @@ export function MockRuleEditor({
     next.match.path = next.match.path.trim();
     next.match.queryContains = rowsToQuery(queryRowsRef.current);
     next.responses = responsesRef.current.map(({ response, headers }) => ({
-      ...structuredClone(response),
+      ...response,
       headers: rowsToHeaders(headers),
+      jsonPatches: response.jsonPatches?.map(savedPatch),
+      patches: response.patches?.map(savedPatch),
     }));
-    for (const [index, response] of next.responses.entries()) {
-      for (const [patchIndex, patch] of (response.jsonPatches ?? []).entries()) {
-        const raw = patchTextRef.current[jsonPatchKey(index, patchIndex)];
-        if (raw === undefined) continue;
-        if (["add", "replace", "test"].includes(patch.op)) patch.value = JSON.parse(raw);
-      }
-      for (const [patchIndex, patch] of (response.patches ?? []).entries()) {
-        const raw = patchTextRef.current[protoPatchKey(index, patchIndex)];
-        if (raw === undefined) continue;
-        if (patch.op === "set") patch.value = JSON.parse(raw);
-      }
-    }
     return next;
   }
 
   async function save(manual = false) {
-    if (!online || composition.current) return;
+    if (!online || fileChanged || composition.current) return;
     if (!dirtyRef.current && !manual) return;
     if (savingRef.current) {
       if (dirtyRef.current) saveAfterCurrent.current = true;
@@ -213,7 +218,7 @@ export function MockRuleEditor({
       return;
     }
     const invalid = responsesRef.current.map((item) => jsonBodyIsValid(item.response)).find(Boolean) ??
-      responsesRef.current.map((item, index) => validatePatches(item.response, patchTextRef.current, index)).find(Boolean);
+      responsesRef.current.map((item) => validatePatches(item.response)).find(Boolean);
     if (invalid) {
       setValidation(invalid);
       return;
@@ -238,16 +243,20 @@ export function MockRuleEditor({
       baseHash.current = result.hash;
       if (!dirtyRef.current) {
         setDraft(cloneRule(result.rule));
-        setResponses(responseDrafts(result.rule));
+        // Saving normalizes names and headers. Keep the submitted rows and their input focus.
+        setResponses(result.rule.responses.map(response => {
+          const previous = responsesRef.current.find(item => item.response.responseId === response.responseId);
+          return responseDraft(response, previous?.response);
+        }));
         setQueryRows(ruleQueryRows(result.rule));
       }
-      await onSaved(result);
-      toast("规则已保存,已热生效", "ok");
+      const library = await refreshLibrary();
+      toast(library && activeScene(library)?.paused ? "规则已保存，场景已暂停" : "规则已保存", "ok");
     } catch (reason) {
       if (!written && submittedChanges) markDirty();
       if (reason instanceof StudioError && reason.code === "MOCK_FILE_CHANGED") {
-        onFileChanged();
-        toast("文件已在外部修改，请重新加载", "err");
+        setFileChanged(true);
+        toast(`规则“${rule.name || rule.match.path}”已在外部修改，请重新加载`, "err");
       } else {
         toast(reason instanceof Error ? reason.message : "Mock 规则保存失败", "err");
       }
@@ -266,10 +275,11 @@ export function MockRuleEditor({
   }
 
   function addResponse() {
+    const response = newResponse(`响应 ${responses.length + 1}`);
     change((_next, nextResponses) => {
-      nextResponses.push({ response: newResponse(`响应 ${nextResponses.length + 1}`), headers: headerRows(newResponse("").headers) });
+      nextResponses.push(responseDraft(response));
     });
-    setActive(responses.length);
+    setActiveId(response.responseId);
   }
 
   function removeResponse() {
@@ -277,24 +287,13 @@ export function MockRuleEditor({
     change((_next, nextResponses) => {
       nextResponses.splice(active, 1);
     });
-    setActive(Math.max(0, active - 1));
+    setActiveId(responses[active > 0 ? active - 1 : 1].response.responseId);
   }
 
-  function setResponsePatch(index: number, patch: JSONPatchOperation) {
-    changeResponse((draft) => {
-      const patches = [...(draft.jsonPatches ?? [])];
-      patches[index] = patch;
-      draft.jsonPatches = patches;
-      draft.kind = "patch";
+  function setResponsePatch(index: number, patch: PatchDraft<JSONPatchOperation>) {
+    changeResponse((response) => {
+      if (response.jsonPatches) response.jsonPatches[index] = patch;
     });
-  }
-
-  function patchValue(index: number, patch: JSONPatchOperation) {
-    return patchText[jsonPatchKey(active, index)] ?? (patch.value === undefined ? "" : JSON.stringify(patch.value, null, 2));
-  }
-
-  function protoPatchValue(index: number, patch: { value?: unknown }) {
-    return patchText[protoPatchKey(active, index)] ?? (patch.value === undefined ? "" : JSON.stringify(patch.value, null, 2));
   }
 
   function updateQueryRows(next: HeaderRow[]) {
@@ -303,12 +302,9 @@ export function MockRuleEditor({
     markDirty();
   }
 
-  function setProtoPatch(index: number, patch: ProtoPatch) {
+  function setProtoPatch(index: number, patch: PatchDraft<ProtoPatch>) {
     changeResponse((response) => {
-      const patches = [...(response.patches ?? [])];
-      patches[index] = patch;
-      response.patches = patches;
-      response.kind = "patch";
+      if (response.patches) response.patches[index] = patch;
     });
   }
 
@@ -321,7 +317,7 @@ export function MockRuleEditor({
   return <div className="mock-rule-editor" onCompositionStart={() => { composition.current = true; }}
     onCompositionEnd={() => { composition.current = false; scheduleSave(); }}
     onKeyDown={(event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+      if (!event.defaultPrevented && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
         void save(true);
       }
@@ -342,7 +338,7 @@ export function MockRuleEditor({
     {fileChanged && <div className="mock-file-warning" role="alert">
       <FileWarning size={16} strokeWidth={1.75} />
       <span>文件已在外部修改。当前编辑不会覆盖磁盘内容。</span>
-      <button type="button" onClick={onReload}>重新加载</button>
+      <button type="button" onClick={() => void reload()}>重新加载</button>
     </div>}
     <div className="mock-editor-scroll">
       <section className="mock-editor-section">
@@ -380,15 +376,15 @@ export function MockRuleEditor({
       <section className="mock-editor-section">
         <div className="mock-section-title"><strong>响应</strong><span>{responses.length} 份</span></div>
         <div className="mock-response-tabs" role="tablist">
-          {responses.map((item, index) => <button type="button" role="tab" key={index}
+          {responses.map((item, index) => <button type="button" role="tab" key={item.response.responseId}
             aria-selected={active === index}
             className={"mock-response-tab" + (active === index ? " is-selected" : "")}
-            onClick={() => setActive(index)}>
+            onClick={() => setActiveId(item.response.responseId)}>
             {item.response.name || `响应 ${index + 1}`}
           </button>)}
           <button type="button" className="mock-response-add" aria-label="添加响应" onClick={addResponse}><Plus size={14} strokeWidth={1.75} /></button>
         </div>
-        {current && <>
+        {current && <Fragment key={current.response.responseId}>
           <div className="mock-response-head">
             <label className="mock-field mock-response-name"><span>响应名</span>
               <input value={current.response.name} onChange={(event) => changeResponse((response) => { response.name = event.target.value; })} />
@@ -398,7 +394,7 @@ export function MockRuleEditor({
                 <select value={current.response.kind} onChange={(event) => changeResponse((response) => {
                   response.kind = event.target.value as MockResponse["kind"];
                   if (response.kind === "patch" && !response.jsonPatches?.length && !response.patches?.length) {
-                    response.jsonPatches = [{ op: "replace", path: "/value", value: null }];
+                    response.jsonPatches = [draftPatch({ op: "replace", path: "/value", value: null })];
                   }
                 })}>
                   <option value="patch">改字段</option>
@@ -461,15 +457,15 @@ export function MockRuleEditor({
             <div className="mock-panel-head"><strong>改字段</strong>
               <button type="button" className="mock-text-button" onClick={() => changeResponse((response) => {
                 if (protoMode) {
-                  response.patches = [...(response.patches ?? []), { op: "set", path: [], value: null }];
+                  response.patches = [...(response.patches ?? []), draftPatch({ op: "set", path: [], value: null })];
                 } else {
-                  response.jsonPatches = [...(response.jsonPatches ?? []), { op: "replace", path: "/", value: null }];
+                  response.jsonPatches = [...(response.jsonPatches ?? []), draftPatch({ op: "replace", path: "/", value: null })];
                 }
                 response.kind = "patch";
               })}><Plus size={13} strokeWidth={1.75} />添加字段</button>
             </div>
             {!!patchRows.length && <div className="mock-patch-table">
-              {patchRows.map((patch, index) => <div className="mock-patch-row" key={index}>
+              {patchRows.map((patch, index) => <div className="mock-patch-row" key={patch.key}>
                 <input className="mock-patch-path" aria-label="JSON Pointer" placeholder="/data/value" value={patch.path} onChange={(event) => {
                   setResponsePatch(index, { ...patch, path: event.target.value });
                 }} />
@@ -484,17 +480,13 @@ export function MockRuleEditor({
                 <button type="button" className="mock-icon-button" aria-label="删除字段" onClick={() => changeResponse((response) => {
                   response.jsonPatches = (response.jsonPatches ?? []).filter((_, item) => item !== index);
                 })}><Trash2 size={13} strokeWidth={1.75} /></button>
-                <textarea className="mock-patch-value" aria-label="字段值" rows={2} value={patchValue(index, patch)}
-                  onChange={(event) => {
-                    const key = jsonPatchKey(active, index);
-                    setPatchText((previous) => ({ ...previous, [key]: event.target.value }));
-                    markDirty();
-                  }} />
+                <textarea className="mock-patch-value" aria-label="字段值" rows={2} value={patchValue(patch)}
+                  onChange={(event) => setResponsePatch(index, { ...patch, text: event.target.value })} />
               </div>)}
             </div>}
             {!!protoPatchRows.length && <div className="mock-patch-table">
               {patchRows.length > 0 && <div className="mock-panel-subhead">Protobuf 字段</div>}
-              {protoPatchRows.map((patch, index) => <div className="mock-patch-row" key={index}>
+              {protoPatchRows.map((patch, index) => <div className="mock-patch-row" key={patch.key}>
                 <input className="mock-patch-path" aria-label="Protobuf 字段路径" placeholder="data.value" value={patch.path.join(".")} onChange={(event) => {
                   setProtoPatch(index, { ...patch, path: event.target.value.split(".").map((item) => item.trim()).filter(Boolean) });
                 }} />
@@ -508,18 +500,14 @@ export function MockRuleEditor({
                 <button type="button" className="mock-icon-button" aria-label="删除 Protobuf 字段" onClick={() => changeResponse((response) => {
                   response.patches = (response.patches ?? []).filter((_, item) => item !== index);
                 })}><Trash2 size={13} strokeWidth={1.75} /></button>
-                <textarea className="mock-patch-value" aria-label="Protobuf 字段值" rows={2} value={protoPatchValue(index, patch)}
-                  onChange={(event) => {
-                    const key = protoPatchKey(active, index);
-                    setPatchText((previous) => ({ ...previous, [key]: event.target.value }));
-                    markDirty();
-                  }} />
+                <textarea className="mock-patch-value" aria-label="Protobuf 字段值" rows={2} value={patchValue(patch)}
+                  onChange={(event) => setProtoPatch(index, { ...patch, text: event.target.value })} />
               </div>)}
             </div>}
             {!patchRows.length && !protoPatchRows.length && <p className="mock-empty-note">还没有改字段操作</p>}
           </> : <div className="mock-body-editor">
             <div className="mock-panel-head"><strong>正文</strong><span>{current.response.bodyKind ?? "json"}</span></div>
-            <CodeEditor value={current.response.body ?? ""} jsonLanguage
+            <CodeEditor key={loadedHash} value={current.response.body ?? ""} jsonLanguage
               onChange={(value) => changeResponse((response) => { response.body = value; })}
               onBlur={scheduleSave}
               onSave={() => void save(true)}
@@ -527,7 +515,7 @@ export function MockRuleEditor({
               ariaLabel="响应正文"
               minHeight={260} />
           </div>}
-        </>}
+        </Fragment>}
       </section>
       {status && <p className="mock-inline-error mock-editor-error" role="alert"><AlertTriangle size={14} strokeWidth={1.75} />{status}</p>}
     </div>

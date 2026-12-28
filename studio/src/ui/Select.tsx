@@ -11,7 +11,7 @@ export function Select({ invalid, className = "", children, ...rest }: SelectPro
       <select
         {...rest}
         className={["ui-select", invalid ? "is-invalid" : "", className].filter(Boolean).join(" ")}
-        aria-invalid={invalid || undefined}
+        aria-invalid={invalid || rest["aria-invalid"]}
       >
         {children}
       </select>

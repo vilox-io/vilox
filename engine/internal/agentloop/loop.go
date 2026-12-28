@@ -259,6 +259,7 @@ func (s *Service) Approve(ctx context.Context, workspace string, params map[stri
 		if pending.Kind == "step_budget" {
 			s.appendMessage(&session, MessageSystem, "好的，这一轮就到这里。告诉我下一步怎么做。", nil)
 			session.Status = StatusObserving
+			session.WaitingForInput = true
 			if err = s.put(ctx, &session, "agent.session.wait", map[string]any{"reason": "step_budget_denied"}); err != nil {
 				return Session{}, err
 			}

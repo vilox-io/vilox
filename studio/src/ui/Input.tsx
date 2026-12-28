@@ -19,7 +19,7 @@ export function Input({ size = "md", icon, invalid, className = "", ...rest }: I
         icon ? "ui-input--with-icon" : "",
         className,
       ].filter(Boolean).join(" ")}
-      aria-invalid={invalid || undefined}
+      aria-invalid={invalid || rest["aria-invalid"]}
     />
   );
   if (!icon) return input;

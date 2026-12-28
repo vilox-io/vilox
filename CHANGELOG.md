@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.7
+
+- Keep editor history with its document, restore focus after closing a dialog and bring a linked run step into view.
+- Scope Studio events to the active workspace and keep pending session updates with their original conversation.
+- Serialize Mock edits and reloads. Show catalog entry problems while keeping valid entries available.
+- Use Vilox Device 0.1.5 to install the selected HarmonyOS build once per device batch even when the version code matches.
+
 ## 0.6.6
 
 - Use Vilox Device 0.1.4 for per-user Android operations, foreground checks, native input dimensions and preparation cleanup. Resolve selector geometry again when a keyboard transition invalidates a contact before dispatch.

@@ -86,6 +86,13 @@ flowchart TD
 - 任务确认在 `task.resolvePlanChecks` 校验，`validateAuthoredChecks` 将生成的 AST 步骤与用户已接受的预期逐一比对。启动失败时删除本次创建的文件与 Mock，版本冲突保留后来的编辑。
 - 插件采用 `PreparePlugin` 的源码范围和成品检查。挂载预览按输入别名处理，工作区保存由 `ApplyBindings` 提交实际保留的集合。作者字段和宿主注入字段看 `Action.Contract`，离线消费看 [SDK 指南](../../sdk/plugin/README.md)。
 
+### Studio 与外部示例
+
+- 在 `studio/src/ui/CodeEditor.tsx` 检查文档切换与撤销，在 `Drawer.tsx` 和 `Menu.tsx` 检查关闭后的焦点。在运行详情用 `Runs.tsx` 的 `focusStep` 复核直达链接和选中步骤的可见性，同时检查流量详情、耗时、树与截图。
+- 首页事件从 `StudioContext.tsx` 到 `features/home/useHomeSessions.ts`。切换工作区或会话后让前一个请求完成，核对响应落点。Mock 编辑和重载在 Engine 的 `mockWriteMu` 下串行处理。
+- 从 `features/settings/CatalogSources.tsx` 跟到目录预览与安装计划，分别检查来源只读、条目问题和整体失败。社区用例与插件由外部目录提供。Lab 的下载与升级见 `engine/internal/api/lab_release.go`，发版验收在 `packaging/acceptance.py` 核对源码、运行时与用例集合。
+- 应用包在 `ensureRunDeviceAppFresh` 按设备批次交给 Device。鸿蒙同版本码的两个 HAP 也可能有不同页面。复核覆盖安装时要观察页面差异，单看安装后的版本码无法区分。
+
 ## 如何读一次失败
 
 按 `workspaceId → runId → caseId/deviceId → attempt → step` 定位。第一个失败、最近一次和矩阵代表尝试可能不同。界面标题与列表位置只能用于展示。

@@ -17,8 +17,7 @@ export function MockSceneBar({
   onActivate,
   onNew,
   onDelete,
-  onPauseAll,
-  onResumeAll,
+  onTogglePaused,
 }: {
   library: MockList;
   appName?: string;
@@ -29,11 +28,9 @@ export function MockSceneBar({
   onActivate: (name: string) => void;
   onNew: () => void;
   onDelete: (name: string) => void;
-  onPauseAll: () => void;
-  onResumeAll: () => void;
+  onTogglePaused: () => void;
 }) {
   const scene = activeScene(library);
-  const enabled = !!scene && Object.values(scene.selections).some((value) => typeof value === "string");
   return (
     <div className="mock-scene-bar">
       <div className="mock-scene-row">
@@ -76,10 +73,11 @@ export function MockSceneBar({
         <button
           type="button"
           className="mock-text-button"
-          onClick={enabled ? onPauseAll : onResumeAll}
+          onClick={onTogglePaused}
+          disabled={!scene}
         >
-          {enabled ? <Pause size={14} strokeWidth={1.75} /> : <Play size={14} strokeWidth={1.75} />}
-          {enabled ? "全部暂停" : "全部恢复"}
+          {scene?.paused ? <Play size={14} strokeWidth={1.75} /> : <Pause size={14} strokeWidth={1.75} />}
+          {scene?.paused ? "全部恢复" : "全部暂停"}
         </button>
       </div>
       <div className="mock-filter-row">
@@ -213,7 +211,7 @@ export function MockRuleList({
                   role="switch"
                   aria-checked={!!selected}
                   className={"mock-switch" + (selected ? " is-on" : "")}
-                  title={selected ? "暂停这条规则" : "开启这条规则"}
+                  title={scene?.paused ? "场景已暂停，恢复时按当前选择生效" : selected ? "暂停这条规则" : "开启这条规则"}
                   onClick={(event) => {
                     event.stopPropagation();
                     onToggleRule(rule, !selected);

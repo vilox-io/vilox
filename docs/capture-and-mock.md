@@ -114,8 +114,12 @@ vilox mock list                                              # 规则、场景�
 vilox mock select --json '{"ruleId":"R","responseId":"P"}'   # 当前场景下切换响应；responseId 为 null 停用该规则
 vilox mock scene --action save --name regression             # 把当前选择存为场景
 vilox mock scene --action activate --name regression         # 激活场景
+vilox mock scene --action pause --name regression --scene-id SCENE_ID
+vilox mock scene --action resume --name regression --scene-id SCENE_ID
 vilox mock delete --json '{"ruleId":"R"}'
 ```
+
+暂停和恢复时，从 `mock list` 取当前场景的名称和 `sceneId`。暂停只设置场景的 `paused`，保留每条规则的开关和响应选择。旧场景省略此字段时按原选择运行。操作前若已切换场景，Engine 返回 `MOCK_SCENE_CHANGED`。
 
 `mock save` 保存完整规则对象；文件在磁盘上被改过时保存失败（`MOCK_FILE_CHANGED`），避免覆盖别人的编辑。
 

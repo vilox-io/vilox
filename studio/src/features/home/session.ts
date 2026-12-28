@@ -162,15 +162,16 @@ export type HomeConversationEntry =
   | HomeReportEntry
   | HomeConfirmEntry;
 
+export type HomeSessionIntent = "library" | "explore" | "task";
+
 export interface HomeSessionContext {
+  intent: HomeSessionIntent;
   workspaceId: string;
   deviceId?: string;
   /** Logical application ID shared by every platform target. */
   appId?: string;
   /** Platform package / bundle ID for the fixed session target. */
   app?: string;
-  /** Read-only conversation over the current workspace library. */
-  library?: boolean;
 }
 
 export interface HomeSessionSummary {
@@ -180,77 +181,10 @@ export interface HomeSessionSummary {
   updatedAt: string;
   deviceId?: string;
   pending?: boolean;
+  waitingForInput?: boolean;
 }
 
-export interface HomeSessionAdapter {
-  readonly available: boolean;
-  create(context: HomeSessionContext & { text: string }): Promise<{ sessionId: string }>;
-  attach(sessionId: string, workspaceId: string): Promise<void>;
-  list(workspaceId: string): Promise<HomeSessionSummary[]>;
-  send(sessionId: string, text: string): Promise<void>;
-  confirm(sessionId: string, entryId: string, optionId: string): Promise<void>;
-  demonstrate(
-    sessionId: string,
-    observationId: string,
-    nodeRef: number,
-    action: HomeDemonstrateAction,
-  ): Promise<void>;
-  localInput(
-    sessionId: string,
-    observationId: string,
-    nodeRef: number,
-    text: string,
-    replace: boolean,
-    slot?: string,
-  ): Promise<void>;
-  cancel(sessionId: string): Promise<void>;
-  subscribe(
-    sessionId: string,
-    onEntry: (entry: HomeConversationEntry) => void,
-    onError: (message: string) => void,
-    onMainConnection?: (mainConnectionId: string) => void,
-    onDemonstration?: (demonstration: HomeDemonstration | undefined) => void,
-    onModelCalls?: (calls: HomeModelCall[]) => void,
-  ): () => void;
+export function sessionIsRunning(session?: { status?: string; waitingForInput?: boolean }) {
+  return Boolean(session && !session.waitingForInput &&
+    ["input", "planning", "observing", "tool_call"].includes(session.status ?? ""));
 }
-
-export class HomeSessionUnavailableError extends Error {
-  readonly code = "HOME_SESSION_NOT_CONFIGURED";
-
-  constructor() {
-    super("首页会话循环尚未接入 Engine");
-  }
-}
-
-// Placeholder adapter kept for tests and for documenting the unavailable
-// state shape; the live home page uses homeSessionAdapter() below.
-export const pendingHomeSessionAdapter: HomeSessionAdapter = {
-  available: false,
-  async create() {
-    throw new HomeSessionUnavailableError();
-  },
-  async attach() {
-    throw new HomeSessionUnavailableError();
-  },
-  async list() {
-    throw new HomeSessionUnavailableError();
-  },
-  async send() {
-    throw new HomeSessionUnavailableError();
-  },
-  async confirm() {
-    throw new HomeSessionUnavailableError();
-  },
-  async demonstrate() {
-    throw new HomeSessionUnavailableError();
-  },
-  async localInput() {
-    throw new HomeSessionUnavailableError();
-  },
-  async cancel() {
-    throw new HomeSessionUnavailableError();
-  },
-  subscribe() {
-    return () => {};
-  },
-};

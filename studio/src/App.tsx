@@ -81,6 +81,7 @@ function WorkspaceMenu({
             const duplicate = workspaces.some(other => other.workspaceId !== item.workspaceId && other.name === item.name);
             const subtitle = duplicate ? item.root : item.managed ? "" : lastPathSegment(item.root);
             return {
+              id: item.workspaceId,
               label: (
                 <span className="workspace-menu-option">
                   <span className="workspace-menu-check">

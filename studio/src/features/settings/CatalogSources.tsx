@@ -101,10 +101,8 @@ async function readCatalog(workspace: string) {
 }
 
 function sourceProblems(source: CatalogSourceInfo) {
-  return [
-    source.error,
-    ...(source.problems ?? []).map(item => `${item.path} · ${item.problem}`),
-  ].filter(Boolean).join("。");
+  const count = source.problems?.length ?? 0;
+  return count ? `${count} 个条目无法读取，其余条目可用。请在来源列表查看路径和原因。` : "";
 }
 
 function communitySource(sources: CatalogSourceInfo[]) {
@@ -153,16 +151,15 @@ async function connectCommunity(workspace: string, signal: AbortSignal): Promise
         name: COMMUNITY_NAME,
       });
       completed.push("社区扩展源已添加");
-      const problem = sourceProblems(added);
-      if (problem) throw new Error(problem);
+      if (added.error) throw new Error(added.error);
       if (signal.aborted) return;
       current = communitySource(await call("catalog.sources", workspace, {}));
     }
 
     if (!current) throw new Error("扩展源已发生变化，请检查当前配置。");
-    const problem = sourceProblems(current);
-    if (problem) throw new Error(problem);
-
+    if (current.error) throw new Error(current.error);
+    const details = sourceProblems(current);
+    if (details) completed.push(details);
     return { summary: completed.join(" · ") };
   } catch (reason) {
     return {
@@ -348,9 +345,10 @@ export function CatalogSources() {
       const wasEditing = Boolean(editingId);
       const saved = await call("catalog.source.add", workspace, sourceParams());
       if (signal.aborted) return;
-      const problem = sourceProblems(saved);
-      if (problem) {
-        toast("扩展源已保存，但同步存在问题", "err");
+      if (saved.error) {
+        toast("扩展源已保存，同步失败。请在来源列表查看原因。", "err");
+      } else if (saved.problems?.length) {
+        toast(`扩展源已保存。${sourceProblems(saved)}`, "info");
       } else {
         toast(editingId ? "扩展源已更新" : "扩展源已添加", "ok");
       }
@@ -451,8 +449,8 @@ export function CatalogSources() {
                   >
                     <option value="">{caseBinding === undefined ? (busy ? "正在读取…" : "读取失败") : "发布时选择"}</option>
                     {caseSources.map(source => (
-                      <option key={source.sourceId} value={source.sourceId} disabled={Boolean(source.error)}>
-                        {source.name} · {source.repository}
+                      <option key={source.sourceId} value={source.sourceId} disabled={Boolean(source.error) || !source.publishes?.includes("case")}>
+                        {source.name} · {source.repository}{!source.publishes?.includes("case") ? "（只读）" : ""}
                       </option>
                     ))}
                   </Select>
