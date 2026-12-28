@@ -1,0 +1,225 @@
+.s4-step-review-panel{
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-top: var(--border-width) solid var(--border);
+}
+
+.s4-step-review-panel > summary{
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s2) var(--s4);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  list-style: none;
+}
+
+.s4-step-review-panel > summary::-webkit-details-marker{
+  display: none;
+}
+
+.s4-step-review-panel > summary::after{
+  content: "›";
+  display: inline-block;
+  margin-left: auto;
+  color: var(--text-weak);
+  transition: transform var(--transition-fast);
+}
+
+.s4-step-review-panel[open] > summary::after{
+  transform: rotate(90deg);
+}
+
+.s4-step-review-title{
+  font-weight: 600;
+  color: var(--text);
+}
+
+.s4-step-review-body{
+  grid-template-columns: minmax(0,1fr);
+  display: grid;
+  gap: var(--s3);
+  padding: 0 var(--s4) calc(2 * var(--s6));
+}
+
+.s4-step-review-figures{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: var(--s3);
+}
+
+.s4-step-review-figure{
+  min-width: 0;
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+}
+
+.s4-step-review-figure img{
+  display: block;
+  width: 100%;
+  max-height: 290px;
+  object-fit: contain;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.s4-step-review-figure figcaption{
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.s4-step-review-empty{
+  display: grid;
+  place-items: center;
+  min-height: 96px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  border: var(--border-width) dashed var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.s4-step-review-form{
+  display: grid;
+  gap: var(--s2);
+  justify-items: start;
+}
+
+.s4-step-review-expectation{
+  width: 100%;
+  padding: var(--s2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  resize: vertical;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+.s4-step-review-expectation:focus{
+  outline: none;
+  border-color: var(--accent);
+}
+
+.s4-step-review-expectation:disabled{
+  opacity: 0.6;
+}
+
+.s4-step-review-actions{
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
+.s4-step-review-options{
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  flex-wrap: wrap;
+}
+
+.s4-step-review-panel .s4-step-review-direct{
+  flex-direction: row;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.s4-step-review-panel .s4-step-review-direct input[type=checkbox]{
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.s4-step-review-updated{
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.s4-step-review-result{
+  display: grid;
+  gap: var(--s2);
+  width: 100%;
+  padding-top: var(--s2);
+  border-top: var(--border-width) solid var(--border);
+}
+
+.s4-step-review-verdict{
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+
+.s4-step-review-meta{
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.s4-step-review-text{
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.s4-step-review-checks{
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.s4-step-review-checks li{
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  font-size: var(--fs-sm);
+}
+
+.s4-step-review-checks li > span{
+  color: var(--text-muted);
+}
+
+.s4-step-review-desc{
+  display: grid;
+  gap: var(--s1);
+  margin-top: var(--s2);
+}
+
+.s4-step-review-desc em{
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  font-style: normal;
+}
+
+.s4-step-review-desc p{
+  margin: 0;
+  padding: var(--s2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  white-space: pre-wrap;
+}
+
+.s4-step-review-history {
+  border-top: var(--border-width) solid var(--border);
+  padding: var(--s2) 0;
+}
+
+.s4-step-review-history > summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+}

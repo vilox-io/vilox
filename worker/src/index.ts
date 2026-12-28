@@ -1,6 +1,6 @@
 // The public author API is a stable barrel. Runtime state belongs to the fresh
 // attempt isolate; implementation modules never create a second SDK identity.
-export const VERSION = "0.6.7";
+export const VERSION = "0.6.8";
 export {runtime,installRuntime} from "./runtime.js";
 export type {TestOptions,Registration,AuthorHook,AuthorFailure,Runtime} from "./runtime.js";
 export {test,beforeEach,afterEach,defineConfig,asset,data,hash,executeRegistration,finalizeRegistrations} from "./author.js";
@@ -11,7 +11,7 @@ export {Locator} from "./locator.js";
 export type {TextLocatorOptions,RoleLocatorOptions,LocatorFilter,NativeActionOptions,NativeReadOptions,NativeWaitOptions} from "./locator.js";
 export {expect} from "./expect.js";
 export type {ValueAssertion,RejectionAssertion,AssertionOptions,LocatorAssertion,UiStateQuery,UiStateAssertionOptions,UiStateAssertion} from "./expect.js";
-export type {VisualAssertionOptions,VisualComponentOptions,VisualTarget,VisualHealthOptions,VisualHealthAssertion} from "./expect.js";
+export type {VisualTarget,VisualHealthOptions,VisualHealthAssertion} from "./expect.js";
 export {measureVisualHealth} from "./visual-health.js";
 export type {VisualHealthMeasureOptions,VisualHealthMeasurement} from "./visual-health.js";
 export {buildLayoutSnapshot,ratioSnapshot} from "./layout-snapshot.js";

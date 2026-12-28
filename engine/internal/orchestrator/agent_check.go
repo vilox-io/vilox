@@ -70,6 +70,27 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		goal = "Evaluate this fixed author expectation against the supplied CURRENT observation: " + expectation
 	}
 	outcome := stepOutcome{Assertion: assertion, Target: id, Observation: &observed}
+	reference := getString(params, "reference")
+	state := o.fileRunState(c.runID)
+	creating := false
+	if reference != "" {
+		var err error
+		refs, err = c.prepareReference(ctx, &outcome, params, refs)
+		if err != nil {
+			outcome.Err = err
+			return outcome
+		}
+		if len(outcome.ReferencePixels) == 0 {
+			creating = params["requireExisting"] != true && state != nil && state.referenceDeviceID != "" && state.referenceDeviceID == c.device.DeviceID
+			if !creating {
+				assertion.Actual = "Reference unavailable. No visual comparison performed."
+				outcome.Unverified = "CASE_REFERENCE_MISSING: " + reference
+				outcome.Value = agentCheckResult(c, id, "unverified", nil)
+				return outcome
+			}
+			goal = "This is first-time reference authoring. No prior image exists. Judge only independently verifiable requirements. Require a clearly identifiable target, loaded screen, no interfering overlay, error or placeholder. If correctness needs a missing reference image, return unverified. Expectation: " + expectation
+		}
+	}
 	if o.Model == nil {
 		assertion.Actual = "model unavailable"
 		outcome.Unverified = "MODEL_GATEWAY_UNAVAILABLE"
@@ -97,9 +118,29 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 		delete(metadata, "credentialRef")
 		calls = append(calls, metadata)
 	})
-	decision, err := o.Model.Review(reviewCtx, c.workspaceID, c.attemptID, config, refs, goal, &span)
+	var decision map[string]any
+	var details contracts.VisualReviewDetails
+	if len(outcome.ReferencePixels) > 0 {
+		var cache *model.CaptionCache
+		if state != nil {
+			cache = &state.captions
+		}
+		decision, err = o.Model.Assess(reviewCtx, c.workspaceID, c.attemptID, config, refs, expectation, cache, &span, &details)
+	} else {
+		decision, err = o.Model.Review(reviewCtx, c.workspaceID, c.attemptID, config, refs, goal, &span)
+	}
 	if !span.Started.IsZero() {
-		outcome.Review, outcome.Err = c.cell.FinishReview(span.Started, span.Finished, span.Failed)
+		timing, finishErr := c.cell.FinishReview(span.Started, span.Finished, span.Failed)
+		outcome.Err = finishErr
+		if outcome.Review != nil {
+			timing.ReferenceKey = outcome.Review.ReferenceKey
+			timing.ReferencePlatform = outcome.Review.ReferencePlatform
+			timing.ReferenceVersion = outcome.Review.ReferenceVersion
+		}
+		if details.Current != "" {
+			timing.Details = &details
+		}
+		outcome.Review = timing
 		outcome.Review.ModelCalls = calls
 		notify()
 		if outcome.Err != nil {
@@ -131,6 +172,15 @@ func (o *Orchestrator) agentCheck(ctx context.Context, c *cellRun, params map[st
 	decisionRefs := decisionEvidenceRefs(decision)
 	switch status {
 	case "pass":
+		if creating {
+			err := c.createReference(ctx, outcome.Review, observed.ScreenshotRef)
+			outcome.Unverified = "CASE_REFERENCE_CREATED: comparison requires a subsequent run"
+			if err != nil {
+				outcome.Unverified = err.Error()
+			}
+			outcome.Value = agentCheckResult(c, id, "unverified", decisionRefs)
+			return outcome
+		}
 		outcome.Value = agentCheckResult(c, id, "pass", decisionRefs)
 	case "fail":
 		result := agentCheckResult(c, id, "fail", decisionRefs)

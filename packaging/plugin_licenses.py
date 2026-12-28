@@ -14,15 +14,8 @@ _ESBUILD = {
     'sourceUrl': 'https://raw.githubusercontent.com/evanw/esbuild/v0.25.9/LICENSE.md',
     'sha256': 'b40ec5baec7bb34fa5b1c09521fa3cd52d5fad7adafed74932a2010d3612a681',
 }
-_ODIFF = {
-    'version': '4.5.0',
-    'sourceUrl': 'https://raw.githubusercontent.com/dmtrKovalenko/odiff/v4.5.0/LICENSE.txt',
-    'sha256': '9608ab37156c8d14fbb2fab1381d023c1fce07e7850306bba3a227a85ec4fab4',
-}
 PINNED_LICENSES = {
     '@esbuild/darwin-arm64': _ESBUILD,
-    'odiff-bin': _ODIFF,
-    '@odiff/darwin-arm64': _ODIFF,
 }
 
 

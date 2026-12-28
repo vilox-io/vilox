@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.8
+
+- Use `ctx.agent.check` for semantic checks, case reference images and observations selected within an attempt. Reference comparisons record visible facts and the decision for each requirement.
+- Review saved run steps without driving a device. Keep the original verdict and the history of independent model reviews.
+- Package reference PNGs with cases. Select a device for local authoring or update a specific image from a completed run. Review the files in the case publication preview before sharing.
+- Migrate pixel comparison calls and approved images to named reference checks. The previous candidate approval commands and pixel thresholds have been removed.
+
 ## 0.6.7
 
 - Keep editor history with its document, restore focus after closing a dialog and bring a linked run step into view.

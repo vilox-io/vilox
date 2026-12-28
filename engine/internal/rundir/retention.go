@@ -216,7 +216,7 @@ func inRunSection(relative, section string) bool {
 
 // ScanRunUsage walks one run directory once and assigns every regular file to
 // one byte category. The names mirror the evidence Vilox itself writes:
-// screenshots are step-*.jpg images, trees are tree-*.json projections, flows
+// screenshots are step images and their visual references, trees are tree-*.json projections, flows
 // include both the summary stream and decoded detail files, logs are *.log,
 // and files below attachments/ are author attachments. Older archives place
 // cell files directly below <case>/<device>; newer attempts place the same
@@ -248,7 +248,8 @@ func scanRunUsageRoot(root *os.Root, runID string) (contracts.RunStorageUsage, e
 		switch {
 		case inRunSection(relative, "attachments"):
 			usage.Attachments += size
-		case strings.HasPrefix(name, "step-") && strings.HasSuffix(name, ".jpg"):
+		case strings.HasPrefix(name, "step-") && (strings.HasSuffix(name, ".jpg") || strings.HasSuffix(name, ".png")),
+			strings.HasPrefix(name, "reference-") && strings.HasSuffix(name, ".png"):
 			usage.Screenshots += size
 		case strings.HasPrefix(name, "tree-") && strings.HasSuffix(name, ".json"):
 			usage.Trees += size

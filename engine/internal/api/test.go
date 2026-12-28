@@ -16,7 +16,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	x := r.Params
 	ws := r.WorkspaceID
 	attempt := 0
-	if value, ok := x["attempt"]; ok && (r.Method == "run.triage" || r.Method == "case.baseline") {
+	if value, ok := x["attempt"]; ok && r.Method == "run.triage" {
 		n, err := decodeParams[int](value)
 		if err != nil || n < 1 {
 			return nil, errors.New("RUN_ATTEMPT_INVALID")
@@ -24,6 +24,18 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		attempt = n
 	}
 	switch r.Method {
+	case "run.reviews":
+		frame, err := decodeParams[contracts.RunReviewFrame](x["frame"])
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.StepReviews(ctx, ws, frame)
+	case "run.review":
+		request, err := decodeParams[contracts.RunReviewRequest](x)
+		if err != nil {
+			return nil, err
+		}
+		return s.Orchestrator.ReviewRun(ctx, ws, request)
 	case "run.quality":
 		limit := 30
 		if value, ok := x["limit"]; ok {
@@ -92,8 +104,16 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			return nil, err
 		}
 		return map[string]any{"runId": runID}, nil
-	case "case.baseline":
-		return s.caseBaselineOperation(ctx, r, attempt)
+	case "case.reference":
+		frame, err := decodeParams[contracts.RunReviewFrame](x["frame"])
+		if err != nil {
+			return nil, err
+		}
+		path, err := s.Orchestrator.UpdateReference(ctx, ws, frame, str(x, "expectedVersion"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"path": path}, nil
 	case "case.record.start":
 		return s.caseRecordStart(ctx, r)
 	case "case.record.stop":
@@ -126,7 +146,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		request := orchestrator.RunRequest{
 			Cases: stringsParam(x, "cases"), Devices: stringsParam(x, "deviceIds"), Kind: str(x, "kind"),
 			AppID: str(x, "appId"), Repeat: repeat, Order: str(x, "order"), Seed: seed, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
-			RequireDevicesIdle: boolean(x, "requireDevicesIdle"),
+			RequireDevicesIdle: boolean(x, "requireDevicesIdle"), ReferenceDeviceID: str(x, "referenceDeviceId"),
 		}
 		if value, exists := x["cells"]; exists {
 			decoded, err := decodeRunCells(value)

@@ -64,7 +64,7 @@ export function RunStats({ run, result, cells, timing }: {
         ...(measured ? [
           { label: "自动化 · 设备累计", value: formatDuration(timing.automationMs) },
           { label: "AI 并发占用", value: formatDuration(timing.aiTiming.durationMs) },
-          { label: "AI 调用累计", value: formatDuration(timing.aiTiming.cumulativeMs) },
+          { label: "AI 审查累计", value: formatDuration(timing.aiTiming.cumulativeMs) },
         ] : []),
       ]}
     />

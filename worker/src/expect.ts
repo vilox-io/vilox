@@ -82,24 +82,8 @@ expect.uiState = (id: string, query: UiStateQuery): UiStateAssertion => ({
   toEqual: (expected: boolean, options: UiStateAssertionOptions = {}) =>
     op<CheckResult>("check.ui", { obligationId: id, ...options, matcher: query.property, expected, timeoutMs: assertionTimeout(options) }),
 });
-export interface VisualAssertionOptions {
-  comparator?: "pixel" | "exact" | "perceptual";
-  threshold?: number;
-  antialiasing?: boolean;
-  maxDiffRatio?: number;
-  cropMargins?: [number, number, number, number];
-  ignoreRegions?: Array<{ x1: number; y1: number; x2: number; y2: number }>;
-  target?: VisualTarget;
-  canonicalProfiles?: string[];
-  allowProfileSkip?: boolean;
-}
 export interface VisualTarget extends GeneratedVisualTarget {
   expand?: [number, number, number, number];
-}
-export interface VisualComponentOptions extends Omit<VisualAssertionOptions, "target"> {
-  component: string;
-  state: string;
-  target: VisualTarget;
 }
 export interface VisualHealthOptions {
   target?: VisualTarget;
@@ -134,22 +118,9 @@ export interface LayoutCheckSpec {
 expect.layout = (id: string, spec: LayoutCheckSpec) => ({
   toMatch: () => op<CheckResult>("check.layout", { obligationId: id, ...spec }),
 });
-expect.visual = (id: string, baseline: string, options?: VisualAssertionOptions) => ({
-  toMatch: () => op<CheckResult>("check.visual", { obligationId: id, baseline, ...(options ? { options } : {}) }),
-});
 expect.visualHealth = (id: string, options?: VisualHealthOptions): VisualHealthAssertion => {
   const run = () => op<CheckResult>("check.visualHealth", { obligationId: id, ...(options ? { options } : {}) });
   return { toBeNonBlank: run, toMatch: run };
-};
-expect.visualComponent = (id: string, options: VisualComponentOptions) => {
-  const { component, state, target, ...compare } = options;
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(component) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(state)) {
-    throw new Error("VISUAL_COMPONENT_KEY_INVALID");
-  }
-  return expect.visual(id, `components/${component}/${state}`, {
-    ...compare,
-    target,
-  });
 };
 expect.backend = (id: string, path: string, options: Pick<AttemptCheckBackendParams, "origin"> = {}) => ({
   toEqual: (expected: unknown) =>

@@ -43,49 +43,22 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 		return contracts.RunBindings{}, err
 	}
 	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
-	selection, err := manager.WorkspaceSelection(ctx, workspace)
-	if err != nil {
-		return contracts.RunBindings{}, err
-	}
 	bound := contracts.RunBindings{
 		Plugins: []contracts.CatalogEntryRef{}, Resources: []contracts.ResourceBinding{}, Cases: []contracts.CatalogEntryRef{},
 	}
-	pluginEntries := map[string]extensions.WorkspaceEntry{}
-	resourceBindings := map[string]contracts.ResourceBinding{}
-	caseEntriesByID := map[string]contracts.CatalogEntryRef{}
-	dependencies := newCaseDependencyWalker(manager, w.Root, selection, pluginEntries, resourceBindings, caseEntriesByID)
-	hasLocalCase := false
-	for _, entry := range caseEntries {
-		manifest, found, err := caseManifestForEntry(w.Root, entry)
-		if err != nil {
-			return contracts.RunBindings{}, err
-		}
-		if !found {
-			hasLocalCase = true
-			continue
-		}
-		caseEntry, err := enabledWorkspaceCase(selection, manifest.ID)
-		if err != nil {
-			return contracts.RunBindings{}, err
-		}
-		if err := dependencies.walkCase(manifest, caseEntry); err != nil {
-			return contracts.RunBindings{}, err
-		}
-	}
-	if hasLocalCase {
-		if err := dependencies.addLocalCaseWorkspace(); err != nil {
-			return contracts.RunBindings{}, err
-		}
-	}
-	plugins, err := resolveBindingPlugins(manager, pluginEntries)
+	dependencies, err := collectCaseDependencies(ctx, manager, workspace, w.Root, caseEntries)
 	if err != nil {
 		return contracts.RunBindings{}, err
 	}
-	resourcesBound, err := o.resolveBindingResources(ctx, workspace, app, resourceBindings)
+	plugins, err := resolveBindingPlugins(manager, dependencies.pluginEntries)
 	if err != nil {
 		return contracts.RunBindings{}, err
 	}
-	for _, entry := range sortedCaseEntries(caseEntriesByID) {
+	resourcesBound, err := o.resolveBindingResources(ctx, workspace, app, dependencies.resources)
+	if err != nil {
+		return contracts.RunBindings{}, err
+	}
+	for _, entry := range sortedCaseEntries(dependencies.cases) {
 		bound.Cases = append(bound.Cases, entry)
 	}
 	bound.Plugins = plugins
@@ -103,6 +76,52 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 		return workspaceEntryKey(bound.Cases[i]) < workspaceEntryKey(bound.Cases[j])
 	})
 	return bound, nil
+}
+
+// Expand the local dependency graph identically for preflight and dispatch.
+// Resolving a build or fetching remote content belongs to dispatch.
+func collectCaseDependencies(ctx context.Context, manager extensions.Manager, workspace, root string, caseEntries []string) (*caseDependencyWalker, error) {
+	selection, err := manager.WorkspaceSelection(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	pluginEntries := map[string]extensions.WorkspaceEntry{}
+	resourceBindings := map[string]contracts.ResourceBinding{}
+	caseEntriesByID := map[string]contracts.CatalogEntryRef{}
+	dependencies := newCaseDependencyWalker(manager, root, selection, pluginEntries, resourceBindings, caseEntriesByID)
+	hasLocalCase := false
+	for _, entry := range caseEntries {
+		manifest, found, err := caseManifestForEntry(root, entry)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			hasLocalCase = true
+			continue
+		}
+		caseEntry, err := enabledWorkspaceCase(selection, manifest.ID)
+		if err != nil {
+			return nil, err
+		}
+		if caseEntry.Entry.EntryID == "" {
+			if !strings.HasPrefix(filepath.ToSlash(entry), "cases/"+manifest.ID+"/") {
+				return nil, fmt.Errorf("CASE_BINDING_NOT_SELECTED: %s", manifest.ID)
+			}
+			if err := dependencies.walkLocalCase(manifest); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := dependencies.walkCase(manifest, caseEntry); err != nil {
+			return nil, err
+		}
+	}
+	if hasLocalCase {
+		if err := dependencies.addLocalCaseWorkspace(); err != nil {
+			return nil, err
+		}
+	}
+	return dependencies, nil
 }
 
 func caseManifestForEntry(root, entry string) (casepkg.Manifest, bool, error) {
@@ -156,7 +175,7 @@ func enabledWorkspaceCase(selection extensions.WorkspaceSelection, caseID string
 		matched = &entry
 	}
 	if matched == nil {
-		return extensions.WorkspaceEntry{}, fmt.Errorf("CASE_BINDING_NOT_SELECTED: %s", caseID)
+		return extensions.WorkspaceEntry{}, nil
 	}
 	return *matched, nil
 }

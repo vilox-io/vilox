@@ -15,6 +15,7 @@ import (
 	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/hoststorage"
+	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
@@ -23,12 +24,14 @@ import (
 // fileRun coordinates one run across all device queues. A batch settles its
 // cells together after returning the device and releasing its capture.
 type fileRun struct {
-	o          *Orchestrator
-	run        *rundir.Run
-	ctx        context.Context
-	cancel     context.CancelCauseFunc
-	workspace  string
-	definition workersup.Definition
+	captions          model.CaptionCache
+	referenceDeviceID string
+	o                 *Orchestrator
+	run               *rundir.Run
+	ctx               context.Context
+	cancel            context.CancelCauseFunc
+	workspace         string
+	definition        workersup.Definition
 }
 
 func (o *Orchestrator) registerFileRun(workspace string, run *rundir.Run, definition workersup.Definition) *fileRun {

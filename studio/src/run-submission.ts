@@ -17,6 +17,7 @@ import type {
   NetworkTrace,
   NativeActTiming,
   NativeActResult,
+  VisualReviewDetails,
 } from "./generated/protocol";
 import { deviceName as deviceDisplayName, deviceSummaryLine } from "./device-display";
 
@@ -60,7 +61,26 @@ export interface RunStep {
     expectedBytes: number;
   }[];
   evidenceTiming?: { source: "operation" | "postOperation" | "checkedTree"; durationMs: number };
-  review?: { startedAt: string; durationMs: number; failed: boolean; httpStatus?: number };
+  review?: {
+    startedAt: string;
+    durationMs: number;
+    failed: boolean;
+    httpStatus?: number;
+    details?: VisualReviewDetails;
+    modelCalls?: Array<{
+      capability: string;
+      model: string;
+      durationMs: number;
+      inputTokens?: number;
+      outputTokens?: number;
+      errorCode?: string;
+    }>;
+    referenceImage?: string;
+    referenceKey?: string;
+    referenceVersion?: string;
+    referencePlatform?: string;
+    referenceCreated?: boolean;
+  };
   attempt?: number;
   index: number;
   action: string;

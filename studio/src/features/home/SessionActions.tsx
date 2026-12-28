@@ -423,14 +423,6 @@ function buildSessionActions(
           addRuns();
         }
         addCaseForPath(path);
-      } else if (method === "case.baseline") {
-        addRun({
-          runId: field(params, "runId"),
-          ...splitCellId(field(params, "cellId")),
-          attempt: positiveIndex(params.attempt),
-          step: positiveIndex(params.step),
-        });
-        addCaseForPath(path);
       } else if (method === "case.record.start") {
         addDevice(field(params, "deviceId"));
         if (path) addCaseForPath(path);

@@ -449,7 +449,6 @@
 }
 
 .case-last-run code,
-.case-baseline-file code,
 .case-active-run code {
   min-width: 0;
   overflow: hidden;
@@ -487,14 +486,6 @@
   display: grid;
   justify-items: start;
   gap: 4px;
-}
-
-.case-baseline-file {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  color: var(--text-muted);
 }
 
 .case-muted-line {
@@ -966,120 +957,4 @@
   .case-main {
     min-height: 480px;
   }
-}
-
-.ui-dialog:has(.baseline-review) {
-  width: min(720px, 100%);
-}
-
-.baseline-review,
-.baseline-section,
-.baseline-summary,
-.baseline-meta {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
-
-.baseline-review {
-  gap: 16px;
-}
-
-.baseline-section h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.baseline-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.baseline-summary code,
-.baseline-meta code {
-  font: 11px var(--font-mono);
-  color: var(--text-muted);
-}
-
-.baseline-shot {
-  margin: 0;
-}
-
-.baseline-shot img {
-  display: block;
-  max-width: 100%;
-  max-height: 240px;
-  border: var(--border-width) solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-
-.baseline-shot figcaption {
-  margin-top: 6px;
-}
-
-.baseline-selector {
-  display: grid;
-  grid-template-columns: minmax(120px, 160px) minmax(0, 1fr);
-  gap: 10px;
-}
-
-.baseline-list {
-  display: grid;
-  gap: 6px;
-}
-
-.baseline-candidate {
-  grid-template-columns: 56px minmax(0, 1fr);
-  align-items: start;
-  border: var(--border-width) solid var(--border);
-  border-radius: 8px;
-}
-
-.baseline-thumb {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  overflow: hidden;
-  border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--text-muted);
-}
-
-.baseline-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.baseline-meta span,
-.baseline-meta code {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.baseline-meta-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.baseline-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.baseline-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--text);
-  font-size: 13px;
 }

@@ -388,11 +388,11 @@ function DeviceFocusSection({
             <dd>{stats.aiTiming?.inFlight ? "等待响应" : stats.aiTiming ? formatDuration(stats.aiTiming.durationMs) : "—"}</dd>
           </div>
           <div>
-            <dt>AI 调用累计</dt>
+            <dt>AI 审查累计</dt>
             <dd>{stats.aiTiming ? formatDuration(stats.aiTiming.cumulativeMs) : "—"}</dd>
           </div>
           <div>
-            <dt>AI 请求</dt>
+            <dt>AI 审查</dt>
             <dd>{stats.aiTiming ? `${stats.aiTiming.requests} 次 · ${stats.aiTiming.failures} 失败` : "—"}</dd>
           </div>
         </dl>

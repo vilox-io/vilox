@@ -99,6 +99,16 @@ func writeInstallRecord(root string, record InstallRecord) error {
 	return os.Rename(name, recordPath)
 }
 
+// IsInstalled distinguishes a catalog-managed package from a local source
+// package. An invalid receipt must not grant local authoring permissions.
+func IsInstalled(root, caseID string) (bool, error) {
+	_, err := readInstallRecord(root, caseID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func readInstallRecord(root, caseID string) (InstallRecord, error) {
 	recordPath, err := safeDestination(root, installRecordPath(root, caseID))
 	if err != nil {

@@ -29,7 +29,6 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `capture.flows` | `vilox capture flows` | `vilox_capture` | network | required | `network.manual` |
 | `capture.start` | `vilox capture start` | `vilox_capture` | network | required | `network.manual` |
 | `capture.stop` | `vilox capture stop` | `vilox_capture` | network | required | `network.manual` |
-| `case.baseline` | `vilox case baseline` | `vilox_case` | run | required | `run` |
 | `case.check` | `vilox case check` | `vilox_case` | view | required | `view` |
 | `case.delete` | `vilox case delete` | `vilox_case` | run | required | `run` |
 | `case.history` | `vilox case history` | `vilox_case` | view | required | `view` |
@@ -38,6 +37,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `case.read` | `vilox case read` | `vilox_case` | view | required | `view` |
 | `case.record.start` | `vilox case record start` | `vilox_case` | device | required | `control.manual` |
 | `case.record.stop` | `vilox case record stop` | `vilox_case` | run | required | `run` |
+| `case.reference` | `vilox case reference` | `vilox_case` | run | required | `run` |
 | `case.save` | `vilox case save` | `vilox_case` | run | required | `run` |
 | `catalog.apply` | `vilox catalog apply` | `vilox_catalog` | view | required | `view` |
 | `catalog.caseSource.get` | `vilox catalog case-source get` | `vilox_catalog` | view | required | `view` |
@@ -110,6 +110,8 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `run.preflight` | `vilox run preflight` | `vilox_run` | view | required | `view` |
 | `run.quality` | `vilox run quality` | `vilox_run` | view | required | `view` |
 | `run.rerun` | `vilox run rerun` | `vilox_run` | run | optional | `run` |
+| `run.review` | `vilox run review` | `vilox_run` | run | required | `run` |
+| `run.reviews` | `vilox run reviews` | `vilox_run` | view | required | `view` |
 | `run.start` | `vilox run start` | `vilox_run` | run | required | `run` |
 | `run.triage` | `vilox run triage` | `vilox_run` | view | optional | `view` |
 | `service.install` | `vilox service install` | — | — | optional | `view` |

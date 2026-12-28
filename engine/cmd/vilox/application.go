@@ -339,7 +339,7 @@ func methodRequiresWorkspace(method string) bool {
 
 func methodUsesCasePaths(method string) bool {
 	switch method {
-	case "run.start", "run.preflight", "case.read", "case.history", "case.save", "case.delete", "case.check", "case.qualify", "case.baseline", "case.record.start":
+	case "run.start", "run.preflight", "case.read", "case.history", "case.save", "case.delete", "case.check", "case.qualify", "case.reference", "run.review", "case.record.start":
 		return true
 	}
 	return false

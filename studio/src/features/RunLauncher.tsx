@@ -105,6 +105,7 @@ export function RunLauncher({
   const [order, setOrder] = useState<"sequential" | "random">("sequential");
   const [seed, setSeed] = useState("");
   const [scene, setScene] = useState("");
+  const [referenceChoice, setReferenceChoice] = useState<{ workspace: string; deviceId: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const [preflight, setPreflight] = useState<RunPreflight | null>(null);
   const [preflightError, setPreflightError] = useState("");
@@ -124,6 +125,10 @@ export function RunLauncher({
     () => deviceList.filter(device => selectedDevices.includes(device.deviceId)),
     [deviceList, selectedDevices],
   );
+  const authoringDeviceId = referenceChoice?.workspace === workspace
+    && selectedDeviceItems.some(device => device.deviceId === referenceChoice.deviceId)
+    ? referenceChoice.deviceId
+    : "";
   const selectedScopes = useMemo(
     () => new Set(selectedCaseItems.map(item => `${caseOwnerKey(item)}\u0000${caseAppKey(item)}`)),
     [selectedCaseItems],
@@ -206,10 +211,21 @@ export function RunLauncher({
     setOrder("sequential");
     setSeed("");
     setScene("");
+    setReferenceChoice(null);
     setChecking(false);
     setPreflight(null);
     setPreflightError("");
   }, [open]);
+
+  useEffect(() => {
+    setReferenceChoice(null);
+  }, [workspace]);
+
+  useEffect(() => {
+    setReferenceChoice(current => (
+      current && selectedDeviceItems.some(device => device.deviceId === current.deviceId) ? current : null
+    ));
+  }, [selectedDeviceItems]);
 
   useEffect(() => {
     if (!open) return;
@@ -263,7 +279,7 @@ export function RunLauncher({
     setChecking(false);
     setPreflight(null);
     setPreflightError("");
-  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat, scene]);
+  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat, scene, authoringDeviceId]);
 
   function pruneDevicesForCases(items: CaseSummary[]) {
     if (!items.length) return;
@@ -307,6 +323,7 @@ export function RunLauncher({
   function toggleDevice(id: string, checked: boolean) {
     if (!checked) {
       setSelectedDevices(current => current.filter(value => value !== id));
+      setReferenceChoice(current => current?.deviceId === id ? null : current);
       return;
     }
     const device = deviceList.find(item => item.deviceId === id);
@@ -344,6 +361,7 @@ export function RunLauncher({
       ...(scene.trim() ? { scene: scene.trim() } : {}),
       deviceIds: selectedDeviceItems.map(device => device.deviceId),
       ...(Number.isSafeInteger(count) && count > 1 ? { repeat: count } : {}),
+      ...(authoringDeviceId ? { referenceDeviceId: authoringDeviceId } : {}),
     };
   }
 
@@ -604,6 +622,23 @@ export function RunLauncher({
                 onChange={event => setScene(event.target.value)}
                 placeholder="当前场景"
               />
+            </Field>
+            <Field label="本地创作参考设备">
+              <Select
+                aria-label="本地创作参考设备"
+                value={authoringDeviceId}
+                disabled={!selectedDeviceItems.length}
+                onChange={event => setReferenceChoice(
+                  event.target.value ? { workspace, deviceId: event.target.value } : null
+                )}
+              >
+                <option value="">关闭</option>
+                {selectedDeviceItems.map(device => (
+                  <option key={device.deviceId} value={device.deviceId}>
+                    {deviceName(device.deviceId, deviceList)}
+                  </option>
+                ))}
+              </Select>
             </Field>
           </div>
         </details>

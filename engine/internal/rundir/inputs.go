@@ -17,7 +17,7 @@ import (
 
 // InputsDir is the run directory subtree holding the frozen execution input:
 // the collected worker snapshot plus one original file per collected case
-// source, helper, data, baseline and mock file. It answers "what exactly did
+// source, helper, data and mock file. It answers "what exactly did
 // this run execute" without consulting the live workspace.
 const InputsDir = "inputs"
 
@@ -146,7 +146,7 @@ func InputsFilePath(runDir, name string) string {
 
 // InputsWorkspaceRoot is the staging root a reproducing run executes against.
 // It is a per-run directory populated from the frozen inputs, never the live
-// workspace: the worker resolves data, asset, baseline and replay paths
+// workspace: the worker resolves data, asset and replay paths
 // relative to its root, so reproduction needs a root holding the original
 // bytes at the original paths.
 func InputsWorkspaceRoot(runDir string) string {

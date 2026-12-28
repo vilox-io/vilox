@@ -156,7 +156,7 @@ await expect(page.locator('#submit'), 'id').toBeEnabled();
 await expect(request, 'id').toHaveBeenCalled();
 ```
 
-第二个参数是 obligationId：这条断言在运行证据里的身份。断言在断言预算内自动重试，超时才失败。另有具名入口：`expect.ui(id, selector)`、`expect.uiState(id, { property: 'keyboardVisible' })`、`expect.visual(id, baseline)`、`expect.backend(id, path, { origin })`、`expect.rejection(caught, obligationId?)`。
+第二个参数是 obligationId：这条断言在运行证据里的身份。断言在断言预算内自动重试，超时才失败。另有具名入口：`expect.ui(id, selector)`、`expect.uiState(id, { property: 'keyboardVisible' })`、`expect.backend(id, path, { origin })`、`expect.rejection(caught, obligationId?)`。
 
 需要确认某个 Engine 操作按预期拒绝时，把 catch 到的原值交给 `expect.rejection`：
 
@@ -246,6 +246,26 @@ Web Locator 支持 `click/fill/clear/scrollIntoViewIfNeeded/waitFor` 和一组 `
 ```ts
 await ctx.agent.check('页面顶部显示用户昵称，且没有错位', 'layout-nickname');
 ```
+
+本地创作用例包放在 `cases/<包 ID>/` 下，入口列入 `case.json`。依赖的插件和资源需要在当前工作区启用并绑定，版本、动作和资源策略须与声明匹配。多个来源提供同名依赖时，显式设置 `sourceId`。没有指定来源和版本的共享用例包可直接引用本地同级目录。已安装的用例包使用安装时锁定的依赖。
+
+需要对照已知样式时，给检查点指定当前用例包内的参考图名称。多个用例可以共用同一张图。下例在 `cases/shop/checkout.vilox.ts` 中使用 `cases/shop/references/cart.png`。
+
+```ts
+await ctx.agent.check(
+  '对照购物车卡片的标题、价格与结算按钮布局。金额可变，按钮应完整可见。',
+  'cart-layout',
+  { reference: 'cart' }
+);
+```
+
+- 使用当前平台的专属图片（例如 `cart.ios.png`）时，该文件优先。传入 `referenceScope: 'platform'` 要求必须有专属图片。参考图随用例包发布，普通运行读取启动时冻结的图片。
+- 本地创作时，在新建运行中选定一台参考设备，或给 `run.start` 传 `referenceDeviceId`。目标条件独立成立时可以创建缺失图。首图建立的结果记作未验证，下轮再对比。对无法从当前画面独立验证的样式，传 `requireExisting: true`。安装的团队用例缺图时先核对包内容。
+- 参考图比对由 vision 观察两张图片，decide 根据观察事实和业务要求逐项裁决。参考描述仅在同一次运行、相同图片和同一提取条件下共享。模型不可用、证据不完整或存在受保护输入时保留未验证。
+- 运行统计里的 `aiTiming.requests` 记录审查次数。单次参考图审查通常调用两次视觉模型和一次决策模型，同一运行中复用参考描述时省去一次视觉调用。展开步骤的“原运行”可查看各次调用的模型、耗时和服务商提供的 Token 数。
+- 通过运行详情复核历史步骤。`run.review` 需要当前步骤的 runId、cellId、attempt、step 和明确预期。可以选择原归档参考、另一步骤或单图复核。勾选原图联合复核直接交给视觉模型。`run.reviews` 可按步骤查看独立结果。
+- 更新参考图只修改本地用例包。发布前在用例发布预览里核对图片、清单和脚本。其他成员在扩展里检查更新。用例执行需要可用的工作区模型绑定。
+- 操作前后两次已采集的观察用 `observations.current` 和 `observations.reference` 绑定同一次尝试内的 observationId。它们与用例包参考图互斥。模型检查在普通运行执行，确定性资格验证仍要求零模型调用。
 
 配套的 `ctx.agent.waitFor(predicate, options)` 按间隔轮询界面（`projection` 取 `tree`/`pixels`/`combined`/`none`），谓词返回非 `false` 即成功，常用于等待某个 WebView target 出现。
 
