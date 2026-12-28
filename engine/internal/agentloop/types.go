@@ -63,6 +63,7 @@ type Session struct {
 	WorkspaceID      string           `json:"workspaceId"`
 	Title            string           `json:"title,omitempty"`
 	Status           string           `json:"status"`
+	WaitingForInput  bool             `json:"waitingForInput,omitempty"`
 	Target           Target           `json:"target"`
 	StepBudget       int              `json:"stepBudget"`
 	Step             int              `json:"step"`

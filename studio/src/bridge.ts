@@ -70,31 +70,30 @@ export async function call<M extends MethodName>(
 
 export async function subscribe(
   workspaceId: string,
-  onChange: (event: EngineEvent) => void,
-  onOffline: (lastEventId: string) => void,
+  onChange: (event: EngineEvent, lastEventId: string) => void,
+  onOffline: () => void,
   after = "0",
 ): Promise<() => void> {
   const events = new EventSource(
     "/__vilox/events?workspace=" + encodeURIComponent(workspaceId) + "&after=" + encodeURIComponent(after),
   );
-  // The browser keeps lastEventId in step with the server's `id:` field, which
-  // is the same monotonically increasing store seq the `after` query parameter
-  // filters on. Tracking it here lets a caller resume where the stream stopped
-  // instead of replaying the workspace's whole event history after a drop.
-  let cursor = after;
+  const close = () => {
+    events.onmessage = null;
+    events.onerror = null;
+    events.close();
+  };
+  const offline = () => {
+    close();
+    onOffline();
+  };
   events.onmessage = event => {
     try {
-      if (event.lastEventId) cursor = event.lastEventId;
-      onChange(JSON.parse(event.data) as EngineEvent);
+      onChange(JSON.parse(event.data) as EngineEvent, event.lastEventId);
     } catch {
-      events.close();
-      onOffline(cursor);
+      offline();
     }
   };
-  events.onerror = () => {
-    events.close();
-    onOffline(cursor);
-  };
-  return () => events.close();
+  events.onerror = offline;
+  return close;
 }
 

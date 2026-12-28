@@ -3,11 +3,7 @@ import { flowLocation } from "../../network-inspection";
 import type { CaptureFlowSummary, MockList } from "./rpc";
 
 export function activeScene(library: MockList): MockScene | null {
-  return (
-    library.scenes.find((scene) => scene.sceneId === library.currentScene) ??
-    library.scenes.find((scene) => scene.name === library.currentScene) ??
-    null
-  );
+  return library.scenes.find(scene => scene.name === library.currentScene) ?? null;
 }
 
 export function selectedResponseId(
@@ -64,7 +60,7 @@ export function rowsToHeaders(
 export function newResponse(name: string): MockResponse {
   return {
     kind: "replace",
-    responseId: "",
+    responseId: "mock_response_" + crypto.randomUUID().replaceAll("-", ""),
     name,
     status: 200,
     headers: { "Content-Type": ["application/json"] },

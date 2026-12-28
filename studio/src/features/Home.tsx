@@ -28,6 +28,9 @@ import { ModelUsage } from "./home/ModelUsage";
 import {
   canDemonstrateNode,
   canLocalInputNode,
+  sessionIsRunning,
+  type HomeSessionContext,
+  type HomeSessionIntent,
   type HomeConversationEntry,
   type HomeDemonstrateAction,
   type HomeDemonstration,
@@ -42,10 +45,10 @@ import "./home/app-home.css";
    用的人这个产品能干什么,点击即带出一句话到输入框。图标不是装饰,
    是动作的类型。 */
 const CAPABILITIES = [
-  { icon: SquareCheckBig, label: "验证功能", prompt: "验证登录页验证码错误提示" },
-  { icon: MonitorSmartphone, label: "跑一遍冒烟", prompt: "在这台设备上跑一遍首页冒烟" },
-  { icon: Network, label: "抓包生成 Mock", prompt: "抓一次下单请求,生成 Mock" },
-];
+  { icon: SquareCheckBig, label: "验证功能", intent: "explore", prompt: "验证登录页验证码错误提示" },
+  { icon: MonitorSmartphone, label: "跑一遍冒烟", intent: "task", prompt: "在这台设备上跑一遍首页冒烟" },
+  { icon: Network, label: "抓包生成 Mock", intent: "task", prompt: "抓一次下单请求,生成 Mock" },
+] as const;
 
 const EXAMPLES = [
   "验证登录表单的昵称回显",
@@ -191,6 +194,15 @@ function deviceKindLabel(kind: string) {
   return "";
 }
 
+function sessionIntent(text: string): HomeSessionIntent {
+  const shortcut = CAPABILITIES.find(item => item.prompt === text);
+  if (shortcut) return shortcut.intent;
+  if (!requiresAppTarget(text)) return "library";
+  // These actions need planning tools even with a fully specified device.
+  const task = /抓包|抓取|抓一次|抓一遍|mock|冒烟|跑一遍|运行用例|执行用例|重跑|录制|安装|卸载|新建用例|保存用例|修改用例|删除用例|\b(?:capture|run|rerun|install|uninstall|record)\b/i;
+  return task.test(text.normalize("NFKC")) ? "task" : "explore";
+}
+
 function requiresAppTarget(text: string) {
   const normalized = text.normalize("NFKC").toLowerCase().trim();
   if (!normalized) return false;
@@ -210,7 +222,7 @@ function requiresAppTarget(text: string) {
   if (imperativeAction.test(historicalText)) return true;
   if (queryLike.test(historicalText)) return false;
   if (action.test(historicalText)) return true;
-  return /\b(?:verify|reproduce|rerun|relaunch|tap|click|long-?press|swipe|install|uninstall|delete|save|open|launch|change|set|configure)\b|\b(?:run|execute|test|launch|start|open)\s+(?:the\s+)?(?:app|test|tests|case|cases|suite|smoke|flow)\b|\btype\s+into\b|\bmock\s+(?:the\s+)?(?:response|api|endpoint)\b/i.test(historicalText);
+  return /\b(?:verify|reproduce|rerun|relaunch|tap|click|long-?press|swipe|install|uninstall|delete|save|open|launch|change|set|configure|capture)\b|\b(?:run|execute|test|launch|start|open)\s+(?:the\s+)?(?:app|test|tests|case|cases|suite|smoke|flow)\b|\btype\s+into\b|\bmock\s+(?:the\s+)?(?:response|api|endpoint)\b/i.test(historicalText);
 }
 
 function messageOf(reason: unknown) {
@@ -254,7 +266,6 @@ function appendDraft(existing: string, incoming: string) {
 
 function mainModelBlocker({
   online,
-  adapterAvailable,
   workspace,
   sessionId,
   mainConnectionLoaded,
@@ -262,7 +273,6 @@ function mainModelBlocker({
   status,
 }: {
   online: boolean;
-  adapterAvailable: boolean;
   workspace: string;
   sessionId: string;
   mainConnectionLoaded: boolean;
@@ -271,7 +281,6 @@ function mainModelBlocker({
 }) {
   if (!online) return "";
   if (!workspace) return "请先选择工作区。";
-  if (!adapterAvailable) return "会话执行器尚未接入，暂时不能发送。";
   if (sessionId && !mainConnectionLoaded) return "正在读取本次会话主模型…";
   if (!status || status.loadState === "idle" || status.loadState === "loading") {
     return "正在读取模型配置，暂时不能发送。";
@@ -315,15 +324,10 @@ interface ActiveDemonstration extends HomeDemonstration {
   key: string;
 }
 
-interface PendingStart {
+interface PendingStart extends HomeSessionContext {
   token: number;
-  workspaceId: string;
   text: string;
   appName?: string;
-  appId?: string;
-  app?: string;
-  deviceId?: string;
-  library?: boolean;
 }
 
 interface PendingAsk {
@@ -358,7 +362,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const [chatOpen, setChatOpen] = useState(false);
   const [deviceId, setDeviceId] = useState(route.deviceId);
   const [text, setText] = useState("");
-  const [choiceText, setChoiceText] = useState("");
+  const [choice, setChoice] = useState<{ text: string; intent: "explore" | "task" }>();
   const [pendingStart, setPendingStart] = useState<PendingStart>();
   const [guideOpen, setGuideOpen] = useState(() => Boolean(workspaceInfo?.exampleCase));
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -456,9 +460,9 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   useEffect(() => {
     if (!pendingAskActive || pendingAskId <= 0 || sessionId || checkedAskId === pendingAskId) return;
-    if (!online || !adapter.available || listState !== "ready") return;
+    if (!online || listState !== "ready") return;
     setCheckedAskId(pendingAskId);
-  }, [checkedAskId, pendingAskActive, pendingAskId, sessionId, online, adapter.available, listState]);
+  }, [checkedAskId, pendingAskActive, pendingAskId, sessionId, online, listState]);
 
   useLayoutEffect(() => {
     const pending = pendingStartRef.current;
@@ -488,7 +492,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const [modelSwitcherStatus, setModelSwitcherStatus] = useState<ModelSwitcherStatus>();
   const composer = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const dispose = useRef<() => void>(() => {});
   // Subscription callbacks can outlive the render that started them. Check
   // the committed selection before touching the visible conversation.
   const activeSelection = useRef({ sessionId, workspace: selectedWorkspace, adapter });
@@ -511,6 +514,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   useLayoutEffect(() => {
     activeSelection.current = { sessionId, workspace: selectedWorkspace, adapter };
+    return () => { activeSelection.current.workspace = ""; };
   }, [sessionId, selectedWorkspace, adapter]);
 
   useLayoutEffect(() => {
@@ -539,7 +543,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   function selectLocalInputNode(observationId: string, nodeRef: number) {
     if (
       !online
-      || !adapter.available
       || !selectedWorkspace
       || !sessionId
       || sending
@@ -583,13 +586,11 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     ? selectedApps.find(app => appPackageNames(app).includes(targetPackage))
     : undefined);
   const targetAppName = targetApp?.name.trim() || targetAppId || targetPackage;
-  const sessionReady = online && adapter.available;
   const modelStatus = modelSwitcherStatus?.workspace === selectedWorkspace
     ? modelSwitcherStatus
     : undefined;
   const modelBlocker = mainModelBlocker({
     online,
-    adapterAvailable: adapter.available,
     workspace: selectedWorkspace,
     sessionId,
     mainConnectionLoaded,
@@ -602,14 +603,14 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     && Boolean(exampleCase)
     && !sessionId
     && !pendingStart
-    && !choiceText
+    && !choice
     && !chatOpen
     && empty;
-  const canSend = adapter.available
-    && online
+  const canSend = online
     && Boolean(selectedWorkspace)
     && Boolean(text.trim())
     && !sending
+    && !confirming
     && !demonstrating
     && !localInputSubmitting
     && !pendingStart
@@ -628,12 +629,12 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       const pending = pendingStartRef.current;
       sessionStorage.setItem(`vilox:composer:${pending.workspaceId}:`, pending.text);
       updatePendingStart(undefined);
-      setChoiceText("");
+      setChoice(undefined);
       setGuideOpen(false);
     }
     if (sessionId) {
       if (pendingStartRef.current) updatePendingStart(undefined);
-      setChoiceText("");
+      setChoice(undefined);
       setGuideOpen(false);
     }
   }, [selectedWorkspace, sessionId]);
@@ -649,17 +650,11 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }, [route.deviceId]);
 
   useEffect(() => {
-    if (deviceId && !devices.some(item => item.deviceId === deviceId)) setDeviceId("");
-  }, [devices, deviceId]);
-
-  useEffect(() => {
     const element = scroller.current;
     if (!element) return;
     if (followLatest.current) element.scrollTop = element.scrollHeight;
     else setUnread(true);
   }, [entries, error]);
-
-  useEffect(() => () => dispose.current(), []);
 
   function updatePendingStart(next?: PendingStart) {
     pendingStartRef.current = next;
@@ -668,7 +663,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   useEffect(() => {
     if (!pendingStart || pendingStart.workspaceId !== selectedWorkspace || sessionId) return;
-    if (!online || !adapter.available || sending || modelBlocker) return;
+    if (!online || sending || modelBlocker) return;
     void sendPendingStart(pendingStart);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingStart, selectedWorkspace, online, adapter, sending, sessionId, modelBlocker]);
@@ -678,7 +673,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     targetAdapter = adapter,
     targetWorkspace = selectedWorkspace,
   ) {
-    dispose.current = targetAdapter.subscribe(
+    return targetAdapter.subscribe(
       id,
       entry => {
         if (!isCurrentSelection(id, targetWorkspace, targetAdapter)) return;
@@ -771,35 +766,24 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   // engine id, starting a new one clears it. Home reacts to that single source
   // of truth — attaching and subscribing when an id appears, resetting the
   // conversation when it is cleared. The Engine owns the ID from the first message.
-  const attachedRef = useRef("");
   useEffect(() => {
     followLatest.current = true;
     setUnread(false);
     if (!sessionId) {
-      dispose.current();
-      dispose.current = () => {};
-      attachedRef.current = "";
       setEntries([]);
       setError("");
       return;
     }
-    const key = selectedWorkspace ? attachmentKey(selectedWorkspace, sessionId) : "";
-    if (key && attachedRef.current === key) return;
-    dispose.current();
-    dispose.current = () => {};
-    attachedRef.current = "";
-    if (!online || !adapter.available || !selectedWorkspace) return;
-    setEntries([]);
+    if (!online || !selectedWorkspace) return;
     let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    setEntries([]);
     setOpeningId(sessionId);
     setError("");
     void adapter.attach(sessionId, selectedWorkspace)
       .then(() => {
         if (cancelled || !isCurrentSelection(sessionId, selectedWorkspace, adapter)) return;
-        attachedRef.current = key;
-        dispose.current();
-        setEntries([]);
-        subscribeTo(sessionId, adapter, selectedWorkspace);
+        unsubscribe = subscribeTo(sessionId, adapter, selectedWorkspace);
       })
       .catch(reason => {
         if (!cancelled && isCurrentSelection(sessionId, selectedWorkspace, adapter)) {
@@ -811,13 +795,16 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
           setOpeningId("");
         }
       });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, adapter, selectedWorkspace, online]);
 
   function fillExample(value: string) {
     if (pendingStart) return;
-    setChoiceText("");
+    setChoice(undefined);
     setError("");
     setGuideOpen(false);
     setText(value);
@@ -830,9 +817,9 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     const value = text.trim();
     if (
       !online
-      || !adapter.available
       || !value
       || sending
+      || confirming
       || demonstrating
       || localInputSubmitting
       || pendingStart
@@ -840,7 +827,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       || modelBlocker
     ) return;
     setError("");
-    setChoiceText("");
+    setChoice(undefined);
     setGuideOpen(false);
     setChatOpen(true);
     if (sessionId) {
@@ -849,7 +836,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       return;
     }
     if (!workspace) return;
-    if (!requiresAppTarget(value)) {
+    const intent = sessionIntent(value);
+    if (intent === "library") {
       queueLibraryStart(value);
       return;
     }
@@ -870,14 +858,14 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       return;
     }
     if (target.app) {
-      queueAppStart(target.app, value);
+      queueAppStart(target.app, value, intent);
       return;
     }
     if (!apps.length) {
       setError("当前工作区还没有应用，请先在应用管理中添加应用。");
       return;
     }
-    setChoiceText(value);
+    setChoice({ text: value, intent });
   }
 
   function resolveStartApp(value: string): StartAppResolution {
@@ -932,9 +920,13 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     }
   }
 
-  function queueAppStart(app: WorkspaceView, value: string) {
+  function queueAppStart(app: WorkspaceView, value: string, intent: "explore" | "task") {
     if (!workspace || sessionId || pendingStart) return false;
     const targetDevice = devices.find(item => item.deviceId === deviceId);
+    if (deviceId && !targetDevice) {
+      setError("目标设备离线，请重新选择或清空设备。");
+      return false;
+    }
     const packageTarget = preferredAppFor(app, targetDevice);
     const logicalId = app.appId?.trim() ?? "";
     const displayName = app.name.trim() || logicalId || "当前应用";
@@ -953,7 +945,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     const pendingAppName = duplicateNames.has(app.name.trim()) && displayPackage
       ? `${displayName} · ${displayPackage}`
       : displayName;
-    setChoiceText("");
+    setChoice(undefined);
     setGuideOpen(false);
     setChatOpen(true);
     setError("");
@@ -963,6 +955,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       workspaceId: workspace,
       text: value,
       appName: pendingAppName,
+      intent,
       ...(logicalId ? { appId: logicalId } : {}),
       ...(packageTarget ? { app: packageTarget } : {}),
       ...(deviceId ? { deviceId } : {}),
@@ -972,7 +965,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   function queueLibraryStart(value: string) {
     if (!workspace || sessionId || pendingStart) return;
-    setChoiceText("");
+    setChoice(undefined);
     setGuideOpen(false);
     setChatOpen(true);
     setError("");
@@ -981,19 +974,13 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       token: ++pendingToken.current,
       workspaceId: workspace,
       text: value,
-      library: true,
+      intent: "library",
     });
   }
 
   async function sendPendingStart(pending: PendingStart) {
     if (pendingSend.current === pending.token) return;
-    if (
-      activeSelection.current.sessionId !== ""
-      || activeSelection.current.workspace !== pending.workspaceId
-      || activeSelection.current.adapter !== adapter
-      || sessionId
-      || selectedWorkspace !== pending.workspaceId
-    ) return;
+    if (!isCurrentSelection("", pending.workspaceId) || sessionId || selectedWorkspace !== pending.workspaceId) return;
     const selectedMainConnectionId = mainConnectionId || modelStatus?.defaultConnectionId || "";
     if (!selectedMainConnectionId) return;
     pendingSend.current = pending.token;
@@ -1002,46 +989,19 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     setDemonstration(undefined);
     try {
       const created = await adapter.create({
-        text: pending.text,
-        workspaceId: pending.workspaceId,
+        ...pending,
         mainConnectionId: selectedMainConnectionId,
-        ...(pending.library
-          ? { library: true }
-          : {
-            ...(pending.deviceId ? { deviceId: pending.deviceId } : {}),
-            ...(pending.appId ? { appId: pending.appId } : {}),
-            ...(pending.app ? { app: pending.app } : {}),
-          }),
       });
-      if (
-        activeSelection.current.sessionId !== ""
-        || activeSelection.current.workspace !== pending.workspaceId
-        || activeSelection.current.adapter !== adapter
-      ) return;
-      const id = created.sessionId;
-      activeSelection.current = { sessionId: id, workspace: pending.workspaceId, adapter };
-      attachedRef.current = attachmentKey(pending.workspaceId, id);
-      setSessionId(id, selectedMainConnectionId, pending.workspaceId);
-      subscribeTo(id, adapter, pending.workspaceId);
+      if (!isCurrentSelection("", pending.workspaceId)) return;
+      setSessionId(created.sessionId, selectedMainConnectionId, pending.workspaceId);
       if (sessionStorage.getItem(draftKey)?.trim() === pending.text) sessionStorage.removeItem(draftKey);
-      if (isCurrentSelection(id, pending.workspaceId, adapter)) {
-        setText(current => current === pending.text || current.trim() === pending.text ? "" : current);
-        followLatest.current = true;
-        setChatOpen(true);
-        setGuideOpen(false);
-      }
-      if (
-        activeSelection.current.workspace === pending.workspaceId
-        && activeSelection.current.adapter === adapter
-      ) {
-        refreshList();
-      }
+      setText(current => current.trim() === pending.text ? "" : current);
+      followLatest.current = true;
+      setChatOpen(true);
+      setGuideOpen(false);
+      refreshList();
     } catch (reason) {
-      if (
-        activeSelection.current.workspace === pending.workspaceId
-        && activeSelection.current.adapter === adapter
-        && activeSelection.current.sessionId === ""
-      ) {
+      if (isCurrentSelection("", pending.workspaceId)) {
         setError(messageOf(reason));
         setText(current => current.trim() ? current : pending.text);
         setChatOpen(true);
@@ -1062,12 +1022,11 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }
 
   function chooseTargetApp(app: WorkspaceView) {
-    if (!choiceText.trim()) return;
-    queueAppStart(app, choiceText.trim());
+    if (choice) queueAppStart(app, choice.text, choice.intent);
   }
 
   function cancelChoice() {
-    setChoiceText("");
+    setChoice(undefined);
     composer.current?.focus();
   }
 
@@ -1083,7 +1042,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   function openSample() {
     if (!exampleCase || pendingStart) return;
-    setChoiceText("");
+    setChoice(undefined);
     setError("");
     setChatOpen(false);
     setGuideOpen(true);
@@ -1110,7 +1069,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }
 
   async function choose(entryId: string, optionId: string) {
-    if (!online || !adapter.available || !sessionId || confirming || demonstrating || localInputSubmitting) return;
+    if (!online || !sessionId || sending || confirming || demonstrating || localInputSubmitting) return;
     setConfirming(entryId);
     clearLocalInputDraft();
     setError("");
@@ -1135,7 +1094,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   ) {
     if (
       !online
-      || !adapter.available
       || !selectedWorkspace
       || !sessionId
       || sending
@@ -1190,7 +1148,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   ) {
     if (
       !online
-      || !adapter.available
       || !selectedWorkspace
       || !sessionId
       || sending
@@ -1288,19 +1245,18 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const activeRuns = allRuns.filter(run => isRunActive(run.status));
   const attention = allRuns.find(runNeedsAttention);
   const activeDemoKey = attachmentKey(selectedWorkspace, sessionId);
+  const selectedDeviceId = sessionId ? progress?.target?.deviceId ?? "" : deviceId;
   const conversationDisabledReason = !online
     ? "引擎未连接"
-    : !adapter.available
-      ? "会话执行器尚未接入"
-      : sending
-        ? "正在发送消息"
-        : confirming
-          ? "正在提交确认"
-          : demonstrating
-            ? "正在执行示范"
-            : localInputSubmitting
-              ? "正在提交本机输入"
-              : undefined;
+    : sending
+      ? "正在发送消息"
+      : confirming
+        ? "正在提交确认"
+        : demonstrating
+          ? "正在执行示范"
+          : localInputSubmitting
+            ? "正在提交本机输入"
+            : undefined;
   const localInputControls: LocalInputControls = {
     observationId: effectiveLocalInputTarget?.observationId,
     nodeRef: effectiveLocalInputTarget?.nodeRef,
@@ -1316,13 +1272,13 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   };
 
   const currentStatus = progress?.status ?? "";
-  const busy = ["input", "planning", "observing", "tool_call"].includes(currentStatus);
+  const busy = sessionIsRunning(progress);
   const lastTool = entries.findLast(entry => entry.kind === "tool" && entry.status === "running");
   const activity = lastTool?.kind === "tool"
     ? lastTool.title
     : currentStatus === "planning" || currentStatus === "input"
       ? "等待模型响应"
-      : currentStatus === "observing" ? "等待下一步" : "正在选择下一步";
+      : currentStatus === "observing" ? "正在观察界面" : "正在选择下一步";
   async function stop() {
     if (!sessionId || stopping || localInputSubmitting) return;
     setStopping(true);
@@ -1379,6 +1335,9 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
           if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
         }}>查看新进展 ↓</Button>
       )}
+      {progress?.waitingForInput && (
+        <div className="home-turn-progress" role="status">等待指示</div>
+      )}
       {busy && (
         <div className="home-turn-progress">
           <span role="status">{activity}</span>
@@ -1392,12 +1351,12 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
           </Button>
         </div>
       )}
-      {choiceText && !sessionId && apps.length > 0 && (
+      {choice && !sessionId && apps.length > 0 && (
         <div className="home-app-choice" role="group" aria-label="选择应用">
           <div className="home-app-choice-head">
             <div className="home-app-choice-title">
               <strong>这条任务要针对哪个应用？</strong>
-              <p>{choiceText}</p>
+              <p>{choice.text}</p>
             </div>
             <Button size="sm" variant="ghost" onClick={cancelChoice}>
               取消
@@ -1438,7 +1397,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
           value={text}
           placeholder={busy ? "补充这次任务的要求…" : sessionId ? "继续追问，或交代下一项任务…" : "描述测试目标、查历史，或调整设置…"}
           onChange={event => {
-            if (choiceText) setChoiceText("");
+            if (choice) setChoice(undefined);
             setText(event.target.value);
             sessionStorage.setItem(draftKey, event.target.value);
             if (pendingAskWaiting && pendingAsk) {
@@ -1473,13 +1432,13 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
               <Smartphone size={14} strokeWidth={1.75} aria-hidden="true" />
               <Select
                 aria-label="设备"
-                value={sessionId ? progress?.target?.deviceId ?? "" : deviceId}
+                value={selectedDeviceId}
                 disabled={!online || Boolean(sessionId) || Boolean(pendingStart)}
                 onChange={event => setDeviceId(event.target.value)}
               >
                 <option value="">{sessionId ? "未指定设备" : "选择设备"}</option>
-                {progress?.target?.deviceId && !devices.some(item => item.deviceId === progress.target?.deviceId) && (
-                  <option value={progress.target.deviceId}>目标设备离线</option>
+                {selectedDeviceId && !devices.some(item => item.deviceId === selectedDeviceId) && (
+                  <option value={selectedDeviceId}>目标设备离线</option>
                 )}
                 {devices.map(item => (
                   <option key={item.deviceId} value={item.deviceId}>{deviceLabel(item)}</option>
@@ -1536,8 +1495,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
                   {sampleLabel}
                 </Button>
               )}
-              <Badge tone={sessionReady ? "ok" : "warn"}>
-                {sessionReady ? "会话已接入" : online ? "会话待接入" : "引擎未连接"}
+              <Badge tone={online ? "ok" : "warn"}>
+                {online ? "会话已接入" : "引擎未连接"}
               </Badge>
             </div>
           }
@@ -1674,17 +1633,15 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   const pendingLabel = !online
     ? "等待引擎连接…"
-    : !adapter.available
-      ? "会话执行器尚未接入"
-      : modelBlocker
-        ? modelBlocker
-        : sending
-          ? "正在创建会话…"
-          : pendingStart?.library
-            ? "开始只读查询会话"
-            : pendingStart?.appName
-              ? `目标应用：${pendingStart.appName}`
-              : "开始新会话";
+    : modelBlocker
+      ? modelBlocker
+      : sending
+        ? "正在创建会话…"
+        : pendingStart?.intent === "library"
+          ? "开始只读查询会话"
+          : pendingStart?.appName
+            ? `目标应用：${pendingStart.appName}`
+            : "开始新会话";
 
   return (
     <div className="home">
@@ -1701,8 +1658,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
               </Badge>
             )}
             {progress?.library && <Badge tone="muted">只读查询</Badge>}
-            <Badge tone={sessionReady ? "ok" : "warn"}>
-              {sessionReady ? "会话已接入" : online ? "会话待接入" : "引擎未连接"}
+            <Badge tone={online ? "ok" : "warn"}>
+              {online ? "会话已接入" : "引擎未连接"}
             </Badge>
           </div>
         }

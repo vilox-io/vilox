@@ -692,7 +692,8 @@ export function RunManagement({
 
       <Dialog
         open={deletePreview.length > 0}
-        onClose={() => { if (!deleting) setDeletePreview([]); }}
+        onClose={() => setDeletePreview([])}
+        closeDisabledReason={deleting ? "正在删除运行" : undefined}
         title="删除运行"
         footer={
           <>

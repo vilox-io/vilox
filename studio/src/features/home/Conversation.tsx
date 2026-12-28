@@ -1353,7 +1353,7 @@ function ConfirmEntry({
   const showRisk = Boolean(risk && (!isQuestion || entry.risk !== "low"));
   const hasReplyHint = Boolean(entry.detail?.includes("输入框"));
   const preview = entry.preview;
-  const activeDemonstration = isQuestion && demonstration?.pendingId === entry.id
+  const activeDemonstration = demonstration?.pendingId === entry.id
     ? demonstration
     : undefined;
   return (
@@ -1385,7 +1385,7 @@ function ConfirmEntry({
           <CheckCircle2 size={14} strokeWidth={1.75} aria-hidden="true" />
           已选择：{resolved.label}
         </p>
-      ) : isQuestion ? (
+      ) : (
         <>
           {localInputSubmitting ? (
             <p className="home-confirm-hint" role="status">
@@ -1407,21 +1407,22 @@ function ConfirmEntry({
                 onDemonstrate(entry.id, observationId, nodeRef, action)}
             />
           )}
-          {!hasReplyHint && !demonstrating && !localInputSubmitting && (
+          {isQuestion && !hasReplyHint && !demonstrating && !localInputSubmitting && (
             <p className="home-confirm-hint">
               <CornerDownLeft size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>在下方输入框回复即可继续当前会话。</span>
             </p>
           )}
         </>
-      ) : (
+      )}
+      {!resolved && !isQuestion && !demonstrating && !localInputSubmitting && (
         <div className="home-confirm-actions">
           {entry.options.map(option => (
             <Button
               key={option.id}
               size="sm"
               variant={option.tone === "danger" ? "danger" : option.tone === "primary" ? "primary" : "secondary"}
-              disabled={disabled}
+              disabled={disabled || Boolean(demoDisabledReason)}
               onClick={() => onChoose(entry.id, option.id)}
             >
               {option.label}

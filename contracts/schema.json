@@ -3095,6 +3095,10 @@
     "name": {
      "type": "string"
     },
+    "paused": {
+     "type": "boolean",
+     "description": "Suspend the scene without changing selections. Defaults to false."
+    },
     "selections": {
      "type": "object",
      "additionalProperties": {
@@ -7197,6 +7201,10 @@
   "CaseCheck": {
    "type": "object",
    "properties": {
+    "usesVision": {
+     "type": "boolean",
+     "description": "Whether the checked source uses model-based visual checks or grounding. Omitted when static analysis cannot determine this."
+    },
     "ok": {
      "type": "boolean"
     },
@@ -19947,12 +19955,38 @@
     "properties": {
      "action": {
       "type": "string",
-      "description": "save, activate or delete."
+      "enum": [
+       "save",
+       "activate",
+       "delete",
+       "pause",
+       "resume"
+      ],
+      "description": "Save, activate, delete, pause or resume a scene."
      },
      "name": {
       "type": "string",
       "description": "Scene name."
+     },
+     "sceneId": {
+      "type": "string",
+      "description": "Active scene ID from mock.list, required for pause and resume."
      }
+    },
+    "if": {
+     "properties": {
+      "action": {
+       "enum": [
+        "pause",
+        "resume"
+       ]
+      }
+     }
+    },
+    "then": {
+     "required": [
+      "sceneId"
+     ]
     },
     "required": [
      "action",
@@ -19963,7 +19997,7 @@
    "workspace": "required",
    "cli": "mock scene",
    "mcp": "vilox_mock",
-   "description": "Save, activate or delete a mock scene.",
+   "description": "Save, activate or delete a mock scene, or pause or resume the active scene by name and sceneId without changing its selections.",
    "mcpPolicy": "network",
    "result": {
     "$ref": "#/$defs/MockScene"
@@ -21643,6 +21677,10 @@
    "result": {
     "type": "object",
     "properties": {
+     "waitingForInput": {
+      "type": "boolean",
+      "description": "An observing session parked after declining more steps is waiting for a new instruction."
+     },
      "draftAvailability": {
       "$ref": "#/$defs/AgentDraftAvailability"
      }
@@ -21676,6 +21714,11 @@
     "type": "array",
     "items": {
      "type": "object",
+     "properties": {
+      "waitingForInput": {
+       "type": "boolean"
+      }
+     },
      "additionalProperties": true
     }
    }

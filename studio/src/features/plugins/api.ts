@@ -142,7 +142,7 @@ export async function loadMarket(workspace: string, plugins: InstalledPlugin[]):
         ? [{
             sourceId: source.sourceId,
             sourceName: source.name,
-            problem: source.error,
+            problem: `来源同步失败 · ${source.error}`,
           }]
         : []),
       ...(source.problems ?? []).map((problem) => ({
@@ -150,7 +150,7 @@ export async function loadMarket(workspace: string, plugins: InstalledPlugin[]):
         sourceName: source.name,
         entryId: problem.entryId,
         path: problem.path,
-        problem: problem.problem,
+        problem: `条目无法读取 · ${problem.problem}`,
       })),
     ]),
     envStatus: envResult,

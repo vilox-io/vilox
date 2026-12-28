@@ -9,6 +9,7 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { StudioError } from "../bridge";
 import type { CaptureOwner, MockRule } from "../generated/protocol";
 import type { DeviceView, WorkspaceView } from "../studio-state";
 import { deviceName } from "../device-display";
@@ -123,8 +124,6 @@ export default function CapturePage({
   const [mockingFlowId, setMockingFlowId] = useState("");
   const [ruleQuery, setRuleQuery] = useState("");
   const [onlyEnabled, setOnlyEnabled] = useState(false);
-  const [fileChanged, setFileChanged] = useState(false);
-  const [editorEpoch, setEditorEpoch] = useState(0);
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
   const [owners, setOwners] = useState<Record<string, CaptureOwner>>({});
@@ -278,7 +277,7 @@ export default function CapturePage({
     const request = ++libraryEpoch.current;
     try {
       const value = await mockList(workspace);
-      if (request !== libraryEpoch.current) return value;
+      if (request !== libraryEpoch.current) return null;
       setLibrary(value);
       setLibraryError("");
       return value;
@@ -370,10 +369,6 @@ export default function CapturePage({
     setSelectedFlowId("");
     setSelectedRuleId("");
   }, [deviceFilter]);
-
-  useEffect(() => {
-    setFileChanged(false);
-  }, [selectedRuleId, workspace]);
 
   useEffect(() => {
     if (!restoreFlowId || restoredFlow.current === restoreFlowId || flowsLoading || !flows.length) return;
@@ -536,26 +531,18 @@ export default function CapturePage({
   }
 
   async function pauseOrResumeAll() {
-    if (!workspace || !library || !scene) return;
-    const enabled = Object.values(scene.selections).some(value => typeof value === "string");
+    if (!workspace || !scene) return;
     try {
-      if (enabled) {
-        for (const rule of library.rules) {
-          if (selectedResponseId(scene, rule.ruleId)) {
-            await mockSelect(workspace, rule.ruleId, null);
-          }
-        }
-      } else {
-        for (const rule of library.rules) {
-          if (!selectedResponseId(scene, rule.ruleId) && rule.responses[0]) {
-            await mockSelect(workspace, rule.ruleId, rule.responses[0].responseId);
-          }
-        }
-      }
+      await mockScene(workspace, scene.paused ? "resume" : "pause", scene.name, scene.sceneId);
       await refreshLibrary();
-      toast(enabled ? "已暂停全部规则" : "已恢复全部规则", "ok");
+      toast(scene.paused ? "已按原选择恢复场景" : "已暂停全部规则", "ok");
     } catch (reason) {
-      toast(messageOf(reason, "切换规则失败"), "err");
+      if (reason instanceof StudioError && reason.code === "MOCK_SCENE_CHANGED") {
+        await refreshLibrary();
+        toast("当前场景已切换，请核对场景", "err");
+      } else {
+        toast(messageOf(reason, "切换规则失败"), "err");
+      }
     }
   }
 
@@ -571,7 +558,9 @@ export default function CapturePage({
     try {
       await mockSelect(workspace, rule.ruleId, responseId);
       await refreshLibrary();
-      toast(enabled ? `已开启 ${rule.name || rule.match.path}` : `已暂停 ${rule.name || rule.match.path}`, "ok");
+      const name = rule.name || rule.match.path;
+      const message = enabled ? `已开启 ${name}` : `已暂停 ${name}`;
+      toast(scene?.paused ? `已更新 ${name}，场景已暂停` : message, "ok");
     } catch (reason) {
       toast(messageOf(reason, "切换规则失败"), "err");
     }
@@ -709,18 +698,6 @@ export default function CapturePage({
     });
     await refreshLibrary();
     toast(`已生成改字段响应 · ${result.rule.name || result.rule.match.path}`, "ok");
-  }
-
-  async function onRuleSaved() {
-    setFileChanged(false);
-    await refreshLibrary();
-  }
-
-  async function reloadEditor() {
-    const next = await refreshLibrary();
-    if (!next) return;
-    setFileChanged(false);
-    setEditorEpoch(value => value + 1);
   }
 
   const dialogTitle = dialog
@@ -1072,8 +1049,7 @@ export default function CapturePage({
                             appName: workspaceName,
                           })
                         }
-                        onPauseAll={() => void pauseOrResumeAll()}
-                        onResumeAll={() => void pauseOrResumeAll()}
+                        onTogglePaused={() => void pauseOrResumeAll()}
                       />
                       <div className="mock-rule-list-scroll">
                         <MockRuleList
@@ -1127,14 +1103,11 @@ export default function CapturePage({
               )}
               {selectedRule && library ? (
                 <MockRuleEditor
-                  key={`${selectedRule.ruleId}:${editorEpoch}`}
+                  key={selectedRule.ruleId}
                   rule={selectedRule}
                   workspace={workspace}
                   online={online}
-                  fileChanged={fileChanged}
-                  onReload={() => void reloadEditor()}
-                  onFileChanged={() => setFileChanged(true)}
-                  onSaved={onRuleSaved}
+                  refreshLibrary={refreshLibrary}
                   onClose={() => setSelectedRuleId("")}
                 />
               ) : selectedFlow ? (

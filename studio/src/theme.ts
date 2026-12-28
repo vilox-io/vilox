@@ -28,10 +28,12 @@ export function readThemeMode(): ThemeMode {
   return value === "light" || value === "dark" ? value : "system";
 }
 
-/* 外观模式落在 <html data-theme> 上:tokens.css 里的手动覆盖块只在
-   data-theme 存在时生效,"system" 直接移除属性、退回 prefers-color-scheme
-   媒体查询。主题色同样用 data-accent 属性,accent 组变量在 tokens.css
-   里按属性选择器覆盖,两种模式下都正确。 */
+/* data-theme 只记录手动选择，系统外观在未指定主题时生效。 */
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+function syncSystemTheme() {
+  document.documentElement.classList.toggle("system-dark", systemDark.matches);
+}
+
 export function applyThemeMode(mode: ThemeMode) {
   const root = document.documentElement;
   if (mode === "system") root.removeAttribute("data-theme");
@@ -78,5 +80,7 @@ export function useAccent(): [string, (id: string) => void] {
 }
 
 /* 模块加载时就应用一次,避免首帧闪烁。 */
+syncSystemTheme();
+systemDark.addEventListener("change", syncSystemTheme);
 applyThemeMode(readThemeMode());
 applyAccent(readAccent());

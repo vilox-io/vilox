@@ -51,8 +51,9 @@ type CaseView struct {
 }
 
 type CaseCheck struct {
-	OK     bool             `json:"ok"`
-	Errors []CaseParseError `json:"errors"`
+	OK         bool             `json:"ok"`
+	Errors     []CaseParseError `json:"errors"`
+	UsesVision *bool            `json:"usesVision,omitempty"`
 }
 
 type caseMarks struct {
@@ -411,7 +412,7 @@ func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original, proje
 	if err != nil {
 		return CaseCheck{OK: false, Errors: []CaseParseError{collectCaseError(err)}}, nil
 	}
-	return CaseCheck{OK: true, Errors: []CaseParseError{}}, nil
+	return CaseCheck{OK: true, Errors: []CaseParseError{}, UsesVision: view.outline.UsesVision}, nil
 }
 
 var collectLinePattern = regexp.MustCompile(`:(\d+):(\d+):`)
