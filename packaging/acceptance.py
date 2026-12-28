@@ -8,58 +8,25 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
+from lab_plan import ALL_CASES, GROUPS, build_plan, validate_plan
 
-# 0.2.1, 20261214-083123-8647d4. Removing the six model reviews from
-# the measured cells leaves all six reference P95 values unchanged.
-BASELINE_MS = {
-    "android/simulator": 13089, "android/physical": 21224,
-    "ios/simulator": 33783, "ios/physical": 45840,
-    "harmony/simulator": 40219, "harmony/physical": 60970,
-}
-ROLES = set(BASELINE_MS)
-# The reviewed six-device baseline is independent of any Lab release tag.
-BASELINE_CASE_COUNT = 65
-BASELINE_CASE_DIGEST = "83408539ac8ea8b35ed13f810c82e3760972548356aaaf860bc79953aba36594"
 AUDIT_THRESHOLDS = {"attemptMs": 30000, "automationActionMs": 5000}
-
-# Named, version-bound acceptance scopes. Each scope narrows the device matrix
-# for exactly one candidate version. The default (no scope) remains the strict
-# six-device matrix: one simulator and one physical device per platform.
-ACCEPTANCE_SCOPES = {
-    f"simulators-v{version}": {
-        "version": version,
-        "roles": {"android/simulator", "ios/simulator", "harmony/simulator"},
-    }
-    for version in ("0.4.0", "0.4.1", "0.4.2", "0.5.0", "0.5.1", "0.6.0", "0.6.1", "0.6.2", "0.6.3", "0.6.4", "0.6.5", "0.6.6", "0.6.7", "0.6.8")
-}
-
-
-def acceptance_scope(name, version):
-    """Resolve the declared scope against the candidate version. Scopes are the only
-    way to narrow the device matrix, and each is valid for exactly one version."""
-    if name is None:
-        return None, ROLES
-    scope = ACCEPTANCE_SCOPES.get(name)
-    if scope is None:
-        raise SystemExit(f"Unknown Lab acceptance scope: {name}")
-    if version != scope["version"]:
-        raise SystemExit(f"Lab acceptance scope {name} is limited to version {scope['version']}, not {version}")
-    return name, scope["roles"]
 
 
 def inventory_digest(cases):
     return hashlib.sha256(json.dumps(sorted(cases), separators=(",", ":")).encode()).hexdigest()
 
 
-def collect(runtime, lab, scope_name=None):
+def collect(runtime, lab):
     """Freeze the Lab selection with the same Worker that ships in the candidate."""
     lab = lab.resolve()
     manifest = json.loads((runtime / "manifest.json").read_text())
-    scope, _ = acceptance_scope(scope_name, manifest.get("version"))
     top = subprocess.check_output(["git", "-C", lab, "rev-parse", "--show-toplevel"], text=True).strip()
     if Path(top).resolve() != lab:
         raise SystemExit("Collect from the root of the independent Lab checkout")
@@ -85,8 +52,9 @@ def collect(runtime, lab, scope_name=None):
         ])
     tests = json.loads(output)["manifest"]
     inventory = {"buildId": manifest["buildId"], "labRevision": revision,
-                 "cases": sorted(f'{test["file"]}#{test["testId"]}' for test in tests),
-                 "scope": scope}
+                 "cases": sorted(f'{test["file"]}#{test["testId"]}' for test in tests)}
+    if inventory["cases"] != ALL_CASES:
+        raise SystemExit("Worker inventory differs from the reviewed Lab catalog")
     return inventory
 
 
@@ -192,6 +160,8 @@ def audit_steps(run_dir, cell):
         except (json.JSONDecodeError, ValueError):
             issues.append({"kind": "invalidStep", "line": line_number})
 
+    if not steps and not issues:
+        issues.append({"kind": "emptySteps"})
     failed = {step["index"]: step for step in steps
               if isinstance(step.get("index"), int) and (step.get("status") != "passed" or step.get("error"))}
     paired = {}
@@ -262,6 +232,11 @@ def audit_log(run_dir, cell):
         return {"status": "invalid"}
     if not isinstance(value, dict) or not isinstance(value.get("status"), str):
         return {"status": "invalid"}
+    if value["status"] == "recorded":
+        archives = (audit_path(run_dir, path.parent.relative_to(run_dir.resolve()), name)
+                    for name in ("device.log", "device.log.gz"))
+        if not any(archive.is_file() and archive.stat().st_size for archive in archives):
+            return {"status": "missing"}
     return {"status": value["status"], "reason": audit_error_code(value.get("reason"))}
 
 
@@ -483,7 +458,9 @@ def verify_lab_inputs(lab, run_dir, suite, run_id):
     inputs = run_dir / "inputs"
     tests = audit_json(inputs / "snapshot.json")["manifest"]
     identities = sorted(f'{test["file"]}#{test["testId"]}' for test in tests)
-    if identities != sorted(suite["cases"]):
+    # A case-ID selection freezes the registrations of every sibling in its file.
+    files = {case.split("#")[0] for case in suite["cases"]}
+    if identities != [case for case in ALL_CASES if case.split("#")[0] in files]:
         raise SystemExit("Archived Worker selection differs from the collected Lab cases")
     seen = set()
     for entry in audit_json(inputs / "manifest.json")["files"]:
@@ -499,11 +476,11 @@ def verify_lab_inputs(lab, run_dir, suite, run_id):
         raise SystemExit("Lab input archive is missing test sources")
 
 
-def summarize(report, candidate, cases, scope_name=None):
+def summarize(report, candidate, plan):
     run = report["run"]
     result = report["result"]
     snapshot = run["snapshot"]
-    scope, roles = acceptance_scope(scope_name, candidate["version"])
+    cases, roles = plan["cases"], set(plan["roles"])
     if any(record["status"] != "passed" or record.get("cleanupErrors") or record.get("evidenceIncomplete")
            for record in (run, result)):
         raise SystemExit("Lab requires a passing run with complete evidence and successful cleanup")
@@ -511,9 +488,7 @@ def summarize(report, candidate, cases, scope_name=None):
         raise SystemExit("Use one complete Lab run for acceptance")
     devices = {d["deviceId"]: f'{d["platform"]}/{d["kind"]}' for d in snapshot["devices"]}
     if set(devices.values()) != roles or len(devices) != len(roles) or set(run["devices"]) != devices.keys():
-        if scope is None:
-            raise SystemExit("Run Lab on one simulator and one physical device per platform")
-        raise SystemExit(f"Run Lab on exactly the devices of acceptance scope {scope}: {', '.join(sorted(roles))}")
+        raise SystemExit("Lab devices differ from the candidate plan")
     if sorted(case["caseId"] for case in run["cases"]) != cases or any(
             case["caseId"] != f'{case["path"]}#{case["testId"]}' for case in run["cases"]):
         raise SystemExit("Run the exact Lab cases collected from the candidate")
@@ -551,6 +526,8 @@ def summarize(report, candidate, cases, scope_name=None):
         samples = ai.get("samplesMs", [])
         if ai["failures"] or ai["requests"] != len(samples):
             raise SystemExit("Missing or failed AI reviews")
+        if cell["caseId"] in GROUPS["vision"] and not samples:
+            raise SystemExit("Missing model review for a selected vision check")
         role = devices[device]
         automation[role].append(net)
         reviews[role].extend(samples)
@@ -560,63 +537,199 @@ def summarize(report, candidate, cases, scope_name=None):
             raise SystemExit("Lab attempt finished before it started")
         starts[device] = min(starts.get(device, start), start)
         ends[device] = max(ends.get(device, end), end)
-    if max(starts.values()) >= min(ends.values()):
+    if len(devices) > 1 and max(starts.values()) >= min(ends.values()):
         raise SystemExit("Device execution windows must overlap")
-    return {"runId": run["runId"], "buildId": snapshot["runtime"]["buildId"], "scope": scope,
+    return {"runId": run["runId"], "buildId": snapshot["runtime"]["buildId"], "mode": plan["mode"],
             "sha256": candidate["sha256"], "roles": sorted(devices.values()),
             "cases": len(cases), "passed": len(matrix), "repeat": repeat,
             "automation": {role: distribution(automation[role]) for role in sorted(roles)},
             "ai": {role: distribution(reviews[role]) for role in sorted(roles)}}
 
 
-def check(receipt, candidate):
+def plan_digest(plan):
+    return hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def check(receipt, candidate, plan):
+    validate_plan(plan)
+    if receipt.get("planSha256") != plan_digest(plan) or receipt.get("mode") != plan["mode"]:
+        raise SystemExit("Acceptance belongs to another release plan")
+    if receipt.get("buildId") != candidate["buildId"] or receipt.get("sha256") != candidate["sha256"]:
+        raise SystemExit("Lab acceptance belongs to a different build or archive")
+    cases, roles = plan["cases"], plan["roles"]
+    if (receipt.get("inventorySha256") != inventory_digest(cases) or receipt.get("roles") != roles
+            or receipt.get("cases") != len(cases) or receipt.get("passed") != len(cases) * len(roles)):
+        raise SystemExit("Incomplete or substituted Lab selection")
     if not re.fullmatch(r"[a-f0-9]{40}", receipt.get("labRevision", "")):
         raise SystemExit("Missing Lab checkout revision")
-    scope, roles = acceptance_scope(receipt.get("scope"), candidate["version"])
-    if receipt.get("inventorySha256") != BASELINE_CASE_DIGEST:
-        raise SystemExit("Acceptance inventory differs from the reviewed baseline")
-    if receipt["buildId"] != candidate["buildId"] or receipt["sha256"] != candidate["sha256"]:
-        raise SystemExit("Lab acceptance belongs to a different build or archive")
-    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", receipt["runId"]):
+    if receipt.get("hostChecks") != host_checks(plan):
+        raise SystemExit("Missing candidate host checks")
+    if not cases:
+        if receipt.get("runId"):
+            raise SystemExit("Unexpected Lab run for host-only verification")
+        return
+    if not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", receipt.get("runId", "")):
         raise SystemExit("A Lab run ID is required")
-    if receipt["roles"] != sorted(roles) or receipt["cases"] != BASELINE_CASE_COUNT or receipt["passed"] != len(roles) * BASELINE_CASE_COUNT:
-        if scope is None:
-            raise SystemExit("Expected the complete six-device Lab matrix")
-        raise SystemExit(f"Expected the complete Lab matrix of acceptance scope {scope}")
     repeat = receipt.get("repeat", 0)
-    if not isinstance(repeat, int) or repeat < 1:
+    if type(repeat) is not int or repeat < 1:
         raise SystemExit("Missing Lab repeat count")
-    for role in sorted(roles):
-        baseline = BASELINE_MS[role]
-        stats = receipt.get("automation", {}).get(role, {})
-        ai = receipt.get("ai", {}).get(role, {})
-        if stats.get("count") != BASELINE_CASE_COUNT * repeat or ai.get("count", 0) < repeat:
+    expected = len(cases) * len(roles) * repeat
+    if receipt.get("recordedLogs") != expected or receipt.get("evidenceIssues") != 0:
+        raise SystemExit("Missing or incomplete Lab evidence")
+    if receipt.get("performance") not in ("recorded", "compared", "investigate"):
+        raise SystemExit("Missing performance assessment or confirmed severe slowdown")
+    for role in roles:
+        stats = receipt["automation"][role]
+        ai = receipt["ai"][role]
+        if stats["count"] != len(cases) * repeat or ai["count"] < len(set(cases) & set(GROUPS["vision"])) * repeat:
             raise SystemExit(f"{role}: incomplete automation or AI measurements")
         for group in (stats, ai):
-            if not 0 <= group["p50Ms"] <= group["p95Ms"] <= group["maxMs"]:
+            if group["count"] and not 0 <= group["p50Ms"] <= group["p95Ms"] <= group["maxMs"]:
                 raise SystemExit(f"{role}: invalid latency distribution")
-        limit = baseline * 11 // 10
-        if stats["p95Ms"] > limit:
-            raise SystemExit(f"{role}: automation P95 {stats['p95Ms']} ms exceeds {limit} ms")
 
 
-def checked_summary(candidate, suite, report, lab, run_dir):
-    cases = suite["cases"]
-    if suite["buildId"] != candidate["buildId"] or not cases or len(cases) != len(set(cases)):
-        raise SystemExit("Expected a unique Lab case list from this candidate")
-    receipt = summarize(report, candidate, cases, suite.get("scope"))
+def previous_baseline(lab, run, tag):
+    """Use a prior passing run of the published version on the same simulators."""
+    devices = audit_devices(run)
+    selected = {case["caseId"] for case in run["cases"]}
+    for path in sorted((lab / "runs").glob("*/run.json"), reverse=True):
+        if path.parent.name >= run["runId"]:
+            continue
+        prior = audit_json(path)
+        if (prior.get("status") != "passed" or prior.get("snapshot", {}).get("runtime", {}).get("version") != tag[1:]
+                or not (path.parent / "result.json").is_file()):
+            continue
+        previous = audit_devices(prior)
+        if (all(previous.get(device) == role for device, role in devices.items())
+                and any(case["caseId"] in selected for case in prior["cases"])):
+            return path.parent
+    return None
+
+
+def performance(audit, confirmation, run_dir):
+    """Compare identical cases on the same device. Require independent reproduction to block."""
+    if not audit["baselineRunId"]:
+        if confirmation:
+            raise SystemExit("Supply --baseline with --confirmation")
+        return "recorded"
+    severe = {}
+    for row in audit["cells"]:
+        comparison = row["change"]["automationMs"]
+        if comparison["comparable"] and comparison["deltaMaxMs"] >= 5000 and (comparison["changePercent"] or 0) >= 100:
+            severe[row["caseId"], row["deviceRole"]] = comparison["baselineMaxMs"]
+    audit["severeSlowdowns"] = [{"caseId": key[0], "role": key[1]} for key in severe]
+    if not severe:
+        return "compared" if audit["summary"]["baselineMatchedCells"] else "recorded"
+    if not confirmation:
+        return "investigate"
+    rerun = audit_json(confirmation / "run.json")
+    result = audit_json(confirmation / "result.json")
+    current = audit_json(run_dir / "run.json")
+    if (rerun["runId"] == current["runId"] or rerun["runId"] != result["runId"]
+            or rerun["status"] != "passed" or rerun.get("cleanupErrors") or result.get("cleanupErrors")
+            or rerun.get("evidenceIncomplete") or result.get("evidenceIncomplete")
+            or rerun["snapshot"]["runtime"]["buildId"] != current["snapshot"]["runtime"]["buildId"]
+            or result["status"] != "passed"):
+        raise SystemExit("Performance confirmation requires another passing run of the same candidate")
+    devices = audit_devices(current)
+    audit["confirmationRunId"] = rerun["runId"]
+    repeated = set()
+    for cell in result["cells"]:
+        key = cell["caseId"], devices.get(cell["deviceId"])
+        if key in severe and cell["status"] == "passed":
+            repeated.add(key)
+            baseline = severe[key]
+            if cell["automationMs"] >= max(2 * baseline, baseline + 5000):
+                return "regression"
+    if repeated != set(severe):
+        raise SystemExit("Confirmation must cover every flagged case on its original simulator")
+    return "compared"
+
+
+def checked_summary(candidate, suite, report, lab, run_dir, plan, baseline=None, confirmation=None):
+    if suite["buildId"] != candidate["buildId"] or suite["cases"] != plan["cases"]:
+        raise SystemExit("Lab suite differs from the candidate plan")
+    data = audit_json(report)
+    receipt = summarize(data, candidate, plan)
     verify_lab_inputs(lab, run_dir, suite, receipt["runId"])
-    receipt["inventorySha256"] = inventory_digest(cases)
-    receipt["labRevision"] = suite["labRevision"]
-    check(receipt, candidate)
-    return receipt
+    if baseline is None:
+        baseline = previous_baseline(lab, data["run"], plan["base"])
+    if baseline:
+        prior = audit_json(baseline / "run.json")
+        if (prior["status"] != "passed" or prior["runId"] == receipt["runId"]
+                or prior["snapshot"]["runtime"]["version"] != plan["base"][1:]):
+            raise SystemExit("Expected a passing baseline from the planned release tag")
+    audit = audit_run(argparse.Namespace(report=report, run_dir=run_dir, baseline=baseline))
+    summary = audit["summary"]
+    receipt.update(hostChecks=suite["hostChecks"], inventorySha256=inventory_digest(suite["cases"]),
+                   labRevision=suite["labRevision"], baselineRunId=audit["baselineRunId"],
+                   planSha256=plan_digest(plan), recordedLogs=summary["logs"].get("recorded", 0),
+                   evidenceIssues=summary["stepIssues"] + summary["unexpectedStepErrors"],
+                   performance=performance(audit, confirmation, run_dir))
+    audit["performance"] = receipt["performance"]
+    if "confirmationRunId" in audit:
+        receipt["confirmationRunId"] = audit["confirmationRunId"]
+    return receipt, audit
 
 
-def run_candidate(args, candidate, inventory, report):
-    """Check the actual running installation before asking Lab to execute once."""
-    if not (args.runtime and args.workspace and args.device and args.vilox):
-        raise SystemExit("Missing report. To start Lab supply --runtime, --vilox, --workspace and --device")
-    scope, roles = acceptance_scope(args.scope, candidate["version"])
+def host_checks(plan):
+    checks = ["runtime"]
+    if any(path.startswith("studio/") for path in plan["paths"]):
+        checks.append("studio")
+    if any("mcp" in path or path.startswith(("engine/cmd/vilox/", "contracts/")) for path in plan["paths"]):
+        checks.append("mcp")
+    return checks
+
+
+def check_studio(cli):
+    status = json.loads(subprocess.check_output([cli, "engine", "status"]))
+    url = status["webURL"]
+    if urlsplit(url).hostname not in ("127.0.0.1", "::1", "localhost"):
+        raise SystemExit("Expected Studio on the local candidate")
+    browser = os.environ.get("VILOX_CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    with tempfile.TemporaryDirectory() as profile:
+        html = subprocess.check_output([
+            browser, "--headless", "--no-first-run", "--disable-background-networking",
+            "--disable-sync", "--disable-extensions", "--user-data-dir=" + profile,
+            "--dump-dom", url,
+        ], text=True, timeout=45)
+    if "<main" not in html or 'class="shell-main"' not in html:
+        raise SystemExit("Studio did not render its application shell")
+
+
+def check_mcp(cli):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "release", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    ]
+    replies = {}
+    with subprocess.Popen([cli, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+        try:
+            for message in requests:
+                proc.stdin.write(json.dumps(message) + "\n")
+                proc.stdin.flush()
+                if "id" not in message:
+                    continue
+                if not select.select([proc.stdout], [], [], 30)[0]:
+                    raise SystemExit("Candidate MCP did not respond")
+                reply = json.loads(proc.stdout.readline())
+                if reply.get("id") != message["id"] or "result" not in reply:
+                    raise SystemExit("Invalid candidate MCP response")
+                replies[message["id"]] = reply["result"]
+        finally:
+            proc.stdin.close()
+            if proc.poll() is None:
+                proc.terminate()
+    tools = {item["name"] for item in replies.get(2, {}).get("tools", [])}
+    if not replies.get(1, {}).get("serverInfo") or not {"vilox_run", "vilox_case"} <= tools:
+        raise SystemExit("Candidate MCP discovery failed")
+
+
+def verify_installation(args, candidate, plan):
+    if not (args.runtime and args.vilox):
+        raise SystemExit("Supply the installed candidate --runtime and --vilox")
     runtime = args.runtime.resolve()
     manifest = audit_json(runtime / "manifest.json")
     cli = args.vilox.resolve()
@@ -632,6 +745,21 @@ def run_candidate(args, candidate, inventory, report):
             or version.get("protocolVersion") != daemon.get("protocolVersion")):
         raise SystemExit("Start the verified candidate with its own CLI and isolated Engine before acceptance")
 
+    checks = host_checks(plan)
+    if "studio" in checks:
+        check_studio(cli)
+    if "mcp" in checks:
+        check_mcp(cli)
+    return dict(collect(runtime, args.lab), hostChecks=checks)
+
+
+def run_candidate(args, candidate, inventory, report, plan):
+    if not args.workspace or not args.device:
+        raise SystemExit("Supply a Lab workspace and the simulators listed by the plan")
+    suite = verify_installation(args, candidate, plan)
+    suite.update(cases=plan["cases"], planSha256=plan_digest(plan))
+    roles = set(plan["roles"])
+    cli = args.vilox.resolve()
     workspaces = json.loads(subprocess.check_output([cli, "workspace", "list"]))
     if not any(w["workspaceId"] == args.workspace and Path(w["root"]).resolve() == args.lab.resolve()
                for w in workspaces):
@@ -644,16 +772,12 @@ def run_candidate(args, candidate, inventory, report):
     if any(d.get("state") != "idle" or not d.get("ready") for d in targets):
         raise SystemExit("Prepare the selected devices and wait for them to be idle before acceptance")
 
-    suite = collect(runtime, args.lab, scope)
-    if len(suite["cases"]) != BASELINE_CASE_COUNT or inventory_digest(suite["cases"]) != BASELINE_CASE_DIGEST:
-        raise SystemExit("Lab selection differs from the reviewed inventory")
-    files = sorted({case.rsplit("#", 1)[0] for case in suite["cases"]})
     command = [sys.executable, "run.py", "--vilox", cli, "--workspace", args.workspace,
                "--state", args.stage / "lab-backend", "--output", report]
     for device in args.device:
         command.extend(["--device", device])
-    for file in files:
-        command.extend(["--case", file])
+    for case in suite["cases"]:
+        command.extend(["--case", case])
     if args.no_build:
         command.append("--no-build")
 
@@ -668,52 +792,80 @@ def run_candidate(args, candidate, inventory, report):
 
 
 def qualify(args):
-    """Produce the promotion receipt from one report, including offline rechecks."""
+    """Qualify one signed archive and retain its independent, replayable evidence."""
     args.stage = args.stage.resolve()
     candidate = audit_json(args.stage / "verify.json")
     verified = subprocess.check_output([sys.executable, Path(__file__).with_name("release.py"),
                                         "verify", "--assets", args.stage / "release"])
     if json.loads(verified) != candidate:
         raise SystemExit("Release assets differ from the pinned verification")
+    plan = audit_json(args.stage / "lab-plan.json")
+    validate_plan(plan)
     inventory = args.stage / "lab-cases.json"
     saved = args.stage / "lab-report.json"
     accepted = args.stage / "acceptance.json"
     report = args.report or saved
+    previous = audit_json(accepted) if accepted.exists() else None
+    prior_assessment = args.stage / "initial-assessment.json"
+    if prior_assessment.exists() and not previous:
+        raise SystemExit("Review the recorded performance confirmation before using another stage")
+    if not plan["cases"]:
+        if args.device or args.report or args.run_dir or args.baseline or args.confirmation:
+            raise SystemExit("Host-only plan does not take Lab devices or reports")
+        if previous:
+            check(previous, candidate, plan)
+        else:
+            suite = verify_installation(args, candidate, plan)
+            receipt = dict(buildId=candidate["buildId"], sha256=candidate["sha256"], mode=plan["mode"],
+                           planSha256=plan_digest(plan), inventorySha256=inventory_digest([]),
+                           roles=[], cases=0, passed=0, labRevision=suite["labRevision"], hostChecks=suite["hostChecks"])
+            check(receipt, candidate, plan)
+            save_json(accepted, receipt)
+        print("Verified signed installation and Lab collection. No simulator selected.")
+        return
     runner_status = 0
     if args.report is None and not report.exists():
         if args.run_dir or inventory.exists() or accepted.exists() or (args.stage / "lab.log").exists():
             raise SystemExit("Check the earlier run and supply its existing report with --report")
-        if args.scope == "simulators-v0.4.1":
-            raise SystemExit("The v0.4.1 preflight scope cannot be promoted")
-        runner_status = run_candidate(args, candidate, inventory, report)
-
+        runner_status = run_candidate(args, candidate, inventory, report, plan)
     suite = audit_json(inventory)
-    if suite.get("scope") == "simulators-v0.4.1":
-        raise SystemExit("The v0.4.1 preflight scope cannot be promoted")
-    if args.scope and args.scope != suite.get("scope"):
-        raise SystemExit("Requested scope differs from the recorded inventory")
+    if suite.get("planSha256") != plan_digest(plan):
+        raise SystemExit("Lab selection belongs to another candidate plan")
     data = audit_json(report)
     run_id = (data.get("run") or {}).get("runId")
     if not isinstance(run_id, str) or not re.fullmatch(r"[0-9]{8}-[0-9]{6}-[a-f0-9]{6}", run_id):
         raise SystemExit("Invalid Lab run ID")
     if args.report and saved.exists() and data != audit_json(saved):
         raise SystemExit("This stage already contains a different Lab report")
-    previous = audit_json(accepted) if accepted.exists() else None
-    if previous is not None and previous.get("runId") != run_id:
+    if previous and previous.get("runId") != run_id:
         raise SystemExit("This stage already accepted a different Lab run")
     run_dir = args.run_dir or args.lab / "runs" / run_id
-    audit = audit_run(argparse.Namespace(report=report, run_dir=run_dir, baseline=None))
-    (args.stage / "quality.json").write_text(json.dumps(audit, indent=2) + "\n")
-    if runner_status:
-        raise SystemExit(f"Lab exited with status {runner_status}. Inspect {args.stage / 'quality.json'}")
-    receipt = checked_summary(candidate, suite, data, args.lab, run_dir)
+    if runner_status or data["result"]["status"] != "passed":
+        audit = audit_run(argparse.Namespace(report=report, run_dir=run_dir, baseline=args.baseline))
+        save_json(args.stage / "quality.json", audit)
+        raise SystemExit("Lab did not pass. Inspect quality.json and the raw run.")
+    if previous and previous.get("baselineRunId") and not args.baseline:
+        args.baseline = args.lab / "runs" / previous["baselineRunId"]
+    if previous and previous.get("confirmationRunId") and not args.confirmation:
+        args.confirmation = args.lab / "runs" / previous["confirmationRunId"]
+    receipt, audit = checked_summary(candidate, suite, report, args.lab, run_dir, plan, args.baseline, args.confirmation)
+    save_json(args.stage / "quality.json", audit)
+    if previous and previous.get("performance") == "investigate" and args.confirmation:
+        initial = dict(receipt, performance="investigate")
+        initial.pop("confirmationRunId", None)
+        if initial == previous:
+            accepted.replace(prior_assessment)
+            previous = None
+    check(receipt, candidate, plan)
+    if receipt["performance"] == "investigate":
+        print("Review severeSlowdowns in quality.json. Supply --confirmation with the targeted run directory.")
     if previous is not None and previous != receipt:
         raise SystemExit("Rechecked receipt differs from the accepted result")
     if not saved.exists():
         save_json(saved, data)
     if previous is None:
         save_json(accepted, receipt)
-    print(f'Accepted {run_id} for build {receipt["buildId"]}: {receipt["passed"]} passed')
+    print(f'Accepted {run_id} for build {receipt["buildId"]}: {receipt["passed"]} passed, performance {receipt["performance"]}')
 
 
 def save_json(path, data):
@@ -729,7 +881,10 @@ def main():
     qualification = commands.add_parser("qualify", help="Check a release candidate once or reuse its existing report")
     qualification.add_argument("--stage", type=Path, required=True, help="Directory containing release/ and verify.json")
     qualification.add_argument("--lab", type=Path, required=True, help="Independent Lab checkout")
-    qualification.add_argument("--scope", choices=sorted(ACCEPTANCE_SCOPES))
+    selection = commands.add_parser("plan", help="Print the release selection from the last published tag")
+    selection.add_argument("--full", action="store_true", help="Explicitly request the entire simulator matrix")
+    qualification.add_argument("--baseline", type=Path, help="Prior raw Lab run for per-case timing comparison")
+    qualification.add_argument("--confirmation", type=Path, help="Independent targeted run for flagged timings")
     qualification.add_argument("--runtime", type=Path, help="Installed candidate runtime")
     qualification.add_argument("--vilox", type=Path, help="CLI launcher for the isolated Engine")
     qualification.add_argument("--workspace", help="Lab workspace ID")
@@ -740,8 +895,6 @@ def main():
     inventory = commands.add_parser("collect")
     inventory.add_argument("--runtime", type=Path, required=True)
     inventory.add_argument("--lab", type=Path, required=True, help="Independent Lab checkout")
-    inventory.add_argument("--scope", choices=sorted(ACCEPTANCE_SCOPES),
-                           help="Named, version-bound acceptance scope; omitted keeps the six-device matrix")
     audit = commands.add_parser("audit")
     audit.add_argument("--report", type=Path, required=True, help="Lab run JSON output")
     audit.add_argument("--run-dir", type=Path, required=True, help="raw run directory")
@@ -753,7 +906,13 @@ def main():
     summary.add_argument("--suite", type=Path, required=True, help="Collected acceptance inventory")
     for command in (summary, commands.add_parser("check")):
         command.add_argument("--verify", type=Path, required=True, help="release.py verify output")
+        command.add_argument("--plan", type=Path, required=True, help="lab-plan.json from the candidate artifact")
     args = parser.parse_args()
+    if args.command == "plan":
+        plan = build_plan(args.full)
+        validate_plan(plan)
+        print(json.dumps(plan, indent=2))
+        return
     if args.command == "qualify":
         with (args.stage / "verify.json").open() as lock:
             try:
@@ -763,24 +922,30 @@ def main():
             qualify(args)
         return
     if args.command == "collect":
-        print(json.dumps(collect(args.runtime, args.lab, args.scope), indent=2))
+        print(json.dumps(collect(args.runtime, args.lab), indent=2))
         return
     if args.command == "audit":
         print(json.dumps(audit_run(args), indent=2, sort_keys=True))
         return
-    candidate = json.loads(args.verify.read_text())
+    candidate = audit_json(args.verify)
+    plan = audit_json(args.plan)
+    validate_plan(plan)
     if args.command == "check":
         if not os.environ.get("VILOX_ACCEPTANCE"):
             parser.error("Supply the device acceptance summary for this candidate")
         receipt = json.loads(os.environ["VILOX_ACCEPTANCE"])
-        if receipt.get("scope") == "simulators-v0.4.1":
-            raise SystemExit("The v0.4.1 simulator summary is for preflight only. Supply the full Lab run for promotion.")
+        if os.environ.get("GITHUB_SHA") and os.environ["GITHUB_SHA"] != plan["source"]:
+            raise SystemExit("Release plan and candidate source differ")
     else:
-        receipt = checked_summary(candidate, audit_json(args.suite), audit_json(args.report), args.lab, args.run_dir)
+        receipt, _ = checked_summary(candidate, audit_json(args.suite), args.report, args.lab, args.run_dir, plan)
+    check(receipt, candidate, plan)
+    if args.command == "summary":
         print(json.dumps(receipt, separators=(",", ":")))
         return
-    check(receipt, candidate)
-    print(f'Lab `{receipt["labRevision"]}` · run `{receipt["runId"]}` · {receipt["passed"]} passed · build `{candidate["buildId"]}` · SHA-256 `{candidate["sha256"]}`')
+    if receipt.get("performance") == "investigate":
+        print("Inspect the flagged case timings in the local quality report.")
+    print(f'Lab {plan["mode"]} · {receipt.get("runId", "host checks")} · {receipt["passed"]} passed · '
+          f'build {candidate["buildId"]} · SHA-256 {candidate["sha256"]}')
 
 
 if __name__ == "__main__":

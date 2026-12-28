@@ -1,0 +1,115 @@
+{
+  "obstruction": [
+    "tests/acceptance/blocker-flow.vilox.ts#7b9a08620a9fb48ee552504bc767574c",
+    "tests/acceptance/blocker-flow.vilox.ts#dfc8336d9989385e3778ec6933610e5c",
+    "tests/acceptance/blocker-flow.vilox.ts#51386267fd2bf8cfa5e76e8cc6e49d46"
+  ],
+  "deadlines": [
+    "tests/acceptance/deadlines.vilox.ts#db7b3205436c129c56bc7f4d89af83d9",
+    "tests/acceptance/deadlines.vilox.ts#005aa8db82960b0f2ab64ba645fd7ec4",
+    "tests/acceptance/deadlines.vilox.ts#64728962a75a23e7bc680511f8d462dd",
+    "tests/acceptance/deadlines.vilox.ts#3b1198efb20fa69ee94d22c9440ab86e"
+  ],
+  "tls": [
+    "tests/acceptance/tls-preapplication.vilox.ts#e5b118dc95f83e4a207d8e2c1316306f"
+  ],
+  "accounts": [
+    "tests/account.vilox.ts#b319f9000df81a956ee73c124480d8a4",
+    "tests/account.vilox.ts#668aaacc833428e0960483e5c9db0a7d",
+    "tests/account.vilox.ts#56b11e27f51c4d43f6c6648459a64913"
+  ],
+  "isolation": [
+    "tests/account.vilox.ts#ba5aec0c0adeae8905297bc4cd1927e1"
+  ],
+  "canvas": [
+    "tests/components.vilox.ts#cc17849b94ae9e4af33dff2b0a860d07"
+  ],
+  "vision": [
+    "tests/components.vilox.ts#24349705cfa101eca0f2dcae6751b971"
+  ],
+  "components": [
+    "tests/components.vilox.ts#3573110de111b97dfdb5c2bab79ab731",
+    "tests/components.vilox.ts#bbaf093e7c61736d38b94d1d6059127d",
+    "tests/components.vilox.ts#248f554a3d842cfded96624117641e25",
+    "tests/components.vilox.ts#bcdf4357a50b89f8e68574baf7d27b6e"
+  ],
+  "splash": [
+    "tests/components.vilox.ts#ceea99b859a206195fb6c9a365ab0deb",
+    "tests/components.vilox.ts#61bb60a23bd82daac0d04d6e6d263e41"
+  ],
+  "launch": [
+    "tests/components.vilox.ts#bea4e09770caf8e203c8c7a99633ca85"
+  ],
+  "forms": [
+    "tests/forms.vilox.ts#88520cfa138a18dffff2296b330ab044",
+    "tests/forms.vilox.ts#0e67a9c4e802a65ef6e41e42363351f7",
+    "tests/forms.vilox.ts#ac463d9b08ecface19070d5ac11be0c6",
+    "tests/forms.vilox.ts#7c5284baeb9cbf34f237bba2878b38be",
+    "tests/forms.vilox.ts#9e22f4fc19577cefe2355e547ac4c631",
+    "tests/forms.vilox.ts#1999ca22b0993e3ccf65c0d534b15b8c",
+    "tests/forms.vilox.ts#bba33cb0b2d3c0d9c0cdfabe1ddede8e",
+    "tests/forms.vilox.ts#e968b4905c1651730bd35300c41b11c6"
+  ],
+  "web": [
+    "tests/hybrid.vilox.ts#b4e2bbb171354fa4bdf6e1220909abcb",
+    "tests/hybrid.vilox.ts#16abc6912060e739e67b9329c55d2554",
+    "tests/hybrid.vilox.ts#5618a6d8f43ece415b1de056c6ba5935",
+    "tests/hybrid.vilox.ts#ab72e350d9725d0759a9b3ed90b228d2",
+    "tests/hybrid.vilox.ts#94927f0909501be7c0ae3a2c2ca8b15a",
+    "tests/hybrid.vilox.ts#ad2c9b36d0a204160a8866232e39724c"
+  ],
+  "lifecycle": [
+    "tests/lifecycle.vilox.ts#cdbd58790f8341a9a3b73058b36d44c4",
+    "tests/lifecycle.vilox.ts#1f41324d06eacadc81568c0e607e3528"
+  ],
+  "mock": [
+    "tests/network-variants.vilox.ts#6d9d186189dcd60776a7f2799b4da486",
+    "tests/network-variants.vilox.ts#8e04050e35f5c357297bd3d040b38341",
+    "tests/network-variants.vilox.ts#7d6221dd3d1901abcfa20a145607f8d5",
+    "tests/network-variants.vilox.ts#205a4613831cccc65688e3eeeb6f0085"
+  ],
+  "mock-login": [
+    "tests/network-variants.vilox.ts#f5bf84920ad5ea31935bc74b3122e1e5"
+  ],
+  "network": [
+    "tests/network.vilox.ts#d86518ade94d609e7244c8630f71a993",
+    "tests/network.vilox.ts#146ec57a7c1e364c29a611a808be95c8",
+    "tests/network.vilox.ts#3adfc69e9c4942c80bff1063413370c9",
+    "tests/network.vilox.ts#f59346508f0673e9a7104402ba1de7ba",
+    "tests/network.vilox.ts#73f875ce734e329a151ae7b52e712da0"
+  ],
+  "readiness": [
+    "tests/readiness.vilox.ts#a84855954bec8b5f87c318a365f0d22a",
+    "tests/readiness.vilox.ts#f50fb1f89b3e8b9a744acf7d4b5ed124",
+    "tests/readiness.vilox.ts#ec4ba92cb5546cb597e4f4d30a568acc",
+    "tests/readiness.vilox.ts#8dc6ecce5c55084b7d243ed4439d0b8e"
+  ],
+  "flow": [
+    "tests/shop.vilox.ts#e5575ed10dfa9044c7d0c7e882968a2b"
+  ],
+  "lists": [
+    "tests/ui.vilox.ts#314875ef46d0c20bda532b290ab2cc9e",
+    "tests/ui.vilox.ts#3b83cd5a270b2bead1ef9eb06f462b44",
+    "tests/ui.vilox.ts#29190664052a9ad574d482138ab083b4",
+    "tests/ui.vilox.ts#3df1b8e75903ab5aa108add4d77db5af"
+  ],
+  "overlays": [
+    "tests/ui.vilox.ts#a675cd5393189b365c5310d50d1aea70",
+    "tests/ui.vilox.ts#5e6edce2b4628ba4318825e6ba1e8deb",
+    "tests/ui.vilox.ts#19eb4a9721043a9d5a44369827356eca"
+  ],
+  "selectors": [
+    "tests/ui.vilox.ts#ab4030a17c561281cdf5ee60515d79f1"
+  ],
+  "gestures": [
+    "tests/ui.vilox.ts#e69585cd79edb3580bdc42c3d4d10b23",
+    "tests/ui.vilox.ts#32011d5099495e16e784c1a2a4506530",
+    "tests/ui.vilox.ts#ef0bda66c1c11c30e94543167fd75bc8"
+  ],
+  "keyboard": [
+    "tests/ui.vilox.ts#4740479aa827025cf58b93728121e807"
+  ],
+  "async": [
+    "tests/ui.vilox.ts#2e68d8ec48c5ffe2d04b3c162972887b"
+  ]
+}
