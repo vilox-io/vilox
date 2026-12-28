@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "65bcc9e3054b209e8c1627c17cfd88320de5bcfca36bd518039e86405b11018c"
+const SchemaHash = "67f3fcdf8256d8debf12dc5c55b7bf0558b8524e1c91f47ffe97365860634802"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -973,8 +973,9 @@ type CaptureOwner struct {
 	CanStop     bool   `json:"canStop"`
 }
 type CaseCheck struct {
-	Ok     bool        `json:"ok"`
-	Errors []CaseError `json:"errors"`
+	UsesVision bool        `json:"usesVision,omitempty,omitzero"`
+	Ok         bool        `json:"ok"`
+	Errors     []CaseError `json:"errors"`
 }
 type CaseDraftBase struct {
 	CaseID   string `json:"caseId"`
@@ -2859,7 +2860,7 @@ var Methods = map[string]MethodInfo{
 	"mock.save":              {"network.manual", true, false, "required", "mock save", "vilox_mock", "network", "Save a mock rule.", "rpc", false},
 	"mock.delete":            {"network.manual", true, false, "required", "mock delete", "vilox_mock", "network", "Delete a mock rule.", "rpc", true},
 	"mock.select":            {"network.manual", true, false, "required", "mock select", "vilox_mock", "network", "Select a response for a rule in the current scene.", "rpc", false},
-	"mock.scene":             {"network.manual", true, false, "required", "mock scene", "vilox_mock", "network", "Save, activate or delete a mock scene.", "rpc", false},
+	"mock.scene":             {"network.manual", true, false, "required", "mock scene", "vilox_mock", "network", "Save, activate or delete a mock scene, or pause or resume the active scene by name and sceneId without changing its selections.", "rpc", false},
 	"mock.fromFlow":          {"network.manual", true, false, "required", "mock from-flow", "vilox_mock", "network", "Create a mock rule from a captured flow.", "rpc", false},
 	"env.get":                {"view", false, false, "required", "env get", "vilox_env", "view", "Read the current environment.", "rpc", false},
 	"env.set":                {"network.manual", true, false, "required", "env set", "vilox_env", "network", "Set a plugin environment or workspace upstream CA paths.", "rpc", false},

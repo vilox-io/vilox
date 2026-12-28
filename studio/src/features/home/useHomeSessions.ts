@@ -4,9 +4,9 @@ import { useStudio, type StudioController } from "../../StudioContext";
 import { homeSessionAdapter } from "./agentAdapter";
 import type { HomeSessionSummary } from "./session";
 
-export type SessionStatusTone = "active" | "waiting" | "done" | "failed";
+export type SessionStatusTone = "active" | "waiting" | "done" | "failed" | "cancelled";
 export type SessionListState = "idle" | "loading" | "ready" | "error";
-export type SessionStatusFilter = "all" | "attention" | "waiting" | "active" | "done" | "failed";
+export type SessionStatusFilter = "all" | "attention" | SessionStatusTone;
 
 export const UNASSIGNED_DEVICE_FILTER = "__unassigned__";
 
@@ -24,37 +24,20 @@ export function homeSessionKey(session: Pick<HomeSessionListItem, "workspaceId" 
 }
 
 export function sessionStatusTone(session: HomeSessionSummary): SessionStatusTone {
-  if (session.pending || session.status === "waiting_user") return "waiting";
-  if (session.status === "failed" || session.status === "cancelled") return "failed";
-  if (session.status === "done") return "done";
+  if (session.status === "cancelled" || session.status === "failed" || session.status === "done") return session.status;
+  if (session.pending || session.waitingForInput || session.status === "waiting_user") return "waiting";
   return "active";
 }
 
-export function sessionNeedsAttention(session: HomeSessionSummary) {
-  return Boolean(session.pending) || session.status === "waiting_user" || session.status === "failed";
-}
-
-export function sessionListGroup(session: HomeSessionSummary): "attention" | "active" | "done" {
-  if (sessionNeedsAttention(session)) return "attention";
-  if (sessionStatusTone(session) === "active") return "active";
-  return "done";
+export function sessionListGroup(session: HomeSessionSummary) {
+  const tone = sessionStatusTone(session);
+  return tone === "waiting" || tone === "failed" ? "attention" : tone;
 }
 
 export function sessionMatchesStatus(session: HomeSessionSummary, filter: SessionStatusFilter) {
-  switch (filter) {
-    case "all":
-      return true;
-    case "attention":
-      return sessionNeedsAttention(session);
-    case "waiting":
-      return Boolean(session.pending) || session.status === "waiting_user";
-    case "active":
-      return sessionListGroup(session) === "active";
-    case "done":
-      return session.status === "done" || session.status === "cancelled";
-    case "failed":
-      return sessionStatusTone(session) === "failed";
-  }
+  if (filter === "all") return true;
+  if (filter === "attention") return sessionListGroup(session) === "attention";
+  return sessionStatusTone(session) === filter;
 }
 
 export const SESSION_STATUS_LABEL: Record<SessionStatusTone, string> = {
@@ -62,6 +45,7 @@ export const SESSION_STATUS_LABEL: Record<SessionStatusTone, string> = {
   waiting: "待确认",
   done: "已结束",
   failed: "失败",
+  cancelled: "已取消",
 };
 
 export function relativeTime(iso: string) {
@@ -233,7 +217,7 @@ function stringValue(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-function normalizeSessionList(value: unknown) {
+function normalizeSessionList(value: unknown, workspace: string) {
   if (!Array.isArray(value)) return [];
   const items: HomeSessionListItem[] = [];
   const seen = new Set<string>();
@@ -242,7 +226,7 @@ function normalizeSessionList(value: unknown) {
     const row = raw as Record<string, unknown>;
     const id = stringValue(row.id);
     const workspaceId = stringValue(row.workspaceId);
-    if (!id || !workspaceId) continue;
+    if (!id || workspaceId !== workspace) continue;
     const key = homeSessionKey({ id, workspaceId });
     if (seen.has(key)) continue;
     const target = row.target && typeof row.target === "object" && !Array.isArray(row.target)
@@ -263,6 +247,7 @@ function normalizeSessionList(value: unknown) {
     const deviceId = stringValue(target?.deviceId);
     if (deviceId) summary.deviceId = deviceId;
     if (stringValue(pending?.id)) summary.pending = true;
+    if (row.waitingForInput === true) summary.waitingForInput = true;
     seen.add(key);
     items.push(summary);
   }
@@ -287,7 +272,7 @@ function normalizeHistory(value: unknown, workspace: string) {
     const row = raw as Record<string, unknown>;
     const id = stringValue(row.sessionId);
     const workspaceId = stringValue(row.workspaceId) || workspace;
-    if (!id || !workspaceId) continue;
+    if (!id || workspaceId !== workspace) continue;
     const key = homeSessionKey({ id, workspaceId });
     if (seen.has(key)) continue;
     const match: HistoryMatch = {
@@ -340,7 +325,7 @@ function deviceDisplayLabel(device: { deviceId?: string; name?: string; platform
 
 export function useHomeSessions(): HomeSessionsController {
   const studio = useStudio();
-  const { online, workspace, workspaces, devices, subscribeEngineEvents } = studio;
+  const { online, workspace, devices, subscribeEngineEvents } = studio;
   const [state, setState] = useState(() => createSessionState(studio));
   const {
     adapter,
@@ -402,7 +387,7 @@ export function useHomeSessions(): HomeSessionsController {
   }, [adapter]);
 
   useEffect(() => {
-    if (!adapter.available || !online) {
+    if (!workspace || !online) {
       update({
         sessions: [],
         listState: "idle",
@@ -442,7 +427,7 @@ export function useHomeSessions(): HomeSessionsController {
       try {
         const value = await call("agent.list", workspace, { summary: true, archived: showArchived });
         if (!active) return;
-        const values = normalizeSessionList(value);
+        const values = normalizeSessionList(value, workspace);
         setState(previous => (
           previous.adapter === adapter
             ? {
@@ -479,9 +464,7 @@ export function useHomeSessions(): HomeSessionsController {
     void load();
     const unsubscribe = subscribeEngineEvents(event => {
       if (!event.kind?.startsWith("agent.session.")) return;
-      const owner = stringValue(event.workspaceId);
-      if (!owner) return;
-      if (workspaces.length && !workspaces.some(item => item.workspaceId === owner)) return;
+      if (event.workspaceId !== workspace) return;
       schedule();
     });
     return () => {
@@ -490,7 +473,7 @@ export function useHomeSessions(): HomeSessionsController {
       if (reload.current === target) reload.current = null;
       unsubscribe();
     };
-  }, [adapter, online, showArchived, workspaces, subscribeEngineEvents, update, updateWith]);
+  }, [adapter, online, showArchived, workspace, subscribeEngineEvents, update, updateWith]);
 
   useEffect(() => {
     if (!online || listState !== "ready" || !state.restoreCandidate || sessionId) return;
@@ -540,7 +523,7 @@ export function useHomeSessions(): HomeSessionsController {
   const searching = trimmedQuery.length > 0;
 
   useEffect(() => {
-    if (!searching || !adapter.available || !online || listState !== "ready") return;
+    if (!searching || !workspace || !online || listState !== "ready") return;
     let active = true;
     const timer = window.setTimeout(() => {
       if (!active) return;
@@ -572,7 +555,7 @@ export function useHomeSessions(): HomeSessionsController {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [trimmedQuery, searching, adapter, online, listState, listVersion, showArchived, updateWith]);
+  }, [trimmedQuery, searching, adapter, workspace, online, listState, listVersion, showArchived, updateWith]);
 
   const refreshList = useCallback(() => {
     const target = reload.current;
@@ -591,17 +574,14 @@ export function useHomeSessions(): HomeSessionsController {
         if (!listed) continue;
         if (match.snippet) snippets[key] = match.snippet;
         const summary: HomeSessionListItem = {
-          id: listed.id,
-          workspaceId: listed.workspaceId,
+          ...listed,
           title: match.title || listed.title || "未命名会话",
-          status: match.status || listed.status,
           updatedAt: match.updatedAt || listed.updatedAt,
         };
         const appName = listed.appName || match.appName;
         if (appName) summary.appName = appName;
         const deviceId = match.deviceId || listed.deviceId;
         if (deviceId) summary.deviceId = deviceId;
-        if (listed.pending) summary.pending = true;
         source.push(summary);
       }
     }
@@ -634,7 +614,7 @@ export function useHomeSessions(): HomeSessionsController {
   if (deviceFilter && deviceFilter !== UNASSIGNED_DEVICE_FILTER) addDevice(deviceFilter);
 
   let resultState: SessionListState;
-  if (!online || !adapter.available) {
+  if (!online || !workspace) {
     resultState = "idle";
   } else if (listState === "error" || (searching && searchState === "error")) {
     resultState = "error";

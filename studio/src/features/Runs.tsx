@@ -742,7 +742,9 @@ function ResultMatrix({
   deviceIds,
   devices,
   deviceStats,
-  selectedKey,
+  selectedCell,
+  selectedRef,
+  detailOpen,
   onSelect,
   onShowSource,
   onOpenDevice,
@@ -751,7 +753,9 @@ function ResultMatrix({
   deviceIds: string[];
   devices: readonly RunDeviceSnapshot[];
   deviceStats: RunGet["deviceStats"];
-  selectedKey: string;
+  selectedCell?: RunCell;
+  selectedRef: React.RefObject<HTMLButtonElement | null>;
+  detailOpen: boolean;
   onSelect: (cell: RunCell) => void;
   onShowSource: (path: string) => void;
   onOpenDevice: (deviceId: string) => void;
@@ -829,6 +833,7 @@ function ResultMatrix({
               <button
                 type="button"
                 className="s4-matrix-group-toggle"
+                ref={isCollapsed && group.rows.some(row => row.caseId === selectedCell?.caseId) ? selectedRef : undefined}
                 aria-expanded={!isCollapsed}
                 onClick={() => toggleGroup(group.path)}
               >
@@ -868,11 +873,14 @@ function ResultMatrix({
                       </div>
                     );
                   }
+                  const selected = cell === selectedCell;
                   return (
                     <div className="s4-matrix-unit" role="cell" key={deviceId}>
                       <button
                         type="button"
-                        className={"s4-matrix-cell is-" + cell.status + (selectedKey === cellKey(cell.caseId, cell.deviceId) ? " is-selected" : "")}
+                        ref={selected ? selectedRef : undefined}
+                        aria-expanded={selected && detailOpen}
+                        className={"s4-matrix-cell is-" + cell.status + (selected ? " is-selected" : "")}
                         onClick={() => onSelect(cell)}
                       >
                         <RunStatusBadge
@@ -1232,7 +1240,7 @@ function RunDetail({
     } else if (steps.some(step => step.index === requestedStep)) {
       if (requestedStepApplied.current !== requestedStep) {
         requestedStepApplied.current = requestedStep;
-        setSelectedStepIndex(requestedStep);
+        focusStep(requestedStep);
         return;
       }
     }
@@ -1282,6 +1290,7 @@ function RunDetail({
       <aside
         className={"s4-runs-detail s4-runs-pane" + (open ? " is-open" : "")}
         aria-label="结果详情"
+        inert={!open}
       >
       <div className="s4-pane-head">
         <span className="s4-pane-title">详情</span>
@@ -1591,6 +1600,7 @@ export default function RunsPage() {
   const selectedCellKey = selectionMatches ? selection.key : "";
   const selectedCellAttempt = selectionMatches ? selection.attempt : undefined;
   const [detailHidden, setDetailHidden] = useState(false);
+  const selectedCellRef = useRef<HTMLButtonElement>(null);
   const loadedKey = detailWorkspace && selectedRunId ? runScopeKey(detailWorkspace, selectedRunId) : "";
   const [loadedState, setLoadedState] = useState<{ key: string; value: RunGet } | null>(null);
   const loaded = loadedState?.key === loadedKey ? loadedState.value : null;
@@ -2672,7 +2682,9 @@ export default function RunsPage() {
                     deviceIds={matrix.deviceIds}
                     devices={deviceList}
                     deviceStats={applicableDeviceStats}
-                    selectedKey={selectedCellKey}
+                    selectedCell={selectedCell}
+                    selectedRef={selectedCellRef}
+                    detailOpen={!detailHidden}
                     onSelect={cell => {
                       const key = cellKey(cell.caseId, cell.deviceId);
                       if (cell.status === "running" && key !== selectedCellKey) {
@@ -2718,7 +2730,10 @@ export default function RunsPage() {
             onShowSource={showSource}
             onExportCell={() => void handleExport(selectedCellWithTitle)}
             exportDisabledReason={exportDisabledReason}
-            onClose={() => setDetailHidden(true)}
+            onClose={() => {
+              setDetailHidden(true);
+              selectedCellRef.current?.focus();
+            }}
             onOpenDevice={deviceId => navigate("devices", { workspaceId: detailWorkspace, deviceId })}
             open={!detailHidden}
           />

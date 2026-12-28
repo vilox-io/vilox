@@ -19,6 +19,7 @@ export interface OutlineStep {
 export interface OutlineDocument {
   title: string;
   platforms: string[];
+  usesVision?: boolean;
   editable: boolean;
   steps: OutlineStep[];
   bodyStart: number;
@@ -422,6 +423,19 @@ export function outlineSource(source: string, fileName = "case.vilox.ts"): Outli
       steps.push(stepOf(statement, sourceFile, bindings, checker));
     }
   }
+  const usesVision = body?.statements.some(statement => {
+    if (!ts.isExpressionStatement(statement) || !ts.isAwaitExpression(statement.expression)) return false;
+    const call = statement.expression.expression;
+    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
+    const receiver = call.expression.expression.getText(sourceFile);
+    return (receiver === bindings.agent && call.expression.name.text === "check") ||
+      (receiver === bindings.ui && call.expression.name.text === "ground");
+  });
+  // Only a fully understood linear test can rule out model calls. Helpers,
+  // hooks and dynamic steps may use the model outside this outline.
+  const knownSteps = editable && steps.every(step => step.operation !== "raw") &&
+    sourceFile.statements.every(statement => statement === test.parent ||
+      (ts.isImportDeclaration(statement) && propertyName(statement.moduleSpecifier) === "@vilox/test"));
   steps.forEach((step, index) => (step.index = index));
   const first = body?.statements[0];
   let indent = "  ";
@@ -450,6 +464,7 @@ export function outlineSource(source: string, fileName = "case.vilox.ts"): Outli
   })) : [];
   return {
     title,
+    usesVision: usesVision || knownSteps ? Boolean(usesVision) : undefined,
     platforms: stringOptions(options?.platforms),
     editable,
     steps,

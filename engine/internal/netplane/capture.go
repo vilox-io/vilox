@@ -339,21 +339,39 @@ func (n *Netplane) workspaceSceneState(ctx context.Context, workspace string) (*
 	}
 	n.capture.mu.Lock()
 	loaded := state.sceneLoaded
-	root := state.root
 	n.capture.mu.Unlock()
 	if !loaded {
-		if err := n.reloadWorkspaceScene(workspace, root); err != nil {
+		if err := n.reloadWorkspaceScene(workspace, state, nil); err != nil {
 			return nil, err
 		}
 	}
 	return state, nil
 }
 
-func (n *Netplane) reloadWorkspaceScene(workspace, root string) error {
-	// A watcher must not publish a scene it read before a rollback.
-	mockWriteMu.Lock()
-	defer mockWriteMu.Unlock()
-	rules, err := CompileScene(root)
+func (n *Netplane) reloadWorkspaceScene(workspace string, state *captureWorkspace, pending *mockLibraryState) error {
+	// All scene publishers share the lock with rule writers. An edit already
+	// owns it from the initial read through the final scene rename.
+	if pending == nil {
+		mockWriteMu.Lock()
+		defer mockWriteMu.Unlock()
+	}
+	n.capture.mu.Lock()
+	root := state.root
+	n.capture.mu.Unlock()
+	var rules []Rule
+	var err error
+	if pending == nil {
+		rules, err = CompileScene(root)
+	} else {
+		if pending.ScenesPath != filepath.Join(root, "mocks", mockScenesFileName) {
+			return errors.New("MOCK_SCENE_CHANGED")
+		}
+		scene, sceneErr := activeMockScene(&pending.Library)
+		if sceneErr != nil {
+			return sceneErr
+		}
+		rules, err = compileMockScene(context.Background(), pending.Library, scene)
+	}
 	if err != nil {
 		return err
 	}
@@ -364,9 +382,19 @@ func (n *Netplane) reloadWorkspaceScene(workspace, root string) error {
 	if err := n.prepareMacBypass(context.Background(), "", workspace, &compiled); err != nil {
 		return err
 	}
+	// Commit the complete scene file only after the new rules are ready.
+	if pending != nil {
+		if err := n.writeMockScenes(pending); err != nil {
+			// The proxy was prepared for the proposal. Return its exceptions
+			// to the still-active scene while retaining any later external changes.
+			if restoreErr := n.prepareMacBypass(context.Background(), "", workspace, nil); restoreErr != nil {
+				return errors.Join(err, restoreErr)
+			}
+			return err
+		}
+	}
 	n.capture.mu.Lock()
-	state := n.capture.workspaces[workspace]
-	if state != nil && state.root == root {
+	if n.capture.workspaces[workspace] == state && state.root == root {
 		state.sceneRules = compiled
 		state.sceneLoaded = true
 	}
@@ -1226,17 +1254,21 @@ func (capture *capturePlane) clearMockStates(deviceID string) {
 // rules are stored on that workspace's capture state, so concurrent endpoints
 // keep independent scene behavior.
 func (n *Netplane) ReloadScene(workspace string) error {
+	return n.reloadScene(workspace, nil)
+}
+
+func (n *Netplane) reloadScene(workspace string, pending *mockLibraryState) error {
 	if n == nil || n.capture == nil {
+		if pending != nil {
+			return n.writeMockScenes(pending)
+		}
 		return nil
 	}
 	state, err := n.captureWorkspaceState(context.Background(), workspace)
 	if err != nil {
 		return err
 	}
-	n.capture.mu.Lock()
-	root := state.root
-	n.capture.mu.Unlock()
-	return n.reloadWorkspaceScene(workspace, root)
+	return n.reloadWorkspaceScene(workspace, state, pending)
 }
 
 func (n *Netplane) CaptureCAForDevice(ctx context.Context, device *contracts.Device) (map[string]any, error) {

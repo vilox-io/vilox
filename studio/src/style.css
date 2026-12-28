@@ -787,7 +787,8 @@ summary:hover{
 .sidebar-session-dot--waiting{
   background: var(--warn);
 }
-.sidebar-session-dot--done{
+.sidebar-session-dot--done,
+.sidebar-session-dot--cancelled{
   background: var(--text-weak);
 }
 .sidebar-session-dot--failed{

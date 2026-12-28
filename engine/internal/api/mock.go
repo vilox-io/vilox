@@ -45,11 +45,14 @@ func (s *Server) mockOperation(ctx context.Context, workspace string, method str
 		return s.Net.SelectMockResponse(ctx, workspace, str(params, "ruleId"), responseID)
 	case "mock.scene":
 		name := str(params, "name")
-		switch str(params, "action") {
+		action := str(params, "action")
+		switch action {
 		case "save":
 			return s.Net.SaveMockScene(ctx, workspace, name)
 		case "activate":
 			return s.Net.ActivateMockScene(ctx, workspace, name)
+		case "pause", "resume":
+			return s.Net.SetMockScenePaused(ctx, workspace, name, str(params, "sceneId"), action == "pause")
 		case "delete":
 			return s.Net.DeleteMockScene(ctx, workspace, name)
 		default:

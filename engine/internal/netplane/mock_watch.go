@@ -186,7 +186,7 @@ func (n *Netplane) releaseMockWorkspace(workspace string) {
 func (n *Netplane) resetMockHits(workspace string, library contracts.MockLibrary) {
 	hits := map[string]*atomic.Int64{}
 	scene, err := activeMockScene(&library)
-	if err == nil {
+	if err == nil && !scene.Paused {
 		for ruleID, raw := range scene.Selections {
 			if raw == nil {
 				continue

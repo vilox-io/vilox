@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -8,6 +9,7 @@ import {
 import { Search, Settings2 } from "lucide-react";
 
 export interface MenuItem {
+  id?: string;
   label: ReactNode;
   onSelect: () => void;
   keywords?: string;
@@ -42,7 +44,7 @@ function textOf(node: ReactNode): string {
 
 export function Menu({ trigger, items, ariaLabel = "更多操作", search, onOpen }: MenuProps) {
   const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const [activeKey, setActiveKey] = useState<string | number>();
   const [query, setQuery] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -50,26 +52,25 @@ export function Menu({ trigger, items, ariaLabel = "更多操作", search, onOpe
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const manageRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const needle = query.trim().toLowerCase();
-  const indexed = items.map((item, index) => ({ item, index }));
+  const indexed = items.map((item, index) => ({ item, index, key: item.id ?? index }));
   const visible = search && needle
     ? indexed.filter(({ item }) => (item.keywords ?? textOf(item.label)).toLowerCase().includes(needle))
     : indexed;
   const enabled = visible.filter(({ item }) => !item.disabledReason);
 
-  function firstEnabled() {
-    return enabled[0]?.index ?? 0;
-  }
+  const active = enabled.find(row => row.key === activeKey);
+  const activeIndex = (active ?? enabled[0])?.index ?? -1;
 
-  function openMenu(index = firstEnabled()) {
+  function openMenu() {
     onOpen?.();
-    setActiveIndex(Math.max(index, 0));
+    setActiveKey(enabled[0]?.key);
     setOpen(true);
   }
 
   function closeMenu(restoreFocus = false) {
     setOpen(false);
     setQuery("");
-    if (restoreFocus) requestAnimationFrame(() => triggerRef.current?.focus());
+    if (restoreFocus) triggerRef.current?.focus();
   }
 
   function choose(index: number) {
@@ -116,47 +117,39 @@ export function Menu({ trigger, items, ariaLabel = "更多操作", search, onOpe
       else position = enabled.length - 1;
       next = visibleIndexes[position];
     }
-    setActiveIndex(next);
     itemRefs.current[next]?.focus();
   }
 
-  useEffect(() => {
-    if (!open) setQuery("");
+  useLayoutEffect(() => {
+    if (!open) return;
+    const target = searchRef.current ?? itemRefs.current[activeIndex] ?? triggerRef.current;
+    target?.focus();
   }, [open]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
-    if (!enabled.some(({ index }) => index === activeIndex)) {
-      setActiveIndex(enabled[0]?.index ?? -1);
+    if (!active) setActiveKey(enabled[0]?.key);
+    const focused = document.activeElement;
+    if (focused === document.body || focused?.matches(":disabled")) {
+      const item = itemRefs.current[activeIndex];
+      const target = (active && item) || searchRef.current || item || triggerRef.current;
+      target?.focus();
     }
-  }, [open, query, items]);
+  }, [open, items, query, search]);
 
   useEffect(() => {
     if (!open) return;
     function pointerdown(event: PointerEvent) {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    }
-    function keydown(event: globalThis.KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-      requestAnimationFrame(() => triggerRef.current?.focus());
+      if (!root.current?.contains(event.target as Node)) closeMenu();
     }
     document.addEventListener("pointerdown", pointerdown);
-    document.addEventListener("keydown", keydown);
-    const frame = requestAnimationFrame(() => {
-      if (search) searchRef.current?.focus();
-      else itemRefs.current[activeIndex]?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      document.removeEventListener("pointerdown", pointerdown);
-      document.removeEventListener("keydown", keydown);
-    };
-  }, [open, activeIndex]);
+    return () => document.removeEventListener("pointerdown", pointerdown);
+  }, [open]);
 
   return (
-    <div className="ui-menu" ref={root}>
+    <div className="ui-menu" ref={root} onBlur={event => {
+      if (open && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) closeMenu();
+    }}>
       <button
         ref={triggerRef}
         type="button"
@@ -169,7 +162,8 @@ export function Menu({ trigger, items, ariaLabel = "更多操作", search, onOpe
           if (event.key === "ArrowDown") {
             event.preventDefault();
             openMenu();
-          } else if (event.key === "Escape") {
+          } else if (open && event.key === "Escape") {
+            event.preventDefault();
             closeMenu();
           }
         }}
@@ -196,8 +190,8 @@ export function Menu({ trigger, items, ariaLabel = "更多操作", search, onOpe
           {search && !visible.length && (
             <div className="ui-menu-empty">{search.emptyLabel}</div>
           )}
-          {visible.map(({ item, index }) => (
-            <div className={["ui-menu-row", item.className ?? ""].filter(Boolean).join(" ")} key={index}>
+          {visible.map(({ item, index, key }) => (
+            <div className={["ui-menu-row", item.className ?? ""].filter(Boolean).join(" ")} key={typeof key === "string" ? `item:${key}` : key}>
               <button
                 ref={element => { itemRefs.current[index] = element; }}
                 type="button"
@@ -211,7 +205,7 @@ export function Menu({ trigger, items, ariaLabel = "更多操作", search, onOpe
                 disabled={Boolean(item.disabledReason)}
                 title={item.disabledReason}
                 onClick={() => choose(index)}
-                onFocus={() => setActiveIndex(index)}
+                onFocus={() => setActiveKey(key)}
                 onKeyDown={event => {
                   if (event.key !== "ArrowRight" || !item.manage) return;
                   event.preventDefault();
@@ -225,6 +219,7 @@ export function Menu({ trigger, items, ariaLabel = "更多操作", search, onOpe
                   ref={element => { manageRefs.current[index] = element; }}
                   type="button"
                   className="ui-menu-manage"
+                  onFocus={() => setActiveKey(key)}
                   aria-label={item.manageLabel ?? "管理"}
                   title={item.manageLabel ?? "管理"}
                   disabled={Boolean(item.disabledReason)}

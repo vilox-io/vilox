@@ -632,17 +632,18 @@ export function ExplorationDraftPreview({
   ariaLabel?: string;
   height?: number;
 }) {
+  const edited = source !== draft.source;
   const includesVision = draft.provenance.checks.some(check => check.condition === "visual");
   return (
     <>
       <div className="case-plan-head">
         <strong>动作草稿预览</strong>
         <Badge tone="muted">未验证</Badge>
-        {includesVision && <Badge tone="info">含视觉审查</Badge>}
-        <span className="case-muted-line">{draft.checkCount} 项显式检查</span>
+        {includesVision && <Badge tone="info">{edited ? "原稿含视觉审查" : "含视觉审查"}</Badge>}
+        <span className="case-muted-line">{edited && "原稿 "}{draft.checkCount} 项显式检查</span>
       </div>
-      <p className={includesVision ? "case-muted-line" : "case-warning-text"}>
-        {includesVision
+      <p className={edited || includesVision ? "case-muted-line" : "case-warning-text"}>
+        {edited ? "源码已编辑。下方来源对应生成时的动作和检查。" : includesVision
           ? "草稿尚未验证。视觉检查由模型审阅当前画面，结果可能通过、失败或未验证；其余检查仍按各自断言判定。"
           : "草稿尚未回放验证，检查预期仅来自上方设置。"}
       </p>

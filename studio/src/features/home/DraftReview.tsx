@@ -62,7 +62,11 @@ function parseCaseCheck(raw: unknown): CaseCheck {
       message: item.message,
     });
   }
-  return { ok: value.ok, errors };
+  return {
+    ok: value.ok,
+    errors,
+    usesVision: typeof value.usesVision === "boolean" ? value.usesVision : undefined,
+  };
 }
 
 async function inspectSavedCase(workspace: string, path: string) {
@@ -296,64 +300,29 @@ export function DraftReview({
     }
   }
 
-  async function qualifyCase() {
+  async function startVerification(vision: boolean) {
     if (!workspace || !studio.online || !savedPath || !check?.ok || !selectedDevices.length ||
         saving || checking || qualifying) return;
-    const target = savedPath;
-    const devices = [...selectedDevices];
     const context = contextRef.current;
     const visit = ++actionVisit.current;
     setQualifying(true);
     setError("");
     try {
-      const result = await call("case.qualify", workspace, { path: target, deviceIds: devices });
+      const result = vision
+        ? await call("run.start", workspace, {
+          cases: [savedPath], deviceIds: selectedDevices, kind: "run", requireDevicesIdle: true,
+        })
+        : await caseApi.qualify(workspace, savedPath, selectedDevices);
       if (context !== contextRef.current || visit !== actionVisit.current) return;
-      const runId = result && typeof result === "object" &&
-        typeof (result as Record<string, unknown>).runId === "string"
-        ? ((result as Record<string, unknown>).runId as string).trim()
-        : "";
+      const runId = typeof result?.runId === "string" ? result.runId.trim() : "";
       if (!runId) throw new Error("验证运行 ID 无效");
-      toast("验证已开始", "ok");
+      toast(vision ? "运行已开始" : "验证已开始", "ok");
       if (studio.workspace === workspace) void studio.refreshRuns();
       studio.navigate("runs", { workspaceId: workspace, runId });
       onClose();
     } catch (cause) {
       if (context !== contextRef.current || visit !== actionVisit.current) return;
-      setError(messageOf(cause, "启动验证失败"));
-    } finally {
-      if (context === contextRef.current && visit === actionVisit.current) setQualifying(false);
-    }
-  }
-
-  async function startVisualReview() {
-    if (!workspace || !studio.online || !savedPath || !check?.ok || !selectedDevices.length ||
-        saving || checking || qualifying) return;
-    const target = savedPath;
-    const devices = [...selectedDevices];
-    const context = contextRef.current;
-    const visit = ++actionVisit.current;
-    setQualifying(true);
-    setError("");
-    try {
-      const result = await call("run.start", workspace, {
-        cases: [target],
-        deviceIds: devices,
-        kind: "run",
-        requireDevicesIdle: true,
-      });
-      if (context !== contextRef.current || visit !== actionVisit.current) return;
-      const runId = result && typeof result === "object" &&
-        typeof (result as Record<string, unknown>).runId === "string"
-        ? ((result as Record<string, unknown>).runId as string).trim()
-        : "";
-      if (!runId) throw new Error("验证运行 ID 无效");
-      toast("运行已开始", "ok");
-      if (studio.workspace === workspace) void studio.refreshRuns();
-      studio.navigate("runs", { workspaceId: workspace, runId });
-      onClose();
-    } catch (cause) {
-      if (context !== contextRef.current || visit !== actionVisit.current) return;
-      setError(messageOf(cause, "启动视觉审查失败"));
+      setError(messageOf(cause, vision ? "启动视觉审查失败" : "启动验证失败"));
     } finally {
       if (context === contextRef.current && visit === actionVisit.current) setQualifying(false);
     }
@@ -361,8 +330,9 @@ export function DraftReview({
 
   const busy = saving || checking || qualifying;
   const pathIssue = casePathError(path);
-  const includesVision = explorationDraftUsesVision(explorationDraft.preview) ||
-    explorationChecks.draftChecks.some(item => item.condition === "visual");
+  const preview = explorationDraft.preview;
+  const includesVision = check?.usesVision ??
+    (source === preview?.source ? explorationDraftUsesVision(preview) : undefined);
   const launchFixtureIssue = session?.hasLaunch ? launchFixtureError(launchFixture) : "";
   const localStepIssue = explorationChecks.localStepIssue;
   const draftDisabledReason = !studio.online
@@ -393,6 +363,18 @@ export function DraftReview({
       ? "先选择至少一台设备"
       : undefined;
 
+  function verificationButton(vision: boolean) {
+    return (
+      <Button
+        variant={includesVision === undefined ? "secondary" : "primary"}
+        icon={<ShieldCheck size={16} strokeWidth={1.75} />}
+        disabled={!studio.online || !selectedDevices.length || busy}
+        disabledReason={qualifyDisabledReason}
+        onClick={() => void startVerification(vision)}
+      >{qualifying ? "启动中…" : vision ? "运行并审查视觉" : "验证并查看运行"}</Button>
+    );
+  }
+
   return (
     <Drawer
       open
@@ -405,13 +387,10 @@ export function DraftReview({
           <Button variant="secondary" onClick={onClose}>{savedPath ? "关闭" : "取消"}</Button>
           {savedPath ? (
             check?.ok ? (
-              <Button
-                variant="primary"
-                icon={<ShieldCheck size={16} strokeWidth={1.75} />}
-                disabled={!studio.online || !selectedDevices.length || busy}
-                disabledReason={qualifyDisabledReason}
-                onClick={() => void (includesVision ? startVisualReview() : qualifyCase())}
-              >{qualifying ? "启动中…" : includesVision ? "运行并审查视觉" : "验证并查看运行"}</Button>
+              <>
+                {includesVision !== false && verificationButton(true)}
+                {includesVision !== true && verificationButton(false)}
+              </>
             ) : (
               <Button
                 variant="primary"
@@ -556,17 +535,25 @@ export function DraftReview({
                 )}
                 {check?.ok && savedPath && (
                   <section style={{ display: "grid", gap: 12, paddingTop: 16, borderTop: "1px solid var(--border)" }}>
-                    <div className="case-plan-head">
-                      <strong>{includesVision ? "运行并执行视觉审查" : "在设备上验证"}</strong>
-                      <span className="case-muted-line">
-                        {includesVision ? "普通运行 · 每台设备一次" : "每台设备连跑两次"}
-                      </span>
-                    </div>
-                    <p className="case-muted-line">
-                      {includesVision
-                        ? "此草稿包含显式视觉检查。模型会审阅运行时的当前画面；模型不可用或证据不足时该项保持未验证，其余确定性断言独立判定。"
-                        : "验证会重置状态后连续运行两次，最近一次验证全部通过才算已验证。"}
-                    </p>
+                    {includesVision === undefined ? (
+                      <p className="case-muted-line">
+                        无法确定已保存的用例是否需要模型。含视觉审查或模型定位时，选择「运行并审查视觉」，每台设备运行一次，不计入验证资格。纯确定性用例选择「验证并查看运行」，每台设备连跑两次。
+                      </p>
+                    ) : (
+                      <>
+                        <div className="case-plan-head">
+                          <strong>{includesVision ? "运行并执行视觉审查" : "在设备上验证"}</strong>
+                          <span className="case-muted-line">
+                            {includesVision ? "普通运行 · 每台设备一次" : "每台设备连跑两次"}
+                          </span>
+                        </div>
+                        <p className="case-muted-line">
+                          {includesVision
+                            ? "此用例需要模型参与，普通运行不计入验证资格。模型不可用或证据不足时，视觉审查保持未验证。"
+                            : "验证会重置状态后连续运行两次，最近一次验证全部通过才算已验证。"}
+                        </p>
+                      </>
+                    )}
                     {studio.devicesStatus === "loading" && !studio.devices.length
                       ? <Skeleton lines={3} />
                       : (

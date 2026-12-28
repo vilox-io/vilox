@@ -189,6 +189,11 @@ func (s *Service) put(ctx context.Context, session *Session, event string, data 
 			}
 		}
 	}
+	// Only a parked observation waits for another instruction. A message,
+	// step, local input or cancellation leaves it on the next status write.
+	if session.Status != StatusObserving {
+		session.WaitingForInput = false
+	}
 	clampSession(session)
 	copyValue := *session
 	revision := session.Revision

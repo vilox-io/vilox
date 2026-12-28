@@ -1266,6 +1266,125 @@ button.ui-list-row:disabled {
 .ui-stat .ui-stat-value--info { color: var(--accent); }
 .ui-stat .ui-stat-value--muted { color: var(--text-muted); }
 
+/* CodeMirror shell */
+
+.ui-code-editor{
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface-2);
+}
+
+.ui-code-editor.is-readonly{
+  background: var(--surface-2);
+}
+
+.ui-code-editor .cm-json-property{ color: var(--cm-json-property); }
+.ui-code-editor .cm-json-string{ color: var(--cm-json-string); }
+.ui-code-editor .cm-json-number{ color: var(--cm-json-number); }
+.ui-code-editor .cm-json-atom{ color: var(--cm-json-atom); }
+.ui-code-editor .cm-json-punctuation{ color: var(--cm-json-punctuation); }
+.ui-code-editor .cm-json-invalid{ color: var(--cm-json-invalid); }
+
+.code-editor-tools{
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 28px;
+  height: 28px;
+  padding: 0 5px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.code-editor-tool{
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.code-editor-tool:hover,
+  .code-editor-tool.is-active{
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.code-editor-fold{
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-weak);
+  font-size: 10px;
+}
+
+.code-editor-fold select{
+  height: 20px;
+  padding: 0 16px 0 3px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 9.5px;
+}
+
+.code-editor-spacer{
+  flex: 1;
+}
+
+.code-editor-mode{
+  color: var(--text-weak);
+  font-size: 9px;
+}
+
+.code-editor-search{
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 30px;
+  height: 30px;
+  padding: 0 5px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.code-editor-search input{
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 10.5px;
+}
+
+.code-editor-count{
+  min-width: 58px;
+  color: var(--text-weak);
+  font: 9.5px var(--font-mono);
+  text-align: right;
+}
+
+.code-editor-host{
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.code-editor-host .cm-searchMatch{
+  border-radius: 2px;
+  background: rgba(245, 165, 36, 0.3);
+}
+
 .ui-toaster {
   position: fixed;
   right: 20px;
