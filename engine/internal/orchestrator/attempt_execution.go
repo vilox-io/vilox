@@ -117,10 +117,9 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		o: o, runID: job.Run.ID(), casePath: job.CasePath, workspaceID: workspace.WorkspaceID,
 		cell: job.Cell, definition: job.Definition, test: job.Test, device: job.Device,
 		provider: job.Provider, workspace: workspace, appID: appID, appErr: appErr,
-		inputsRoot:    inputsRoot,
-		appPath:       job.Run.Plan().App.Path,
-		ensureCapture: job.EnsureCapture,
-		attemptID:     attemptID, observations: map[string]contracts.Observation{}, failures: map[int]attemptFailure{},
+		inputsRoot: inputsRoot,
+		appPath:    job.Run.Plan().App.Path,
+		attemptID:  attemptID, observations: map[string]contracts.Observation{}, failures: map[int]attemptFailure{},
 		recordings: map[string]*networkRecordingState{},
 	}
 	if err := job.Cell.BeginExecution(cellApp(job.Definition, job.Device, job.CaseAppID, appID)); err != nil {
@@ -186,15 +185,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		return nil
 	}
 	if o.Net != nil {
-		if o.Net.DeviceProxy(c.device.DeviceID) != "" {
-			if caReason := c.checkCaptureCA(ctx); caReason != "" {
-				reason = caReason
-				return nil
-			}
-		}
-		c.rules = job.Capture.rules
-		c.flowStartSeq, err = o.Net.BeginCaptureAttempt(ctx, c.workspaceID, c.device, c.attemptID, job.Capture.route, c.archiveFlow)
-		if err != nil {
+		if err := c.configureCapture(ctx, job); err != nil {
 			reason = operationFailure(err)
 			return nil
 		}
@@ -451,6 +442,41 @@ func operationFailure(err error) string {
 	return code
 }
 
+// The batch owns the endpoint. An optional UI cell has no route of its
+// own until a network operation asks for one. The borrowed proxy therefore
+// passes through its traffic even if another cell started capture earlier.
+func (c *cellRun) configureCapture(ctx context.Context, job CellJob) error {
+	c.rules = job.Capture.rules
+	net := c.o.Net
+	open := sync.OnceValue(func() error {
+		if job.Capture.route.RequiresDeviceCA() {
+			if reason := c.checkCaptureCA(ctx); reason != "" {
+				return errors.New(reason)
+			}
+		}
+		seq, err := net.BeginCaptureAttempt(ctx, c.workspaceID, c.device, c.attemptID, job.Capture.route, c.archiveFlow)
+		c.mu.Lock()
+		c.flowStartSeq = seq
+		c.mu.Unlock()
+		return err
+	})
+	if job.EnsureCapture == nil {
+		// The recording prefix has its own explicitly acquired proxy.
+		return open()
+	}
+	c.ensureCapture = func(stepCtx context.Context) (string, error) {
+		proxy, err := job.EnsureCapture(stepCtx)
+		if err != nil {
+			return "", err
+		}
+		return proxy, open()
+	}
+	if job.Capture.required || net.ManualCaptureActive(c.device.DeviceID) {
+		return open()
+	}
+	return nil
+}
+
 // Concurrent lazy network operations share the same per-attempt CA check.
 func (c *cellRun) checkCaptureCA(ctx context.Context) string {
 	c.caMu.Lock()
@@ -459,6 +485,9 @@ func (c *cellRun) checkCaptureCA(ctx context.Context) string {
 		return ""
 	}
 	ca := c.o.Net.CAReadiness(ctx, c.device)
+	if strings.HasPrefix(ca.Basis, "HOST_CA_UNAVAILABLE:") {
+		return ca.Basis
+	}
 	if ca.Status != "needs_setup" {
 		c.caChecked = true
 		return ""

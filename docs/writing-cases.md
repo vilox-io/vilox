@@ -65,7 +65,7 @@ app: {
 - `test.each(rows)`：按行展开参数化用例，标题里的 `$name` 会被行值替换，行值同时出现在 `ctx.row`。
 - `beforeEach(fn)` / `afterEach(fn)`：当前文件的每条用例前后执行。也可以写成 `test.beforeEach` / `test.afterEach`。
 - 常用 `options`：`timeoutMs`（毫秒）、`platforms`（`['android','ios','harmony']` 子集）、`runtimeKinds`（`['physical','simulator']` 子集）、`requires`（说明检查来源，其中 `network` 会触发设备批次的代理准备）、`network`（本格网络范围与变量）。
-- 只操作本地 UI、无需通过代理访问工作区后端的用例，可设置 `network: { proxyOptional: true }`。只有同一设备整批用例都允许跳过代理，且没有已开启的抓包、场景 Mock 或明确的网络需求时，Engine 才跳过工作区代理准备。需要采集启动请求的用例应保留默认行为。
+- 只操作本地 UI 时可声明 `network: { proxyOptional: true }`。与抓包用例同批时，Engine 为这类用例透传流量。已有手动抓包、启用的场景规则、明确声明的网络需求仍按相应配置执行。动态 Mock 或采集从调用时开始。需要采集启动请求的用例应保留默认行为。
 - 从探索会话生成动作草稿时，Studio 的「仅操作本地界面」选项对应同一设置：勾选后草稿请求带上 `network.proxyOptional`，生成的用例同样声明 `network: { proxyOptional: true }`。
 
 `timeoutMs` 未显式给出时，继承 `vilox.config.ts` 里 `run.timeouts.test`（`"30s"` 这类写法，`duration()` 支持 `ms`/`s`/`m`）；断言预算来自 `run.timeouts.assertion`。
@@ -143,6 +143,7 @@ const match = await ctx.ui.locateImage(template, { screenshot: image });
 // Locator
 await expect(locator, 'obligation-id').toBeVisible();
 await expect(locator, 'id').toHaveText('Welcome, 小明');
+await expect(await locator.inputValue(), 'readback').toEqual('小明');
 await expect(locator, 'id').toBeChecked();
 await expect(locator, 'id').not.toBeChecked();
 
@@ -260,8 +261,8 @@ await ctx.agent.check(
 ```
 
 - 使用当前平台的专属图片（例如 `cart.ios.png`）时，该文件优先。传入 `referenceScope: 'platform'` 要求必须有专属图片。参考图随用例包发布，普通运行读取启动时冻结的图片。
-- 本地创作时，在新建运行中选定一台参考设备，或给 `run.start` 传 `referenceDeviceId`。目标条件独立成立时可以创建缺失图。首图建立的结果记作未验证，下轮再对比。对无法从当前画面独立验证的样式，传 `requireExisting: true`。安装的团队用例缺图时先核对包内容。
-- 参考图比对由 vision 观察两张图片，decide 根据观察事实和业务要求逐项裁决。参考描述仅在同一次运行、相同图片和同一提取条件下共享。模型不可用、证据不完整或存在受保护输入时保留未验证。
+- 用例作者负责把所需的 PNG 和清单随用例一起提交。迁移时可通过 CLI 或 MCP 指定 `referenceDeviceId`，在一台适用设备上对可独立验证的业务条件取图。首张图建立后记录为未验证，后续运行才会对比。需要独立样图的检查写 `requireExisting: true`。普通运行按包读取图片，缺图时检查版本并联系作者。
+- 参考图比对由 vision 分别观察两张原图，decide 根据观察事实和业务要求逐项裁决。单张原图限 4 MiB。相同参考图、提取条件和模型可在同一次运行内共享描述。模型不可用、证据不完整或存在受保护输入时保留未验证。
 - 运行统计里的 `aiTiming.requests` 记录审查次数。单次参考图审查通常调用两次视觉模型和一次决策模型，同一运行中复用参考描述时省去一次视觉调用。展开步骤的“原运行”可查看各次调用的模型、耗时和服务商提供的 Token 数。
 - 通过运行详情复核历史步骤。`run.review` 需要当前步骤的 runId、cellId、attempt、step 和明确预期。可以选择原归档参考、另一步骤或单图复核。勾选原图联合复核直接交给视觉模型。`run.reviews` 可按步骤查看独立结果。
 - 更新参考图只修改本地用例包。发布前在用例发布预览里核对图片、清单和脚本。其他成员在扩展里检查更新。用例执行需要可用的工作区模型绑定。
@@ -357,7 +358,7 @@ AI 宿主（Codex、Pi 等）或脚本按同一套 Engine 接口完成"找、写
 4. **预检**：`vilox run preflight` 与 `run.start` 传同一组
    `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`，返回的 `checks` 里
    `level=blocked` 表示 App 未解析、缺图等阻塞。设备未准备、忙碌或动态检查无法确认时，查看对应格的 `readiness` 与 `reasons`。
-   仅调试就绪项时同时采用 `ready.cases`、`ready.deviceIds`、`ready.cells`，移除建图设备。空选择直接结束。
+   仅调试就绪项时同时采用 `ready.cases`、`ready.deviceIds`、`ready.cells`。空选择直接结束。
 5. **执行**：`vilox run start --cases '["cases/x.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait`；
    无 `--wait` 时用返回的 `runId` 轮询 `vilox run get`。稳定性验证用
    `vilox case qualify --path ... --device-ids '["DEVICE_ID"]'`（固定 `repeat=2`，

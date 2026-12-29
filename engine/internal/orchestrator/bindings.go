@@ -63,6 +63,11 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 	}
 	bound.Plugins = plugins
 	bound.Resources = resourcesBound
+	sortRunBindings(bound)
+	return bound, nil
+}
+
+func sortRunBindings(bound contracts.RunBindings) {
 	sort.Slice(bound.Plugins, func(i, j int) bool {
 		return workspaceEntryKey(bound.Plugins[i]) < workspaceEntryKey(bound.Plugins[j])
 	})
@@ -75,7 +80,6 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 	sort.Slice(bound.Cases, func(i, j int) bool {
 		return workspaceEntryKey(bound.Cases[i]) < workspaceEntryKey(bound.Cases[j])
 	})
-	return bound, nil
 }
 
 // Expand the local dependency graph identically for preflight and dispatch.

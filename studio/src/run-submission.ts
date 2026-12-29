@@ -315,9 +315,9 @@ export async function getRun(workspace: string, runId: string) {
   return value;
 }
 
-async function startRun(
+export async function startRun(
   workspace: string,
-  params: { cases: string[]; deviceIds: string[]; kind?: RunKind; repeat?: number; order?: "sequential" | "random"; seed?: number; scene?: string; cells?: RunCellRef[]; referenceDeviceId?: string; appId?: string; project?: string; app?: GeneratedRunApp; requireDevicesIdle?: boolean },
+  params: { cases: string[]; deviceIds: string[]; kind?: RunKind; repeat?: number; order?: "sequential" | "random"; seed?: number; scene?: string; cells?: RunCellRef[]; appId?: string; project?: string; app?: GeneratedRunApp; requireDevicesIdle?: boolean },
 ) {
   const value = await rpc<{ runId: string }>("run.start", workspace, params);
   if (!value?.runId) throw new Error("运行未返回 runId");
@@ -326,7 +326,7 @@ async function startRun(
 
 export async function preflightRun(
   workspace: string,
-  params: { cases: string[]; deviceIds: string[]; appId?: string; repeat?: number; project?: string; scene?: string; cells?: RunCellRef[]; referenceDeviceId?: string; app?: GeneratedRunApp },
+  params: { cases: string[]; deviceIds: string[]; appId?: string; repeat?: number; project?: string; scene?: string; cells?: RunCellRef[]; app?: GeneratedRunApp },
 ) {
   const value = await rpc<RunPreflight>("run.preflight", workspace, params);
   if (!value || !Array.isArray(value.checks) || !Array.isArray(value.readiness)

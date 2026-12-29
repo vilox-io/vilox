@@ -83,13 +83,17 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	after, e := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
-	if e != nil {
-		after, _ = strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	cursor := r.Header.Get("Last-Event-ID")
+	if cursor == "" {
+		cursor = r.URL.Query().Get("after")
 	}
-	if after < 0 {
-		http.Error(w, "invalid event sequence", 400)
-		return
+	after := int64(-1)
+	if cursor != "" {
+		after, err = strconv.ParseInt(cursor, 10, 64)
+		if err != nil || after < 0 {
+			http.Error(w, "invalid event sequence", http.StatusBadRequest)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
@@ -102,8 +106,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		if !permitted() {
 			return
 		}
-		events, e := s.Store.Events(r.Context(), after, workspace, 100)
-		if e != nil {
+		events, scanned, err := s.Store.Events(r.Context(), after, workspace, 100)
+		if err != nil {
 			return
 		}
 		for _, event := range events {
@@ -112,8 +116,13 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			}
 			b, _ := json.Marshal(event)
 			fmt.Fprintf(w, "id: %s\ndata: %s\n\n", event.Seq, b)
-			after, _ = strconv.ParseInt(event.Seq, 10, 64)
 		}
+		// A scoped stream may have scanned only other workspaces. An SSE
+		// id-only block advances its cursor without emitting a message.
+		if workspace != "" && scanned > after && (len(events) == 0 || events[len(events)-1].Seq != strconv.FormatInt(scanned, 10)) {
+			fmt.Fprintf(w, "id: %d\n\n", scanned)
+		}
+		after = scanned
 		if len(events) == 100 {
 			f.Flush()
 			continue

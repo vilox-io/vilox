@@ -10,7 +10,7 @@ Vilox 自己的首页会话是移动验证任务 loop，不是通用 coding agen
 
 用 `vilox help` 或 `vilox help <资源> <动作>` 查看当前 CLI 的方法和参数。CLI 用空格分隔资源和动作，驼峰转成短横线，例如 `case.record.start` 对应 `vilox case record start`。参数可写成 `--key value` 或 `--json '{...}'`，数组与对象用 JSON。用 `vilox workspace list` 取得工作区 ID，需要工作区的方法传 `--workspace WORKSPACE_ID` 或设置 `VILOX_WORKSPACE`。
 
-MCP 服务 `vilox` 通过 stdio 运行 `vilox mcp`。先从宿主发现当前工具与参数，再按资源调用。例如 `vilox_workspace` 的 `list` 获取工作区，`vilox_case` 的 `list` 查看用例：
+MCP 服务 `vilox` 通过 stdio 运行 `vilox mcp`。在支持资源的宿主中先读取 `vilox://skill` 与 `vilox://skill/testing`。从宿主发现当前工具与参数，再按资源调用。例如 `vilox_workspace` 的 `list` 获取工作区，`vilox_case` 的 `list` 查看用例：
 
 ```json
 {"action":"list","workspaceId":"WORKSPACE_ID","params":{}}

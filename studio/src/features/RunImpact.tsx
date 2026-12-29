@@ -1,4 +1,4 @@
-import { PreflightReport } from "./PreflightReport";
+import { PreflightReport, usePreflightSelection } from "./PreflightReport";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { call } from "../bridge";
@@ -9,7 +9,7 @@ import type {
   RunImpact,
   RunPreflight,
 } from "../generated/protocol";
-import { deviceName } from "../run-submission";
+import { deviceName, preflightRun, startRun } from "../run-submission";
 import {
   Badge,
   type BadgeTone,
@@ -102,7 +102,8 @@ export function RunImpactDialog({
   const signature = params ? JSON.stringify(params) : "";
   const preflight = preflightState?.signature === signature && signature ? preflightState.value : null;
   const planChanged = Boolean(preflightState && !preflight);
-  const blocked = Boolean(preflight && (preflight.cells === 0 || preflight.checks.some(check => check.level === "blocked")));
+  const { selection, choice } = usePreflightSelection(preflight);
+  const readyCount = selection?.cells.length ?? 0;
   const selectableItems = impact?.items.filter(item => item.selected) ?? [];
   const excludedItems = impact?.items.filter(item => !item.selected) ?? [];
 
@@ -138,7 +139,7 @@ export function RunImpactDialog({
     setChecking(true);
     setPreflightState(null);
     setPreflightError("");
-    const request = call("run.preflight", workspaceId, params);
+    const request = preflightRun(workspaceId, params);
     preflightRequest.current = request;
     try {
       const result = await request;
@@ -154,13 +155,13 @@ export function RunImpactDialog({
     }
   }
 
-  async function start(readyOnly = false) {
+  async function start() {
     if (!params?.cells.length || starting || checking || !preflight) return;
-    if (readyOnly ? !preflight.ready.cells.length : blocked) return;
+    if (!selection?.cells.length) return;
     setStarting(true);
     setStartError("");
     try {
-      const result = await call("run.start", workspaceId, readyOnly ? { ...params, ...preflight.ready } : params);
+      const result = await startRun(workspaceId, { ...params, ...selection });
       onClose();
       onStarted(workspaceId, result.runId);
     } catch (reason) {
@@ -172,17 +173,19 @@ export function RunImpactDialog({
 
   const startDisabledReason = starting
     ? "正在提交"
-    : !params?.cells.length
-      ? "没有选中的影响项"
+    : checking
+      ? "正在检查"
       : loading || !impact
         ? "正在分析影响范围"
-        : planChanged
-          ? "选择已变化，请重新运行前检查"
-          : !preflight
-            ? "先运行前检查"
-            : blocked
-              ? "运行前检查有阻塞项"
-              : "";
+        : !params?.cells.length
+          ? "没有选中的影响项"
+          : planChanged
+            ? "选择已变化，请重新运行前检查"
+            : !preflight
+              ? "先运行前检查"
+              : readyCount === 0
+                ? "没有就绪格"
+                : "";
 
   return (
     <Dialog
@@ -211,7 +214,7 @@ export function RunImpactDialog({
             disabledReason={startDisabledReason || undefined}
             onClick={() => void start()}
           >
-            {starting ? "提交中…" : `执行精准回归（${params?.cells.length ?? 0} 格）`}
+            {starting ? "提交中…" : `执行精准回归（${readyCount} 格）`}
           </Button>
         </>
       }
@@ -331,8 +334,7 @@ export function RunImpactDialog({
           <PreflightReport
             preflight={preflight}
             deviceList={devices}
-            launching={starting || checking}
-            onStartSelection={() => void start(true)}
+            caChoice={{ ...choice, disabled: starting || checking }}
           />
         )}
 

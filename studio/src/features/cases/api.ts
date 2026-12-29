@@ -230,26 +230,8 @@ export const caseApi = {
   ) => call("case.save", workspace, { path, source, ...condition }),
   check: (workspace: string, path: string) =>
     invoke("case.check", workspace, { path }) as Promise<CaseCheck>,
-  qualify: (workspace: string, path: string, deviceIds: string[]) =>
-    invoke("case.qualify", workspace, { path, deviceIds }) as Promise<{ runId: string }>,
-  runStart: (
-    workspace: string,
-    selector: string,
-    deviceIds: string[],
-    options?: {
-      requireDevicesIdle?: boolean;
-      cases?: string[];
-      cells?: Array<{ caseId: string; deviceId: string }>;
-      referenceDeviceId?: string;
-    },
-  ) =>
-    invoke("run.start", workspace, {
-      cases: options?.cases ?? [selector],
-      deviceIds,
-      ...(options?.requireDevicesIdle ? { requireDevicesIdle: true } : {}),
-      ...(options?.cells?.length ? { cells: options.cells } : {}),
-      ...(options?.referenceDeviceId ? { referenceDeviceId: options.referenceDeviceId } : {}),
-    }) as Promise<{ runId: string }>,
+  qualify: (workspace: string, path: string, deviceIds: string[], appId?: string) =>
+    call("case.qualify", workspace, { path, deviceIds, appId }),
   taskPlan: (workspace: string, params: MethodParams<"task.plan">) =>
     invoke("task.plan", workspace, params) as Promise<TaskPlan>,
   taskGet: (workspace: string, taskId: string) =>

@@ -119,11 +119,6 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		if err := o.Net.CheckIOSSimulatorProxy(ctx, c.device); err != nil {
 			return stepOutcome{Err: err}
 		}
-		if strings.HasPrefix(operation, "net.") {
-			if reason := c.checkCaptureCA(ctx); reason != "" {
-				return stepOutcome{Err: errors.New(reason)}
-			}
-		}
 	}
 	switch operation {
 	case "launch", "terminate", "background":

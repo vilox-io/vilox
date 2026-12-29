@@ -146,7 +146,7 @@ function GroupRerun({ workspace, runId, cells }: {
   return (
     <div className="s4-issue-recheck">
       <Button size="sm" disabled={disabled} onClick={() => void submit("current")}>
-        {state === "busy" ? "提交中…" : `复验本组 ${cells.length} 格`}
+        {state === "busy" ? "提交中…" : `用当前工作区复验本组 ${cells.length} 格`}
       </Button>
       <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void submit("reproduce")}>
         按原输入复现
@@ -182,10 +182,12 @@ function DiagnosisGroupRow({ group, inputs, devices, workspace, runId, onSelect 
         <small>
           {(category as Record<string, string>)[group.category] ?? group.category}
           {group.code && ` · ${group.code}`}
-          {group.step > 0 && ` · 步骤 ${group.step}`}
+          {group.step > 0 && ` · 失败步骤 ${group.step}`}
           {group.action && ` · ${group.action}`}
           {group.assertionKind && ` · ${group.assertionKind}`}
           {group.authorFailure && ` · ${authorStage[group.authorFailure.stage]}阶段`}
+          {group.authorFailure?.messageCode && ` · ${group.authorFailure.messageCode}`}
+          {group.authorFailure?.causeCode && ` · 原因码 ${group.authorFailure.causeCode}`}
         </small>
         {groupInputs(group, inputs)}
         {group.gaps.length > 0 && (
@@ -205,7 +207,7 @@ function DiagnosisGroupRow({ group, inputs, devices, workspace, runId, onSelect 
         {comparison && (
           <small className="s4-fact-history">
             {comparisonStatusLabel[comparison.status]}
-            {comparison.step !== undefined && ` · 步骤 ${comparison.step}`}
+            {comparison.step !== undefined && ` · 首个差异步骤 ${comparison.step}`}
             {comparison.field && ` · ${comparison.field}`}
             {comparison.before !== undefined && comparison.after !== undefined
               && ` · ${comparison.before} → ${comparison.after}`}
@@ -409,6 +411,7 @@ export function FailureSummary({ workspace, runId, cell, onStep, onFlow, onSourc
         {author.stage !== "body" && author.stage !== "fixture" && ` · 第 ${author.index + 1} 项`}
         {" · "}<code>{author.code}</code>
         {author.messageCode && <>{" · "}<code>{author.messageCode}</code></>}
+        {author.causeCode && <>{" · 原因码 "}<code>{author.causeCode}</code></>}
         {author.diagnosticsTruncated && <small>异常信息过长，已截断。</small>}
       </div>}
       {input && <div>

@@ -77,7 +77,7 @@ func (c *cellRun) createReference(ctx context.Context, review *rundir.Review, id
 	if err != nil {
 		return err
 	}
-	_, review.ReferenceVersion, err = casepkg.SaveReference(ctx, c.workspace.Root, c.casePath, review.ReferenceKey, review.ReferencePlatform, "", pixels, true)
+	_, review.ReferenceVersion, err = casepkg.SaveReference(ctx, c.workspace.Root, c.casePath, review.ReferenceKey, review.ReferencePlatform, "", pixels)
 	if err == nil {
 		review.ReferenceCreated = true
 	}

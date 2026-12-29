@@ -26,21 +26,22 @@ import (
 )
 
 type CaseSummary struct {
-	Diagnostic   *CaseParseError             `json:"diagnostic,omitempty"`
-	VisualChecks []contracts.CaseVisualCheck `json:"visualChecks,omitempty"`
-	declaredApp  bool
-	WorkspaceID  string   `json:"workspaceId"`
-	TestID       string   `json:"testId,omitempty"`
-	RuntimeKinds []string `json:"runtimeKinds,omitempty"`
-	AppID        string   `json:"appId,omitempty"`
-	AppName      string   `json:"appName,omitempty"`
-	Path         string   `json:"path"`
-	Title        string   `json:"title"`
-	Platforms    []string `json:"platforms"`
-	Verified     bool     `json:"verified"`
-	LastRunID    string   `json:"lastRunId,omitempty"`
-	PackageID    string   `json:"packageId,omitempty"`
-	Publishable  bool     `json:"publishable,omitempty"`
+	Diagnostic     *CaseParseError             `json:"diagnostic,omitempty"`
+	VisualChecks   []contracts.CaseVisualCheck `json:"visualChecks,omitempty"`
+	declaredApp    bool
+	qualifications map[string]caseMarks
+	WorkspaceID    string   `json:"workspaceId"`
+	TestID         string   `json:"testId,omitempty"`
+	RuntimeKinds   []string `json:"runtimeKinds,omitempty"`
+	AppID          string   `json:"appId,omitempty"`
+	AppName        string   `json:"appName,omitempty"`
+	Path           string   `json:"path"`
+	Title          string   `json:"title"`
+	Platforms      []string `json:"platforms"`
+	Verified       bool     `json:"verified"`
+	LastRunID      string   `json:"lastRunId,omitempty"`
+	PackageID      string   `json:"packageId,omitempty"`
+	Publishable    bool     `json:"publishable,omitempty"`
 }
 
 type CaseView struct {
@@ -145,7 +146,7 @@ func caseMetadata(source string) (string, []string) {
 	return title, platforms
 }
 
-func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string, caseHashes map[string]string) (map[string]caseMarks, error) {
+func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string, caseHashes map[string]string) (map[string]map[string]caseMarks, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -154,7 +155,7 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 	if err != nil {
 		return nil, err
 	}
-	marks := map[string]caseMarks{}
+	marks := map[string]map[string]caseMarks{}
 	for _, summary := range runs {
 		if summary.Kind != "qualify" {
 			continue
@@ -179,10 +180,9 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 		}
 		matrix := rundir.Matrix(run.Record(), run.Results())
 		matchedFiles := make(map[string]bool)
-		casePaths := make(map[string]string)
-		// A qualification applies only to the archived source bytes it ran.
+		// A file may be qualified against several logical applications.
+		// A successful verification only covers the targets it actually ran.
 		for _, item := range plan.Cases {
-			casePaths[item.CaseID] = item.Path
 			if current, exists := caseHashes[item.Path]; exists && current == inputHashes[item.Path] {
 				matchedFiles[item.Path] = true
 			}
@@ -194,29 +194,31 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 		if complete {
 			complete = qualificationRunComplete(run, summary)
 		}
-		files := make(map[string]bool, len(matchedFiles))
-		for name := range matchedFiles {
-			files[name] = complete
-		}
-		matchedCells := make(map[string]int)
 		for _, cell := range matrix {
-			name := casePaths[cell.CaseID]
-			if _, matched := files[name]; !matched {
-				continue
-			}
-			matchedCells[name]++
 			if cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete ||
 				cell.Attempts != plan.Repeat || cell.PassedAttempts != plan.Repeat {
-				files[name] = false
+				complete = false
+				break
 			}
 		}
-		for name, verified := range files {
-			if _, exists := marks[name]; !exists {
-				marks[name] = caseMarks{verified: verified && matchedCells[name] > 0, lastRunID: summary.RunID}
+		for _, item := range plan.Cases {
+			if !matchedFiles[item.Path] {
+				continue
+			}
+			if marks[item.Path] == nil {
+				marks[item.Path] = map[string]caseMarks{}
+			}
+			if _, exists := marks[item.Path][item.AppID]; !exists {
+				marks[item.Path][item.AppID] = caseMarks{verified: complete && len(matrix) > 0, lastRunID: summary.RunID}
 			}
 		}
 	}
 	return marks, nil
+}
+
+func (item *CaseSummary) applyQualification() {
+	mark := item.qualifications[item.AppID]
+	item.Verified, item.LastRunID = mark.verified, mark.lastRunID
 }
 
 func applicationName(apps []contracts.Application, id, fallback string) string {
@@ -305,6 +307,7 @@ func (o *Orchestrator) discoverCases(ctx context.Context, workspace string, quer
 	if err != nil {
 		return nil, err
 	}
+	_, selectedApp := contracts.ApplicationTargets(w.Applications, w.AppID, w.Apps, appID)
 	paths := make([]string, len(selected))
 	for i, file := range selected {
 		paths[i] = file.Path
@@ -341,8 +344,12 @@ func (o *Orchestrator) discoverCases(ctx context.Context, workspace string, quer
 		var inventory *caseVisualInventory
 		for _, test := range tests[file.Path] {
 			row := file
-			if id := test.Options.AppID; id != "" {
-				if row.PackageID != "" && row.AppID != id {
+			id := test.Options.AppID
+			if id == "" && !row.declaredApp && selectedApp {
+				id = appID
+			}
+			if id != "" {
+				if row.declaredApp && row.AppID != id {
 					return nil, errors.New("CASE_APPLICATION_CONFLICT")
 				}
 				row.AppID = id
@@ -351,6 +358,7 @@ func (o *Orchestrator) discoverCases(ctx context.Context, workspace string, quer
 			if appID != "" && row.AppID != appID {
 				continue
 			}
+			row.applyQualification()
 			row.Title, row.TestID = test.Title, test.TestID
 			if len(test.VisualChecks) > 0 {
 				if inventory == nil {
@@ -437,9 +445,8 @@ func (o *Orchestrator) listCaseFiles(ctx context.Context, workspace, onlyPath st
 		return nil, err
 	}
 	for index := range items {
-		if mark, exists := marks[items[index].Path]; exists {
-			items[index].Verified, items[index].LastRunID = mark.verified, mark.lastRunID
-		}
+		items[index].qualifications = marks[items[index].Path]
+		items[index].applyQualification()
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Path < items[j].Path })
 	return items, nil

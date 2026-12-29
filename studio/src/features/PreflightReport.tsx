@@ -1,50 +1,70 @@
-import { useMemo, useState, type Ref } from "react";
-import { ImagePlus, Play, ShieldCheck } from "lucide-react";
+import { useEffect, useMemo, useState, type Ref } from "react";
+import { ShieldCheck } from "lucide-react";
 import type { RunPreflight, RunPreflightSelection } from "../generated/protocol";
 import { caseFileName, deviceName, formatSize } from "../run-submission";
-import { Button, SegmentedControl, StatusDot } from "../ui";
+import { SegmentedControl, StatusDot, Switch } from "../ui";
 
 const READINESS_ROW_LIMIT = 200;
 
-const READINESS_STATUSES = ["ready", "authoring", "blocked", "unknown"] as const;
+const READINESS_STATUSES = ["ready", "blocked", "unknown"] as const;
 type ReadinessStatus = (typeof READINESS_STATUSES)[number];
 const ALL_STATUSES = "all";
 
 const STATUS_LABELS: Record<ReadinessStatus, string> = {
   ready: "就绪",
-  authoring: "待建图",
   blocked: "阻塞",
   unknown: "未知",
 };
 
 const STATUS_TONES = {
   ready: "ok",
-  authoring: "info",
   blocked: "err",
   unknown: "muted",
 } as const;
 
-function selectionEmpty(selection?: RunPreflightSelection) {
-  return !selection || selection.cells.length === 0
-    || selection.cases.length === 0 || selection.deviceIds.length === 0;
+// Backend groups are disjoint and purpose-specific. Keep the exact sparse
+// pairs while deduplicating their two axes for run.start.
+function selectedCells(base: RunPreflightSelection, extra?: RunPreflightSelection): RunPreflightSelection {
+  if (!extra?.cells.length) return base;
+  return {
+    cases: [...new Set([...base.cases, ...extra.cases])],
+    deviceIds: [...new Set([...base.deviceIds, ...extra.deviceIds])],
+    cells: [...base.cells, ...extra.cells],
+  };
+}
+
+// Only the eligible pairs in this preflight may be opted in.
+export function usePreflightSelection(preflight: RunPreflight | null | undefined) {
+  const [allowedReport, setAllowedReport] = useState<RunPreflight>();
+  useEffect(() => {
+    setAllowedReport(undefined);
+  }, [preflight]);
+  const optional = preflight?.unconfirmedCa?.ready;
+  const checked = Boolean(optional && preflight === allowedReport);
+  const selection = useMemo(
+    () => preflight ? selectedCells(preflight.ready, checked ? optional : undefined) : undefined,
+    [preflight, checked, optional],
+  );
+  return {
+    selection,
+    choice: {
+      extra: optional?.cells.length ?? 0,
+      checked,
+      onChange: (value: boolean) => setAllowedReport(value && preflight ? preflight : undefined),
+    },
+  };
 }
 
 export function PreflightReport({
   preflight,
   deviceList,
   resultPanel,
-  launching,
-  authoringReady,
-  authoringHint,
-  onStartSelection,
+  caChoice,
 }: {
   preflight: RunPreflight;
   deviceList: Parameters<typeof deviceName>[1];
   resultPanel?: Ref<HTMLDivElement>;
-  launching?: boolean;
-  authoringReady?: boolean;
-  authoringHint?: string;
-  onStartSelection?: (kind: "ready" | "authoring") => void;
+  caChoice: ReturnType<typeof usePreflightSelection>["choice"] & { disabled: boolean };
 }) {
   const [statusFilter, setStatusFilter] = useState<string>(ALL_STATUSES);
   const [expanded, setExpanded] = useState(false);
@@ -61,7 +81,7 @@ export function PreflightReport({
     return { messages, shared };
   }, [preflight, readiness]);
   const counts = useMemo(() => {
-    const tally = new Map<ReadinessStatus, number>();
+    const tally = new Map<RunPreflight["readiness"][number]["status"], number>();
     for (const status of READINESS_STATUSES) tally.set(status, 0);
     for (const entry of readiness) {
       tally.set(entry.status, (tally.get(entry.status) ?? 0) + 1);
@@ -76,14 +96,6 @@ export function PreflightReport({
   );
   const visible = expanded ? filtered : filtered.slice(0, READINESS_ROW_LIMIT);
   const overflow = filtered.length - visible.length;
-  const readyEmpty = selectionEmpty(preflight.ready);
-  const authoringEmpty = selectionEmpty(preflight.authoring);
-  const readyReason = readyEmpty ? "没有就绪格" : "";
-  const authoringReason = authoringEmpty
-    ? "没有待建图的格"
-    : !authoringReady
-      ? authoringHint || "先在高级选项指定参考设备"
-      : "";
 
   return (
     <div ref={resultPanel} className="s4-preflight" role="region" aria-label="运行前检查结果" aria-live="polite">
@@ -93,30 +105,10 @@ export function PreflightReport({
         <span className="s4-preflight-cells">{preflight.cells} 次计划执行</span>
       </div>
 
-      {onStartSelection && (
-        <div className="s4-preflight-actions">
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<Play size={13} strokeWidth={1.75} aria-hidden="true" />}
-            disabled={launching}
-            disabledReason={readyReason || undefined}
-            onClick={() => onStartSelection("ready")}
-          >
-            仅运行就绪项{readyEmpty ? "" : `（${preflight.ready.cells.length}）`}
-          </Button>
-          {authoringReady !== undefined && (
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={<ImagePlus size={13} strokeWidth={1.75} aria-hidden="true" />}
-              disabled={launching}
-              disabledReason={authoringReason || undefined}
-              onClick={() => onStartSelection("authoring")}
-            >
-              批量建图{authoringEmpty ? "" : `（${preflight.authoring.cells.length}）`}
-            </Button>
-          )}
+      {caChoice.extra > 0 && (
+        <div className="s4-ca-choice">
+          <Switch label={`包含证书信任状态未知的 ${caChoice.extra} 格`} checked={caChoice.checked}
+            disabled={caChoice.disabled} onChange={caChoice.onChange} />
         </div>
       )}
 

@@ -19,9 +19,12 @@ GOWORK=off go -C engine list -m -f '{{.Version}} {{.Dir}}' github.com/vilox-io/v
 ## 批量执行维护入口
 
 - `api/app_library.go` 和工作区内查询都走 `orchestrator.FindCases`。精确路径在加载 Worker 前筛选，跨工作区搜索在合并后统一分页。注册失败的编辑器可通过只读文件列表打开源码。
-- `worker/src/visual-checks.ts` 解析源检查点，`runner-collect.ts` 将检查点绑定到注册测试。Engine 在 `orchestrator/readiness.go` 结合用例包内的图与模型配置生成选择。Studio、CLI、MCP 共用同一份选择，空集合禁止提交。
+- `worker/src/visual-checks.ts` 解析源检查点，`runner-collect.ts` 将检查点绑定到注册测试。`orchestrator/readiness.go` 结合包内 PNG 和 `model.MaxReviewImageBytes` 计算就绪选择。运行和精准回归只提交 `ready` 的精确配对，可显式追加 `unconfirmedCa.ready`。CLI 和 MCP 的作者操作单独使用 `authoring`，Studio 消费已交付的用例包。
 - `orchestrator/run_pause.go` 在设备队列与暂停列表之间移交未派发格，`rundir.MoveBatch` 记录阶段数量。当前格完成、设备清理后才可继续。进程中断按归档中的执行记录和尝试目录区分已派发与未派发。
-- `diagnosis.go` 按故障证据分组，`trace_facts.go` 提供下一步核对建议。界面沿用运行详情与分组复验。历史结论使用原始尝试与 `rerunResolution` 分别展示。
+- `diagnosis.go` 按症状和证据分组，`trace_facts.go` 提供核对建议。`trace_difference.go` 只对相同应用、用例、设备的 20 条历史候选逐一核对绑定和输入。组复验传 `current`，归档复现传 `reproduce`。`run_files.go` 为两者恢复原逻辑应用，`qualificationMarks` 按文件与逻辑应用标识验证结果。
+- `api/rpc.go` 在工作区快照前读取游标，`store/store.go` 在事件事务中裁剪窗口。`api/events.go` 处理全局与工作区游标。`StudioContext.tsx` 收到缺口后刷新订阅及相关查询，手动抓包连接独立，录制前缀用 `case.record.get` 查询。
+- `netplane/capture_forward.go` 在 CONNECT 首字节确认协议后匹配解密范围。`orchestrator/attempt_execution.go` 负责单格路由，`run_queue.go` 管理整批代理。只因同批而共用代理的可选 UI 格保持透传。
+- `packaging/plugin.py` 将同一份 `skills/vilox` 打入 Runtime，`cmd/vilox/skill.go` 通过 CLI 帮助与 MCP 资源公开。用空状态的安装包核对发现、写入、单次调试和双次验证。
 - `rundir.RerunStatus` 从 `run.json`、`result.json` 和 `rerunOf` 计算可补跑范围。`run.get.remainingCells` 供显示，`run.rerun` 的 `remainingOnly` 在工作区归档锁内重查并创建子运行。暂停恢复继续使用原队列。清理归档前保留需要追踪的首轮和关联复跑。
 - `rundir.Run.FinishQueued` 将同一批次在派发前做出的阻塞、跳过或取消决定一次落盘。已进入执行的尝试仍由 `Cell.BeginExecution` 和 `Cell.Finish` 分别持久化。并发验证要同时检查取消、暂停、磁盘失败与跨设备独立收尾。
 - `replay-inputs.ts` 与 `visual-checks.ts` 复用每份源码的一次解析。前者提供导入、数据、Mock 和布局资源，后者按用例与回调定位检查点。跨文件调用沿 esbuild 解析的边关联，行号指向用例侧调用点。

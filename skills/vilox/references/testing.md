@@ -2,18 +2,47 @@
 
 ## 参考图交付
 
+需要参考图的用例由作者将图片和清单一起提交。执行者使用已安装的用例包。缺图时报告检查点、平台和包版本。只有明确的创作或迁移任务才使用 `referenceDeviceId`，普通调试与回归省略此字段。原图评审单张上限 4 MiB。
+
 先核对 `case.list` 的 `diagnostic` 与 `visualChecks`，区分缺图、无效图、纯语义和视觉定位。`images` 按平台给出实际选用的共享图或专属图，`invalidOn` 标出损坏的图。更新已有图用完成的历史步骤和原版本执行 `case.reference`。提供目标 `sourceId` 调用 `catalog.referenceChanges`，可用 `entryId` 限定包。检查 `added`、`modified`、`missingLocal` 与 `problem`。发布预览使用 `catalog.plan`，排除 `unchanged`。用户授权发布后才用 `catalog.apply`。查询回执用 `catalog.publishStatus`，提供目标 `sourceId`，再传 `commit` 或 `mergeRequest` 其中一项。部分成功先查已有分支与提交。
+
+## 从需求编写原生界面用例
+
+前提：目标设备已出现在 `device.list` 且完成授权的 `device prepare`；用例从确定的起始页面开始，进入目标界面前先用 `context.app.terminate()`/`context.app.launch()` 或页面导航回到起点。先读适用的 `case.read` 样例或用 `device.observe`（`projection: "tree"`）读取实际界面树，核对目标 ID 和可见文案。下例中的 `profile-name`、`profile-title` 等 ID 需要换成被测应用的实际标识。测试只操作本地 UI 时，把 `network: { proxyOptional: true }` 放在测试选项顶层。`requires` 的键对应断言的 obligationId，值描述证据来源。
+
+```ts
+import { expect, test } from "@vilox/test";
+
+test("编辑后显示已保存的名称", {
+  id: "profile.rename",
+  platforms: ["android"],
+  runtimeKinds: ["simulator"],
+  network: { proxyOptional: true },
+  requires: { title: "ui", readback: "value" },
+}, async ctx => {
+  const name = ctx.ui.getByTestId("profile-name");
+  const text = "夏天";
+  await name.fill(text);
+  await expect(ctx.ui.getByTestId("profile-title"), "title").toHaveText(text);
+  await expect(await name.inputValue(), "readback").toEqual(text);
+});
+```
+
+- `fill(text)` 替换原文，`type(text)` 可用于追加。原生输入框读回用 `await locator.inputValue()` 配合 `expect(...).toEqual(...)`；`toHaveValue` 只属于 WebView 定位器。界面文字用 `expect(locator, 'obligation').toHaveText(...)`。
+- 长度按产品要求计算。若约定 UTF-16 代码单元，直接取独立输入常量的 `text.length`。组合字符、表情和零宽连接符可能占多个代码单元。用预先准备的输入和业务规则给出期望，避免从实际输出反推。
+- 每次保存后执行 `case.check` 再预检。页面展示、实际读回或网络断言以运行证据为准。按错误行修正 SDK 调用，保留需求中的所有断言。
 
 ## 批量执行
 
 - `case.list` 传 `collect:true` 查看注册用例和 `visualChecks`。动态引用需人工核实。通过 `run.preflight` 检查每个适用格的 `readiness` 和 `reasons`。
 - 仅执行就绪项时用 `ready` 的三组数组覆盖原请求的 `cases`、`deviceIds`、`cells`，去掉 `referenceDeviceId`。经用户授权建图时改用 `authoring`，预检和执行须选同一参考设备。任一组为空时停止该组派发。
+- `unconfirmedCa` 是只欠设备证书信任确认的增量。仅当用户明确选择包含这些格时，将同用途的 `unconfirmedCa.ready` 和 `ready` 或 `unconfirmedCa.authoring` 和 `authoring` 合并，分别去重用例、设备，保留 `cells` 的实际配对。其他未知原因需要单独核实。
 - 用 `run.pause` 等当前格执行结束并释放设备，`run.get` 的 `run.phase=paused` 后用 `run.resume`。两者均传 `runId`。取消或进程中断后，查询 `run.get.remainingCells`。用户要求继续剩余时传 `{"runId":"RUN_ID","remainingOnly":true}` 给 `run.rerun`。Engine 会重查关联归档并排除已补格。`RUN_REMAINING_EMPTY` 表示无需派发。原始 `RUN_NOT_DISPATCHED` 只记录首轮情况。
-- 用 `run.diagnose` 选择具有相同证据的失败组，仅传每个成员的 `caseId` 和 `deviceId` 到 `run.rerun`。修复验证用 `current`，归档复现用 `reproduce`。分别报告首轮与复验结果。
+- 用 `run.diagnose` 选择具有相同证据的失败组，仅传每个成员的 `caseId` 和 `deviceId` 到 `run.rerun`。修复验证用 `current`，归档复现用 `reproduce`。分别报告首轮与复验结果。诊断组展示的失败步骤与参照轨迹首个差异步骤可能不同。只有实际证据能支持归因。
 
 ## 可执行循环
 
-AI 宿主从查找、编写到精准复验的完整链路如下。每一步都是同一个 Engine 的接口；
+AI 宿主通过同一 Engine 查找、编写和复验用例。
 设备命令要求目标设备已出现在 `device.list` 且 `state` 为 `idle`，未准备时先
 `device prepare --device-id DEVICE_ID`。
 
@@ -54,7 +83,7 @@ AI 宿主从查找、编写到精准复验的完整链路如下。每一步都�
 （`ANDROID_HOME`、iOS 工具链、`OHOS_BASE_SDK_HOME`）和已连接设备。
 
 用例是工作区内的 `*.vilox.ts` 文件，通常放在 `cases/`,沿用 `@vilox/test`。`requires` 是可选的
-说明字段。Engine 会据其中的 `network` 声明准备批次代理。写给用户看的断言应来自需求、已有测试结论或用户口述;
+说明字段。Engine 会据其中的 `network` 声明准备批次代理。写给用户看的断言应来自需求、已有测试结论或用户口述。
 代码只用于入口、选择器和 Mock 目标。
 
 ```sh
@@ -75,6 +104,7 @@ vilox case check --path cases/pause.vilox.ts
 
 ```sh
 vilox case record start --device DEVICE_ID            # 返回 {recordingId, state}
+vilox case record get --recording-id RECORDING_ID     # 准备状态或失败原因
 vilox case record stop --recording-id RECORDING_ID    # 返回 {saved, path, source, skipped}
 ```
 
@@ -82,7 +112,7 @@ vilox case record stop --recording-id RECORDING_ID    # 返回 {saved, path, sou
 指定从 0 开始的 `fromStep` 时先回放至该步，再从该步之后插入。
 `case record stop` 传 `discard: true` 取消。只有 `saved: true` 表示已写入，`skipped` 列出未能转成步骤的动作及原因。
 
-`case.qualify --path ... --device-ids '["ID"]'` 是一次 `kind=qualify, repeat=2`
+多应用工作区在预检、调试和验证时指定同一个 `--application`。`vilox case qualify --path ... --device-ids '["ID"]'` 是一次 `kind=qualify, repeat=2`
 的运行,不调用模型,返回 `{runId}`;验证结论以运行结果为准,不另存验证状态。
 `run.review` 以 `current`（runId、cellId、attempt、step）和 `expectation` 对归档画面独立复核。`run.reviews` 用 `frame` 查看历史。仅在用户明确更新时使用 `case.reference`，传 `frame` 和步骤记录的 `expectedVersion`。新建本地运行可指定 `referenceDeviceId` 建立缺失参考图，仍需另一次运行比对。
 `case.history` 读用例的

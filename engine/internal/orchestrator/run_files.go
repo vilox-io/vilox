@@ -279,8 +279,11 @@ func (request RunRequest) selectedCases(collectRoot, workspaceName string, defin
 	frozen := definitionWorkspaceSnapshot(definition)
 	for index := range cases {
 		item := &cases[index]
-		if item.AppID == "" {
-			item.AppID = archivedApps[item.CaseID]
+		if original := archivedApps[item.CaseID]; original != "" {
+			if item.AppID != "" && item.AppID != original {
+				return nil, errors.New("CASE_APPLICATION_CONFLICT")
+			}
+			item.AppID = original
 		}
 		if request.AppID != "" {
 			if item.AppID != "" && item.AppID != request.AppID {
@@ -332,17 +335,19 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	var archivedSnapshot, replayStage string
 	var archivedApps map[string]string
 	var imported bool
-	if reproduce {
-		replayRun, err := rundir.Open(w.Root, request.RerunOf)
+	var replayRun *rundir.Run
+	if request.RerunOf != "" {
+		replayRun, err = rundir.Open(w.Root, request.RerunOf)
 		if err != nil {
 			return "", err
 		}
+		// Both rerun modes keep the logical target. Current inputs may
+		// resolve a new package, but must not silently switch applications.
+		archivedApps = replayRun.Plan().CaseAppIDs()
+	}
+	if reproduce {
 		if !rundir.InputsSnapshotExists(replayRun.Dir()) {
 			return "", errors.New("RUN_REPRODUCE_INPUTS_UNAVAILABLE: RUN_INPUTS_NOT_ARCHIVED")
-		}
-		archivedApps = make(map[string]string)
-		for _, item := range replayRun.Plan().Cases {
-			archivedApps[item.CaseID] = item.AppID
 		}
 		// Resolve the selection against only verified, listed files. The
 		// source run may still be executing or serving another reproduction.
@@ -963,7 +968,7 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 		return nil, err
 	}
 	defer root.Close()
-	history := newTraceHistory(w.Root)
+	history := newTraceHistory(run)
 	for i := range cells {
 		cell := &cells[i]
 		cell.App = history.frozenCellApp(run, *cell)

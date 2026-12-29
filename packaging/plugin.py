@@ -195,6 +195,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
         shutil.copy2(worker / name, runtime / 'worker' / name)
     shutil.copy2(harmony_template, runtime / 'web/vilox-harmony.zip')
     inventory(runtime / 'compliance', work, runtime / 'worker', frontend, runtime / 'node', source, runtime)
+    shutil.copytree(plugin / 'skills' / 'vilox', runtime / 'skills' / 'vilox', ignore=IGNORED, symlinks=True)
     files = {p.relative_to(runtime).as_posix(): {'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file() and p.name != '.DS_Store'}
     write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'], 'buildId': build_id,

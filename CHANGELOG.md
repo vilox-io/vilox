@@ -2,10 +2,12 @@
 
 ## 0.6.9
 
-- Inspect individual test and device combinations before a run. Launch the ready subset or create missing references on an explicitly selected device.
+- Inspect case and device pairs before running. Select ready cells and explicitly include cells whose only uncertainty is device CA trust. Keep image authoring in the case delivery workflow.
 - Pause dispatch at a cell boundary, resume with the same frozen inputs, and continue only cells still untouched after cancellation, interruption and related reruns.
-- Inspect the evidence for a failure group. Retry the group against current inputs or reproduce the archived run. Keep first-run outcomes alongside rerun results.
-- Navigate from an example, a saved AI draft or a failed run to the case editor. Check a draft and try ready cells before qualification.
+- Compare failures against up to 20 previous runs of the same application, test and device, checking archived dependencies and inputs. Rerun a group with current inputs or reproduce the original. Preserve the initial result.
+- Use the bundled Vilox Skill from the installed runtime and MCP resources. Request a UI tree with `device observe --projection tree`, pixels with `pixels`, or both with `combined`. Qualification and reruns preserve the chosen logical application.
+- Start live views at the workspace snapshot, bound event retention and signal gaps to subscribers. View prefix state with `case record get`. Send original review frames up to 4 MiB each.
+- Navigate from an example, saved AI draft or failed run to the editor. Check a draft and debug ready cells before qualification.
 - Preview platform-specific and shared references, compare local packages with a catalog source and look up publication receipts. Track new and updated references in impact analysis. Reduce repeated work on large selections and make interrupted archive cleanup retryable.
 
 ## 0.6.8

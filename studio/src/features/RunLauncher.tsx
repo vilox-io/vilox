@@ -1,5 +1,4 @@
-import { caseMissingPlatforms } from "./cases/VisualChecks";
-import { PreflightReport } from "./PreflightReport";
+import { PreflightReport, usePreflightSelection } from "./PreflightReport";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, ShieldCheck } from "lucide-react";
 import { useStudio } from "../StudioContext";
@@ -106,7 +105,6 @@ export function RunLauncher({
   const [order, setOrder] = useState<"sequential" | "random">("sequential");
   const [seed, setSeed] = useState("");
   const [scene, setScene] = useState("");
-  const [referenceChoice, setReferenceChoice] = useState<{ workspace: string; deviceId: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const [preflight, setPreflight] = useState<RunPreflight | null>(null);
   const [preflightError, setPreflightError] = useState("");
@@ -128,10 +126,6 @@ export function RunLauncher({
     () => deviceList.filter(device => selectedDevices.includes(device.deviceId)),
     [deviceList, selectedDevices],
   );
-  const authoringDeviceId = referenceChoice?.workspace === workspace
-    && selectedDeviceItems.some(device => device.deviceId === referenceChoice.deviceId)
-    ? referenceChoice.deviceId
-    : "";
   const selectedScopes = useMemo(
     () => new Set(selectedCaseItems.map(item => `${caseOwnerKey(item)}\u0000${caseAppKey(item)}`)),
     [selectedCaseItems],
@@ -216,21 +210,10 @@ export function RunLauncher({
     setOrder("sequential");
     setSeed("");
     setScene("");
-    setReferenceChoice(null);
     setChecking(false);
     setPreflight(null);
     setPreflightError("");
   }, [open]);
-
-  useEffect(() => {
-    setReferenceChoice(null);
-  }, [workspace]);
-
-  useEffect(() => {
-    setReferenceChoice(current => (
-      current && selectedDeviceItems.some(device => device.deviceId === current.deviceId) ? current : null
-    ));
-  }, [selectedDeviceItems]);
 
   useEffect(() => {
     if (!open) return;
@@ -284,7 +267,7 @@ export function RunLauncher({
     setChecking(false);
     setPreflight(null);
     setPreflightError("");
-  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat, scene, authoringDeviceId]);
+  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat, scene]);
 
   function pruneDevicesForCases(items: CaseSummary[]) {
     if (!items.length) return;
@@ -308,11 +291,6 @@ export function RunLauncher({
   }
 
   const selectable = filteredCases.filter(item => !caseBlockReason(item));
-  const authoringPlatform = selectedDeviceItems.find(item => item.deviceId === authoringDeviceId)?.platform;
-  const missing = selectable.filter(item => caseMissingPlatforms(item).some(platform =>
-    (!platformFilter || platform === platformFilter) && (!authoringPlatform || platform === authoringPlatform)
-    && (!selectedDeviceItems.length || selectedDeviceItems.some(device => device.platform === platform && caseAppliesToDevice(item, device))),
-  ));
 
   function selectionReason(items: CaseSummary[]) {
     if (!items.length) return "没有符合条件的用例";
@@ -350,7 +328,6 @@ export function RunLauncher({
   function toggleDevice(id: string, checked: boolean) {
     if (!checked) {
       setSelectedDevices(current => current.filter(value => value !== id));
-      setReferenceChoice(current => current?.deviceId === id ? null : current);
       return;
     }
     const device = deviceList.find(item => item.deviceId === id);
@@ -388,7 +365,6 @@ export function RunLauncher({
       ...(scene.trim() ? { scene: scene.trim() } : {}),
       deviceIds: selectedDeviceItems.map(device => device.deviceId),
       ...(Number.isSafeInteger(count) && count > 1 ? { repeat: count } : {}),
-      ...(authoringDeviceId ? { referenceDeviceId: authoringDeviceId } : {}),
     };
   }
 
@@ -400,28 +376,31 @@ export function RunLauncher({
 
   const runParamsSignature = useMemo(
     () => JSON.stringify({ ...runParams(), ...launchExtras }),
-    [launchExtras, selectedCaseItems, selectedDeviceItems, repeat, scene, authoringDeviceId],
+    [launchExtras, selectedCaseItems, selectedDeviceItems, repeat, scene],
   );
 
-  function start() {
-    if (unavailable) return;
-    void starter.start({ ...runParams(), ...launchExtras });
-  }
+  const activePreflight = preflight && checkedSignature === runParamsSignature ? preflight : null;
+  const { selection, choice } = usePreflightSelection(activePreflight);
+  const readyCount = selection?.cells.length ?? 0;
+  const counts = useMemo(() => {
+    let unknown = 0;
+    let blocked = 0;
+    for (const row of activePreflight?.readiness ?? []) {
+      if (row.status === "blocked") blocked++;
+      if (row.status === "unknown") unknown++;
+    }
+    return { unknown, blocked };
+  }, [activePreflight]);
+  const showAll = counts.blocked > 0 || counts.unknown > choice.extra;
+  const readyLabel = choice.checked ? "运行所选项" : "仅运行就绪项";
+  const primaryDisabledReason = unavailable
+    || (checking ? "正在检查" : "")
+    || (activePreflight && readyCount === 0 ? "没有就绪格" : "");
 
-  function startSelection(kind: "ready" | "authoring") {
-    if (!preflight || checkedSignature !== runParamsSignature || starter.busy) return;
-    const selection = kind === "ready" ? preflight.ready : preflight.authoring;
-    if (!selection || selection.cells.length === 0
-      || selection.cases.length === 0 || selection.deviceIds.length === 0) return;
-    const { referenceDeviceId, ...base } = runParams();
-    void starter.start({
-      ...base,
-      ...launchExtras,
-      cases: selection.cases,
-      deviceIds: selection.deviceIds,
-      cells: selection.cells,
-      ...(kind === "authoring" && referenceDeviceId ? { referenceDeviceId } : {}),
-    });
+  function start(all: boolean) {
+    if (unavailable || checking || starter.busy) return;
+    if (!all && !selection?.cells.length) return;
+    void starter.start({ ...runParams(), ...launchExtras, ...(all ? {} : selection) });
   }
 
   async function check() {
@@ -468,10 +447,10 @@ export function RunLauncher({
           <Button
             variant="primary"
             disabled={starter.busy}
-            disabledReason={unavailable || undefined}
-            onClick={start}
+            disabledReason={primaryDisabledReason || undefined}
+            onClick={() => start(!activePreflight)}
           >
-            {starter.busy ? "…" : `运行全部（${executableCellCount} 格）`}
+            {starter.busy ? "…" : activePreflight ? `${readyLabel}（${readyCount}）` : `运行全部（${executableCellCount} 格）`}
           </Button>
         </>
       }
@@ -535,8 +514,6 @@ export function RunLauncher({
             <span>{selectedCaseItems.length} 已选</span>
             <Button size="sm" variant="ghost" onClick={() => selectVisible(selectable)}
               disabledReason={selectionReason(selectable)} title="用当前筛选结果替换已选用例">全选筛选结果</Button>
-            <Button size="sm" variant="ghost" onClick={() => selectVisible(missing)}
-              disabledReason={selectionReason(missing)} title="仅选择当前筛选范围内缺少参考图的用例">仅选缺图用例</Button>
             <Button size="sm" variant="ghost" disabled={!selectedCases.length}
               onClick={() => setSelectedCases([])}>清空</Button>
           </div>
@@ -685,40 +662,29 @@ export function RunLauncher({
                 placeholder="当前场景"
               />
             </Field>
-            <Field label="本地创作参考设备">
-              <Select
-                aria-label="本地创作参考设备"
-                value={authoringDeviceId}
-                disabled={!selectedDeviceItems.length}
-                onChange={event => setReferenceChoice(
-                  event.target.value ? { workspace, deviceId: event.target.value } : null
-                )}
-              >
-                <option value="">关闭</option>
-                {selectedDeviceItems.map(device => (
-                  <option key={device.deviceId} value={device.deviceId}>
-                    {deviceName(device.deviceId, deviceList)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
           </div>
         </details>
 
         {preflightError && <div ref={resultPanel} className="s4-inline-error" role="alert">{preflightError}</div>}
 
-        {preflight && checkedSignature === runParamsSignature && (
+        {activePreflight && (
           <PreflightReport
             resultPanel={resultPanel}
-            preflight={preflight}
+            preflight={activePreflight}
             deviceList={deviceList}
-            launching={starter.busy}
-            authoringReady={Boolean(authoringDeviceId)}
-            authoringHint="先在高级选项指定参考设备"
-            onStartSelection={startSelection}
+            caChoice={{ ...choice, disabled: starter.busy }}
           />
         )}
 
+        {activePreflight && showAll && (
+          <div className="s4-launcher-heading">
+            <span>原计划包含未知 {counts.unknown} 格、阻塞 {counts.blocked} 格</span>
+            <Button size="sm" variant="secondary" disabled={starter.busy}
+              disabledReason={unavailable || undefined} onClick={() => start(true)}>
+              按原计划运行全部（{activePreflight.readiness.length} 格）
+            </Button>
+          </div>
+        )}
         {starter.error && <p className="s4-inline-error" role="alert">{starter.error}</p>}
       </div>
     </Drawer>

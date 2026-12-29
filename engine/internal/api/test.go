@@ -99,7 +99,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	case "case.check":
 		return s.Orchestrator.CheckCase(ctx, ws, str(x, "path"), str(x, "project"))
 	case "case.qualify":
-		runID, err := s.Orchestrator.QualifyCase(ctx, ws, str(x, "path"), stringsParam(x, "deviceIds"))
+		runID, err := s.Orchestrator.QualifyCase(ctx, ws, str(x, "path"), str(x, "appId"), stringsParam(x, "deviceIds"))
 		if err != nil {
 			return nil, err
 		}
@@ -116,6 +116,17 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		return map[string]string{"path": path}, nil
 	case "case.record.start":
 		return s.caseRecordStart(ctx, r)
+	case "case.record.get":
+		id := str(x, "recordingId")
+		state, failure, err := recording.Default.Status(ws, id)
+		if err != nil {
+			return nil, err
+		}
+		result := map[string]any{"recordingId": id, "state": state}
+		if failure != "" {
+			result["error"] = failure
+		}
+		return result, nil
 	case "case.record.stop":
 		return s.caseRecordStop(ctx, r)
 	case "run.preflight", "run.start":

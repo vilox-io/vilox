@@ -240,14 +240,14 @@ export function RunStepReview({
   }
 
   async function confirmUpdateReference() {
-    if (updating || busy || updatedPath || !review?.referenceKey) return;
+    if (updating || busy || updatedPath || !review?.referenceKey || !review.referenceVersion) return;
     const requestSeq = ++updateSeq.current;
     setUpdating(true);
     setUpdateError("");
     try {
       const value = await call("case.reference", workspace, {
         frame,
-        expectedVersion: review.referenceVersion ?? "",
+        expectedVersion: review.referenceVersion,
       });
       if (updateSeq.current !== requestSeq) return;
       setUpdatedPath(value.path);
@@ -380,7 +380,7 @@ export function RunStepReview({
               >
                 {busy ? "复核中…" : "开始复核"}
               </Button>
-              {review?.referenceKey && (
+              {review?.referenceKey && review.referenceVersion && (
                 <Button
                   size="sm"
                   variant="secondary"

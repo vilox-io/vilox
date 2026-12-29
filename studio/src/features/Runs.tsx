@@ -693,14 +693,14 @@ function RunHistory({
                     {" · "}
                     {formatDuration(runDuration(group.root))}
                     {runDeviceIds(group.root).length ? ` · ${runDeviceIds(group.root).length} 台设备` : ""}
-                    {children.length ? ` · ${children.length} 次复现` : ""}
+                    {children.length ? ` · ${children.length} 次复跑` : ""}
                   </span>
                 </button>
                 {!!children.length && (
                   <button
                     type="button"
                     className="s4-history-toggle"
-                    aria-label={open ? "收起复现记录" : "展开复现记录"}
+                    aria-label={open ? "收起复跑记录" : "展开复跑记录"}
                     aria-expanded={open}
                     onClick={() => setExpanded(current => {
                       const next = new Set(current);
@@ -725,7 +725,7 @@ function RunHistory({
                     <span className="s4-history-time">{relativeWhen(runStartedAt(child))}</span>
                   </div>
                   <span className="s4-history-title">
-                    <strong>复现 {child.runId.slice(0, 8)}</strong>
+                    <strong>复跑 {child.runId.slice(0, 8)}</strong>
                     {child.evidenceIncomplete && <Badge tone="warn">缺证</Badge>}
                     <CleanupMarker errors={child.cleanupErrors} />
                   </span>
@@ -1823,7 +1823,7 @@ export default function RunsPage() {
       // must not keep resetting this timer, and unrelated events carry no run
       // change. The disk record stays the source of truth; the event is only
       // the invalidation notice.
-      if (event.kind !== "run.updated") return;
+      if (event.kind !== "run.updated" && event.kind !== "engine.events.gap") return;
       if (event.workspaceId && selectedWorkspaceIdRef.current
         && event.workspaceId !== selectedWorkspaceIdRef.current) return;
       const cell = runUpdatedCell(event);
@@ -2244,7 +2244,7 @@ export default function RunsPage() {
         "ok",
       );
     } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "复现失败", "err");
+      toast(reason instanceof Error ? reason.message : "复跑失败", "err");
     } finally {
       setRerunBusy(false);
     }
@@ -2356,7 +2356,7 @@ export default function RunsPage() {
     : !selectedRunId
       ? "先选择一次运行"
       : active
-        ? "运行结束后可复现"
+        ? "运行结束后可复跑"
         : !rerunCells.length
           ? "这次运行没有待复跑的结果格"
           : "";
@@ -2637,7 +2637,7 @@ export default function RunsPage() {
                       {selectedRun.order === "random" && selectedRun.seed !== undefined && (
                         <Badge tone="muted">seed {selectedRun.seed}</Badge>
                       )}
-                      {selectedRun.rerunOf && <Badge tone="muted">复现自 {selectedRun.rerunOf.slice(0, 8)}</Badge>}
+                      {selectedRun.rerunOf && <Badge tone="muted">复跑自 {selectedRun.rerunOf.slice(0, 8)}</Badge>}
                     </div>
                     <p>
                       {summaryTitle(runTitles(selectedRun, caseIndex))}

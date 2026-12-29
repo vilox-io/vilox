@@ -198,17 +198,7 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 			add("PLATFORM_NOT_APPLICABLE", "warning", "所选用例均不适用于此设备", id, "")
 			continue
 		}
-		if check := o.captureCheck(ctx, device, batch); check != nil {
-			if check.Level == "ok" || (o.Net != nil && o.Net.DeviceProxy(id) != "") {
-				result.Checks = append(result.Checks, *check)
-			} else {
-				for _, item := range batch {
-					if item.capture.required {
-						add(check.Code, check.Level, check.Message, id, item.caseItem.CaseID)
-					}
-				}
-			}
-		}
+		o.preflightCapture(ctx, device, batch, &result)
 	}
 	o.preflightVisual(ctx, workspace, w.Root, request, cases, devices, pairs, tests, &result)
 	result.Checks = append(result.Checks, o.storageChecks(ctx, w.Root, pairs, int64(request.Repeat))...)
@@ -299,21 +289,66 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, works
 	return ctx.Err()
 }
 
-func (o *Orchestrator) captureCheck(ctx context.Context, device contracts.Device, batch []*queuedCell) *contracts.RunPreflightCheck {
+// The proxy endpoint needs a host key, including for HTTP. Only routes
+// that can intercept TLS require the device's trust. A borrowed manual
+// capture activates the workspace defaults even for an optional UI test.
+func (o *Orchestrator) preflightCapture(ctx context.Context, device contracts.Device, batch []*queuedCell, result *contracts.RunPreflight) {
+	manual := o.Net.ManualCaptureActive(device.DeviceID)
+	var active, tls bool
+	for _, item := range batch {
+		if manual || item.capture.required {
+			active = true
+			tls = tls || item.capture.route.RequiresDeviceCA()
+		}
+	}
+	if !active {
+		return
+	}
+	check := o.captureCheck(ctx, device, tls)
+	if check.Level == "" {
+		return
+	}
+	if check.Level == "ok" {
+		result.Checks = append(result.Checks, check)
+		return
+	}
+	for _, item := range batch {
+		if !manual && !item.capture.required {
+			continue
+		}
+		if check.Code != "HOST_CA_UNAVAILABLE" && check.Code != "CAPTURE_UNAVAILABLE" && !item.capture.route.RequiresDeviceCA() {
+			continue
+		}
+		check.CaseID = item.caseItem.CaseID
+		result.Checks = append(result.Checks, check)
+	}
+}
+
+func (o *Orchestrator) captureCheck(ctx context.Context, device contracts.Device, tls bool) contracts.RunPreflightCheck {
+	check := contracts.RunPreflightCheck{DeviceID: device.DeviceID}
 	if o.Net == nil {
-		return &contracts.RunPreflightCheck{DeviceID: device.DeviceID, Level: "unknown", Code: "CAPTURE_UNAVAILABLE", Message: "无法检查抓包配置"}
+		check.Level, check.Code, check.Message = "unknown", "CAPTURE_UNAVAILABLE", "无法检查抓包配置"
+		return check
 	}
-	if !batchCaptureInUse(o.Net, device.DeviceID, batch) {
-		return nil
+	var trust contracts.Readiness
+	if tls {
+		trust = o.Net.CAReadiness(ctx, device)
+	} else if _, err := netplane.HostCA(o.Net.DB); err != nil {
+		trust.Basis = "HOST_CA_UNAVAILABLE: " + err.Error()
+	} else {
+		return check
 	}
-	check := &contracts.RunPreflightCheck{DeviceID: device.DeviceID}
-	switch o.Net.CAReadiness(ctx, device).Status {
+	switch trust.Status {
 	case "ready":
 		check.Level, check.Code, check.Message = "ok", "CA_INSTALLED", "已检测到抓包证书"
 	case "needs_setup":
 		check.Level, check.Code, check.Message = "blocked", "CA_NOT_INSTALLED", "请在设备页安装抓包证书，或执行 vilox capture ca --device-id "+device.DeviceID
 	default:
-		check.Level, check.Code, check.Message = "unknown", "CA_READINESS_UNKNOWN", "无法读取信任状态，请在设备上确认已安装 Vilox CA"
+		if strings.HasPrefix(trust.Basis, "HOST_CA_UNAVAILABLE:") {
+			check.Level, check.Code, check.Message = "blocked", "HOST_CA_UNAVAILABLE", "本机抓包证书不可用，请先检查 Engine 的证书文件"
+			return check
+		}
+		check.Level, check.Code, check.Message = "unknown", unconfirmedCA, "设备证书信任状态无法读取，HTTPS 抓包可能失败"
 	}
 	return check
 }

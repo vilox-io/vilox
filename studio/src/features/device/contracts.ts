@@ -6,7 +6,6 @@ import type {
   DeviceObservation,
   InstalledApp,
   ScreenTicket,
-  UINode,
 } from "../../generated/protocol";
 
 type FeatureCall = (
@@ -40,45 +39,12 @@ export async function openDeviceScreen(
   return value as ScreenTicket;
 }
 
-export async function observeDevice(
-  workspace: string,
-  deviceId: string,
-  tree = false,
-): Promise<DeviceObservation> {
-  const value = await featureCall("device.observe", workspace, { deviceId, tree });
-  if (!value || typeof value !== "object" || typeof (value as { screenshot?: unknown }).screenshot !== "string")
-    throw new StudioError("DEVICE_OBSERVE_INVALID", "设备没有返回有效画面。");
-  const observation = value as {
-    screenshot: string;
-    appId?: unknown;
-    tree?: unknown;
-    treeComplete?: unknown;
-    physicalSize?: unknown;
-    source?: unknown;
-    stale?: unknown;
-    capturedAt?: unknown;
-    observationId?: unknown;
-    runId?: unknown;
-    casePath?: unknown;
-    caseId?: unknown;
-  };
-  return {
-    screenshot: observation.screenshot,
-    appId: typeof observation.appId === "string" ? observation.appId : "",
-    tree: Array.isArray(observation.tree) ? observation.tree as UINode[] : undefined,
-    treeComplete: Array.isArray(observation.tree) && typeof observation.treeComplete === "boolean"
-      ? observation.treeComplete : undefined,
-    physicalSize: Array.isArray(observation.physicalSize) && observation.physicalSize.length === 2 &&
-      observation.physicalSize.every(value => Number.isSafeInteger(value) && value > 0)
-      ? observation.physicalSize : undefined,
-    source: observation.source === "run-evidence" ? "run-evidence" : "live",
-    stale: observation.stale === true,
-    capturedAt: typeof observation.capturedAt === "string" ? observation.capturedAt : "",
-    observationId: typeof observation.observationId === "string" ? observation.observationId : undefined,
-    runId: typeof observation.runId === "string" ? observation.runId : undefined,
-    casePath: typeof observation.casePath === "string" ? observation.casePath : undefined,
-    caseId: typeof observation.caseId === "string" ? observation.caseId : undefined,
-  };
+export async function observeDevice(workspace: string, deviceId: string): Promise<DeviceObservation> {
+  const frame = await call("device.observe", workspace, { deviceId, projection: "combined" });
+  if (!frame.screenshot && !Array.isArray(frame.tree)) {
+    throw new StudioError("DEVICE_OBSERVE_INVALID", "当前观察没有可用的画面或界面树。");
+  }
+  return frame;
 }
 
 export async function actOnDevice(

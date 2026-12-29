@@ -2,6 +2,8 @@ package orchestrator
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -15,16 +17,16 @@ import (
 
 // Reuse the image inventory and PNG validation results across registered tests in a file.
 type caseVisualInventory struct {
-	entry   string
-	images  map[string]bool
-	root    string
-	invalid map[string]bool
-	local   bool
-	err     error
+	entry  string
+	images map[string]bool
+	root   string
+	sizes  map[string]int64
+	local  bool
+	err    error
 }
 
 func inspectCaseImages(root, entry string) *caseVisualInventory {
-	v := &caseVisualInventory{entry: entry, root: root, invalid: map[string]bool{}}
+	v := &caseVisualInventory{entry: entry, root: root, sizes: map[string]int64{}}
 	pkg, found, err := caseManifestForEntry(root, entry)
 	if err != nil {
 		v.err = err
@@ -43,20 +45,26 @@ func inspectCaseImages(root, entry string) *caseVisualInventory {
 }
 
 func (v *caseVisualInventory) validImage(name string) bool {
-	if invalid, checked := v.invalid[name]; checked {
-		return !invalid
+	if size, checked := v.sizes[name]; checked {
+		return size > 0
 	}
 	root, err := os.OpenRoot(v.root)
 	if err != nil {
 		return false
 	}
 	defer root.Close()
+	v.sizes[name] = 0
 	file, err := casepkg.OpenReference(root, name)
-	if err == nil {
-		file.Close()
+	if err != nil {
+		return false
 	}
-	v.invalid[name] = err != nil
-	return err == nil
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return false
+	}
+	v.sizes[name] = info.Size()
+	return true
 }
 
 func (v *caseVisualInventory) describe(test workersup.ManifestTest) []contracts.CaseVisualCheck {
@@ -112,6 +120,10 @@ func (o *Orchestrator) preflightVisual(ctx context.Context, workspace, root stri
 		}
 		checks[item.CaseID] = files[item.Path].describe(test)
 	}
+	sizes := map[string]int64{}
+	for _, file := range files {
+		maps.Copy(sizes, file.sizes)
+	}
 	capabilities := map[string]bool{}
 	configured := func(capability string) bool {
 		if ok, known := capabilities[capability]; known {
@@ -143,7 +155,11 @@ func (o *Orchestrator) preflightVisual(ctx context.Context, workspace, root stri
 			if check.Reference == "" {
 				continue
 			}
-			if check.Images[platform] != "" {
+			if path := check.Images[platform]; path != "" {
+				if size := sizes[path]; size > model.MaxReviewImageBytes {
+					add("MODEL_IMAGE_TOO_LARGE", "blocked", fmt.Sprintf("参考图 %s 为 %d 字节，超过视觉评审上限 %d 字节", check.Reference, size, model.MaxReviewImageBytes))
+					continue
+				}
 				decide = true
 				continue
 			}
@@ -152,9 +168,21 @@ func (o *Orchestrator) preflightVisual(ctx context.Context, workspace, root stri
 				continue
 			}
 			if check.Authorable && req.ReferenceDeviceID == pair.DeviceID {
-				add("CASE_REFERENCE_AUTHORING", "warning", "业务条件通过后可创建参考图："+check.Reference)
+				scope := "共享"
+				if check.PlatformOnly {
+					scope = platform + " 专属"
+				}
+				add("CASE_REFERENCE_AUTHORING", "warning", "可补"+scope+"参考图 "+check.Reference)
 			} else {
-				add("CASE_REFERENCE_MISSING", "blocked", "缺少参考图："+check.Reference)
+				message := "缺少参考图 " + check.Reference
+				if check.Authorable {
+					message += "，请由用例作者随包补齐"
+				} else if check.RequireExisting {
+					message += "，此检查要求已有图片"
+				} else {
+					message += "，请向用例作者获取完整用例包"
+				}
+				add("CASE_REFERENCE_MISSING", "blocked", message)
 			}
 		}
 		if vision && !configured(model.VisionCapability) {
@@ -186,6 +214,8 @@ func readinessSelection(rows []contracts.RunReadiness, status string) contracts.
 	return selection
 }
 
+const unconfirmedCA = "CA_READINESS_UNKNOWN"
+
 func summarizeReadiness(result *contracts.RunPreflight, cases []rundir.Case, pairs []rundir.CellRef) {
 	titles := map[string]string{}
 	for _, c := range cases {
@@ -202,8 +232,10 @@ func summarizeReadiness(result *contracts.RunPreflight, cases []rundir.Case, pai
 	if result.Readiness == nil {
 		result.Readiness = make([]contracts.RunReadiness, 0, len(pairs))
 	}
+	var unconfirmed []contracts.RunReadiness
 	for _, pair := range pairs {
 		row := contracts.RunReadiness{CaseID: pair.CaseID, DeviceID: pair.DeviceID, Title: titles[pair.CaseID], Status: "ready", Reasons: []string{}}
+		trustUnknown := false
 		for _, scope := range []rundir.CellRef{{}, {CaseID: pair.CaseID}, {DeviceID: pair.DeviceID}, pair} {
 			for _, check := range byScope[scope] {
 				if !slices.Contains(row.Reasons, check.Code) {
@@ -214,6 +246,8 @@ func summarizeReadiness(result *contracts.RunPreflight, cases []rundir.Case, pai
 					row.Status = "blocked"
 				case row.Status == "blocked":
 					continue
+				case check.Code == unconfirmedCA:
+					trustUnknown = true
 				case check.Level == "unknown" || check.Code == "DEVICE_NOT_PREPARED" || check.Code == "DEVICE_BUSY":
 					row.Status = "unknown"
 				case check.Code == "CASE_REFERENCE_AUTHORING" && row.Status == "ready":
@@ -221,7 +255,19 @@ func summarizeReadiness(result *contracts.RunPreflight, cases []rundir.Case, pai
 				}
 			}
 		}
+		// A CA probe is the only uncertainty an operator can elect to
+		// include. Keep all other unknowns and every blocker out of both sets.
+		if trustUnknown && (row.Status == "ready" || row.Status == "authoring") {
+			unconfirmed = append(unconfirmed, row)
+			row.Status = "unknown"
+		}
 		result.Readiness = append(result.Readiness, row)
+	}
+	if len(unconfirmed) > 0 {
+		result.UnconfirmedCa = &contracts.RunUnconfirmedCa{
+			Ready:     readinessSelection(unconfirmed, "ready"),
+			Authoring: readinessSelection(unconfirmed, "authoring"),
+		}
 	}
 	result.Ready = readinessSelection(result.Readiness, "ready")
 	result.Authoring = readinessSelection(result.Readiness, "authoring")

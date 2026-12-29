@@ -15,7 +15,7 @@ import { useStudio } from "../../StudioContext";
 import { deviceName, deviceStatus, platformLabel } from "../../device-display";
 import { deviceErrorMessage, localizeDeviceReason } from "../../device-state";
 import type { MethodResult } from "../../generated/protocol";
-import { isRunActive, runNeedsAttention } from "../../run-submission";
+import { isRunActive, runNeedsAttention, startRun } from "../../run-submission";
 import {
   relativeTime,
   runStatus,
@@ -24,7 +24,6 @@ import {
   type RunSummary,
 } from "../../studio-state";
 import { Badge, Banner, Button, PageHeader, Select, StatusDot } from "../../ui";
-import { caseApi } from "../cases/api";
 import { prepareDevice } from "../device/contracts";
 import { ExampleReport } from "./ExampleReport";
 import {
@@ -507,13 +506,11 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     }
     setPhase({ kind: "starting", count: verified.length });
     try {
-      const run = await caseApi.runStart(
-        sourceWorkspace,
-        exampleCase,
-        verified.map(target => target.device.deviceId),
-        { requireDevicesIdle: true },
-      );
-      if (!run?.runId) throw new Error("引擎未返回运行编号");
+      const run = await startRun(sourceWorkspace, {
+        cases: [exampleCase],
+        deviceIds: verified.map(target => target.device.deviceId),
+        requireDevicesIdle: true,
+      });
       if (stillActive(sourceWorkspace)) openRun(run.runId);
     } catch (reason) {
       if (!stillActive(sourceWorkspace)) return;

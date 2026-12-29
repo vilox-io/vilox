@@ -21,6 +21,7 @@ type Session struct {
 	DeviceID    string `json:"deviceId"`
 	StartedAt   string `json:"startedAt"`
 	State       string `json:"state"`
+	Error       string `json:"error,omitempty"`
 	Steps       []Step `json:"steps"`
 	Skipped     []Skip `json:"skipped"`
 }
@@ -135,6 +136,7 @@ func (m *Manager) FinishPreparation(workspace, id string, failure error) {
 	}
 	if failure != nil {
 		session.State = StateFailed
+		session.Error = failure.Error()
 	} else {
 		session.State = StateRecording
 	}
@@ -152,9 +154,20 @@ func (m *Manager) FinishPreparation(workspace, id string, failure error) {
 		"state":       session.State,
 	}
 	if failure != nil {
-		event["error"] = failure.Error()
+		event["error"] = session.Error
 	}
 	emit(event)
+}
+
+// Status reads the prefix outcome independently of the event stream.
+func (m *Manager) Status(workspace, id string) (string, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	session, ok := m.sessions[id]
+	if !ok || session.WorkspaceID != workspace {
+		return "", "", errors.New("RECORDING_NOT_FOUND")
+	}
+	return session.State, session.Error, nil
 }
 
 // Capture appends one successful device action to the workspace's active recording.

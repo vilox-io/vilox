@@ -253,11 +253,11 @@ themselves. `Commands.Main` reports the returned error on stderr using the
 
 ## Author build
 
-Plugin authors keep their own Go module. Add the SDK at the release tag they
-target:
+Plugin authors keep their own Go module. Once the matching release tag is
+published, use the SDK version pinned by `vilox plugin create`.
 
 ```sh
-GOWORK=off go get github.com/vilox-io/vilox@v0.6.8
+GOWORK=off go get github.com/vilox-io/vilox@v0.6.9
 GOWORK=off go mod tidy
 GOWORK=off go mod vendor
 ```

@@ -2,6 +2,7 @@ package netplane
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 )
@@ -38,6 +39,35 @@ func CompileCaptureRoute(hosts []string, environment *contracts.NetworkEnvironme
 		route.environment = plan
 	}
 	return route, nil
+}
+
+// Only an explicitly HTTP-only target rules out a TLS interception. Bare
+// hosts (including host:port) and host-only rules can match either scheme.
+func (route CaptureRoute) RequiresDeviceCA() bool {
+	for _, targets := range [][]string{route.hosts, route.rules.targets, route.sceneRules.targets} {
+		for _, target := range targets {
+			if !explicitHTTP(target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func explicitHTTP(target string) bool {
+	scheme, _, found := strings.Cut(target, "://")
+	return found && strings.EqualFold(scheme, "http")
+}
+
+// Dynamic mock and replay registrations use the same rule semantics as a
+// frozen route. A path-only rule adds no interception target of its own.
+func RulesRequireDeviceCA(rules []Rule) bool {
+	for _, rule := range rules {
+		if target := ruleTarget(rule); target != "" && !explicitHTTP(target) {
+			return true
+		}
+	}
+	return false
 }
 
 // A borrowed endpoint follows the run until it is returned. In particular,

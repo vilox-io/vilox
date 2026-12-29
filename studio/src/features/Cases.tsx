@@ -46,7 +46,7 @@ import type { Workspace } from "../generated/protocol";
 import { ResizeHandle, usePanelResize } from "../resizable";
 import "./cases/cases.css";
 
-type Modal = "visual" | "run" | "qualify" | "authoring" | "record" | "ai" | "version" | "check" | "publish";
+type Modal = "visual" | "run" | "qualify" | "record" | "ai" | "version" | "check" | "publish";
 
 interface ScopedCase extends CaseSummary {
   workspaceId: string;
@@ -249,7 +249,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   const [query, setQuery] = useState("");
   const [appFilter, setAppFilter] = useState(ALL_APPS);
   const [platformFilter, setPlatformFilter] = useState(ALL_PLATFORMS);
-  const [missingOnly, setMissingOnly] = useState(false);
+
   const [selected, setSelected] = useState<CaseIdentity | null>(null);
   const [detailRecord, setDetailRecord] = useState<{ workspaceId: string; detail: CaseDetail }>();
   const [source, setSource] = useState("");
@@ -468,18 +468,10 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     [appScopedCases, platformFilter],
   );
 
-  const imageScopedCases = useMemo(
-    () => missingOnly
-      ? platformScopedCases.filter(item => caseMissingPlatforms(item)
-        .some(platform => platformFilter === ALL_PLATFORMS || platformFilter === platform))
-      : platformScopedCases,
-    [platformScopedCases, platformFilter, missingOnly],
-  );
-
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return imageScopedCases;
-    return imageScopedCases.filter(item => {
+    if (!needle) return platformScopedCases;
+    return platformScopedCases.filter(item => {
       const appKey = logicalAppKey(item, currentWorkspace);
       const haystack = [
         item.path,
@@ -496,7 +488,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       ].filter(Boolean).join(" ").toLowerCase();
       return haystack.includes(needle);
     });
-  }, [appLabelByKey, currentWorkspace, imageScopedCases, query]);
+  }, [appLabelByKey, currentWorkspace, platformScopedCases, query]);
 
   const groups = useMemo(() => {
     const byApp = new Map<string, Map<string, ScopedCase[]>>();
@@ -602,7 +594,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     setQuery("");
     setAppFilter(ALL_APPS);
     setPlatformFilter(ALL_PLATFORMS);
-    setMissingOnly(false);
     setSelected(null);
     setDetailRecord(undefined);
     setSource("");
@@ -1451,15 +1442,14 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   const noCases = Boolean(workspace && online && !listLoading && !listError && !workspaceCases.length && !detail);
   const noScopedCases = Boolean(
     workspace && online && !listLoading && !listError
-    && workspaceCases.length > 0 && !imageScopedCases.length && !detail
+    && workspaceCases.length > 0 && !platformScopedCases.length && !detail
   );
   const filtersActive = appFilter !== ALL_APPS || platformFilter !== ALL_PLATFORMS
-    || missingOnly || Boolean(query.trim());
+    || Boolean(query.trim());
   const clearFilters = () => {
     setQuery("");
     setAppFilter(ALL_APPS);
     setPlatformFilter(ALL_PLATFORMS);
-    setMissingOnly(false);
   };
   const importTargetLabel = selectedAppLabel
     || currentWorkspace?.name?.trim()
@@ -1523,7 +1513,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
         if (modal === "visual") setModal(null);
         codeEditor.current?.revealLine(line);
       }}
-      onAuthor={() => void openModal("authoring")}
       onPublish={() => void openModal("publish")}
       onOpenLatestRun={() => openRun(visibleLastRunId)}
     />
@@ -1638,14 +1627,6 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                 <option key={platform} value={platform}>{platformLabel(platform)}</option>
               ))}
             </Select>
-            <label className="case-filter-missing" title="只显示有视觉检查缺参考图的用例">
-              <input
-                type="checkbox"
-                checked={missingOnly}
-                onChange={event => setMissingOnly(event.target.checked)}
-              />
-              <span>缺参考图</span>
-            </label>
           </div>
           <div className="case-tree-scroll">
             {!workspace && (
@@ -1921,7 +1902,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       {detail && (
         <>
           <RunDrawer
-            open={modal === "run" || modal === "qualify" || modal === "authoring"}
+            open={modal === "run" || modal === "qualify"}
             onClose={() => setModal(null)}
             workspace={selectedWorkspace}
             path={detail.path}
@@ -1931,12 +1912,12 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
             scopes={drawerScopes}
             devices={devices}
             online={online}
-            mode={modal === "authoring" ? "authoring" : modal === "qualify" ? "qualify" : "run"}
+            mode={modal === "qualify" ? "qualify" : "run"}
             onStarted={runId => {
               if (editor.current.workspace !== selectedWorkspace) return;
               setActiveRunId(runId);
               toast(
-                modal === "qualify" ? "验证已开始" : modal === "authoring" ? "建图运行已开始" : "运行已开始",
+                modal === "qualify" ? "验证已开始" : "运行已开始",
                 "ok",
               );
               void loadCaseList(true);

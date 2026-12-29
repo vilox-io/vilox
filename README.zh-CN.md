@@ -39,7 +39,7 @@ vilox web open
 
 启动 Engine 后，运行 `vilox status --platform android` 检查目标平台。可将 `android` 换成 `ios` 或 `harmony`。需要补齐该平台工具时再加 `--fix`。
 
-要运行 Lab 示例，选择一个或多个平台，在 Mac 上装好对应工具，并为每个所选平台启动一台模拟器。下表的工具和系统镜像要求同样适用于 Vilox 执行器。
+要运行 Lab 示例，选择一个或多个平台，在 Mac 上装好对应工具，并为每个所选平台启动一台模拟器。下表列出快速入门使用的模拟器基线。Vilox 执行器最低要求为 Android API 24+、iOS 16+、HarmonyOS API 22+。Lab 示例 App 自身要求 Android API 26+、iOS 16+、HarmonyOS API 20+。
 
 | 平台 | 本机工具 | Lab 模拟器 |
 | --- | --- | --- |

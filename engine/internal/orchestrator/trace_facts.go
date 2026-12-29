@@ -59,7 +59,7 @@ func readAttemptSteps(run *rundir.Run, cell rundir.CellResult) ([]rundir.Step, e
 }
 
 func triageAttempt(run *rundir.Run, cell rundir.CellResult, compareRunID string) (map[string]any, error) {
-	detail, err := newTraceHistory(run.Root()).inspectAttempt(run, cell, compareRunID)
+	detail, err := newTraceHistory(run).inspectAttempt(run, cell, compareRunID)
 	if err != nil {
 		return nil, err
 	}
@@ -171,6 +171,9 @@ func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, c
 			evidence.AuthorFailures = relative("failures.json")
 			facts.AuthorFailure = author
 			facts.NextCheck = "请对照运行时源码检查该阶段抛出异常的条件"
+			if author.MessageCode != "" {
+				facts.NextCheck = "在运行时源码中查找 " + author.MessageCode + "，核对此次触发条件与前一步证据"
+			}
 		}
 	}
 	if fs.ValidPath(cell.CasePath) {
@@ -216,6 +219,9 @@ func failureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 	}
 	if at < 0 {
 		f.Gaps = append(f.Gaps, "FAILED_STEP_UNAVAILABLE")
+		if f.Code == "MAC_PROXY_TAKEN_OVER" {
+			return macProxyFacts(f)
+		}
 		if strings.HasPrefix(f.Code, "RUN_DISK_") || record.ArchiveError != "" {
 			f.Category = "storage"
 			f.NextCheck = "检查归档卷的剩余空间和配额"
@@ -325,6 +331,17 @@ func failureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 			}
 		}
 	}
+	if f.Code == "MAC_PROXY_TAKEN_OVER" {
+		return macProxyFacts(f)
+	}
+	return f
+}
+
+// Proxy ownership can change before the first operation or during a
+// request. Preserve any evidence already recorded for the failing step.
+func macProxyFacts(f contracts.FailureFacts) contracts.FailureFacts {
+	f.Category = "network"
+	f.NextCheck = "抓包期间 Mac 系统代理被更改。用 scutil --proxy 核对当前代理，确认原抓包已结束后复验受影响的格"
 	return f
 }
 

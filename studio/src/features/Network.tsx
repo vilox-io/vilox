@@ -340,7 +340,7 @@ export default function CapturePage({
     }
 
     const unsubscribe = subscribeEngineEvents(event => {
-      if (event.kind === "capture.flow" && (!event.workspaceId || event.workspaceId === workspace)) {
+      if (event.kind === "engine.events.gap" || (event.kind === "capture.flow" && (!event.workspaceId || event.workspaceId === workspace))) {
         schedule();
       }
     });

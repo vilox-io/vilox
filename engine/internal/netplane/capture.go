@@ -1122,6 +1122,18 @@ func (n *Netplane) clearLiveProxy(ctx context.Context, device contracts.Device, 
 	return errors.New("CAPTURE_PROXY_PROVIDER_UNAVAILABLE")
 }
 
+// ManualCaptureActive includes a Studio or CLI session temporarily borrowed
+// by a run. A batch-owned proxy alone does not opt UI cells into interception.
+func (n *Netplane) ManualCaptureActive(deviceID string) bool {
+	if n == nil || n.capture == nil {
+		return false
+	}
+	n.capture.mu.Lock()
+	defer n.capture.mu.Unlock()
+	device := n.capture.devices[deviceID]
+	return device != nil && device.Active && device.OwnerKind != captureOwnerRun
+}
+
 func (n *Netplane) DeviceProxy(deviceID string) string {
 	if n == nil || n.capture == nil {
 		return ""

@@ -133,8 +133,8 @@ func (g *Gateway) Assess(ctx context.Context, workspace, owner string, vision Co
 		if item.Kind != "screenshot" {
 			return nil, errors.New("MODEL_EVIDENCE_KIND_DENIED")
 		}
-		if len(data) == 0 || len(data) > 2<<20 {
-			return nil, errors.New("MODEL_IMAGE_SIZE_INVALID")
+		if err := checkImageSize(data, MaxReviewImageBytes); err != nil {
+			return nil, err
 		}
 		frames = append(frames, observation{ref, data})
 		ids = append(ids, ref.EvidenceID)

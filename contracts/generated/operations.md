@@ -35,6 +35,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `case.list` | `vilox case list` | `vilox_case` | view | optional | `view` |
 | `case.qualify` | `vilox case qualify` | `vilox_case` | run | required | `run` |
 | `case.read` | `vilox case read` | `vilox_case` | view | required | `view` |
+| `case.record.get` | `vilox case record get` | `vilox_case` | view | required | `view` |
 | `case.record.start` | `vilox case record start` | `vilox_case` | device | required | `control.manual` |
 | `case.record.stop` | `vilox case record stop` | `vilox_case` | run | required | `run` |
 | `case.reference` | `vilox case reference` | `vilox_case` | run | required | `run` |

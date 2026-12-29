@@ -106,7 +106,7 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 	if record.Snapshot != nil {
 		result.Devices = append(result.Devices, record.Snapshot.Devices...)
 	}
-	history := newTraceHistory(root)
+	history := newTraceHistory(run)
 	indices := map[diagnosisKey]int{}
 	for _, cell := range rundir.Matrix(record, run.Results()) {
 		if !rundir.NeedsRerun(cell.Status) {

@@ -280,7 +280,19 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest) (any, any) {
 	}
 	switch req.Method {
 	case "initialize":
-		return map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{"tools": map[string]any{"listChanged": false}, "resources": map[string]any{"listChanged": false}}, "serverInfo": map[string]any{"name": "vilox", "version": buildVersion}, "instructions": "Applications, devices, runs, cases and conversations can be browsed globally. Plugins, catalog sources, resources and model configuration are workspace-scoped. Pass application (logical appId, name, or package ID) or workspaceId on the same call for workspace-scoped tools; selectors apply only to that call and are never remembered. Run, session and other object IDs without a selector are resolved by the Engine."}, nil
+		instructions := "Applications, devices, runs, cases and conversations can be browsed globally. Plugins, catalog sources, resources and model configuration are workspace-scoped. Pass application (logical appId, name, or package ID) or workspaceId on the same call for workspace-scoped tools. Selectors apply only to that call. The Engine resolves run, session and other object IDs."
+		if skillDir() != "" {
+			instructions += " Read vilox://skill for setup and vilox://skill/testing for authoring, debugging and verification."
+		}
+		return map[string]any{
+			"protocolVersion": "2025-06-18",
+			"capabilities": map[string]any{
+				"tools":     map[string]any{"listChanged": false},
+				"resources": map[string]any{"listChanged": false},
+			},
+			"serverInfo":   map[string]any{"name": "vilox", "version": buildVersion},
+			"instructions": instructions,
+		}, nil
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
@@ -304,11 +316,21 @@ func (s *mcpConnection) handle(ctx context.Context, req mcpRequest) (any, any) {
 		}
 		return result, nil
 	case "resources/list":
-		return map[string]any{"resources": []any{map[string]any{"uri": "vilox://runs", "name": "Vilox runs", "mimeType": "application/json"}}}, nil
+		resources := []any{map[string]any{"uri": "vilox://runs", "name": "Vilox runs", "mimeType": "application/json"}}
+		resources = append(resources, skillResourceList()...)
+		return map[string]any{"resources": resources}, nil
 	case "resources/read":
 		uri, _ := req.Params["uri"].(string)
 		if uri != "vilox://runs" {
-			return nil, map[string]any{"code": -32602, "message": "Unknown resource"}
+			path := skillResourceFile(uri)
+			if path == "" {
+				return nil, map[string]any{"code": -32602, "message": "Unknown resource"}
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, map[string]any{"code": -32603, "message": "Unable to read bundled skill"}
+			}
+			return map[string]any{"contents": []any{map[string]any{"uri": uri, "mimeType": "text/markdown", "text": string(data)}}}, nil
 		}
 		c, err := s.ensure(ctx)
 		if err != nil {

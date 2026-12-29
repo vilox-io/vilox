@@ -39,18 +39,24 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 	case "device.rename":
 		return s.Authority.RenameDevice(ctx, str(x, "deviceId"), str(x, "name"))
 	case "device.observe":
-		observation, err := s.Authority.ObserveDevice(ctx, str(x, "deviceId"), boolean(x, "tree"))
+		projection := contracts.ObservationProjection(str(x, "projection"))
+		if projection == "" {
+			projection = contracts.ObservePixels
+		}
+		observation, err := s.Authority.ObserveProjection(ctx, str(x, "deviceId"), projection, nil)
 		if err != nil {
 			return nil, err
 		}
 		result := map[string]any{
-			"screenshot": base64.StdEncoding.EncodeToString(observation.Screenshot),
 			"appId":      observation.AppID,
 			"source":     observation.Source,
 			"stale":      observation.Stale,
 			"capturedAt": observation.CapturedAt,
 		}
-		if boolean(x, "tree") && observation.Tree != nil {
+		if contracts.ObservationHasPixels(projection) && len(observation.Screenshot) > 0 {
+			result["screenshot"] = base64.StdEncoding.EncodeToString(observation.Screenshot)
+		}
+		if contracts.ObservationHasTree(projection) && observation.Tree != nil {
 			result["tree"] = observation.Tree
 			if observation.TreeComplete != nil {
 				result["treeComplete"] = *observation.TreeComplete

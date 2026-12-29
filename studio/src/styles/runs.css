@@ -1709,6 +1709,7 @@
 
 .s4-preflight{
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s2);
   border: var(--border-width) solid var(--border);
   border-radius: var(--radius-sm);
@@ -1728,14 +1729,16 @@
   font-variant-numeric: tabular-nums;
 }
 
-.s4-preflight-actions{
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
+.s4-ca-choice{
+  display: grid;
+  justify-items: start;
+  gap: var(--s1);
+  font-size: var(--fs-sm);
 }
 
 .s4-readiness{
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s1);
 }
 
@@ -1763,6 +1766,8 @@
 
 .s4-preflight-list{
   display: grid;
+  grid-auto-rows: max-content;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s1);
   max-height: 160px;
   overflow: auto;
@@ -1775,8 +1780,13 @@
   font-size: var(--fs-sm);
 }
 
+.s4-preflight-row > .ui-status{
+  flex: 0 0 auto;
+}
+
 .s4-preflight-copy{
   display: grid;
+  overflow-wrap: anywhere;
   gap: 1px;
   min-width: 0;
 }

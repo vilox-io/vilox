@@ -463,8 +463,7 @@ export function useHomeSessions(): HomeSessionsController {
     reload.current = target;
     void load();
     const unsubscribe = subscribeEngineEvents(event => {
-      if (!event.kind?.startsWith("agent.session.")) return;
-      if (event.workspaceId !== workspace) return;
+      if (event.kind !== "engine.events.gap" && (!event.kind?.startsWith("agent.session.") || event.workspaceId !== workspace)) return;
       schedule();
     });
     return () => {

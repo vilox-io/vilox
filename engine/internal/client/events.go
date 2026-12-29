@@ -42,8 +42,9 @@ const (
 var errEventOutput = errors.New("EVENT_STREAM_OUTPUT")
 
 // FollowEvents consumes the Engine's SSE channel until ctx ends, reconnecting
-// after a handover or restart with Last-Event-ID so events are neither lost nor
-// duplicated. Reconnection is bounded: a disconnect that never delivers a
+// after a handover with the last complete event ID. The server explicitly
+// signals an expired cursor before resuming at the retained window.
+// Reconnection is bounded: a disconnect that never delivers a
 // complete event gives up after maxEventReconnectAttempts with exponential
 // backoff. This is not a background health loop; it only runs while the caller
 // keeps the subscription open.

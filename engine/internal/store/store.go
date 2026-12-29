@@ -22,6 +22,14 @@ import (
 var ErrConflict = errors.New("revision conflict")
 var ErrNotFound = errors.New("not found")
 
+// Events support live views and short disconnects. Long-running sessions
+// must not retain every capture notification until the next Engine start.
+// Trim in batches to keep individual event transactions cheap.
+const (
+	eventWindow       = 16 * 1024
+	eventTrimInterval = 512
+)
+
 type Store struct {
 	DB     *sql.DB
 	readDB *sql.DB
@@ -215,6 +223,9 @@ func (s *Store) DeleteWorkspace(ctx context.Context, workspace string) error {
 	if _, err = tx.ExecContext(ctx, "DELETE FROM events WHERE workspace=?", workspace); err != nil {
 		return err
 	}
+	if err = insertEvent(ctx, tx, "", "workspace.removed", workspace, nil); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
@@ -244,16 +255,9 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 	if workspace == "" {
 		workspace = docWorkspace
 	}
-	if data == nil {
-		data = map[string]any{}
-	}
-	b, err := json.Marshal(data)
-	if err != nil {
-		return err
-	}
 	publishEvent := event != "" || len(docs) == 0
 	if publishEvent {
-		if _, err = tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", workspace, event, subject, b, Now()); err != nil {
+		if err = insertEvent(ctx, tx, workspace, event, subject, data); err != nil {
 			return err
 		}
 	}
@@ -265,43 +269,101 @@ func (s *Store) batchEvents(ctx context.Context, docs []Doc, event, subject stri
 	}
 	return nil
 }
+func insertEvent(ctx context.Context, tx *sql.Tx, workspace, event, subject string, data any) error {
+	if data == nil {
+		data = map[string]any{}
+	}
+	body, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	inserted, err := tx.ExecContext(ctx, "INSERT INTO events(workspace,kind,subject,body,at) VALUES(?,?,?,?,?)", workspace, event, subject, body, Now())
+	if err != nil {
+		return err
+	}
+	seq, err := inserted.LastInsertId()
+	if err != nil {
+		return err
+	}
+	if seq > eventWindow && seq%eventTrimInterval == 0 {
+		_, err = tx.ExecContext(ctx, "DELETE FROM events WHERE seq<=?", seq-eventWindow)
+	}
+	return err
+}
+
 func (s *Store) Append(ctx context.Context, workspace, event, subject string, data any) error {
 	return s.batchEvents(ctx, nil, event, subject, data, workspace)
 }
+
+// AUTOINCREMENT survives both workspace removal and startup resets.
+const eventSequence = "COALESCE((SELECT seq FROM sqlite_sequence WHERE name='events'),0)"
+
 func (s *Store) Seq(ctx context.Context) (string, error) {
 	var n int64
-	err := s.reader(ctx).QueryRowContext(ctx, "SELECT COALESCE(MAX(seq),0) FROM events").Scan(&n)
+	err := s.reader(ctx).QueryRowContext(ctx, "SELECT "+eventSequence).Scan(&n)
 	return strconv.FormatInt(n, 10), err
 }
-func (s *Store) Events(ctx context.Context, after int64, workspace string, limit int) ([]contracts.Event, error) {
+
+// Events returns one page and the global position scanned. A negative after
+// starts a new subscription at the retained window. A supplied cursor, even
+// zero, requests continuity. Scope filters can legitimately leave a page empty.
+func (s *Store) Events(ctx context.Context, after int64, workspace string, limit int) ([]contracts.Event, int64, error) {
+	tx, err := s.readDB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, after, err
+	}
+	defer tx.Rollback()
+
+	var first sql.NullInt64
+	var last int64
+	if err = tx.QueryRowContext(ctx, "SELECT MIN(seq),"+eventSequence+" FROM events").Scan(&first, &last); err != nil {
+		return nil, after, err
+	}
+	floor := last
+	if first.Valid {
+		floor = first.Int64 - 1
+	}
+	out := []contracts.Event{}
+	if after >= 0 && after < floor {
+		out = append(out, contracts.Event{
+			Seq: strconv.FormatInt(floor, 10), WorkspaceID: workspace, Kind: "engine.events.gap", At: Now(),
+			Data: map[string]any{"after": strconv.FormatInt(after, 10), "firstAvailable": strconv.FormatInt(floor+1, 10)},
+		})
+	}
+	scanned := max(after, floor)
+	if scanned >= last || len(out) == limit {
+		return out, scanned, nil
+	}
+
 	q := "SELECT seq,workspace,kind,subject,body,at FROM events WHERE seq>?"
-	args := []any{after}
+	args := []any{scanned}
 	if workspace != "" {
 		q += " AND workspace=?"
 		args = append(args, workspace)
 	}
 	q += " ORDER BY seq LIMIT ?"
-	args = append(args, limit)
-	rows, err := s.reader(ctx).QueryContext(ctx, q, args...)
+	args = append(args, limit-len(out))
+	rows, err := tx.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, err
+		return nil, after, err
 	}
 	defer rows.Close()
-	out := []contracts.Event{}
 	for rows.Next() {
 		var e contracts.Event
-		var n int64
-		var b []byte
-		if err = rows.Scan(&n, &e.WorkspaceID, &e.Kind, &e.SubjectID, &b, &e.At); err != nil {
-			return nil, err
+		var body []byte
+		if err = rows.Scan(&scanned, &e.WorkspaceID, &e.Kind, &e.SubjectID, &body, &e.At); err != nil {
+			return nil, after, err
 		}
-		e.Seq = strconv.FormatInt(n, 10)
-		if err = contracts.DecodeJSON(b, &e.Data); err != nil {
-			return nil, err
+		e.Seq = strconv.FormatInt(scanned, 10)
+		if err = contracts.DecodeJSON(body, &e.Data); err != nil {
+			return nil, after, err
 		}
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	if len(out) < limit {
+		scanned = last
+	}
+	return out, scanned, rows.Err()
 }
 
 type reader interface {

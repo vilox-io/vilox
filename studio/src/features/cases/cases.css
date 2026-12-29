@@ -538,15 +538,6 @@
   white-space: nowrap;
 }
 
-.case-filter-missing {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .case-visual-inventory {
   display: grid;
   gap: var(--s2);
@@ -618,12 +609,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.case-authoring-check {
-  display: flex;
-  align-items: center;
-  gap: 10px;
 }
 
 .case-drawer-copy {

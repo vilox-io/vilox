@@ -605,21 +605,31 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 		if !replace || params["rules"] == nil || params["selections"] != nil {
 			return stepOutcome{Err: errors.New("MOCK_RULES_REQUIRED")}
 		}
-		if _, err := c.applyMocks(ctx, nil); err != nil {
-			return stepOutcome{Err: err}
+		// Clearing an empty overlay must not open an optional UI route.
+		if len(c.mocks) > 0 {
+			if _, err := c.applyMocks(ctx, nil); err != nil {
+				return stepOutcome{Err: err}
+			}
 		}
 		return stepOutcome{Value: map[string]any{"version": "1"}}
 	}
 	if err := netplane.ValidateRules(ctx, rules); err != nil {
 		return stepOutcome{Err: err}
 	}
-	if _, err := c.ensureNetworkCapture(ctx); err != nil {
-		return stepOutcome{Err: err}
-	}
 	return c.registerMocks(ctx, rules, replace)
 }
 
 func (c *cellRun) registerMocks(ctx context.Context, rules []netplane.Rule, replace bool) stepOutcome {
+	// A runtime mock or replay can introduce the first HTTPS target, even
+	// when the frozen route only intercepted plain HTTP.
+	if netplane.RulesRequireDeviceCA(rules) {
+		if reason := c.checkCaptureCA(ctx); reason != "" {
+			return stepOutcome{Err: errors.New(reason)}
+		}
+	}
+	if _, err := c.ensureNetworkCapture(ctx); err != nil {
+		return stepOutcome{Err: err}
+	}
 	registration := mockRegistration{id: store.ID("mock"), rules: rules}
 	registrations := c.mocks
 	if replace {
@@ -703,9 +713,6 @@ func (o *Orchestrator) networkReplay(ctx context.Context, c *cellRun, params map
 		return stepOutcome{Err: err}
 	}
 	if err := netplane.ValidateRules(ctx, rules); err != nil {
-		return stepOutcome{Err: err}
-	}
-	if _, err := c.ensureNetworkCapture(ctx); err != nil {
 		return stepOutcome{Err: err}
 	}
 	return c.registerMocks(ctx, rules, false)

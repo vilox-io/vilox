@@ -166,7 +166,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
 
-triage 返回结构化事实：`facts` 列出失败分类、引用步骤、断言的期望与实际值、网络判定和证据缺口 `gaps`。其中折叠的观察窗口区分断言显式声明的观察（`declared`）与时间上恰好排在失败之前的观察（`preceding`）；相邻出现只表示时序关系，不构成原因。窗口无法聚合时 `aggregationGap` 给出原因，`detailStep` 与 `detailNetwork` 报告单个原始批次的判定，重叠批次不能累加。`authorFailure` 引用归档中同码的作者侧失败，`index` 是阶段内从 0 起的序号，与失败步骤号不同；`messageCode` 只保留开头的严格错误码。`precedingInput` 是前一步输入的执行器回执，只证明输入已下发，不推断命中对象。`--compare-run-id RUN_ID` 指定同工作区中较早的一次运行作对照，返回第一个可验证的差异 `comparison`；省略时自动在最近 20 次运行中寻找可比对的通过记录。网络部分列出各匹配条件的排除维度（host、path、method 等）与候选结果，供判断请求为何不命中。
+triage 返回结构化事实：`facts` 列出失败分类、引用步骤、断言的期望与实际值、网络判定和证据缺口 `gaps`。其中折叠的观察窗口区分断言显式声明的观察（`declared`）与时间上恰好排在失败之前的观察（`preceding`）；相邻出现只表示时序关系，不构成原因。窗口无法聚合时 `aggregationGap` 给出原因，`detailStep` 与 `detailNetwork` 报告单个原始批次的判定，重叠批次不能累加。`authorFailure` 引用归档中同码的作者侧失败，`index` 是阶段内从 0 起的序号，与失败步骤号不同；`messageCode` 只保留开头的严格错误码。`precedingInput` 是前一步输入的执行器回执，只证明输入已下发，不推断命中对象。`--compare-run-id RUN_ID` 指定同工作区中较早的一次运行作对照，返回第一个可验证的差异 `comparison`；省略时仅检查同一应用、用例和设备的最近 20 次已完成运行，再核对通过证据、构建、环境和冻结输入。网络部分列出各匹配条件的排除维度（host、path、method 等）与候选结果，供判断请求为何不命中。
 
 修复源码后可只复跑需要处理的格。默认 `reproduce` 使用原运行归档的源码和绑定，`current` 使用当前工作区中的用例文件与绑定。跨机复跑可用可选 `deviceMap` 将原设备 ID 显式映射为同平台、同设备类型的本机 ID，`cells` 仍按原设备 ID 选择。
 

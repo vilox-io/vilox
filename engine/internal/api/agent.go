@@ -62,7 +62,17 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 			if !ok {
 				return nil, errors.New("UNKNOWN_METHOD")
 			}
-			if err := contracts.Validate("method:"+method, params); err != nil {
+			// The session carries private readback and model options. Only the
+			// selected device and native projection belong to the public RPC.
+			input := params
+			if method == "device.observe" {
+				projection := contracts.ObserveTree
+				if boolean(params, "pixels") {
+					projection = contracts.ObserveCombined
+				}
+				input = map[string]any{"deviceId": params["deviceId"], "projection": string(projection)}
+			}
+			if err := contracts.Validate("method:"+method, input); err != nil {
 				return nil, errors.New("INVALID_METHOD_PARAMETERS")
 			}
 			if err := p.Require(info.Scope, ws, false); err != nil {
@@ -78,10 +88,7 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 				return s.changeCapture(callCtx, method, ws, params)
 			}
 			if method == "device.observe" {
-				projection := contracts.ObserveTree
-				if boolean(params, "pixels") {
-					projection = contracts.ObserveCombined
-				}
+				projection := contracts.ObservationProjection(str(input, "projection"))
 				observation, systemForeground, err := s.Orchestrator.ObserveAgentFrame(
 					callCtx, ws, str(params, "deviceId"), projection, boolean(params, "readOnly"),
 				)

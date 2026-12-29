@@ -428,17 +428,17 @@ func Open(workspaceRoot, runID string) (*Run, error) {
 	return run, nil
 }
 
-// List returns runs newest first, read from runs/ only.
-func List(workspaceRoot string) ([]Summary, error) {
+// VisitRecords reads run metadata once without loading attempts or trace files.
+// Each caller retains only the fields required by its own query.
+func VisitRecords(workspaceRoot string, visit func(Record)) error {
 	dir := filepath.Join(workspaceRoot, "runs")
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return []Summary{}, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	out := []Summary{}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -448,12 +448,21 @@ func List(workspaceRoot string) ([]Summary, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		var record Record
 		if err := json.Unmarshal(raw, &record); err != nil {
-			return nil, err
+			return err
 		}
+		visit(record)
+	}
+	return nil
+}
+
+// List returns runs newest first, read from runs/ only.
+func List(workspaceRoot string) ([]Summary, error) {
+	out := []Summary{}
+	err := VisitRecords(workspaceRoot, func(record Record) {
 		cases := make([]string, 0, len(record.Cases))
 		titles := make([]string, 0, len(record.Cases))
 		var appIDs, names []string
@@ -479,6 +488,9 @@ func List(workspaceRoot string) ([]Summary, error) {
 			CleanupErrors: record.CleanupErrors, EvidenceIncomplete: record.EvidenceIncomplete, ArchiveError: record.ArchiveError,
 			Devices: append([]string{}, record.Devices...), Cases: cases, CaseTitles: titles,
 		})
+	})
+	if err != nil {
+		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool {
 		left, right := out[i].CreatedAt, out[j].CreatedAt

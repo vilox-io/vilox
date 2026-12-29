@@ -56,7 +56,8 @@
           "$ref": "#/$defs/APIError"
         },
         "asOf": {
-          "type": "string"
+          "type": "string",
+          "description": "Cursor for the response. For workspace.list this is the event sequence before reading the workspace snapshot. Use it as after on the first Studio event subscription."
         }
       },
       "required": [],
@@ -7193,7 +7194,7 @@
       "properties": {
         "screenshot": {
           "type": "string",
-          "description": "Base64 JPEG pixels."
+          "description": "Base64 JPEG pixels when requested and available."
         },
         "tree": {
           "type": "array",
@@ -7252,7 +7253,6 @@
         }
       },
       "required": [
-        "screenshot",
         "appId",
         "source",
         "stale",
@@ -18806,10 +18806,17 @@
           }
         },
         "ready": {
-          "$ref": "#/$defs/RunPreflightSelection"
+          "$ref": "#/$defs/RunPreflightSelection",
+          "description": "Only cells with confirmed prerequisites. Excludes every unknown or blocked cell."
         },
         "authoring": {
-          "$ref": "#/$defs/RunPreflightSelection"
+          "$ref": "#/$defs/RunPreflightSelection",
+          "description": "Only cells eligible for reference creation on the explicitly selected device."
+        },
+        "unconfirmedCa": {
+          "$ref": "#/$defs/RunUnconfirmedCa",
+          "x-preserve-presence": true,
+          "description": "Additional cells whose only unresolved prerequisite is reading device CA trust. Keep them separate by default. With explicit consent, union the matching ready or authoring group with its strict counterpart. Never combine the two purposes."
         }
       },
       "required": [
@@ -19483,6 +19490,22 @@
       ],
       "additionalProperties": false,
       "description": "End-to-end wall time, cumulative device automation work, and cross-device model timing. Concurrent model occupancy is distinct from cumulative call time and may be less than the sum of device waits."
+    },
+    "RunUnconfirmedCa": {
+      "type": "object",
+      "properties": {
+        "ready": {
+          "$ref": "#/$defs/RunPreflightSelection"
+        },
+        "authoring": {
+          "$ref": "#/$defs/RunPreflightSelection"
+        }
+      },
+      "required": [
+        "ready",
+        "authoring"
+      ],
+      "additionalProperties": false
     },
     "RuntimeSelection": {
       "type": "object",
@@ -21864,7 +21887,8 @@
                 "ios",
                 "harmony"
               ]
-            }
+            },
+            "minItems": 1
           },
           "version": {
             "type": "string",
@@ -22114,20 +22138,20 @@
             "type": "string",
             "description": "Target device ID."
           },
-          "tree": {
-            "type": "boolean",
-            "description": "Also return the interface tree when true."
+          "projection": {
+            "$ref": "#/$defs/ObservationProjection",
+            "description": "Select tree for selectors, pixels for a screenshot (default), or combined for both."
           }
         },
         "required": [
           "deviceId"
         ],
-        "additionalProperties": true
+        "additionalProperties": false
       },
       "workspace": "required",
       "cli": "device observe",
       "mcp": "vilox_device",
-      "description": "Capture a screenshot and optionally the interface tree. While a run occupies the device this returns the run's latest validated evidence frame instead of contending for the device's single UI read slot, marked source=run-evidence and stale=true; a frame may carry only pixels or only a tree. When the run has not produced any evidence yet it fails with DEVICE_OBSERVATION_EXECUTING. Live reads (source=live, stale=false) are available whenever no run occupies the device.",
+      "description": "Observe the UI tree, pixels or both. A run owns the live read slot. During a run only requested fields available in its latest validated evidence are returned, marked source=run-evidence and stale=true. Missing fields mean unavailable data. Without any evidence the call fails with DEVICE_OBSERVATION_EXECUTING.",
       "mcpPolicy": "device",
       "result": {
         "$ref": "#/$defs/DeviceObservation"
@@ -22726,6 +22750,11 @@
             "items": {
               "type": "string"
             }
+          },
+          "appId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Logical application for unbound tests. Explicit case application declarations must match."
           }
         },
         "required": [
@@ -22737,7 +22766,7 @@
       "workspace": "required",
       "cli": "case qualify",
       "mcp": "vilox_case",
-      "description": "Run a case twice without a model to verify it.",
+      "description": "Run an entire deterministic case file twice without a model for the selected application.",
       "mcpPolicy": "run",
       "result": {
         "type": "object",
@@ -22808,6 +22837,53 @@
               "preparing",
               "recording"
             ]
+          }
+        },
+        "required": [
+          "recordingId",
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "case.record.get": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "recordingId": {
+            "type": "string",
+            "description": "Recording ID returned by case.record.start."
+          }
+        },
+        "required": [
+          "recordingId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "case record get",
+      "mcp": "vilox_case",
+      "description": "Read the current recording state and prefix failure, without stopping the recorder.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "object",
+        "properties": {
+          "recordingId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "preparing",
+              "recording",
+              "failed"
+            ]
+          },
+          "error": {
+            "type": "string"
           }
         },
         "required": [
@@ -22956,7 +23032,7 @@
           "referenceDeviceId": {
             "type": "string",
             "minLength": 1,
-            "description": "Authoring only: create missing local case reference images from this selected device after an independent semantic check. Never replace a file."
+            "description": "In the authoring workflow, identify cells eligible to create missing references on this device. Preflight writes no reference images."
           }
         },
         "required": [
@@ -22968,7 +23044,7 @@
       "workspace": "required",
       "cli": "run preflight",
       "mcp": "vilox_run",
-      "description": "Check cases and devices without starting a run. Inspect readiness per cell. Pass a nonempty ready or authoring selection to run.start with the original settings. Authoring requires referenceDeviceId.",
+      "description": "Check prerequisites for each case/device cell. Pass a nonempty ready or authoring selection to run.start with the original settings. Authoring requires referenceDeviceId. The optional unconfirmedCa groups are additional cells with unknown device CA trust. Include only by explicit choice.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/RunPreflight"
@@ -23267,7 +23343,7 @@
           "compareRunId": {
             "type": "string",
             "minLength": 1,
-            "description": "Optional earlier run from the same workspace. By default inspect up to 20 recent runs for a comparable passing attempt."
+            "description": "Optional earlier run from the same workspace. The automatic search considers up to 20 earlier completed runs that planned this exact application, test and device. Passing attempts still require matching build, environment and frozen inputs."
           }
         },
         "required": [
@@ -26146,7 +26222,7 @@
       "workspace": "optional",
       "cli": "engine events",
       "mcp": "",
-      "description": "Subscribe to Engine events over SSE. This is a CLI/SSE streaming operation, not a unary RPC method.",
+      "description": "Follow Engine events over SSE. Retains the latest 16384 events with batch trimming. A reconnect outside that window receives engine.events.gap before retained events. Reload the relevant snapshot on a gap.",
       "mcpPolicy": "",
       "result": {
         "type": "array",
@@ -26735,7 +26811,7 @@
           "expectedVersion": {
             "type": "string",
             "pattern": "^([a-f0-9]{64})?$",
-            "description": "Version recorded on the visual step. Empty only creates a missing reference."
+            "description": "Version recorded on the visual step. An empty version creates a missing reference only in a local, author-owned case package."
           }
         },
         "required": [

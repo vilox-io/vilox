@@ -321,7 +321,7 @@ func (s Session) bindToolTarget(method string, params map[string]any, plugin Plu
 		if app != "" && (method != "plugin.invoke" || plugin.UsesDevice) {
 			params["appId"] = app
 		}
-	case "case.list", "catalog.list", "run.start", "run.preflight":
+	case "case.list", "case.qualify", "catalog.list", "run.start", "run.preflight":
 		if s.Target.AppID != "" {
 			params["appId"] = s.Target.AppID
 		}
@@ -376,7 +376,7 @@ func ValidateTarget(method string, target Target, params json.RawMessage) error 
 	}
 	if target.AppID != "" {
 		switch method {
-		case "case.list", "case.record.start", "catalog.list", "run.start", "run.preflight":
+		case "case.list", "case.qualify", "case.record.start", "catalog.list", "run.start", "run.preflight":
 			if appID := stringValue(values["appId"]); appID != "" && appID != target.AppID {
 				return errors.New("AGENT_APP_SWITCH_DENIED")
 			}

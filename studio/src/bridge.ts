@@ -54,6 +54,12 @@ export type MethodCall<M extends MethodName = MethodName> = {
 export async function call<M extends MethodName>(
   ...args: [method: M, ...args: unknown[]] & MethodCall<M>
 ): Promise<MethodResult<M>> {
+  return (await callWithCursor<M>(args)).result;
+}
+
+export async function callWithCursor<M extends MethodName>(
+  args: [method: M, ...args: unknown[]] & MethodCall<M>
+): Promise<{ result: MethodResult<M>; asOf?: string }> {
   const [method, workspaceId = "", params = {}, requestId = Date.now() + ":" + crypto.randomUUID()] = args;
   const request = { method, workspaceId, requestId, params };
   const result = await fetch("/__vilox/rpc", {
@@ -65,7 +71,7 @@ export async function call<M extends MethodName>(
   if (response.error?.code) {
     throw new StudioError(response.error.code, response.error.message, response.error.data);
   }
-  return response.result as MethodResult<M>;
+  return { result: response.result as MethodResult<M>, asOf: response.asOf };
 }
 
 export async function subscribe(

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ImagePlus, RefreshCw, Upload } from "lucide-react";
+import { Upload } from "lucide-react";
 import type {
   CaseEntry,
   CaseVisualCheck,
@@ -108,7 +108,6 @@ export function VisualChecksPanel({
   workspace,
   hasLatestRun,
   onLocate,
-  onAuthor,
   onPublish,
   onOpenLatestRun,
 }: {
@@ -117,7 +116,6 @@ export function VisualChecksPanel({
   workspace?: Workspace;
   hasLatestRun: boolean;
   onLocate: (line: number) => void;
-  onAuthor: () => void;
   onPublish: () => void;
   onOpenLatestRun: () => void;
 }) {
@@ -131,19 +129,7 @@ export function VisualChecksPanel({
   const installed = installedCaseEntry(workspace, summary.packageId);
   const declared = summary.platforms;
   const missingChecks = checks.filter(item => missingCheckPlatforms(item, declared).length > 0);
-  const authorableChecks = missingChecks.filter(item => item.authorable);
   const referenced = checks.some(item => item.reference);
-  const platformCount = new Set(missingChecks.filter(item => item.platformOnly).flatMap(item => missingCheckPlatforms(item, declared))).size;
-
-  const authorReason = !online
-    ? "引擎未连接"
-    : installed
-      ? "目录安装的包不能在本地建图"
-      : authorableChecks.length
-        ? undefined
-        : missingChecks.length
-          ? "缺图的检查不可创作"
-          : "没有缺图的检查";
 
   return (
     <div className="case-visual-inventory">
@@ -180,7 +166,7 @@ export function VisualChecksPanel({
           {installed
             ? ` · ${installed.entry.displayName ?? summary.packageId}，目录安装${installed.entry.sourceId
               ? `（${sourceLabel(installed.entry.sourceId, workspace?.workspaceId ?? "")}）`
-              : ""}，首次建图由作者完成`
+              : ""}`
             : summary.publishable
               ? " · 本地包，可发布"
               : " · 本地包"}
@@ -189,15 +175,10 @@ export function VisualChecksPanel({
         <p className="case-muted-line">独立用例文件，不在用例包中，不能挂参考图。</p>
       )}
 
-      {missingChecks.length > 0 && platformCount > 1 && (
-        <p className="case-muted-line">{platformCount} 个平台缺少专属参考图，请分别建图。</p>
+      {missingChecks.length > 0 && (
+        <p className="case-muted-line">参考图随用例包交付。请核对包版本，联系作者补齐缺少的图片。</p>
       )}
-      {installed && missingChecks.length > 0 && (
-        <p className="case-muted-line">
-          联系用例作者补图并发布，在「发现」里检查更新。
-        </p>
-      )}
-      {referenced && hasLatestRun && (
+      {!installed && referenced && !missingChecks.length && hasLatestRun && (
         <p className="case-muted-line">
           在
           <button type="button" className="case-link" onClick={onOpenLatestRun}>最近运行</button>
@@ -206,18 +187,6 @@ export function VisualChecksPanel({
       )}
 
       <div className="case-property-actions">
-        {summary.packageId && (
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<ImagePlus size={15} strokeWidth={1.75} />}
-            disabled={Boolean(authorReason)}
-            disabledReason={authorReason}
-            onClick={onAuthor}
-          >
-            建参考图
-          </Button>
-        )}
         {summary.packageId && summary.publishable && !installed && (
           <Button
             size="sm"
@@ -228,16 +197,6 @@ export function VisualChecksPanel({
             onClick={onPublish}
           >
             发布用例包
-          </Button>
-        )}
-        {installed && referenced && hasLatestRun && (
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<RefreshCw size={15} strokeWidth={1.75} />}
-            onClick={onOpenLatestRun}
-          >
-            从最近运行更新
           </Button>
         )}
       </div>

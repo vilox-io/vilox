@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "9a749220f0872ac953edbc5c22cfcb091f1580cad7379508add25feae4f042b4"
+const SchemaHash = "8eac723f5c62496a06600c88268e6d99b8d42050be0957aa2f67e5908efb1152"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1160,7 +1160,7 @@ type DeviceLogsTicket struct {
 	URL string `json:"url"`
 }
 type DeviceObservation struct {
-	Screenshot    string   `json:"screenshot"`
+	Screenshot    string   `json:"screenshot,omitempty,omitzero"`
 	Tree          []UINode `json:"tree,omitempty,omitzero"`
 	TreeComplete  bool     `json:"treeComplete,omitempty,omitzero"`
 	PhysicalSize  []int64  `json:"physicalSize,omitempty,omitzero"`
@@ -2435,11 +2435,12 @@ type RunPlan struct {
 	Snapshot    RunSnapshot          `json:"snapshot,omitempty,omitzero"`
 }
 type RunPreflight struct {
-	Cells     int64                 `json:"cells"`
-	Checks    []RunPreflightCheck   `json:"checks"`
-	Readiness []RunReadiness        `json:"readiness"`
-	Ready     RunPreflightSelection `json:"ready"`
-	Authoring RunPreflightSelection `json:"authoring"`
+	Cells         int64                 `json:"cells"`
+	Checks        []RunPreflightCheck   `json:"checks"`
+	Readiness     []RunReadiness        `json:"readiness"`
+	Ready         RunPreflightSelection `json:"ready"`
+	Authoring     RunPreflightSelection `json:"authoring"`
+	UnconfirmedCa *RunUnconfirmedCa     `json:"unconfirmedCa,omitempty,omitzero"`
 }
 type RunPreflightCheck struct {
 	Code           string `json:"code"`
@@ -2565,6 +2566,10 @@ type RunTimingSummary struct {
 	WallMs       int64        `json:"wallMs"`
 	AutomationMs int64        `json:"automationMs"`
 	AiTiming     ReviewTiming `json:"aiTiming"`
+}
+type RunUnconfirmedCa struct {
+	Ready     RunPreflightSelection `json:"ready"`
+	Authoring RunPreflightSelection `json:"authoring"`
 }
 type RuntimeSelection struct {
 	Version        string `json:"version"`
@@ -2871,7 +2876,7 @@ var Methods = map[string]MethodInfo{
 	"device.prepare":           {"device.manage", true, false, "required", "device prepare", "vilox_device", "device", "Prepare a device for automation; progress arrives on engine.events.", "rpc", false},
 	"device.connect":           {"device.manage", true, false, "optional", "device connect", "vilox_device", "device", "Pair and connect a wireless device.", "rpc", false},
 	"device.rename":            {"device.manage", true, false, "optional", "device rename", "vilox_device", "device", "Rename a device.", "rpc", false},
-	"device.observe":           {"control.manual", false, false, "required", "device observe", "vilox_device", "device", "Capture a screenshot and optionally the interface tree. While a run occupies the device this returns the run's latest validated evidence frame instead of contending for the device's single UI read slot, marked source=run-evidence and stale=true; a frame may carry only pixels or only a tree. When the run has not produced any evidence yet it fails with DEVICE_OBSERVATION_EXECUTING. Live reads (source=live, stale=false) are available whenever no run occupies the device.", "rpc", false},
+	"device.observe":           {"control.manual", false, false, "required", "device observe", "vilox_device", "device", "Observe the UI tree, pixels or both. A run owns the live read slot. During a run only requested fields available in its latest validated evidence are returned, marked source=run-evidence and stale=true. Missing fields mean unavailable data. Without any evidence the call fails with DEVICE_OBSERVATION_EXECUTING.", "rpc", false},
 	"device.act":               {"control.manual", true, false, "required", "device act", "vilox_device", "device", "Perform one native action on a device.", "rpc", false},
 	"device.screen":            {"control.manual", false, false, "required", "device screen", "vilox_device", "device", "Return the live H.264 or JPEG WebSocket URL for a device.", "rpc", false},
 	"device.logs":              {"control.manual", false, false, "required", "device logs", "vilox_device", "device", "Return the device log SSE URL.", "rpc", false},
@@ -2886,10 +2891,11 @@ var Methods = map[string]MethodInfo{
 	"case.save":                {"run", true, false, "required", "case save", "vilox_case", "run", "Save source or steps. Set createOnly for a new case or expectedVersion from case.read for an edit.", "rpc", false},
 	"case.delete":              {"run", true, false, "required", "case delete", "vilox_case", "run", "Delete a case file.", "rpc", true},
 	"case.check":               {"view", false, false, "required", "case check", "vilox_case", "view", "Type-check and collect a case file.", "rpc", false},
-	"case.qualify":             {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run a case twice without a model to verify it.", "rpc", false},
+	"case.qualify":             {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run an entire deterministic case file twice without a model for the selected application.", "rpc", false},
 	"case.record.start":        {"control.manual", true, false, "required", "case record start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
+	"case.record.get":          {"view", false, false, "required", "case record get", "vilox_case", "view", "Read the current recording state and prefix failure, without stopping the recorder.", "rpc", false},
 	"case.record.stop":         {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording. Save only new actions from a ready recording unless discard is set.", "rpc", false},
-	"run.preflight":            {"view", false, false, "required", "run preflight", "vilox_run", "view", "Check cases and devices without starting a run. Inspect readiness per cell. Pass a nonempty ready or authoring selection to run.start with the original settings. Authoring requires referenceDeviceId.", "rpc", false},
+	"run.preflight":            {"view", false, false, "required", "run preflight", "vilox_run", "view", "Check prerequisites for each case/device cell. Pass a nonempty ready or authoring selection to run.start with the original settings. Authoring requires referenceDeviceId. The optional unconfirmedCa groups are additional cells with unknown device CA trust. Include only by explicit choice.", "rpc", false},
 	"run.start":                {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices. With requireDevicesIdle, occupied, offline, or unprepared devices reject the request before a run is created or queued.", "rpc", false},
 	"run.list":                 {"view", false, false, "optional", "run list", "vilox_run", "view", "List runs for one application or across all accessible applications.", "rpc", false},
 	"run.get":                  {"view", false, false, "optional", "run get", "vilox_run", "view", "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.", "rpc", false},
@@ -2971,7 +2977,7 @@ var Methods = map[string]MethodInfo{
 	"service.install":          {"view", true, false, "optional", "service install", "", "", "Install the launchd login-resident Engine service.", "rpc", false},
 	"service.uninstall":        {"view", true, false, "optional", "service uninstall", "", "", "Remove the launchd service; the Engine stops and no longer starts at login.", "rpc", true},
 	"service.status":           {"view", false, false, "optional", "service status", "", "", "Read the launchd service install and running state.", "rpc", false},
-	"engine.events":            {"view", false, false, "optional", "engine events", "", "", "Subscribe to Engine events over SSE. This is a CLI/SSE streaming operation, not a unary RPC method.", "stream", false},
+	"engine.events":            {"view", false, false, "optional", "engine events", "", "", "Follow Engine events over SSE. Retains the latest 16384 events with batch trimming. A reconnect outside that window receives engine.events.gap before retained events. Reload the relevant snapshot on a gap.", "stream", false},
 	"attempt.op":               {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
 	"workspace.preview":        {"view", false, false, "optional", "workspace preview", "vilox_workspace", "view", "Inspect workspace ownership, contents and activity before removal.", "rpc", false},
 	"workspace.export":         {"view", true, false, "optional", "workspace export", "vilox_workspace", "view", "Export portable workspace settings, cases and mocks to a local archive.", "rpc", false},

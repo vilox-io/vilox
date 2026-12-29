@@ -16,10 +16,22 @@ description: 使用 Vilox 执行 Android、iOS、HarmonyOS 的移动研发验证
 
 ## 路由与确认
 
-- 首页会话或外部宿主需要移动验证时，每次 MCP 调用显式传入所需的工作区和应用。先用 `workspace.list`、`device.list` 和 `plugin.list` 确认上下文，再选择 `task.plan`、`run.start`、`case.*`、`capture.*` 等具体方法。
+- 用 `workspace.list`、`device.list` 确认目标。需要业务插件时，在对应工作区用 `plugin.list` 查看。每次 MCP 调用都传入该方法所需的工作区或应用选择。
 - 添加扩展源前可用 `catalog.source.preview` 检查提交、条目和问题。插件能力通过 `plugin.invoke`（或 CLI 的 `vilox <namespace> <action>`）调用；插件声明了 `requires.env` 时，凭据从工作区环境变量注入，不要要求用户在每次调用时重复输入。
 - 安装/卸载 App、安装证书、准备设备、覆盖用例、安装/更新/启用插件等高风险动作，先给用户看计划并等待明确确认。不要自动执行未确认的动作。
 - 开发主循环归 Codex/Pi；Vilox 只提供设备、用例、网络、运行和证据能力。
+
+## 空环境首跑
+
+`workspace.list` 为空时，按用户目标创建应用工作区，或在已授权的模拟器上安装 Lab 示例。Android 示例使用 MCP `vilox_workspace` 的 `install-lab` 动作，参数 `{"platforms":["android"]}`。CLI 用 `vilox lab install --json '{"platforms":["android"]}'`。用返回的 `workspace.workspaceId` 指定后续操作。
+
+在 Lab 工作区完成以下步骤。
+
+1. 核对 `platform`、`kind=simulator`、占用信息和准确的 `deviceId`。授权后为 `needsPrepare` 的设备执行 `device.prepare`，确认 `ok=true` 并重查设备就绪状态。
+2. 读取 `cases/first-run.vilox.ts` 并运行示例以准备 Lab 应用。用 `device.observe` 的 `projection: "tree"` 确认实际标识和文案。
+3. 按用户需求编写独立用例。调用 `case.save`（新文件传 `createOnly: true`）、`case.check`、`run.preflight`。
+4. 用 `run.start` 单格调试。CLI 加 `--wait`，MCP 查询 `run.get`。确定性用例用 `case.qualify` 整文件验证两次。使用视觉判断的用例走普通运行。
+5. 失败时使用 `run.diagnose` 和 `run.triage` 读取证据，修正后只复验受影响格。
 
 ## 任务入口
 

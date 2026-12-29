@@ -120,6 +120,10 @@ func (o *Orchestrator) ReviewRun(ctx context.Context, workspace string, request 
 	if err != nil {
 		if code, ok := modelReviewUnavailableCode(err); ok {
 			result.Explanation = code
+			var rejection *model.ProviderRejection
+			if errors.As(err, &rejection) {
+				result.Explanation = fmt.Sprintf("%s (HTTP %d)", code, rejection.Status)
+			}
 			return result, saveStepReview(w.Root, result)
 		}
 		return result, err
@@ -153,7 +157,7 @@ func (o *Orchestrator) UpdateReference(ctx context.Context, workspace string, fr
 	var target string
 	err = o.WorkspaceExclusive(workspace, func() error {
 		var updateErr error
-		target, _, updateErr = casepkg.SaveReference(ctx, w.Root, sample.casePath, r.ReferenceKey, r.ReferencePlatform, version, sample.image, false)
+		target, _, updateErr = casepkg.SaveReference(ctx, w.Root, sample.casePath, r.ReferenceKey, r.ReferencePlatform, version, sample.image)
 		return updateErr
 	})
 	return target, err
