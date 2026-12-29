@@ -10,6 +10,7 @@ check: regression
 	cd studio && npm run check
 regression:
 	cd worker && npm run -s build
+	cd worker && node --test test/*.test.mjs test/*.test.ts
 	cd engine && GOWORK=off go test -count=1 -p=2 ./...
 	cd studio && node --test tests/*.test.mjs
 engine:
