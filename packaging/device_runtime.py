@@ -20,7 +20,7 @@ from device_source import device_root
 
 MODULE = 'github.com/vilox-io/vilox-device'
 SDK = 'github.com/vilox-io/vilox'
-RELEASE_COMMANDS = ('vilox-engine', 'vilox', 'vilox-ios-webinspector')
+RELEASE_COMMANDS = ('vilox-engine', 'vilox', 'vilox-ios-webinspector', 'vilox-ios-preview')
 
 
 def select_device(*, release):

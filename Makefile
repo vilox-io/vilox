@@ -15,7 +15,7 @@ regression:
 engine:
 	mkdir -p dist
 	cd engine && go build -trimpath -o ../dist/vilox-engine ./cmd/vilox-engine && go build -trimpath -o ../dist/vilox ./cmd/vilox
-	cd engine && if [ "$$(go env GOOS)" = darwin ]; then go build -trimpath -o ../dist/vilox-ios-webinspector ./cmd/vilox-ios-webinspector; fi
+	cd engine && if [ "$$(go env GOOS)" = darwin ]; then go build -trimpath -o ../dist/vilox-ios-webinspector ./cmd/vilox-ios-webinspector && go build -trimpath -ldflags '-extldflags "-Wl,-sectcreate,__TEXT,__info_plist,cmd/vilox-ios-preview/Info.plist"' -o ../dist/vilox-ios-preview ./cmd/vilox-ios-preview; fi
 worker:
 	cd worker && npm ci && npm run build
 studio:

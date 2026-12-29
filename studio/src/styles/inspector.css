@@ -209,22 +209,124 @@
   position: absolute;
   inset: 0;
   z-index: 2;
+  display: grid;
+  place-items: center;
   width: 100%;
-  padding: 0;
+  height: 100%;
+  padding: 20px;
   border: 0;
-  background: transparent;
-  cursor: pointer;
+  background: rgba(12, 14, 18, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-sizing: border-box;
 }
 
-.device-live-reconnect span {
+.device-live-reconnect-card {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: min(216px, 100%);
+  padding: 20px 16px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  background: rgba(24, 27, 33, 0.92);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
+  text-align: center;
+}
+
+.device-live-reconnect-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 2px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.device-live-reconnect-card strong {
+  color: #f4f6f9;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.device-live-reconnect-detail {
+  margin: 0;
+  max-width: 100%;
+  color: rgba(255, 255, 255, 0.56);
+  font-size: 11px;
+  line-height: 16px;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.device-live-reconnect-actions {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+}
+
+.device-live-action {
+  appearance: none;
+  -webkit-appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  background-image: none;
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.88);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
 
-.device-live-reconnect:focus-visible {
+.device-live-action svg {
+  color: currentColor;
+  flex-shrink: 0;
+}
+
+.device-live-action:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow: none;
+}
+
+.device-live-action:active {
+  opacity: 0.85;
+}
+
+.device-live-action--primary {
+  border-color: transparent;
+  background: var(--accent);
+  background-image: none;
+  box-shadow: none;
+  color: #ffffff;
+}
+
+.device-live-action--primary:hover {
+  background: var(--accent);
+  border-color: transparent;
+  box-shadow: none;
+  opacity: 0.92;
+}
+
+.device-live-action:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
 }
 
 .live-preview-caption {

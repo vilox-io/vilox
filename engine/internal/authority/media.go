@@ -1,6 +1,7 @@
 package authority
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -18,6 +19,15 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 
 	"github.com/gorilla/websocket"
+)
+
+const (
+	// Keep the H.264 watcher queue larger than the cached GOP plus config so
+	// late joiners can hydrate in one non-blocking burst without resetting on
+	// short main-thread jitters.
+	h264WatcherCapacity = 64
+	h264MaxGOPFrames    = 60
+	h264MaxGOPBytes     = 2 << 20
 )
 
 // Media serves live device screens to Studio over one WebSocket channel.
@@ -71,19 +81,53 @@ type ScreenTicket struct {
 	Evidence  bool   `json:"evidence"`
 }
 
-func (m *Media) Ticket(ctx context.Context, deviceID string, fps, maxSide int, sameOrigin bool) (ScreenTicket, error) {
+func (m *Media) usesH264(device contracts.Device) bool {
+	if device.Platform == "android" {
+		return true
+	}
+	if videoCapable, ok := m.Authority.providers[device.Platform].(interface {
+		SupportsVideo(contracts.Device) bool
+	}); ok {
+		return videoCapable.SupportsVideo(device)
+	}
+	return false
+}
+
+func (m *Media) resolveMode(device contracts.Device, requested string) (string, error) {
+	switch requested {
+	case "":
+		if m.usesH264(device) {
+			return "h264", nil
+		}
+		return "screenshots", nil
+	case "h264":
+		if !m.usesH264(device) {
+			return "", errors.New("DEVICE_PREVIEW_MODE_UNSUPPORTED")
+		}
+		return "h264", nil
+	case "screenshots":
+		if device.Platform != "ios" && device.Platform != "harmony" {
+			return "", errors.New("DEVICE_PREVIEW_MODE_UNSUPPORTED")
+		}
+		return "screenshots", nil
+	default:
+		return "", errors.New("DEVICE_PREVIEW_MODE_INVALID")
+	}
+}
+
+func (m *Media) Ticket(ctx context.Context, deviceID string, fps, maxSide int, requestedMode string, sameOrigin bool) (ScreenTicket, error) {
 	device, err := m.Authority.LiveDevice(ctx, deviceID)
+	if err != nil {
+		return ScreenTicket{}, err
+	}
+	mode, err := m.resolveMode(device, requestedMode)
 	if err != nil {
 		return ScreenTicket{}, err
 	}
 	if device.Platform == "android" && m.ScrcpyArtifact == "" {
 		return ScreenTicket{}, errors.New("DEVICE_PREVIEW_ARTIFACT_UNAVAILABLE")
 	}
-	mode := "screenshots"
-	if device.Platform == "android" {
-		mode = "h264"
-	}
-	query := url.Values{"deviceId": []string{deviceID}}
+	query := url.Values{"deviceId": []string{deviceID}, "mode": []string{mode}}
 	if fps > 0 {
 		query.Set("fps", strconv.Itoa(fps))
 	}
@@ -106,14 +150,21 @@ func (m *Media) Ticket(ctx context.Context, deviceID string, fps, maxSide int, s
 // starts it; when the last watcher disconnects the producer stops, so devices
 // without viewers never capture.
 type screenSource struct {
+	h264     bool
 	cancel   context.CancelFunc
 	finished chan struct{}
 	err      error // published by closing each watcher's queue
 
-	// Media.mu protects membership, the current H.264 configuration and
-	// all queue writes. A socket only reads its own queue.
-	watchers map[*screenWatcher]struct{}
-	config   []byte
+	// Media.mu protects membership, the current H.264 configuration/GOP,
+	// latest JPEG frame and all queue writes. A socket only reads its own queue.
+	watchers  map[*screenWatcher]struct{}
+	config    []byte
+	configSPS []byte
+	configPPS []byte
+	configDim [4]int
+	gop       [][]byte
+	gopBytes  int
+	lastJPEG  []byte
 }
 
 type screenWatcher struct {
@@ -147,6 +198,16 @@ type screenHeader struct {
 	Key         bool   `json:"key,omitempty"`
 }
 
+func (m *Media) defaultJPEGFPS(device contracts.Device) int {
+	// iOS Simulators run natively on the host Mac with ample headroom when idle,
+	// while occupied runs and physical/wireless devices stay at 10fps to avoid
+	// contending with test execution or draining battery/bandwidth.
+	if device.Platform == "ios" && device.Kind == "simulator" && m.Authority.OccupiedBy(device.DeviceID) == "" {
+		return 24
+	}
+	return 10
+}
+
 func (m *Media) ServeVideo(w http.ResponseWriter, r *http.Request) {
 	deviceID := r.URL.Query().Get("deviceId")
 	if deviceID == "" {
@@ -155,9 +216,7 @@ func (m *Media) ServeVideo(w http.ResponseWriter, r *http.Request) {
 	}
 	fps, _ := strconv.Atoi(r.URL.Query().Get("fps"))
 	maxSide, _ := strconv.Atoi(r.URL.Query().Get("maxSide"))
-	if fps <= 0 {
-		fps = 10
-	}
+	requestedMode := r.URL.Query().Get("mode")
 	if maxSide <= 0 {
 		maxSide = 1280
 	}
@@ -166,13 +225,21 @@ func (m *Media) ServeVideo(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
+	mode, err := m.resolveMode(device, requestedMode)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if fps <= 0 {
+		fps = m.defaultJPEGFPS(device)
+	}
 	conn, err := m.upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
 
-	watcher, err := m.attach(r.Context(), device, fps, maxSide)
+	watcher, err := m.attach(r.Context(), device, mode == "h264", fps, maxSide)
 	if err != nil {
 		_ = conn.WriteJSON(map[string]any{"kind": "error", "error": err.Error()})
 		return
@@ -193,7 +260,7 @@ func (m *Media) ServeVideo(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	meta := map[string]any{"kind": "mode", "mode": "screenshots"}
-	if device.Platform == "android" {
+	if watcher.source.h264 {
 		meta["mode"] = "h264"
 	}
 	if err := conn.WriteJSON(meta); err != nil {
@@ -218,10 +285,18 @@ func (m *Media) ServeVideo(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (m *Media) attach(ctx context.Context, device contracts.Device, fps, maxSide int) (*screenWatcher, error) {
+func mediaSourceKey(deviceID string, h264 bool) string {
+	if h264 {
+		return deviceID + ":h264"
+	}
+	return deviceID + ":screenshots"
+}
+
+func (m *Media) attach(ctx context.Context, device contracts.Device, h264 bool, fps, maxSide int) (*screenWatcher, error) {
+	key := mediaSourceKey(device.DeviceID, h264)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	source := m.sources[device.DeviceID]
+	source := m.sources[key]
 	// A reconnect can race the last detach. Wait for that producer to
 	// release its native stream before opening the same device again.
 	for source != nil && len(source.watchers) == 0 {
@@ -234,7 +309,7 @@ func (m *Media) attach(ctx context.Context, device contracts.Device, fps, maxSid
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		source = m.sources[device.DeviceID]
+		source = m.sources[key]
 	}
 	if m.sources == nil {
 		return nil, errors.New("DEVICE_PREVIEW_CLOSED")
@@ -242,19 +317,30 @@ func (m *Media) attach(ctx context.Context, device contracts.Device, fps, maxSid
 	if source == nil {
 		producerCtx, cancel := context.WithCancel(context.Background())
 		source = &screenSource{
+			h264:   h264,
 			cancel: cancel, finished: make(chan struct{}),
 			watchers: make(map[*screenWatcher]struct{}),
 		}
-		m.sources[device.DeviceID] = source
-		go m.produce(producerCtx, device, fps, maxSide, source)
+		m.sources[key] = source
+		go m.produce(producerCtx, key, device, fps, maxSide, source)
 	}
 	capacity := 1
-	if device.Platform == "android" {
-		capacity = 4
+	if source.h264 {
+		capacity = h264WatcherCapacity
 	}
 	watcher := &screenWatcher{source: source, frames: make(chan []byte, capacity)}
-	if source.config != nil {
-		watcher.frames <- source.config
+	if source.h264 {
+		if source.config != nil {
+			watcher.frames <- source.config
+			if len(source.gop) > 0 {
+				for _, frame := range source.gop {
+					watcher.frames <- frame
+				}
+				watcher.synced = true
+			}
+		}
+	} else if source.lastJPEG != nil {
+		watcher.frames <- source.lastJPEG
 	}
 	source.watchers[watcher] = struct{}{}
 	return watcher, nil
@@ -270,9 +356,9 @@ func (m *Media) detach(watcher *screenWatcher) {
 	}
 }
 
-func (m *Media) produce(ctx context.Context, device contracts.Device, fps, maxSide int, source *screenSource) {
+func (m *Media) produce(ctx context.Context, key string, device contracts.Device, fps, maxSide int, source *screenSource) {
 	var err error
-	if device.Platform == "android" {
+	if source.h264 {
 		err = m.streamH264(ctx, device, source)
 	} else {
 		err = m.streamJPEG(ctx, device, fps, maxSide, source)
@@ -285,29 +371,148 @@ func (m *Media) produce(ctx context.Context, device contracts.Device, fps, maxSi
 		watcher.discardPending()
 		close(watcher.frames)
 	}
-	delete(m.sources, device.DeviceID)
+	delete(m.sources, key)
 	close(source.finished)
 }
 
-func (m *Media) publish(source *screenSource, header screenHeader, data []byte) error {
+func encodeScreenPacket(header screenHeader, data []byte) ([]byte, error) {
 	head, err := json.Marshal(header)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	payload := make([]byte, 4+len(head)+len(data))
 	binary.BigEndian.PutUint32(payload, uint32(len(head)))
 	copy(payload[4:], head)
 	copy(payload[4+len(head):], data)
+	return payload, nil
+}
+
+func extractAnnexBParameterSets(data []byte) (sps, pps []byte) {
+	starts := make([]int, 0, 4)
+	for i := 0; i+3 < len(data); {
+		if data[i] == 0 && data[i+1] == 0 && data[i+2] == 1 {
+			starts = append(starts, i)
+			i += 3
+		} else if i+4 < len(data) && data[i] == 0 && data[i+1] == 0 && data[i+2] == 0 && data[i+3] == 1 {
+			starts = append(starts, i)
+			i += 4
+		} else {
+			i++
+		}
+	}
+	for idx, start := range starts {
+		prefix := 4
+		if data[start+2] == 1 {
+			prefix = 3
+		}
+		end := len(data)
+		if idx+1 < len(starts) {
+			end = starts[idx+1]
+		}
+		if start+prefix >= end {
+			continue
+		}
+		nalType := data[start+prefix] & 0x1f
+		switch nalType {
+		case 7:
+			sps = append([]byte(nil), data[start:end]...)
+		case 8:
+			pps = append([]byte(nil), data[start:end]...)
+		}
+	}
+	return sps, pps
+}
+
+func (s *screenSource) clearH264State() {
+	s.config = nil
+	s.configSPS = nil
+	s.configPPS = nil
+	s.configDim = [4]int{}
+	s.gop = nil
+	s.gopBytes = 0
+}
+
+func (m *Media) publishH264Config(source *screenSource, header screenHeader, data []byte) error {
+	sps, pps := extractAnnexBParameterSets(data)
+	dim := [4]int{header.Width, header.Height, header.InputWidth, header.InputHeight}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if header.Session {
-		source.config = nil
-	} else if header.Config {
-		source.config = payload
+	if source.configDim != dim {
+		source.clearH264State()
+		source.configDim = dim
+	}
+	combined := data
+	if sps != nil || pps != nil {
+		if sps != nil {
+			source.configSPS = sps
+		}
+		if pps != nil {
+			source.configPPS = pps
+		}
+		if source.configSPS == nil || source.configPPS == nil {
+			return nil
+		}
+		if sps == nil || pps == nil {
+			combined = make([]byte, len(source.configSPS)+len(source.configPPS))
+			copy(combined, source.configSPS)
+			copy(combined[len(source.configSPS):], source.configPPS)
+		}
+	}
+	payload, err := encodeScreenPacket(header, combined)
+	if err != nil {
+		return err
+	}
+	source.config = payload
+	source.gop = nil
+	source.gopBytes = 0
+	for watcher := range source.watchers {
+		watcher.discardPending()
+		watcher.synced = false
+		watcher.frames <- payload
+	}
+	return nil
+}
+
+func (m *Media) publish(source *screenSource, header screenHeader, data []byte) error {
+	if header.Codec == "h264" && header.Config {
+		return m.publishH264Config(source, header, data)
+	}
+	payload, err := encodeScreenPacket(header, data)
+	if err != nil {
+		return err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if header.Codec == "jpeg" {
+		if bytes.Equal(payload, source.lastJPEG) {
+			return nil
+		}
+		source.lastJPEG = payload
+	} else if header.Session {
+		source.clearH264State()
+	} else if header.Codec == "h264" && source.config != nil {
+		if header.Key {
+			if len(payload) <= h264MaxGOPBytes {
+				source.gop = [][]byte{payload}
+				source.gopBytes = len(payload)
+			} else {
+				source.gop = nil
+				source.gopBytes = 0
+			}
+		} else if len(source.gop) > 0 {
+			if len(source.gop) < h264MaxGOPFrames && source.gopBytes+len(payload) <= h264MaxGOPBytes {
+				source.gop = append(source.gop, payload)
+				source.gopBytes += len(payload)
+			} else {
+				source.gop = nil
+				source.gopBytes = 0
+			}
+		}
 	}
 	for watcher := range source.watchers {
-		if header.Codec == "jpeg" || header.Config || header.Session {
+		if header.Codec == "jpeg" || header.Session {
 			watcher.discardPending()
 			watcher.synced = false
 			watcher.frames <- payload
@@ -379,15 +584,21 @@ func (m *Media) streamJPEG(ctx context.Context, device contracts.Device, fps, ma
 	}
 	defer stream.Close()
 	reader := multipart.NewReader(stream, "vilox")
+	var frameBuf bytes.Buffer
 	for {
 		part, err := reader.NextPart()
 		if err != nil {
 			return err
 		}
-		frame, err := io.ReadAll(io.LimitReader(part, 8<<20))
-		if err != nil {
+		if frameBuf.Cap() > 4<<20 {
+			frameBuf = bytes.Buffer{}
+		} else {
+			frameBuf.Reset()
+		}
+		if _, err := io.Copy(&frameBuf, io.LimitReader(part, 8<<20)); err != nil {
 			return err
 		}
+		frame := frameBuf.Bytes()
 		if len(frame) == 0 {
 			continue
 		}

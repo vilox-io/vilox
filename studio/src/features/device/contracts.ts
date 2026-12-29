@@ -29,12 +29,13 @@ function ticket(value: unknown, code: string, message: string): { url: string } 
 export async function openDeviceScreen(
   workspace: string,
   deviceId: string,
-  options?: { fps?: number; maxSide?: number },
+  options?: { fps?: number; maxSide?: number; mode?: "h264" | "screenshots" },
 ): Promise<ScreenTicket> {
   const value = await featureCall("device.screen", workspace, {
     deviceId,
     ...(options?.fps ? { fps: options.fps } : {}),
     ...(options?.maxSide ? { maxSide: options.maxSide } : {}),
+    ...(options?.mode ? { mode: options.mode } : {}),
   });
   ticket(value, "DEVICE_SCREEN_UNAVAILABLE", "设备画面暂不可用。");
   return value as ScreenTicket;

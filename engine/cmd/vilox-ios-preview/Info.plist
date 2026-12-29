@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>dev.vilox.runtime</string>
+  <key>CFBundleName</key>
+  <string>Vilox iOS Preview</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Vilox uses Apple CoreMediaIO to capture live screen video from USB-connected iOS devices.</string>
+</dict>
+</plist>
