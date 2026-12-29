@@ -49,7 +49,7 @@ Android 写入后还会从设备侧探测 capture 的 CA 端点。设备无法�
 
 一张 Vilox CA 在所有设备间共用。跑用例时 Engine 只检测不自动安装，`device list` 的 `ca` 字段给出状态：`ready` 已信任、`needs_setup` 缺失、`unknown` 该平台无特权路径读不到。Android 模拟器和 iOS 模拟器可以读出 `ready`/`needs_setup`；iOS 真机、HarmonyOS、未 root 的 Android 真机读不到信任库，`unknown` 是正常状态。只有 `needs_setup` 会阻止声明了网络行为的用例；`unknown` 不会替代用户确认，但不会直接拒绝运行。安装是显式操作：
 
-设备的信任状态只影响需要解密 TLS 的目标。抓包范围和规则全部显式声明 `http://` 时可以直接使用 HTTP 抓包。裸主机、主机加端口、通配域名、HTTPS 目标以及执行期间新启用的 HTTPS Mock 或回放仍需核对信任。`run.preflight` 会将只欠设备信任确认的格列入 `unconfirmedCa`，Studio 默认仅选已就绪格。
+设备信任影响需要解密 TLS 的目标。抓包范围和规则都显式声明 `http://` 时可以直接使用 HTTP 抓包。裸主机、主机加端口、通配域名、HTTPS 目标以及动态启用的 HTTPS Mock 或回放都要核对信任。Studio 默认仅选已就绪格。用户勾选包含仅证书信任未知的格时，使用预检给出的完整选择 `includingUnconfirmedCa.ready`。
 
 ```sh
 vilox capture ca --device-id DEVICE_ID
@@ -109,7 +109,7 @@ vilox mock from-flow --flow-id FLOW_ID
 
 Mock 规则是磁盘文件，位于工作区 `mocks/<host>/<规则名>.mock.json`；场景位于 `mocks/scenes.json`。规则描述匹配条件（method/host/path，可加 queryContains/headerContains）和一组候选响应；场景记录"哪条规则用哪个响应"。当前场景立即作用于所有已抓包设备。
 
-`run start --scene <场景名或 ID>` 为本次运行指定场景，仅本次生效，不改变工作区当前活动场景；省略时使用当前场景。复跑时 `run rerun --mode current` 使用当前工作区活动场景，`--mode reproduce` 使用原运行冻结的场景。
+`run start --scene <场景名或 ID>` 仅为本次运行指定场景，省略时使用活动场景。本机 `run rerun --mode current` 沿用原来的显式选择并加载该场景的当前内容，原运行未指定时取当前活动场景。`--mode reproduce` 使用冻结场景。
 
 ```sh
 vilox mock list                                              # 规则、场景、当前场景

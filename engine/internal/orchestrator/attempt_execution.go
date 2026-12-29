@@ -6,7 +6,6 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,7 +27,7 @@ type CellJob struct {
 	Cell          *rundir.Cell
 	Definition    workersup.Definition
 	Test          workersup.ManifestTest
-	CaseAppID     string
+	Target        cellTarget
 	CasePath      string
 	WorkspaceID   string
 	Device        contracts.Device
@@ -53,8 +52,6 @@ type cellRun struct {
 	workspace           contracts.Workspace
 	inputsRoot          string
 	appID               string
-	appErr              error
-	appPath             string
 	ensureCapture       func(context.Context) (string, error)
 	attemptID           string
 	execution           context.Context
@@ -65,7 +62,7 @@ type cellRun struct {
 	nextStep            int
 	failures            map[int]attemptFailure
 	networkObservations map[int64]bool
-	flowStartSeq        int64
+	flowStartSeq        *int64
 	flowMu              sync.Mutex
 	traceMu             sync.RWMutex
 	traceClosed         bool
@@ -112,17 +109,15 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	if rundir.InputsSnapshotExists(job.Run.Dir()) {
 		inputsRoot = rundir.InputsWorkspaceRoot(job.Run.Dir())
 	}
-	appID, appErr := resolveRunApp(job.Definition, job.Device, job.CaseAppID)
 	c := &cellRun{
 		o: o, runID: job.Run.ID(), casePath: job.CasePath, workspaceID: workspace.WorkspaceID,
 		cell: job.Cell, definition: job.Definition, test: job.Test, device: job.Device,
-		provider: job.Provider, workspace: workspace, appID: appID, appErr: appErr,
+		provider: job.Provider, workspace: workspace, appID: job.Target.app.PackageID,
 		inputsRoot: inputsRoot,
-		appPath:    job.Run.Plan().App.Path,
 		attemptID:  attemptID, observations: map[string]contracts.Observation{}, failures: map[int]attemptFailure{},
 		recordings: map[string]*networkRecordingState{},
 	}
-	if err := job.Cell.BeginExecution(cellApp(job.Definition, job.Device, job.CaseAppID, appID)); err != nil {
+	if err := job.Cell.BeginExecution(&job.Target.app); err != nil {
 		return err
 	}
 	o.Authority.DescribeDeviceRun(c.device.DeviceID, c.runID, c.casePath, job.Cell.CaseID())
@@ -177,20 +172,13 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	if c.appID == "" {
-		reason = "WORKSPACE_APP_NOT_DECLARED"
-		if c.appErr != nil {
-			reason = c.appErr.Error()
-		}
-		return nil
-	}
 	if o.Net != nil {
 		if err := c.configureCapture(ctx, job); err != nil {
 			reason = operationFailure(err)
 			return nil
 		}
 	}
-	if err := c.prepare(ctx, job.cleanupApps); err != nil {
+	if err := c.prepare(ctx, job.Target, job.cleanupApps); err != nil {
 		reason = operationFailure(err)
 		return nil
 	}
@@ -258,15 +246,8 @@ func (o *Orchestrator) attemptFor(attemptID string) (*cellRun, error) {
 	return value.(*cellRun), nil
 }
 
-func (c *cellRun) prepare(ctx context.Context, cleanupApps map[string]providers.Provider) error {
-	mode := c.test.Options.Reset[c.device.Platform]
-	var artifact string
-	if mode != "" {
-		artifact = resetArtifact(c.definition, c.device, c.workspace.Root, c.appPath, c.appID)
-	}
-	if mode == "reinstall" && artifact == "" {
-		return errors.New("REINSTALL_ARTIFACT_REQUIRED")
-	}
+func (c *cellRun) prepare(ctx context.Context, target cellTarget, cleanupApps map[string]providers.Provider) error {
+	mode := target.reset
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -279,7 +260,7 @@ func (c *cellRun) prepare(ctx context.Context, cleanupApps map[string]providers.
 		return nil
 	}
 	started := time.Now()
-	err := c.provider.Reset(ctx, c.device, providers.ResetRequest{Mode: mode, App: c.appID, Artifact: artifact})
+	err := c.provider.Reset(ctx, c.device, providers.ResetRequest{Mode: mode, App: c.appID, Artifact: target.installPath(c.workspace.Root)})
 	c.recordPrepareTiming(started)
 	return err
 }
@@ -339,10 +320,13 @@ func (c *cellRun) closeFlows() {
 	}
 }
 
-func (c *cellRun) flowStart() int64 {
+func (c *cellRun) flowStart() (int64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.flowStartSeq
+	if c.flowStartSeq == nil {
+		return 0, errors.New("NETWORK_CAPTURE_NOT_STARTED: 本次执行尚未采集流量，请在触发请求前声明 requires: { report: \"network\" } 或启动网络录制")
+	}
+	return *c.flowStartSeq, nil
 }
 
 func (c *cellRun) putEvidence(kind string, body []byte) (contracts.EvidenceItem, error) {
@@ -455,15 +439,14 @@ func (c *cellRun) configureCapture(ctx context.Context, job CellJob) error {
 			}
 		}
 		seq, err := net.BeginCaptureAttempt(ctx, c.workspaceID, c.device, c.attemptID, job.Capture.route, c.archiveFlow)
+		if err != nil {
+			return err
+		}
 		c.mu.Lock()
-		c.flowStartSeq = seq
+		c.flowStartSeq = &seq
 		c.mu.Unlock()
-		return err
+		return nil
 	})
-	if job.EnsureCapture == nil {
-		// The recording prefix has its own explicitly acquired proxy.
-		return open()
-	}
 	c.ensureCapture = func(stepCtx context.Context) (string, error) {
 		proxy, err := job.EnsureCapture(stepCtx)
 		if err != nil {
@@ -472,7 +455,8 @@ func (c *cellRun) configureCapture(ctx context.Context, job CellJob) error {
 		return proxy, open()
 	}
 	if job.Capture.required || net.ManualCaptureActive(c.device.DeviceID) {
-		return open()
+		_, err := c.ensureCapture(ctx)
+		return err
 	}
 	return nil
 }
@@ -484,14 +468,13 @@ func (c *cellRun) checkCaptureCA(ctx context.Context) string {
 	if c.caChecked {
 		return ""
 	}
-	ca := c.o.Net.CAReadiness(ctx, c.device)
-	if strings.HasPrefix(ca.Basis, "HOST_CA_UNAVAILABLE:") {
-		return ca.Basis
+	ca, err := c.o.Net.CaptureReadiness(ctx, c.device, true)
+	if err != nil {
+		return "HOST_CA_UNAVAILABLE: " + err.Error()
 	}
-	if ca.Status != "needs_setup" {
-		c.caChecked = true
-		return ""
+	if ca.Status == "needs_setup" {
+		return "CA_NOT_INSTALLED: 设备未安装 Vilox 抓包证书，请执行 vilox capture ca --device-id " + c.device.DeviceID
 	}
-	detail := strings.TrimPrefix(ca.Basis, "CA_NOT_INSTALLED: ")
-	return "CA_NOT_INSTALLED: 设备未安装 Vilox 抓包证书（" + detail + "）。先执行：vilox capture ca --device-id " + c.device.DeviceID
+	c.caChecked = true
+	return ""
 }

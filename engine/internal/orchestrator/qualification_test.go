@@ -795,7 +795,7 @@ func TestQualificationMarksRequireExplicitRejectionForFailedStep(t *testing.T) {
 
 func TestQualifyCaseRequiresDevices(t *testing.T) {
 	orchestrator := &Orchestrator{}
-	_, err := orchestrator.QualifyCase(context.Background(), qualificationTestWorkspaceID, qualificationTestCasePath, "", nil)
+	_, err := orchestrator.QualifyCase(context.Background(), qualificationTestWorkspaceID, contracts.CaseQualification{Path: qualificationTestCasePath})
 	if err == nil || err.Error() != "CASE_QUALIFY_DEVICES_REQUIRED" {
 		t.Fatalf("QualifyCase error = %v, want CASE_QUALIFY_DEVICES_REQUIRED", err)
 	}

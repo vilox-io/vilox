@@ -66,6 +66,38 @@ func newRerunHistory(workspaceRoot string, summaries []Summary) rerunHistory {
 	return h
 }
 
+// families returns whole archive lineages, parents first. Resolution filters
+// the slots within a lineage, but deleting even a single bridge archive can
+// disconnect later continuations. An older orphan starts its own family.
+func (h rerunHistory) families(summaries []Summary) ([][]Summary, error) {
+	byID := make(map[string]Summary, len(summaries))
+	for _, row := range summaries {
+		byID[row.RunID] = row
+	}
+	var families [][]Summary
+	total := 0
+	for _, row := range summaries {
+		if _, exists := byID[row.RerunOf]; exists {
+			continue
+		}
+		family := []Summary{row}
+		for i := 0; i < len(family); i++ {
+			parent := family[i]
+			for _, id := range h.links[parent.RunID] {
+				if child, ok := byID[id]; ok && child.RerunOf == parent.RunID {
+					family = append(family, child)
+				}
+			}
+		}
+		total += len(family)
+		families = append(families, family)
+	}
+	if total != len(summaries) {
+		return nil, errors.New("RUN_RERUN_LINEAGE_INVALID")
+	}
+	return families, nil
+}
+
 func (h rerunHistory) related(root rerunArchive) []rerunResultScope {
 	if len(h.links[root.record.RunID]) == 0 {
 		return nil

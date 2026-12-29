@@ -1671,6 +1671,10 @@
   opacity: 0.62;
 }
 
+.s4-pick-row > .ui-select-wrap{
+  width: min(260px, 58%);
+}
+
 .s4-pick-row > input{
   flex: 0 0 auto;
 }

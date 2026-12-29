@@ -37,16 +37,19 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 	if !rundir.Terminal(record.Status) {
 		return out, errors.New("RUN_NOT_FINISHED")
 	}
-	if record.SourceRunID != "" {
+	imported, err := run.ImportedOrigin()
+	if err != nil {
+		return out, err
+	}
+	if imported {
 		return out, errors.New("RUN_IMPACT_REQUIRES_LOCAL_RUN")
 	}
 	before, err := archivedRegistration(run)
 	if err != nil {
 		return out, err
 	}
-	out.Project = before.project
-	out.App = contracts.RunApp(record.App)
-	out.Scene, _ = record.Scene["name"].(string)
+	input := currentRunInput(record, before)
+	out.Project, out.App, out.Scene = input.Project, input.App, input.Scene
 	paths := []string{}
 	entries := map[string]bool{}
 	root, err := os.OpenRoot(w.Root)
@@ -273,11 +276,13 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 					out.Cases = append(out.Cases, item.CaseID)
 					chosenCase = true
 				}
-				if !chosenDevices[id] {
-					out.DeviceIDs = append(out.DeviceIDs, id)
-					chosenDevices[id] = true
-				}
+				chosenDevices[id] = true
 			}
+		}
+	}
+	for _, id := range record.Devices {
+		if chosenDevices[id] {
+			out.DeviceIDs = append(out.DeviceIDs, id)
 		}
 	}
 	for _, row := range matrix {

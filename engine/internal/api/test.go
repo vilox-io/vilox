@@ -9,7 +9,6 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 	"github.com/vilox-io/vilox/engine/internal/recording"
-	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
 func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
@@ -99,7 +98,11 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	case "case.check":
 		return s.Orchestrator.CheckCase(ctx, ws, str(x, "path"), str(x, "project"))
 	case "case.qualify":
-		runID, err := s.Orchestrator.QualifyCase(ctx, ws, str(x, "path"), str(x, "appId"), stringsParam(x, "deviceIds"))
+		input, err := decodeParams[contracts.CaseQualification](x)
+		if err != nil {
+			return nil, err
+		}
+		runID, err := s.Orchestrator.QualifyCase(ctx, ws, input)
 		if err != nil {
 			return nil, err
 		}
@@ -130,47 +133,11 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	case "case.record.stop":
 		return s.caseRecordStop(ctx, r)
 	case "run.preflight", "run.start":
-		repeat := 0
-		if value, exists := x["repeat"]; exists {
-			decoded, err := decodeParams[int](value)
-			if err != nil {
-				return nil, err
-			}
-			repeat = decoded
+		input, err := decodeParams[contracts.RunInput](x)
+		if err != nil {
+			return nil, err
 		}
-		var seed *int64
-		if value, exists := x["seed"]; exists {
-			decoded, err := decodeParams[int64](value)
-			if err != nil {
-				return nil, err
-			}
-			seed = &decoded
-		}
-		var app orchestrator.RunApp
-		if value, exists := x["app"]; exists {
-			decoded, err := decodeParams[orchestrator.RunApp](value)
-			if err != nil {
-				return nil, err
-			}
-			app = decoded
-		}
-		request := orchestrator.RunRequest{
-			Cases: stringsParam(x, "cases"), Devices: stringsParam(x, "deviceIds"), Kind: str(x, "kind"),
-			AppID: str(x, "appId"), Repeat: repeat, Order: str(x, "order"), Seed: seed, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
-			RequireDevicesIdle: boolean(x, "requireDevicesIdle"), ReferenceDeviceID: str(x, "referenceDeviceId"),
-		}
-		if value, exists := x["cells"]; exists {
-			decoded, err := decodeRunCells(value)
-			if err != nil {
-				return nil, err
-			}
-			if len(decoded) == 0 {
-				return nil, errors.New("RUN_CELLS_EMPTY")
-			}
-			for _, cell := range decoded {
-				request.Cells = append(request.Cells, rundir.CellRef(cell))
-			}
-		}
+		request := orchestrator.RunRequest(input)
 		if r.Method == "run.preflight" {
 			return s.Orchestrator.PreflightFiles(ctx, ws, request)
 		}
@@ -219,7 +186,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			return nil, err
 		}
 		runID, err := s.Orchestrator.RerunFileRun(
-			ctx, ws, str(x, "runId"), cells, str(x, "mode"), deviceMap, boolean(x, "remainingOnly"), agentloop.ToolSessionDeviceID(ctx),
+			ctx, ws, str(x, "runId"), cells, str(x, "mode"), deviceMap, boolean(x, "remainingOnly"), agentloop.ToolSessionDeviceID(ctx), agentloop.ToolSessionAppID(ctx),
 		)
 		if err != nil {
 			return nil, err
@@ -240,16 +207,6 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
-}
-
-func sceneParam(value any) map[string]any {
-	if text, ok := value.(string); ok && text != "" {
-		return map[string]any{"name": text}
-	}
-	if object, ok := value.(map[string]any); ok {
-		return object
-	}
-	return nil
 }
 
 func decodeRunCells(value any) ([]orchestrator.RunCellRef, error) {

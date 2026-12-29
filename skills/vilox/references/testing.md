@@ -36,9 +36,10 @@ test("编辑后显示已保存的名称", {
 
 - `case.list` 传 `collect:true` 查看注册用例和 `visualChecks`。动态引用需人工核实。通过 `run.preflight` 检查每个适用格的 `readiness` 和 `reasons`。
 - 仅执行就绪项时用 `ready` 的三组数组覆盖原请求的 `cases`、`deviceIds`、`cells`，去掉 `referenceDeviceId`。经用户授权建图时改用 `authoring`，预检和执行须选同一参考设备。任一组为空时停止该组派发。
-- `unconfirmedCa` 是只欠设备证书信任确认的增量。仅当用户明确选择包含这些格时，将同用途的 `unconfirmedCa.ready` 和 `ready` 或 `unconfirmedCa.authoring` 和 `authoring` 合并，分别去重用例、设备，保留 `cells` 的实际配对。其他未知原因需要单独核实。
+- 只有用户明确允许设备证书信任未知时，才将 `includingUnconfirmedCa.ready` 整组用于普通运行，或将 `includingUnconfirmedCa.authoring` 整组用于指定作者设备。它们已含严格组，并按原用例和设备顺序排列。每次只取同一份报告中的一个非空选择。
+- `BUILD_INPUT_UNCONFIRMED` 表示有资源跟随构建。核实被测包的构建号或完整提交，用 `app.build` 或 `app.commit` 重新预检。调试、启动和整文件验证沿用同一 `app`、`appId`、`project` 和 `scene`。`case.check.scopes` 给出每组平台和设备类型约束，验证时每台设备须满足所有约束。
 - 用 `run.pause` 等当前格执行结束并释放设备，`run.get` 的 `run.phase=paused` 后用 `run.resume`。两者均传 `runId`。取消或进程中断后，查询 `run.get.remainingCells`。用户要求继续剩余时传 `{"runId":"RUN_ID","remainingOnly":true}` 给 `run.rerun`。Engine 会重查关联归档并排除已补格。`RUN_REMAINING_EMPTY` 表示无需派发。原始 `RUN_NOT_DISPATCHED` 只记录首轮情况。
-- 用 `run.diagnose` 选择具有相同证据的失败组，仅传每个成员的 `caseId` 和 `deviceId` 到 `run.rerun`。修复验证用 `current`，归档复现用 `reproduce`。分别报告首轮与复验结果。诊断组展示的失败步骤与参照轨迹首个差异步骤可能不同。只有实际证据能支持归因。
+- 用 `run.diagnose` 选择具有相同证据的失败组，把该组每个成员的 `caseId` 和 `deviceId` 作为 `cells` 传给 `run.rerun`。本机 `current` 沿用原项目、显式场景和构建条件，重新解析当前用例与绑定。`reproduce` 使用归档输入。诊断组的失败步骤与参照轨迹的首个差异可能不同，核对证据后分别报告首轮与复验。
 
 ## 可执行循环
 

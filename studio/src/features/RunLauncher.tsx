@@ -1,8 +1,7 @@
-import { PreflightReport, usePreflightSelection } from "./PreflightReport";
+import { PreflightReport } from "./PreflightReport";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, ShieldCheck } from "lucide-react";
 import { useStudio } from "../StudioContext";
-import type { RunPreflight } from "../generated/protocol";
 import {
   type CaseSummary,
   type DeviceLike,
@@ -11,8 +10,7 @@ import {
   caseRunSelector,
   deviceName,
   listCases,
-  preflightRun,
-  useRunStarter,
+  useRunSubmission,
 } from "../run-submission";
 import {
   deviceKindLabel,
@@ -105,11 +103,7 @@ export function RunLauncher({
   const [order, setOrder] = useState<"sequential" | "random">("sequential");
   const [seed, setSeed] = useState("");
   const [scene, setScene] = useState("");
-  const [checking, setChecking] = useState(false);
-  const [preflight, setPreflight] = useState<RunPreflight | null>(null);
-  const [preflightError, setPreflightError] = useState("");
-  const [checkedSignature, setCheckedSignature] = useState("");
-  const deviceList = devices as unknown as DeviceLike[];
+  const deviceList = devices;
 
   const caseByKey = useMemo(
     () => new Map(cases.map(item => [caseIdentity(item), item])),
@@ -134,11 +128,6 @@ export function RunLauncher({
     && selectedCaseItems.every(item => Boolean(caseOwnerKey(item)))
     && selectedScopes.size === 1;
   const selectedWorkspaceId = sameRunScope ? caseOwnerKey(selectedCaseItems[0]) : "";
-  const starter = useRunStarter(selectedWorkspaceId, runId => {
-    onStarted?.(runId);
-    onClose();
-    navigate("runs", { workspaceId: selectedWorkspaceId, runId });
-  });
 
   const appOptions = useMemo(() => {
     const apps = new Map<string, string>();
@@ -203,16 +192,12 @@ export function RunLauncher({
     setQuery("");
     setAppFilter(ALL_APPS);
     setPlatformFilter("");
-    starter.clearError();
     setSelectedCases([]);
     setSelectedDevices([]);
     setRepeat("1");
     setOrder("sequential");
     setSeed("");
     setScene("");
-    setChecking(false);
-    setPreflight(null);
-    setPreflightError("");
   }, [open]);
 
   useEffect(() => {
@@ -238,9 +223,11 @@ export function RunLauncher({
   const seedText = seed.trim();
   const seedValue = /^\d+$/.test(seedText) ? Number.parseInt(seedText, 10) : undefined;
   const seedInvalid = order === "random" && seedText !== "" && (!Number.isSafeInteger(seedValue) || (seedValue ?? -1) < 0);
+  const count = Number(repeat);
+  const invalidRepeat = !Number.isSafeInteger(count) || count < 1 || count > 20;
   const unavailable = !online
     ? "引擎未连接"
-    : seedInvalid
+    : invalidRepeat ? "重复次数应为 1 到 20 的整数" : seedInvalid
       ? "随机种子要是非负整数"
       : !selectedCaseItems.length
         ? "先选用例"
@@ -255,19 +242,6 @@ export function RunLauncher({
                 : !executableCellCount
                   ? "所选用例与设备不适用"
                   : "";
-
-  const resultPanel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (preflight || preflightError) resultPanel.current?.scrollIntoView({ block: "nearest" });
-  }, [preflight, preflightError]);
-
-  const currentCheck = useRef<Promise<RunPreflight> | null>(null);
-  useEffect(() => {
-    currentCheck.current = null;
-    setChecking(false);
-    setPreflight(null);
-    setPreflightError("");
-  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat, scene]);
 
   function pruneDevicesForCases(items: CaseSummary[]) {
     if (!items.length) return;
@@ -358,73 +332,29 @@ export function RunLauncher({
     }));
   }
 
-  function runParams() {
-    const count = Number.parseInt(repeat, 10);
-    return {
-      cases: selectedCaseItems.map(caseRunSelector),
-      ...(scene.trim() ? { scene: scene.trim() } : {}),
-      deviceIds: selectedDeviceItems.map(device => device.deviceId),
-      ...(Number.isSafeInteger(count) && count > 1 ? { repeat: count } : {}),
-    };
-  }
+  const submission = useRunSubmission(selectedWorkspaceId, open && !unavailable ? {
+    kind: "run",
+    cases: selectedCaseItems.map(caseRunSelector),
+    deviceIds: selectedDeviceItems.map(device => device.deviceId),
+    appId: selectedCaseItems[0]?.appId,
+    ...(scene.trim() ? { scene: scene.trim() } : {}),
+    ...(count > 1 ? { repeat: count } : {}),
+    ...(order === "random" ? { order, seed: seedValue } : {}),
+  } : null, runId => {
+    onStarted?.(runId);
+    onClose();
+    navigate("runs", { workspaceId: selectedWorkspaceId, runId });
+  });
+  const { preflight, checking, starting, busy, choice, readyCount, submit, error } = submission;
+  const resultPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (preflight || error) resultPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [preflight, error]);
 
-  const launchExtras = useMemo(() => ({
-    kind: "run" as const,
-    ...(order === "random" ? { order } : {}),
-    ...(order === "random" && seedValue !== undefined ? { seed: seedValue } : {}),
-  }), [order, seedValue]);
-
-  const runParamsSignature = useMemo(
-    () => JSON.stringify({ ...runParams(), ...launchExtras }),
-    [launchExtras, selectedCaseItems, selectedDeviceItems, repeat, scene],
-  );
-
-  const activePreflight = preflight && checkedSignature === runParamsSignature ? preflight : null;
-  const { selection, choice } = usePreflightSelection(activePreflight);
-  const readyCount = selection?.cells.length ?? 0;
-  const counts = useMemo(() => {
-    let unknown = 0;
-    let blocked = 0;
-    for (const row of activePreflight?.readiness ?? []) {
-      if (row.status === "blocked") blocked++;
-      if (row.status === "unknown") unknown++;
-    }
-    return { unknown, blocked };
-  }, [activePreflight]);
-  const showAll = counts.blocked > 0 || counts.unknown > choice.extra;
   const readyLabel = choice.checked ? "运行所选项" : "仅运行就绪项";
   const primaryDisabledReason = unavailable
     || (checking ? "正在检查" : "")
-    || (activePreflight && readyCount === 0 ? "没有就绪格" : "");
-
-  function start(all: boolean) {
-    if (unavailable || checking || starter.busy) return;
-    if (!all && !selection?.cells.length) return;
-    void starter.start({ ...runParams(), ...launchExtras, ...(all ? {} : selection) });
-  }
-
-  async function check() {
-    if (unavailable || checking || !selectedWorkspaceId) return;
-    setChecking(true);
-    setPreflight(null);
-    setPreflightError("");
-    const signature = runParamsSignature;
-    const request = preflightRun(selectedWorkspaceId, runParams());
-    currentCheck.current = request;
-    try {
-      const result = await request;
-      if (currentCheck.current === request) {
-        setPreflight(result);
-        setCheckedSignature(signature);
-      }
-    } catch (reason) {
-      if (currentCheck.current === request) {
-        setPreflightError(reason instanceof Error ? reason.message : "运行前检查失败");
-      }
-    } finally {
-      if (currentCheck.current === request) setChecking(false);
-    }
-  }
+    || (preflight && readyCount === 0 ? "没有就绪格" : "");
 
   return (
     <Drawer
@@ -438,19 +368,19 @@ export function RunLauncher({
           <Button
             variant="secondary"
             icon={<ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />}
-            disabled={checking}
+            disabled={busy}
             disabledReason={unavailable || undefined}
-            onClick={check}
+            onClick={() => void submit("check")}
           >
             {checking ? "检查中…" : "运行前检查"}
           </Button>
           <Button
             variant="primary"
-            disabled={starter.busy}
+            disabled={busy}
             disabledReason={primaryDisabledReason || undefined}
-            onClick={() => start(!activePreflight)}
+            onClick={() => void submit()}
           >
-            {starter.busy ? "…" : activePreflight ? `${readyLabel}（${readyCount}）` : `运行全部（${executableCellCount} 格）`}
+            {starting ? "提交中…" : preflight ? `${readyLabel}（${readyCount}）` : `运行全部（${executableCellCount} 格）`}
           </Button>
         </>
       }
@@ -665,27 +595,8 @@ export function RunLauncher({
           </div>
         </details>
 
-        {preflightError && <div ref={resultPanel} className="s4-inline-error" role="alert">{preflightError}</div>}
-
-        {activePreflight && (
-          <PreflightReport
-            resultPanel={resultPanel}
-            preflight={activePreflight}
-            deviceList={deviceList}
-            caChoice={{ ...choice, disabled: starter.busy }}
-          />
-        )}
-
-        {activePreflight && showAll && (
-          <div className="s4-launcher-heading">
-            <span>原计划包含未知 {counts.unknown} 格、阻塞 {counts.blocked} 格</span>
-            <Button size="sm" variant="secondary" disabled={starter.busy}
-              disabledReason={unavailable || undefined} onClick={() => start(true)}>
-              按原计划运行全部（{activePreflight.readiness.length} 格）
-            </Button>
-          </div>
-        )}
-        {starter.error && <p className="s4-inline-error" role="alert">{starter.error}</p>}
+        <PreflightReport submission={submission} deviceList={deviceList} resultPanel={resultPanel} allowDebug />
+        {error && <div ref={resultPanel} className="s4-inline-error" role="alert">{error}</div>}
       </div>
     </Drawer>
   );

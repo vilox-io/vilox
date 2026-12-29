@@ -42,12 +42,30 @@
 
 .run-mgmt-toolbar{
   display: grid;
-  grid-template-columns: minmax(180px, 1fr) auto auto auto;
+  grid-template-columns: minmax(180px, 1fr) auto auto;
   align-items: center;
   gap: var(--s3);
   padding: var(--s3) var(--s5);
   border-bottom: var(--border-width) solid var(--border);
   background: var(--surface);
+}
+
+.run-mgmt-toolbar > .ui-segmented{
+  grid-row: 2;
+  grid-column: 1 / -1;
+  justify-self: start;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.run-mgmt-order{
+  display: flex;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.run-mgmt-order .ui-select-wrap{
+  max-width: 200px;
 }
 
 .run-mgmt-search{

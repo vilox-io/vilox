@@ -39,16 +39,16 @@ type mockSequenceState struct {
 	remaining int64
 }
 
-// Each published set is immutable, including while requests are matching it.
-type captureRules struct {
+// CaptureRules holds one immutable set of interception targets and matchers.
+type CaptureRules struct {
 	items    []Rule
 	targets  []string
 	patterns map[string]*regexp.Regexp
 	err      error
 }
 
-func compileCaptureRules(rules []Rule) captureRules {
-	set := captureRules{items: append([]Rule(nil), rules...)}
+func CompileCaptureRules(rules []Rule) CaptureRules {
+	set := CaptureRules{items: append([]Rule(nil), rules...)}
 	seen := make(map[string]bool)
 	for _, rule := range rules {
 		if target := ruleTarget(rule); target != "" && !seen[target] {
@@ -103,7 +103,7 @@ type captureWorkspace struct {
 	root        string
 	hosts       []string
 	environment *networkEnvironment
-	sceneRules  captureRules
+	sceneRules  CaptureRules
 	sceneLoaded bool
 	flows       map[string][]*Flow
 	flowsByID   map[string]*Flow
@@ -375,7 +375,7 @@ func (n *Netplane) reloadWorkspaceScene(workspace string, state *captureWorkspac
 	if err != nil {
 		return err
 	}
-	compiled := compileCaptureRules(rules)
+	compiled := CompileCaptureRules(rules)
 	if compiled.err != nil {
 		return compiled.err
 	}
@@ -1224,8 +1224,7 @@ func (n *Netplane) BeginCaptureAttempt(ctx context.Context, workspace string, de
 	return seq, nil
 }
 
-func (n *Netplane) SetAttemptMocks(ctx context.Context, workspace string, device contracts.Device, attemptID string, rules []Rule) error {
-	compiled := compileCaptureRules(rules)
+func (n *Netplane) SetAttemptMocks(ctx context.Context, workspace string, device contracts.Device, attemptID string, compiled CaptureRules) error {
 	if device.Platform == "ios" && device.Kind == "simulator" {
 		if err := n.prepareMacBypass(ctx, device.DeviceID, workspace, &compiled); err != nil {
 			return err
@@ -1358,7 +1357,7 @@ func (route CaptureRoute) matchCaptureRule(ctx context.Context, flow *Flow, r *h
 			return flow.RequestPayload(content, nil)
 		}),
 	}
-	for _, rules := range []captureRules{route.rules, route.sceneRules} {
+	for _, rules := range []CaptureRules{route.rules, route.sceneRules} {
 		if rules.err != nil {
 			return nil, rules.err
 		}

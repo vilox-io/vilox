@@ -7127,6 +7127,13 @@
      "items": {
       "$ref": "#/$defs/CaseError"
      }
+    },
+    "scopes": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/CaseDeviceScope"
+     },
+     "description": "Distinct effective device scopes of the registered tests in this file."
     }
    },
    "required": [
@@ -12623,80 +12630,6 @@
    "additionalProperties": false,
    "description": "Raw attempts in result.cells and one aggregate per case and device in matrix, with persisted run bindings when readable. Mixed pass and failure is unstable; a failure or unverified attempt takes precedence over a pass."
   },
-  "RunPlan": {
-   "type": "object",
-   "properties": {
-    "kind": {
-     "type": "string"
-    },
-    "order": {
-     "type": "string",
-     "enum": [
-      "sequential",
-      "random"
-     ],
-     "description": "Per-device case execution order. Absent means sequential."
-    },
-    "seed": {
-     "type": "integer",
-     "minimum": 0,
-     "maximum": 9007199254740991,
-     "x-preserve-presence": true,
-     "description": "Deterministic random-order seed. Present only when order is random."
-    },
-    "repeat": {
-     "type": "integer"
-    },
-    "rerunOf": {
-     "type": "string"
-    },
-    "cases": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/RunCase"
-     }
-    },
-    "devices": {
-     "type": "array",
-     "items": {
-      "type": "string"
-     }
-    },
-    "cells": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/RunCellRef"
-     }
-    },
-    "app": {
-     "$ref": "#/$defs/RunApp"
-    },
-    "environment": {
-     "type": "object",
-     "additionalProperties": true
-    },
-    "scene": {
-     "type": "object",
-     "additionalProperties": true
-    },
-    "commits": {
-     "type": "object",
-     "additionalProperties": {
-      "$ref": "#/$defs/RunCommit"
-     }
-    },
-    "snapshot": {
-     "$ref": "#/$defs/RunSnapshot"
-    }
-   },
-   "required": [
-    "kind",
-    "cases",
-    "devices"
-   ],
-   "additionalProperties": false,
-   "description": "The immutable plan part of run.json, as written by engine/internal/rundir."
-  },
   "StorageSettings": {
    "type": "object",
    "description": "Engine-local retention policy for finished run artifacts under every workspace. Age and capacity are independent limits; either one can trigger cleanup.",
@@ -14019,10 +13952,10 @@
      "$ref": "#/$defs/RunPreflightSelection",
      "description": "Only cells eligible for reference creation on the explicitly selected device."
     },
-    "unconfirmedCa": {
-     "$ref": "#/$defs/RunUnconfirmedCa",
+    "includingUnconfirmedCa": {
+     "$ref": "#/$defs/RunPreflightChoices",
      "x-preserve-presence": true,
-     "description": "Additional cells whose only unresolved prerequisite is reading device CA trust. Keep them separate by default. With explicit consent, union the matching ready or authoring group with its strict counterpart. Never combine the two purposes."
+     "description": "Optional complete ordered selections that include cells whose only uncertainty is device CA trust. Use one group instead of the strict group only when explicitly requested."
     }
    },
    "required": [
@@ -17991,7 +17924,93 @@
    ],
    "additionalProperties": false
   },
-  "RunUnconfirmedCa": {
+  "RunInput": {
+   "type": "object",
+   "properties": {
+    "appId": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Logical application for unbound tests. Explicit case application declarations must match."
+    },
+    "cases": {
+     "type": "array",
+     "description": "Workspace-relative case file paths. Append #testName (or the collected testId) to run a single test from that file.",
+     "items": {
+      "type": "string"
+     }
+    },
+    "deviceIds": {
+     "type": "array",
+     "description": "Selected device IDs. By default each case runs once per applicable device.",
+     "items": {
+      "type": "string"
+     }
+    },
+    "requireDevicesIdle": {
+     "type": "boolean",
+     "description": "When true, reject before creating or queueing the run unless every selected device is live, prepared, and idle. Omitted or false keeps normal per-device queueing. Busy, missing, and unprepared devices fail with DEVICE_BUSY, DEVICE_NOT_FOUND, or DEVICE_NOT_PREPARED and structured data identifying the device."
+    },
+    "kind": {
+     "type": "string",
+     "description": "run or qualify; qualify is the model-free double run behind case.qualify.",
+     "enum": [
+      "run",
+      "qualify"
+     ]
+    },
+    "repeat": {
+     "type": "integer",
+     "description": "Repetitions per case per device; qualify uses 2.",
+     "minimum": 1
+    },
+    "order": {
+     "type": "string",
+     "enum": [
+      "sequential",
+      "random"
+     ],
+     "description": "Per-device case execution order; absent means sequential."
+    },
+    "seed": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991,
+     "description": "Random-order seed. Only meaningful when order is random; absent derives one from the run ID.",
+     "x-preserve-presence": true
+    },
+    "project": {
+     "type": "string",
+     "description": "Project selection declared by the case, used to resolve the target app."
+    },
+    "scene": {
+     "type": "string",
+     "description": "Mock scene activated for the run."
+    },
+    "app": {
+     "$ref": "#/$defs/RunApp",
+     "description": "Build selector and optional local installation path for this invocation."
+    },
+    "cells": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunCellRef"
+     },
+     "minItems": 1,
+     "description": "Exact caseId and deviceId pairs. Must cover the selected cases and devices. Omit for the full matrix."
+    },
+    "referenceDeviceId": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Authoring only. Preview or create missing local references on this device. Ordinary runs consume packaged images."
+    }
+   },
+   "required": [
+    "cases",
+    "deviceIds"
+   ],
+   "additionalProperties": false
+  },
+  "RunPreflightChoices": {
    "type": "object",
    "properties": {
     "ready": {
@@ -18006,6 +18025,66 @@
     "authoring"
    ],
    "additionalProperties": false
+  },
+  "CaseDeviceScope": {
+   "type": "object",
+   "properties": {
+    "platforms": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "runtimeKinds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "additionalProperties": false
+  },
+  "CaseQualification": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "description": "Workspace-relative case file path."
+    },
+    "deviceIds": {
+     "type": "array",
+     "description": "Device IDs to run the qualification on.",
+     "items": {
+      "type": "string"
+     }
+    },
+    "appId": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Logical application for unbound tests. Explicit case application declarations must match."
+    },
+    "app": {
+     "$ref": "#/$defs/RunApp",
+     "description": "Build selector and optional local installation path for this invocation."
+    },
+    "project": {
+     "type": "string",
+     "description": "Project selection declared by the case, used to resolve the target app."
+    },
+    "scene": {
+     "type": "string",
+     "description": "Mock scene activated for the run."
+    },
+    "requireDevicesIdle": {
+     "type": "boolean",
+     "description": "When true, reject before creating or queueing the run unless every selected device is live, prepared, and idle. Omitted or false keeps normal per-device queueing. Busy, missing, and unprepared devices fail with DEVICE_BUSY, DEVICE_NOT_FOUND, or DEVICE_NOT_PREPARED and structured data identifying the device."
+    }
+   },
+   "required": [
+    "path",
+    "deviceIds"
+   ],
+   "additionalProperties": true
   }
  },
  "x-methods": {
@@ -19074,30 +19153,7 @@
    "mutates": true,
    "human": false,
    "params": {
-    "type": "object",
-    "properties": {
-     "path": {
-      "type": "string",
-      "description": "Workspace-relative case file path."
-     },
-     "deviceIds": {
-      "type": "array",
-      "description": "Device IDs to run the qualification on.",
-      "items": {
-       "type": "string"
-      }
-     },
-     "appId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Logical application for unbound tests. Explicit case application declarations must match."
-     }
-    },
-    "required": [
-     "path",
-     "deviceIds"
-    ],
-    "additionalProperties": true
+    "$ref": "#/$defs/CaseQualification"
    },
    "workspace": "required",
    "cli": "case qualify",
@@ -19302,85 +19358,12 @@
    "mutates": false,
    "human": false,
    "params": {
-    "type": "object",
-    "properties": {
-     "appId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Logical application for unbound tests. Explicit case application declarations must match."
-     },
-     "cases": {
-      "type": "array",
-      "description": "Workspace-relative case file paths. Append #testName (or the collected testId) to run a single test from that file.",
-      "items": {
-       "type": "string"
-      }
-     },
-     "deviceIds": {
-      "type": "array",
-      "description": "Selected device IDs. By default each case runs once per applicable device.",
-      "items": {
-       "type": "string"
-      }
-     },
-     "repeat": {
-      "type": "integer",
-      "description": "Repetitions per applicable test and device.",
-      "minimum": 1
-     },
-     "project": {
-      "type": "string",
-      "description": "Project selection declared by the case, used to resolve the target app."
-     },
-     "scene": {
-      "type": "string",
-      "description": "Mock scene activated for the run."
-     },
-     "app": {
-      "type": "object",
-      "description": "App under test {platform, source, build, commit, path} for source commit resolution and installation.",
-      "properties": {
-       "platform": {
-        "type": "string"
-       },
-       "source": {
-        "type": "string"
-       },
-       "build": {
-        "type": "string"
-       },
-       "commit": {
-        "type": "string"
-       },
-       "path": {
-        "type": "string"
-       }
-      }
-     },
-     "cells": {
-      "type": "array",
-      "items": {
-       "$ref": "#/$defs/RunCellRef"
-      },
-      "minItems": 1,
-      "description": "Exact caseId and deviceId pairs. Must cover the selected cases and devices. Omit for the full matrix."
-     },
-     "referenceDeviceId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "In the authoring workflow, identify cells eligible to create missing references on this device. Preflight writes no reference images."
-     }
-    },
-    "required": [
-     "cases",
-     "deviceIds"
-    ],
-    "additionalProperties": false
+    "$ref": "#/$defs/RunInput"
    },
    "workspace": "required",
    "cli": "run preflight",
    "mcp": "vilox_run",
-   "description": "Check prerequisites for each case/device cell. Pass a nonempty ready or authoring selection to run.start with the original settings. Authoring requires referenceDeviceId. The optional unconfirmedCa groups are additional cells with unknown device CA trust. Include only by explicit choice.",
+   "description": "Preview the same run input as run.start without starting a run. Choose ready or authoring as appropriate. With explicit consent, use the corresponding complete selection inside includingUnconfirmedCa instead.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/RunPreflight"
@@ -19391,101 +19374,7 @@
    "mutates": true,
    "human": false,
    "params": {
-    "type": "object",
-    "properties": {
-     "appId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Logical application for unbound tests. Explicit case application declarations must match."
-     },
-     "cases": {
-      "type": "array",
-      "description": "Workspace-relative case file paths. Append #testName (or the collected testId) to run a single test from that file.",
-      "items": {
-       "type": "string"
-      }
-     },
-     "deviceIds": {
-      "type": "array",
-      "description": "Selected device IDs. By default each case runs once per applicable device.",
-      "items": {
-       "type": "string"
-      }
-     },
-     "requireDevicesIdle": {
-      "type": "boolean",
-      "description": "When true, reject before creating or queueing the run unless every selected device is live, prepared, and idle. Omitted or false keeps normal per-device queueing. Busy, missing, and unprepared devices fail with DEVICE_BUSY, DEVICE_NOT_FOUND, or DEVICE_NOT_PREPARED and structured data identifying the device."
-     },
-     "kind": {
-      "type": "string",
-      "description": "run or qualify; qualify is the model-free double run behind case.qualify."
-     },
-     "repeat": {
-      "type": "integer",
-      "description": "Repetitions per case per device; qualify uses 2."
-     },
-     "order": {
-      "type": "string",
-      "enum": [
-       "sequential",
-       "random"
-      ],
-      "description": "Per-device case execution order; absent means sequential."
-     },
-     "seed": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991,
-      "description": "Random-order seed. Only meaningful when order is random; absent derives one from the run ID."
-     },
-     "project": {
-      "type": "string",
-      "description": "Project selection declared by the case, used to resolve the target app."
-     },
-     "scene": {
-      "type": "string",
-      "description": "Mock scene activated for the run."
-     },
-     "app": {
-      "type": "object",
-      "description": "App under test {platform, source, build, commit, path} for source commit resolution and installation.",
-      "properties": {
-       "platform": {
-        "type": "string"
-       },
-       "source": {
-        "type": "string"
-       },
-       "build": {
-        "type": "string"
-       },
-       "commit": {
-        "type": "string"
-       },
-       "path": {
-        "type": "string"
-       }
-      }
-     },
-     "cells": {
-      "type": "array",
-      "items": {
-       "$ref": "#/$defs/RunCellRef"
-      },
-      "minItems": 1,
-      "description": "Exact caseId and deviceId pairs. Must cover the selected cases and devices. Omit for the full matrix."
-     },
-     "referenceDeviceId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Authoring only: create missing local case reference images from this selected device after an independent semantic check. Never replace a file."
-     }
-    },
-    "required": [
-     "cases",
-     "deviceIds"
-    ],
-    "additionalProperties": true
+    "$ref": "#/$defs/RunInput"
    },
    "workspace": "required",
    "cli": "run start",
@@ -19605,26 +19494,13 @@
        "current"
       ],
       "default": "reproduce",
-      "description": "Execution input selection. reproduce reruns the exact input archived with the original run: frozen worker snapshot, case sources, data files, reference images, mocks and the run-bound resource revisions. current ignores archived execution inputs, collects the current workspace source again and resolves bindings from the current workspace; only the case/device selection, repeat count and ordering choice carry over. Omit for reproduce."
+      "description": "reproduce (default) uses frozen sources, rules, data and resource locks. current resolves current workspace sources, plugins, artifacts and resources for the same logical applications. Local runs retain their project, explicit scene and build or commit selection. Imported runs use local defaults. Both modes keep repeat count, order and seed."
      },
      "cells": {
       "type": "array",
       "description": "Explicit caseId (path#testId) and deviceId pairs. With neither cells nor remainingOnly, rerun failure, unstable, unverified, interrupted and blocked results.",
       "items": {
-       "type": "object",
-       "properties": {
-        "caseId": {
-         "type": "string"
-        },
-        "deviceId": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "caseId",
-        "deviceId"
-       ],
-       "additionalProperties": true
+       "$ref": "#/$defs/RunCellRef"
       },
       "minItems": 1
      },
@@ -22759,7 +22635,7 @@
    "workspace": "required",
    "cli": "run manage",
    "mcp": "vilox_run",
-   "description": "Inspect run storage, pin runs against cleanup, unpin or remove finished runs.",
+   "description": "Inspect, pin, unpin or delete completed run archives. Pinning protects the whole rerun history. For deletion select every related run ID, including the original and all continuations.",
    "mcpPolicy": "run",
    "result": {
     "type": "object",

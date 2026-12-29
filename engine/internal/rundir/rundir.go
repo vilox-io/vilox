@@ -104,13 +104,7 @@ func (plan Plan) CellMatcher() func(string, string) bool {
 	}
 }
 
-type App struct {
-	Platform string `json:"platform,omitempty"`
-	Source   string `json:"source,omitempty"`
-	Build    string `json:"build,omitempty"`
-	Commit   string `json:"commit,omitempty"`
-	Path     string `json:"path,omitempty"`
-}
+type App = contracts.RunApp
 
 type Commit struct {
 	SHA      string `json:"sha"`
@@ -525,6 +519,36 @@ func (r *Run) ID() string   { return r.id }
 func (r *Run) Dir() string  { return r.dir }
 func (r *Run) Root() string { return r.root }
 func (r *Run) Plan() Plan   { return r.record.Plan }
+
+// ImportedOrigin tracks frozen input ancestry, including local reruns of
+// imported bundles. Only a complete local chain can supply build selectors.
+func (r *Run) ImportedOrigin() (bool, error) {
+	record := r.Record()
+	if record.SourceRunID != "" || record.RerunOf == "" {
+		return record.SourceRunID != "", nil
+	}
+	root, err := openRunsRoot(r.Root())
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	seen := map[string]bool{record.RunID: true}
+	for record.RerunOf != "" {
+		id := record.RerunOf
+		if validRunID(id) != nil || seen[id] {
+			return false, errors.New("RUN_RERUN_LINEAGE_INVALID")
+		}
+		seen[id] = true
+		record, err = readManagedRunRecord(root, id)
+		if err != nil {
+			return false, fmt.Errorf("RUN_RERUN_SOURCE_UNAVAILABLE: %s: %w", id, err)
+		}
+		if record.SourceRunID != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 // Record returns the current run.json view.
 func (r *Run) Record() Record {

@@ -118,20 +118,19 @@ if jq -e '.ready.cells | length > 0' preflight.json >/dev/null; then
 fi
 ```
 
-若启用了可能解密 HTTPS 的目标，设备信任库有时无法读取。`CA_READINESS_UNKNOWN` 保留为 `unknown`。`unconfirmedCa.ready` 与 `unconfirmedCa.authoring` 只列出唯一疑点是设备证书信任的额外格。其他未知条件、缺证书、设备忙、动态引用或缺模型的格均排除。Studio 可在当前预检中勾选包含这些格。重新预检后需重新选择。
+设备信任状态无法查询时，`CA_READINESS_UNKNOWN` 保留为 `unknown`。如果这是唯一的不确定因素，预检会额外提供 `includingUnconfirmedCa`。它包含按原用例和设备顺序排列的完整选择。普通运行用其中的 `ready`，指定设备创作参考图用其中的 `authoring`。缺证书、设备忙、动态引用、模型未配置等其他问题仍需单独处理。重新预检后需再次选择。
 
-CLI 或 MCP 明确选择包含这些格时，把对应组与同用途的严格组并在一起，对 `cases` 和 `deviceIds` 去重，并保留原始 `cells` 配对。以下命令在前面的请求上额外包含仅证书信任状态未知的普通执行格。
+用户明确选择包含这些格时，使用同一份报告中的完整选择。
 
 ```sh
-jq -s '.[0] as $request | .[1] as $p |
-  def distinct: reduce .[] as $id ([]; if index($id) == null then . + [$id] else . end);
-  ($p.ready.cells + ($p.unconfirmedCa.ready.cells // [])) as $cells |
-  $request + {cases: ([$cells[].caseId] | distinct), deviceIds: ([$cells[].deviceId] | distinct), cells: $cells} |
+jq -s '.[0] + (.[1].includingUnconfirmedCa.ready // .[1].ready) |
   del(.referenceDeviceId)' request.json preflight.json > selected.json
 if jq -e '.cells | length > 0' selected.json >/dev/null; then
   vilox --workspace "$WORKSPACE_ID" run start --json @selected.json
 fi
 ```
+
+`BUILD_INPUT_UNCONFIRMED` 表示有资源需要跟随被测包构建，本次仅能由插件在启动时解析。核对实际应用后，在请求中填写 `app.build` 或完整 `app.commit`，重新预检并沿用到启动。Studio 会在受影响的报告中显示构建依据。`case.qualify` 使用文件路径和设备列表，可以带上同一 `appId`、`app`、`project`、`scene` 和 `requireDevicesIdle`。`case.check` 的 `scopes` 来自实际注册的测试，整文件双次验证要求每台设备都适用。
 
 ### 暂停、继续与修复复验
 
@@ -258,7 +257,11 @@ vilox run rerun --run-id RUN_ID --mode current
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"cases/example.vilox.ts#TEST_ID","deviceId":"DEVICE_ID"}]'
 ```
 
-`--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、参考图、Mock、场景和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数和执行顺序，应用和环境按当前工作区解析，场景使用当前工作区的活动场景。同时省略 `cells` 和 `remainingOnly` 时，复跑所有聚合为 `failed`、`unstable`、`unverified`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。`run.rerun` 接受可选的 `deviceMap`，将原设备 ID 显式映射为同平台、同设备类型的本机设备 ID，`cells` 中的 `deviceId` 按原运行设备 ID 选择。
+默认的 `--mode reproduce` 使用冻结的 Worker 快照、用例源码、数据、参考图、Mock、场景和资源修订。`--mode current` 读取当前工作区的源码、插件、安装包及资源。本机运行沿用原项目、显式场景和构建选择。原运行省略场景时使用当前活动场景。导入的运行及其派生复跑按本机配置解析目标应用。两种模式都沿用逻辑应用、重复次数、顺序和种子。
+
+同时省略 `cells` 和 `remainingOnly` 时，复跑矩阵中所有 `failed`、`unstable`、`unverified`、`interrupted` 或 `blocked` 的格。组复验只提交该组的配对。`caseId` 使用运行中显示的 `路径#testId`。原设备离线时，可通过 `deviceMap` 显式选择同平台、同类型的本机设备，`cells` 仍传原设备 ID。
+
+收藏会保护整组归档。手动删除需要选全原运行、复跑和补跑记录，`RUN_RELATED_ARCHIVES_REQUIRED` 会列出未选中的关联 ID。
 
 整次运行结束后才能导出复现包。排队、执行或收尾期间请求导出会收到 `RUN_NOT_FINISHED`。整包保留原运行结论，指定 `cells` 时按所选格的全部尝试重新汇总结论，并保留涉及设备的清理错误。
 

@@ -248,6 +248,8 @@ func archivedReviewFrame(workspaceRoot string, frame contracts.RunReviewFrame, i
 // Store each independent review beside its originating attempt. Archive cleanup
 // removes the review and its inputs together. No result.json is rewritten.
 func saveStepReview(root string, result contracts.RunReviewResult) error {
+	unlock := rundir.LockRunManagement(root)
+	defer unlock()
 	attempt, _, err := reviewAttempt(root, result.Current)
 	if err != nil {
 		return err

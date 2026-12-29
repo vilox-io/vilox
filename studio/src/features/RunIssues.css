@@ -86,13 +86,6 @@
   gap: var(--s1);
 }
 
-.s4-issue-rerun-status {
-  display: inline-block;
-  margin-left: var(--s1);
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-}
-
 .s4-issue small,
 .s4-fact-history small {
   display: block;

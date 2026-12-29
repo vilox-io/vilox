@@ -12,7 +12,7 @@ import (
 type CaptureRoute struct {
 	hosts             []string
 	environment       *networkEnvironment
-	rules, sceneRules captureRules
+	rules, sceneRules CaptureRules
 }
 
 func CompileCaptureRoute(hosts []string, environment *contracts.NetworkEnvironment, rules, scene []Rule) (CaptureRoute, error) {
@@ -21,8 +21,8 @@ func CompileCaptureRoute(hosts []string, environment *contracts.NetworkEnvironme
 	}
 	route := CaptureRoute{
 		hosts:      slices.Clone(hosts),
-		rules:      compileCaptureRules(rules),
-		sceneRules: compileCaptureRules(scene),
+		rules:      CompileCaptureRules(rules),
+		sceneRules: CompileCaptureRules(scene),
 	}
 	if environment != nil {
 		plan, err := compileNetworkEnvironment(*environment)
@@ -44,30 +44,16 @@ func CompileCaptureRoute(hosts []string, environment *contracts.NetworkEnvironme
 // Only an explicitly HTTP-only target rules out a TLS interception. Bare
 // hosts (including host:port) and host-only rules can match either scheme.
 func (route CaptureRoute) RequiresDeviceCA() bool {
-	for _, targets := range [][]string{route.hosts, route.rules.targets, route.sceneRules.targets} {
-		for _, target := range targets {
-			if !explicitHTTP(target) {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(route.hosts, canInterceptTLS) || route.rules.RequiresDeviceCA() || route.sceneRules.RequiresDeviceCA()
 }
 
-func explicitHTTP(target string) bool {
+func (rules CaptureRules) RequiresDeviceCA() bool {
+	return slices.ContainsFunc(rules.targets, canInterceptTLS)
+}
+
+func canInterceptTLS(target string) bool {
 	scheme, _, found := strings.Cut(target, "://")
-	return found && strings.EqualFold(scheme, "http")
-}
-
-// Dynamic mock and replay registrations use the same rule semantics as a
-// frozen route. A path-only rule adds no interception target of its own.
-func RulesRequireDeviceCA(rules []Rule) bool {
-	for _, rule := range rules {
-		if target := ruleTarget(rule); target != "" && !explicitHTTP(target) {
-			return true
-		}
-	}
-	return false
+	return !found || !strings.EqualFold(scheme, "http")
 }
 
 // A borrowed endpoint follows the run until it is returned. In particular,

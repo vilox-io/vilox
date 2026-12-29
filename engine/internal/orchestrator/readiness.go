@@ -147,6 +147,10 @@ func (o *Orchestrator) preflightVisual(ctx context.Context, workspace, root stri
 			if check.Platform != "" && check.Platform != platform {
 				continue
 			}
+			if req.Kind == "qualify" {
+				add("CASE_QUALIFY_MODEL_REVIEW_REQUIRED", "blocked", "此文件含模型检查，请使用普通运行")
+				break
+			}
 			if check.Dynamic {
 				add("VISUAL_CHECK_DYNAMIC", "unknown", "运行时才能确认视觉检查条件："+check.ObligationID)
 				continue
@@ -194,22 +198,28 @@ func (o *Orchestrator) preflightVisual(ctx context.Context, workspace, root stri
 	}
 }
 
-func readinessSelection(rows []contracts.RunReadiness, status string) contracts.RunPreflightSelection {
+// Cells arrive in device order. Project both axes from the original plan:
+// the first device may support only a suffix of the requested cases.
+func readinessSelection(cases []rundir.Case, rows []contracts.RunReadiness, status string, allowed map[rundir.CellRef]string) contracts.RunPreflightSelection {
 	selection := contracts.RunPreflightSelection{Cases: []string{}, DeviceIDs: []string{}, Cells: []contracts.RunCellRef{}}
-	cases, devices := map[string]bool{}, map[string]bool{}
+	selected := map[string]bool{}
+	devices := map[string]bool{}
 	for _, row := range rows {
-		if row.Status != status {
+		cell := rundir.CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}
+		if row.Status != status && allowed[cell] != status {
 			continue
 		}
-		if !cases[row.CaseID] {
-			cases[row.CaseID] = true
-			selection.Cases = append(selection.Cases, row.CaseID)
-		}
+		selected[row.CaseID] = true
 		if !devices[row.DeviceID] {
 			devices[row.DeviceID] = true
 			selection.DeviceIDs = append(selection.DeviceIDs, row.DeviceID)
 		}
-		selection.Cells = append(selection.Cells, contracts.RunCellRef{CaseID: row.CaseID, DeviceID: row.DeviceID})
+		selection.Cells = append(selection.Cells, cell)
+	}
+	for _, item := range cases {
+		if selected[item.CaseID] {
+			selection.Cases = append(selection.Cases, item.CaseID)
+		}
 	}
 	return selection
 }
@@ -232,7 +242,7 @@ func summarizeReadiness(result *contracts.RunPreflight, cases []rundir.Case, pai
 	if result.Readiness == nil {
 		result.Readiness = make([]contracts.RunReadiness, 0, len(pairs))
 	}
-	var unconfirmed []contracts.RunReadiness
+	unconfirmed := make(map[rundir.CellRef]string)
 	for _, pair := range pairs {
 		row := contracts.RunReadiness{CaseID: pair.CaseID, DeviceID: pair.DeviceID, Title: titles[pair.CaseID], Status: "ready", Reasons: []string{}}
 		trustUnknown := false
@@ -258,17 +268,17 @@ func summarizeReadiness(result *contracts.RunPreflight, cases []rundir.Case, pai
 		// A CA probe is the only uncertainty an operator can elect to
 		// include. Keep all other unknowns and every blocker out of both sets.
 		if trustUnknown && (row.Status == "ready" || row.Status == "authoring") {
-			unconfirmed = append(unconfirmed, row)
+			unconfirmed[pair] = row.Status
 			row.Status = "unknown"
 		}
 		result.Readiness = append(result.Readiness, row)
 	}
+	result.Ready = readinessSelection(cases, result.Readiness, "ready", nil)
+	result.Authoring = readinessSelection(cases, result.Readiness, "authoring", nil)
 	if len(unconfirmed) > 0 {
-		result.UnconfirmedCa = &contracts.RunUnconfirmedCa{
-			Ready:     readinessSelection(unconfirmed, "ready"),
-			Authoring: readinessSelection(unconfirmed, "authoring"),
+		result.IncludingUnconfirmedCa = &contracts.RunPreflightChoices{
+			Ready:     readinessSelection(cases, result.Readiness, "ready", unconfirmed),
+			Authoring: readinessSelection(cases, result.Readiness, "authoring", unconfirmed),
 		}
 	}
-	result.Ready = readinessSelection(result.Readiness, "ready")
-	result.Authoring = readinessSelection(result.Readiness, "authoring")
 }

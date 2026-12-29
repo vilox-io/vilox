@@ -1462,6 +1462,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     : summary
       ? [{ platforms: summary.platforms ?? [], runtimeKinds: summary.runtimeKinds ?? [] }]
       : [];
+  const hasVisualChecks = selectedFileCases.some(item => item.visualChecks?.length);
   const canRun = Boolean(summary && online && detail && detail.path === selectedPath);
   const canAsk = Boolean(
     !listError
@@ -1536,8 +1537,8 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
               variant="secondary"
               size="sm"
               icon={<ShieldCheck size={15} strokeWidth={1.75} />}
-              disabled={!canRun}
-              disabledReason={runDisabledReason}
+              disabled={!canRun || hasVisualChecks}
+              disabledReason={runDisabledReason || (hasVisualChecks ? "文件含视觉审查，请使用普通运行" : undefined)}
               onClick={() => void openModal("qualify")}
             >验证</Button>
             <Button

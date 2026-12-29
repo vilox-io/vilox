@@ -86,11 +86,16 @@ func RecentFlows(workspaceRoot string, limit int) ([]contracts.NetworkFlowSummar
 		if err != nil {
 			return nil, err
 		}
-		for _, testCase := range run.Plan().Cases {
+		plan := run.Plan()
+		hasCell := plan.CellMatcher()
+		for _, testCase := range plan.Cases {
 			if testCase.CaseID == "." || !fs.ValidPath(testCase.CaseID) {
 				return nil, errors.New("RUN_FLOW_REFERENCE_INVALID")
 			}
-			for _, deviceID := range run.Plan().Devices {
+			for _, deviceID := range plan.Devices {
+				if !hasCell(testCase.CaseID, deviceID) {
+					continue
+				}
 				if !flowPathComponent(deviceID) {
 					return nil, errors.New("RUN_FLOW_REFERENCE_INVALID")
 				}

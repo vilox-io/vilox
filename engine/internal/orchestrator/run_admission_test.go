@@ -117,7 +117,7 @@ func newAdmissionOrchestrator(t *testing.T, workspaceRoot, workspaceID string, p
 	return o
 }
 
-func writeAdmissionReplayRun(t *testing.T, workspaceRoot, deviceID string) string {
+func writeAdmissionReplayRun(t *testing.T, workspaceRoot, deviceID string) *rundir.Run {
 	t.Helper()
 	caseData := []byte("export default {}\n")
 	sourceRun, err := rundir.Create(workspaceRoot, rundir.Plan{
@@ -174,7 +174,7 @@ func writeAdmissionReplayRun(t *testing.T, workspaceRoot, deviceID string) strin
 	}); err != nil {
 		t.Fatalf("write replay bindings: %v", err)
 	}
-	return sourceRun.ID()
+	return sourceRun
 }
 
 func TestStartFilesAdmissionExcludesFileChanges(t *testing.T) {
@@ -202,7 +202,7 @@ func TestStartFilesAdmissionExcludesFileChanges(t *testing.T) {
 	}
 	workspaceRoot := admissionTempDir(t)
 	o := newAdmissionOrchestrator(t, workspaceRoot, workspaceID, provider)
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
 
 	type startResult struct {
 		runID string
@@ -210,12 +210,10 @@ func TestStartFilesAdmissionExcludesFileChanges(t *testing.T) {
 	}
 	started := make(chan startResult, 1)
 	go func() {
-		runID, err := o.StartFiles(ctx, workspaceID, RunRequest{
-			Cases:   []string{admissionCasePath},
-			Devices: []string{deviceID},
-			RerunOf: sourceRunID,
-			Mode:    "reproduce",
-		})
+		runID, err := o.startFiles(ctx, workspaceID, RunRequest{
+			Cases:     []string{admissionCasePath},
+			DeviceIDs: []string{deviceID},
+		}, sourceRun, true)
 		started <- startResult{runID: runID, err: err}
 	}()
 
@@ -299,16 +297,14 @@ func TestStartFilesAdmissionReleasesOnDiscoveryFailure(t *testing.T) {
 	}
 	workspaceRoot := admissionTempDir(t)
 	o := newAdmissionOrchestrator(t, workspaceRoot, workspaceID, provider)
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
 
 	started := make(chan error, 1)
 	go func() {
-		_, err := o.StartFiles(ctx, workspaceID, RunRequest{
-			Cases:   []string{admissionCasePath},
-			Devices: []string{deviceID},
-			RerunOf: sourceRunID,
-			Mode:    "reproduce",
-		})
+		_, err := o.startFiles(ctx, workspaceID, RunRequest{
+			Cases:     []string{admissionCasePath},
+			DeviceIDs: []string{deviceID},
+		}, sourceRun, true)
 		started <- err
 	}()
 
@@ -419,16 +415,14 @@ func TestStartFilesRequireDevicesIdleRejectsBusyDevice(t *testing.T) {
 		t.Fatalf("occupy device: %v", err)
 	}
 	defer release()
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
 	before := admissionRunCount(t, workspaceRoot)
 
-	runID, err := o.StartFiles(ctx, workspaceID, RunRequest{
+	runID, err := o.startFiles(ctx, workspaceID, RunRequest{
 		Cases:              []string{admissionCasePath},
-		Devices:            []string{deviceID},
-		RerunOf:            sourceRunID,
-		Mode:               "reproduce",
+		DeviceIDs:          []string{deviceID},
 		RequireDevicesIdle: true,
-	})
+	}, sourceRun, true)
 	if runID != "" {
 		t.Fatalf("StartFiles returned run ID %q for a busy device", runID)
 	}
@@ -467,16 +461,14 @@ func TestStartFilesRequireDevicesIdleRejectsDeviceClaimedDuringResolution(t *tes
 		}
 		releaseOther, claimErr = o.Authority.AcquireDevice(deviceID, "other-run")
 	}
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
 	before := admissionRunCount(t, workspaceRoot)
 
-	runID, err := o.StartFiles(ctx, workspaceID, RunRequest{
+	runID, err := o.startFiles(ctx, workspaceID, RunRequest{
 		Cases:              []string{admissionCasePath},
-		Devices:            []string{deviceID},
-		RerunOf:            sourceRunID,
-		Mode:               "reproduce",
+		DeviceIDs:          []string{deviceID},
 		RequireDevicesIdle: true,
-	})
+	}, sourceRun, true)
 	if releaseOther == nil {
 		t.Fatalf("provider did not claim the device during resolution: %v", claimErr)
 	}
@@ -502,16 +494,14 @@ func TestStartFilesRequireDevicesIdleRejectsUnreadyDevice(t *testing.T) {
 	const deviceID = "device_idle_unready"
 
 	o, _, workspaceRoot := newIdleAdmissionOrchestrator(t, workspaceID, deviceID, false)
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
 	before := admissionRunCount(t, workspaceRoot)
 
-	runID, err := o.StartFiles(ctx, workspaceID, RunRequest{
+	runID, err := o.startFiles(ctx, workspaceID, RunRequest{
 		Cases:              []string{admissionCasePath},
-		Devices:            []string{deviceID},
-		RerunOf:            sourceRunID,
-		Mode:               "reproduce",
+		DeviceIDs:          []string{deviceID},
 		RequireDevicesIdle: true,
-	})
+	}, sourceRun, true)
 	if runID != "" {
 		t.Fatalf("StartFiles returned run ID %q for an unready device", runID)
 	}
@@ -546,16 +536,14 @@ func TestStartFilesRequireDevicesIdleRejectsUnreadyAfterResolution(t *testing.T)
 			o.Authority.InvalidateSession(prepared.Device)
 		}
 	}
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
 	before := admissionRunCount(t, workspaceRoot)
 
-	runID, err := o.StartFiles(ctx, workspaceID, RunRequest{
+	runID, err := o.startFiles(ctx, workspaceID, RunRequest{
 		Cases:              []string{admissionCasePath},
-		Devices:            []string{deviceID},
-		RerunOf:            sourceRunID,
-		Mode:               "reproduce",
+		DeviceIDs:          []string{deviceID},
 		RequireDevicesIdle: true,
-	})
+	}, sourceRun, true)
 	if runID != "" {
 		t.Fatalf("StartFiles returned run ID %q for a device that became unready", runID)
 	}
@@ -580,16 +568,14 @@ func TestStartFilesRequireDevicesIdleRejectsOfflineDevice(t *testing.T) {
 	const deviceID = "device_idle_offline"
 
 	o, _, workspaceRoot := newIdleAdmissionOrchestrator(t, workspaceID, deviceID, true)
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
 	before := admissionRunCount(t, workspaceRoot)
 
-	runID, err := o.StartFiles(ctx, workspaceID, RunRequest{
+	runID, err := o.startFiles(ctx, workspaceID, RunRequest{
 		Cases:              []string{admissionCasePath},
-		Devices:            []string{deviceID},
-		RerunOf:            sourceRunID,
-		Mode:               "reproduce",
+		DeviceIDs:          []string{deviceID},
 		RequireDevicesIdle: true,
-	})
+	}, sourceRun, true)
 	if runID != "" {
 		t.Fatalf("StartFiles returned run ID %q for an offline device", runID)
 	}
@@ -615,16 +601,14 @@ func TestStartFilesRequireDevicesIdleRejectsOfflineAfterResolution(t *testing.T)
 		t.Fatalf("prepare device: %v", err)
 	}
 	provider.offlineOnCall = provider.nextLockedAdmissionCall()
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
 	before := admissionRunCount(t, workspaceRoot)
 
-	runID, err := o.StartFiles(ctx, workspaceID, RunRequest{
+	runID, err := o.startFiles(ctx, workspaceID, RunRequest{
 		Cases:              []string{admissionCasePath},
-		Devices:            []string{deviceID},
-		RerunOf:            sourceRunID,
-		Mode:               "reproduce",
+		DeviceIDs:          []string{deviceID},
 		RequireDevicesIdle: true,
-	})
+	}, sourceRun, true)
 	if runID != "" {
 		t.Fatalf("StartFiles returned run ID %q for a device that went offline", runID)
 	}
@@ -673,16 +657,14 @@ func TestStartFilesRequireDevicesIdleRollsBackEarlierDeviceClaims(t *testing.T) 
 		t.Fatalf("occupy second device: %v", err)
 	}
 	defer release()
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceA.DeviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceA.DeviceID)
 	before := admissionRunCount(t, workspaceRoot)
 
-	runID, err := o.StartFiles(ctx, workspaceID, RunRequest{
+	runID, err := o.startFiles(ctx, workspaceID, RunRequest{
 		Cases:              []string{admissionCasePath},
-		Devices:            []string{deviceB.DeviceID, deviceA.DeviceID},
-		RerunOf:            sourceRunID,
-		Mode:               "reproduce",
+		DeviceIDs:          []string{deviceB.DeviceID, deviceA.DeviceID},
 		RequireDevicesIdle: true,
-	})
+	}, sourceRun, true)
 	if runID != "" {
 		t.Fatalf("StartFiles returned run ID %q with a busy selected device", runID)
 	}
@@ -717,14 +699,12 @@ func TestStartFilesWithoutIdleRequirementQueuesBusyDevice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("occupy device: %v", err)
 	}
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
 
-	runID, err := o.StartFiles(ctx, workspaceID, RunRequest{
-		Cases:   []string{admissionCasePath},
-		Devices: []string{deviceID},
-		RerunOf: sourceRunID,
-		Mode:    "reproduce",
-	})
+	runID, err := o.startFiles(ctx, workspaceID, RunRequest{
+		Cases:     []string{admissionCasePath},
+		DeviceIDs: []string{deviceID},
+	}, sourceRun, true)
 	if err != nil {
 		t.Fatalf("ordinary StartFiles must queue a busy device: %v", err)
 	}
@@ -747,15 +727,13 @@ func TestStartFilesRequireDevicesIdleReleasesClaimsAfterEnqueue(t *testing.T) {
 	if _, err := o.Authority.PrepareDevice(ctx, deviceID, providers.Preparation{WorkspaceID: workspaceID}); err != nil {
 		t.Fatalf("prepare device: %v", err)
 	}
-	sourceRunID := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
+	sourceRun := writeAdmissionReplayRun(t, workspaceRoot, deviceID)
 
-	runID, err := o.StartFiles(ctx, workspaceID, RunRequest{
+	runID, err := o.startFiles(ctx, workspaceID, RunRequest{
 		Cases:              []string{admissionCasePath},
-		Devices:            []string{deviceID},
-		RerunOf:            sourceRunID,
-		Mode:               "reproduce",
+		DeviceIDs:          []string{deviceID},
 		RequireDevicesIdle: true,
-	})
+	}, sourceRun, true)
 	if err != nil {
 		t.Fatalf("strict StartFiles on an idle device failed: %v", err)
 	}

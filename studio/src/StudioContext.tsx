@@ -249,10 +249,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     await loadWorkspaces();
   }, [loadWorkspaces]);
 
-  // A dropped event stream only re-checks reachability, so an Engine the user
-  // stopped stays stopped until the user explicitly reconnects.
-  // Start the check after "connecting" commits so even an immediate RPC
-  // result cannot batch away the old stream's cleanup and resubscription.
+  // Initial connection and explicit reconnection share this path.
   useEffect(() => {
     if (connection !== "connecting") return;
     let active = true;
@@ -394,16 +391,20 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         if (reloadWorkspaces) void loadWorkspaces();
       }, 200);
     };
-    // A missed notification invalidates queries, not ownership of a
-    // recording or the separate manual capture connection.
-    async function resnapshot(event: EngineEvent) {
+    // A transport error can affect only this stream. Keep the independent
+    // capture lease alive until the workspace request confirms an outage.
+    async function resnapshot(gap?: EngineEvent) {
       dispose?.();
-      eventCursor.current = undefined;
-      toast("实时事件已超出保留范围，正在重新读取当前状态", "info");
+      if (gap) {
+        eventCursor.current = undefined;
+        toast("实时事件已超出保留范围，正在重新读取当前状态", "info");
+      }
       await loadWorkspaces();
       if (disposed) return;
       void loadDevices();
-      for (const listener of eventListeners.current) listener(event);
+      if (gap) {
+        for (const listener of eventListeners.current) listener(gap);
+      }
       await follow();
     }
     function offline() {
@@ -420,7 +421,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         refresh(event);
         if (lastEventId) eventCursor.current = lastEventId;
       }, () => {
-        if (!disposed) setConnection("connecting");
+        if (!disposed) void resnapshot().catch(offline);
       }, eventCursor.current);
       if (disposed) close();
       else dispose = close;

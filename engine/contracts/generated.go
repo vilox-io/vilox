@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "8eac723f5c62496a06600c88268e6d99b8d42050be0957aa2f67e5908efb1152"
+const SchemaHash = "46af998db47d9258accaedf7958751092eee8139ef6699c97a51e445998032d3"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -957,9 +957,14 @@ type CaptureOwner struct {
 	CanStop     bool   `json:"canStop"`
 }
 type CaseCheck struct {
-	UsesVision bool        `json:"usesVision,omitempty,omitzero"`
-	Ok         bool        `json:"ok"`
-	Errors     []CaseError `json:"errors"`
+	UsesVision bool              `json:"usesVision,omitempty,omitzero"`
+	Ok         bool              `json:"ok"`
+	Errors     []CaseError       `json:"errors"`
+	Scopes     []CaseDeviceScope `json:"scopes,omitempty,omitzero"`
+}
+type CaseDeviceScope struct {
+	Platforms    []string `json:"platforms,omitempty,omitzero"`
+	RuntimeKinds []string `json:"runtimeKinds,omitempty,omitzero"`
 }
 type CaseDraftBase struct {
 	CaseID   string `json:"caseId"`
@@ -1009,6 +1014,15 @@ type CaseHistoryVersion struct {
 }
 type CaseHistoryVersions struct {
 	Versions []CaseHistoryVersion `json:"versions"`
+}
+type CaseQualification struct {
+	Path               string   `json:"path"`
+	DeviceIDs          []string `json:"deviceIds"`
+	AppID              string   `json:"appId,omitempty,omitzero"`
+	App                RunApp   `json:"app,omitempty,omitzero"`
+	Project            string   `json:"project,omitempty,omitzero"`
+	Scene              string   `json:"scene,omitempty,omitzero"`
+	RequireDevicesIdle bool     `json:"requireDevicesIdle,omitempty,omitzero"`
 }
 type CaseReferenceChanges struct {
 	PackageID    string   `json:"packageId"`
@@ -2419,28 +2433,28 @@ type RunImpact struct {
 	Scene     string       `json:"scene"`
 	Project   string       `json:"project,omitempty,omitzero"`
 }
-type RunPlan struct {
-	Kind        string               `json:"kind"`
-	Order       string               `json:"order,omitempty,omitzero"`
-	Seed        *int64               `json:"seed,omitempty,omitzero"`
-	Repeat      int64                `json:"repeat,omitempty,omitzero"`
-	RerunOf     string               `json:"rerunOf,omitempty,omitzero"`
-	Cases       []RunCase            `json:"cases"`
-	Devices     []string             `json:"devices"`
-	Cells       []RunCellRef         `json:"cells,omitempty,omitzero"`
-	App         RunApp               `json:"app,omitempty,omitzero"`
-	Environment map[string]any       `json:"environment,omitempty,omitzero"`
-	Scene       map[string]any       `json:"scene,omitempty,omitzero"`
-	Commits     map[string]RunCommit `json:"commits,omitempty,omitzero"`
-	Snapshot    RunSnapshot          `json:"snapshot,omitempty,omitzero"`
+type RunInput struct {
+	AppID              string       `json:"appId,omitempty,omitzero"`
+	Cases              []string     `json:"cases"`
+	DeviceIDs          []string     `json:"deviceIds"`
+	RequireDevicesIdle bool         `json:"requireDevicesIdle,omitempty,omitzero"`
+	Kind               string       `json:"kind,omitempty,omitzero"`
+	Repeat             int64        `json:"repeat,omitempty,omitzero"`
+	Order              string       `json:"order,omitempty,omitzero"`
+	Seed               *int64       `json:"seed,omitempty,omitzero"`
+	Project            string       `json:"project,omitempty,omitzero"`
+	Scene              string       `json:"scene,omitempty,omitzero"`
+	App                RunApp       `json:"app,omitempty,omitzero"`
+	Cells              []RunCellRef `json:"cells,omitempty,omitzero"`
+	ReferenceDeviceID  string       `json:"referenceDeviceId,omitempty,omitzero"`
 }
 type RunPreflight struct {
-	Cells         int64                 `json:"cells"`
-	Checks        []RunPreflightCheck   `json:"checks"`
-	Readiness     []RunReadiness        `json:"readiness"`
-	Ready         RunPreflightSelection `json:"ready"`
-	Authoring     RunPreflightSelection `json:"authoring"`
-	UnconfirmedCa *RunUnconfirmedCa     `json:"unconfirmedCa,omitempty,omitzero"`
+	Cells                  int64                 `json:"cells"`
+	Checks                 []RunPreflightCheck   `json:"checks"`
+	Readiness              []RunReadiness        `json:"readiness"`
+	Ready                  RunPreflightSelection `json:"ready"`
+	Authoring              RunPreflightSelection `json:"authoring"`
+	IncludingUnconfirmedCa *RunPreflightChoices  `json:"includingUnconfirmedCa,omitempty,omitzero"`
 }
 type RunPreflightCheck struct {
 	Code           string `json:"code"`
@@ -2451,6 +2465,10 @@ type RunPreflightCheck struct {
 	AvailableBytes *int64 `json:"availableBytes,omitempty,omitzero"`
 	ReferenceBytes int64  `json:"referenceBytes,omitempty,omitzero"`
 	ReferenceRunID string `json:"referenceRunId,omitempty,omitzero"`
+}
+type RunPreflightChoices struct {
+	Ready     RunPreflightSelection `json:"ready"`
+	Authoring RunPreflightSelection `json:"authoring"`
 }
 type RunPreflightSelection struct {
 	Cases     []string     `json:"cases"`
@@ -2566,10 +2584,6 @@ type RunTimingSummary struct {
 	WallMs       int64        `json:"wallMs"`
 	AutomationMs int64        `json:"automationMs"`
 	AiTiming     ReviewTiming `json:"aiTiming"`
-}
-type RunUnconfirmedCa struct {
-	Ready     RunPreflightSelection `json:"ready"`
-	Authoring RunPreflightSelection `json:"authoring"`
 }
 type RuntimeSelection struct {
 	Version        string `json:"version"`
@@ -2895,7 +2909,7 @@ var Methods = map[string]MethodInfo{
 	"case.record.start":        {"control.manual", true, false, "required", "case record start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
 	"case.record.get":          {"view", false, false, "required", "case record get", "vilox_case", "view", "Read the current recording state and prefix failure, without stopping the recorder.", "rpc", false},
 	"case.record.stop":         {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording. Save only new actions from a ready recording unless discard is set.", "rpc", false},
-	"run.preflight":            {"view", false, false, "required", "run preflight", "vilox_run", "view", "Check prerequisites for each case/device cell. Pass a nonempty ready or authoring selection to run.start with the original settings. Authoring requires referenceDeviceId. The optional unconfirmedCa groups are additional cells with unknown device CA trust. Include only by explicit choice.", "rpc", false},
+	"run.preflight":            {"view", false, false, "required", "run preflight", "vilox_run", "view", "Preview the same run input as run.start without starting a run. Choose ready or authoring as appropriate. With explicit consent, use the corresponding complete selection inside includingUnconfirmedCa instead.", "rpc", false},
 	"run.start":                {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices. With requireDevicesIdle, occupied, offline, or unprepared devices reject the request before a run is created or queued.", "rpc", false},
 	"run.list":                 {"view", false, false, "optional", "run list", "vilox_run", "view", "List runs for one application or across all accessible applications.", "rpc", false},
 	"run.get":                  {"view", false, false, "optional", "run get", "vilox_run", "view", "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.", "rpc", false},
@@ -2983,7 +2997,7 @@ var Methods = map[string]MethodInfo{
 	"workspace.export":         {"view", true, false, "optional", "workspace export", "vilox_workspace", "view", "Export portable workspace settings, cases and mocks to a local archive.", "rpc", false},
 	"workspace.import":         {"view", true, false, "optional", "workspace import", "vilox_workspace", "view", "Import into a new managed workspace. Bind each package in missingCaseBindings locally before running it.", "rpc", false},
 	"device.groups":            {"device.manage", true, false, "optional", "device groups", "vilox_device", "device", "List, save or remove named selections of device IDs.", "rpc", false},
-	"run.manage":               {"run", true, false, "required", "run manage", "vilox_run", "run", "Inspect run storage, pin runs against cleanup, unpin or remove finished runs.", "rpc", true},
+	"run.manage":               {"run", true, false, "required", "run manage", "vilox_run", "run", "Inspect, pin, unpin or delete completed run archives. Pinning protects the whole rerun history. For deletion select every related run ID, including the original and all continuations.", "rpc", true},
 	"workspace.setDataScope":   {"control.manual", true, true, "required", "workspace set-data-scope", "", "", "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.", "rpc", false},
 	"workspace.reveal":         {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
 	"run.diagnose":             {"view", false, false, "optional", "run diagnose", "vilox_run", "view", "Compare frozen case inputs with the workspace and group unresolved matrix cells by observed failure signals. The first member is representative. Use run.triage for its evidence. Groups do not establish common causes.", "rpc", false},

@@ -132,7 +132,7 @@ vilox capture stop --workspace WORKSPACE_ID --device-id DEVICE_ID
 
 用 `vilox device list` 查看目标设备的 `ca.status`。`needs_setup` 表示信任库缺少 Vilox CA 或证书不匹配，会阻止需要解密 HTTPS 的用例格。仅声明 HTTP URL 的用例可以单独执行。检查工作区的抓包 URL、Mock、网络环境和用例声明。手动抓包即使启动成功，解密 HTTPS 仍需客户端信任 Vilox CA。
 
-`unknown` 表示无法只读确认信任状态，常见于 iPhone、鸿蒙和 ADB 没有 root 权限的 Android 设备。可读的信任库通过校验后显示 `ready`。仅剩设备信任状态无法确认的格列入 `unconfirmedCa`，可在预检面板选择一并运行。`HOST_CA_UNAVAILABLE` 表示主机证书不可用，请核对 Engine 的证书文件和读取权限。
+`unknown` 表示无法只读确认信任状态，常见于 iPhone、鸿蒙和缺少 root 权限的 Android 设备。可读的信任库通过校验后显示 `ready`。若只剩证书信任未知，可在预检面板选择一并执行，或采用 `includingUnconfirmedCa.ready` 的完整选择。`HOST_CA_UNAVAILABLE` 表示主机证书不可用，请核对 Engine 的证书文件和读取权限。
 
 运行用例只检查 CA。需要安装时，由用户在 Studio 显式操作，或执行 `vilox capture ca --workspace WORKSPACE_ID --device-id DEVICE_ID`。Android 真机由用户手动安装推送到 `Download` 的证书，iPhone 需传入返回的 `file` 所指证书并在系统中确认信任。各平台操作见[抓包 CA 指南](capture-and-mock.md#ca)。
 

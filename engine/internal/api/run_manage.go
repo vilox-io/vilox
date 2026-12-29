@@ -57,6 +57,9 @@ func (s *Server) runManage(ctx context.Context, r contracts.APIRequest) (any, er
 		return runManageResult(ctx, workspace.Root, nil)
 	case "delete":
 		removed, err := rundir.DeleteRuns(workspace.Root, stringsParam(r.Params, "runIds"))
+		if len(removed) > 0 {
+			_ = s.Store.Append(context.WithoutCancel(ctx), workspace.WorkspaceID, "run.archives.removed", "", nil)
+		}
 		if err != nil {
 			return nil, err
 		}

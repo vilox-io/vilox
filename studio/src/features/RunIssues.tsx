@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { deviceApplications } from "./run-applications";
 import { ChevronRight, FileCode, ListChecks } from "lucide-react";
 import type {
@@ -12,8 +12,7 @@ import type {
 } from "../generated/protocol";
 import { call } from "../bridge";
 import { fileName } from "../report-download";
-import { caseFileName, deviceName, formatDuration, needsRerun, rerunRun, runErrorCode } from "../run-submission";
-import { useStudio } from "../StudioContext";
+import { caseFileName, deviceName, formatDuration, needsRerun, runErrorCode } from "../run-submission";
 import { Button } from "../ui";
 import { runStatus } from "../studio-state";
 import "./RunIssues.css";
@@ -118,58 +117,16 @@ function evidenceEntries(evidence: FailureTriageEvidence | undefined) {
   ].filter((entry): entry is { label: string; path: string } => Boolean(entry.path));
 }
 
-function GroupRerun({ workspace, runId, cells }: {
-  workspace: string;
-  runId: string;
-  cells: Array<{ caseId: string; deviceId: string }>;
-}) {
-  const { navigate } = useStudio();
-  const [state, setState] = useState<"idle" | "busy" | { rerun: string } | { error: string }>("idle");
-  const pending = useRef(0);
-  useEffect(() => {
-    setState("idle");
-    pending.current++;
-  }, [workspace, runId, cells]);
-  async function submit(mode: "current" | "reproduce") {
-    const selection = cells.map(cell => ({ caseId: cell.caseId, deviceId: cell.deviceId }));
-    if (!selection.length) return;
-    const request = ++pending.current;
-    setState("busy");
-    try {
-      const result = await rerunRun(workspace, { runId, mode, cells: selection });
-      if (request === pending.current) setState({ rerun: result.runId });
-    } catch (reason) {
-      if (request === pending.current) setState({ error: reason instanceof Error ? reason.message : "复跑失败" });
-    }
-  }
-  const disabled = state === "busy" || !cells.length || (typeof state === "object" && "rerun" in state);
-  return (
-    <div className="s4-issue-recheck">
-      <Button size="sm" disabled={disabled} onClick={() => void submit("current")}>
-        {state === "busy" ? "提交中…" : `用当前工作区复验本组 ${cells.length} 格`}
-      </Button>
-      <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void submit("reproduce")}>
-        按原输入复现
-      </Button>
-      {typeof state === "object" && "rerun" in state && (
-        <button type="button" className="s4-issue-rerun-status"
-          onClick={() => navigate("runs", { workspaceId: workspace, runId: state.rerun })}>
-          已提交 · 查看复跑 {state.rerun}<ChevronRight size={13} />
-        </button>
-      )}
-      {typeof state === "object" && "error" in state && (
-        <small className="s4-issue-rerun-status">{state.error}</small>
-      )}
-    </div>
-  );
+interface GroupActions {
+  disabledReason?: string;
+  request: (mode: "current" | "reproduce", members: RunCell[]) => void;
 }
 
-function DiagnosisGroupRow({ group, inputs, devices, workspace, runId, onSelect }: {
+function DiagnosisGroupRow({ group, inputs, devices, rerun, onSelect }: {
   group: DiagnosisGroup;
   inputs: RunDiagnosis["inputs"];
   devices: readonly RunDeviceSnapshot[];
-  workspace: string;
-  runId: string;
+  rerun: GroupActions;
   onSelect: (cell: RunCell) => void;
 }) {
   const lead = group.members[0];
@@ -217,7 +174,17 @@ function DiagnosisGroupRow({ group, inputs, devices, workspace, runId, onSelect 
           </small>
         )}
         {group.nextCheck && <small>{group.nextCheck}</small>}
-        <GroupRerun workspace={workspace} runId={runId} cells={group.members} />
+        {lead && (
+          <div className="s4-issue-recheck">
+            <Button size="sm" disabledReason={rerun.disabledReason} onClick={() => rerun.request("current", group.members)}>
+              用当前工作区复验本组 {group.members.length} 格
+            </Button>
+            <Button size="sm" variant="ghost" disabledReason={rerun.disabledReason}
+              onClick={() => rerun.request("reproduce", group.members)}>
+              按原输入复现
+            </Button>
+          </div>
+        )}
       </div>
       <div className="s4-issue-devices">
         {group.members.map((cell, index) => (
@@ -231,7 +198,8 @@ function DiagnosisGroupRow({ group, inputs, devices, workspace, runId, onSelect 
   );
 }
 
-export function RunIssues({ workspace, runId, active, cells, devices, onSelect }: {
+export function RunIssues({ workspace, runId, active, cells, devices, rerun, onSelect }: {
+  rerun: GroupActions;
   workspace: string;
   runId: string;
   active: boolean;
@@ -308,8 +276,7 @@ export function RunIssues({ workspace, runId, active, cells, devices, onSelect }
               group={group}
               inputs={diagnosis?.inputs ?? {}}
               devices={diagnosis?.devices ?? devices}
-              workspace={workspace}
-              runId={runId}
+              rerun={rerun}
               onSelect={cell => onSelect(cellFor(cell))}
             />
           ))

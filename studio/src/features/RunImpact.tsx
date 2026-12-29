@@ -1,4 +1,4 @@
-import { PreflightReport, usePreflightSelection } from "./PreflightReport";
+import { PreflightReport } from "./PreflightReport";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { call } from "../bridge";
@@ -7,9 +7,8 @@ import type {
   MethodParamsByName,
   RunDeviceSnapshot,
   RunImpact,
-  RunPreflight,
 } from "../generated/protocol";
-import { deviceName, preflightRun, startRun } from "../run-submission";
+import { deviceName, useRunSubmission } from "../run-submission";
 import {
   Badge,
   type BadgeTone,
@@ -63,9 +62,11 @@ function itemKey(item: Pick<ImpactItem, "caseId" | "deviceId">) {
 
 function impactRunParams(impact: RunImpact, overrides: ReadonlyMap<string, boolean>): ImpactRunParams {
   const cells = impact.cells.filter(cell => overrides.get(itemKey(cell)) !== false);
+  const cases = new Set(cells.map(cell => cell.caseId));
+  const devices = new Set(cells.map(cell => cell.deviceId));
   return {
-    cases: Array.from(new Set(cells.map(cell => cell.caseId))),
-    deviceIds: Array.from(new Set(cells.map(cell => cell.deviceId))),
+    cases: impact.cases.filter(id => cases.has(id)),
+    deviceIds: impact.deviceIds.filter(id => devices.has(id)),
     cells,
     ...(impact.project ? { project: impact.project } : {}),
     ...(impact.appId ? { appId: impact.appId } : {}),
@@ -86,37 +87,26 @@ export function RunImpactDialog({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const [checking, setChecking] = useState(false);
-  const [preflightState, setPreflightState] = useState<{ signature: string; value: RunPreflight } | null>(null);
-  const [preflightError, setPreflightError] = useState("");
-  const [starting, setStarting] = useState(false);
-  const [startError, setStartError] = useState("");
   const impactRequest = useRef(0);
-  const preflightRequest = useRef<Promise<unknown> | undefined>(undefined);
 
   const impact = impactState?.scope === includeWorkspace ? impactState.value : null;
   const params = useMemo(
     () => impact ? impactRunParams(impact, overrides) : null,
     [impact, overrides],
   );
-  const signature = params ? JSON.stringify(params) : "";
-  const preflight = preflightState?.signature === signature && signature ? preflightState.value : null;
-  const planChanged = Boolean(preflightState && !preflight);
-  const { selection, choice } = usePreflightSelection(preflight);
-  const readyCount = selection?.cells.length ?? 0;
+  const submission = useRunSubmission(workspaceId, params, id => {
+    onClose();
+    onStarted(workspaceId, id);
+  });
+  const { preflight, planChanged, readyCount, submit, starting, checking, error } = submission;
   const selectableItems = impact?.items.filter(item => item.selected) ?? [];
   const excludedItems = impact?.items.filter(item => !item.selected) ?? [];
 
   useEffect(() => {
     if (!workspaceId || !runId) return;
     const request = ++impactRequest.current;
-    preflightRequest.current = undefined;
-    setChecking(false);
     setImpactState(null);
     setOverrides(new Map());
-    setPreflightState(null);
-    setPreflightError("");
-    setStartError("");
     setLoading(true);
     setLoadError("");
     call("run.impact", workspaceId, { runId, includeWorkspace })
@@ -133,43 +123,6 @@ export function RunImpactDialog({
       });
     return () => { impactRequest.current++; };
   }, [includeWorkspace, workspaceId, runId]);
-
-  async function check() {
-    if (!params?.cells.length || checking || starting) return;
-    setChecking(true);
-    setPreflightState(null);
-    setPreflightError("");
-    const request = preflightRun(workspaceId, params);
-    preflightRequest.current = request;
-    try {
-      const result = await request;
-      if (preflightRequest.current === request) {
-        setPreflightState({ signature, value: result });
-      }
-    } catch (reason) {
-      if (preflightRequest.current === request) {
-        setPreflightError(reason instanceof Error ? reason.message : "运行前检查失败");
-      }
-    } finally {
-      if (preflightRequest.current === request) setChecking(false);
-    }
-  }
-
-  async function start() {
-    if (!params?.cells.length || starting || checking || !preflight) return;
-    if (!selection?.cells.length) return;
-    setStarting(true);
-    setStartError("");
-    try {
-      const result = await startRun(workspaceId, { ...params, ...selection });
-      onClose();
-      onStarted(workspaceId, result.runId);
-    } catch (reason) {
-      setStartError(reason instanceof Error ? reason.message : "精准回归提交失败");
-    } finally {
-      setStarting(false);
-    }
-  }
 
   const startDisabledReason = starting
     ? "正在提交"
@@ -200,11 +153,11 @@ export function RunImpactDialog({
           <Button
             variant="secondary"
             icon={<ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />}
-            disabled={checking}
+            disabled={checking || starting}
             disabledReason={checking
               ? "正在检查"
               : loading || !params?.cells.length ? "没有可预检的选中项" : undefined}
-            onClick={() => void check()}
+            onClick={() => void submit("check")}
           >
             {checking ? "检查中…" : "运行前检查"}
           </Button>
@@ -212,7 +165,7 @@ export function RunImpactDialog({
             variant="primary"
             disabled={starting}
             disabledReason={startDisabledReason || undefined}
-            onClick={() => void start()}
+            onClick={() => void submit()}
           >
             {starting ? "提交中…" : `执行精准回归（${readyCount} 格）`}
           </Button>
@@ -325,20 +278,13 @@ export function RunImpactDialog({
           ) : null}
         </section>
 
-        {preflightError && <div className="s4-inline-error" role="alert">{preflightError}</div>}
         {planChanged && (
           <p className="s4-muted" role="status">选择已变化，之前的预检结果已失效，请重新运行前检查。</p>
         )}
 
-        {preflight && (
-          <PreflightReport
-            preflight={preflight}
-            deviceList={devices}
-            caChoice={{ ...choice, disabled: starting || checking }}
-          />
-        )}
+        <PreflightReport submission={submission} deviceList={devices} />
 
-        {startError && <div className="s4-inline-error" role="alert">{startError}</div>}
+        {error && <div className="s4-inline-error" role="alert">{error}</div>}
       </div>
     </Dialog>
   );

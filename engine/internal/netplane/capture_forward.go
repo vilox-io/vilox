@@ -513,7 +513,7 @@ func (route CaptureRoute) matchesRequest(request *http.Request) bool {
 			return true
 		}
 	}
-	for _, set := range []captureRules{route.rules, route.sceneRules} {
+	for _, set := range []CaptureRules{route.rules, route.sceneRules} {
 		if set.err != nil {
 			continue
 		}

@@ -65,7 +65,7 @@ app: {
 - `test.each(rows)`：按行展开参数化用例，标题里的 `$name` 会被行值替换，行值同时出现在 `ctx.row`。
 - `beforeEach(fn)` / `afterEach(fn)`：当前文件的每条用例前后执行。也可以写成 `test.beforeEach` / `test.afterEach`。
 - 常用 `options`：`timeoutMs`（毫秒）、`platforms`（`['android','ios','harmony']` 子集）、`runtimeKinds`（`['physical','simulator']` 子集）、`requires`（说明检查来源，其中 `network` 会触发设备批次的代理准备）、`network`（本格网络范围与变量）。
-- 只操作本地 UI 时可声明 `network: { proxyOptional: true }`。与抓包用例同批时，Engine 为这类用例透传流量。已有手动抓包、启用的场景规则、明确声明的网络需求仍按相应配置执行。动态 Mock 或采集从调用时开始。需要采集启动请求的用例应保留默认行为。
+- 只操作本地 UI 时可声明 `network: { proxyOptional: true }`。与抓包用例同批时，Engine 为这类用例透传流量。已有手动抓包、启用的场景规则、明确声明的网络需求仍按相应配置执行。动态 Mock、回放、录制、`net.capture` 和 `net.proxy` 从调用时挂载路由。首次启用前读取 `net.observe`、`net.flows`、`net.request` 或检查网络断言会收到 `NETWORK_CAPTURE_NOT_STARTED`。要采集启动请求，请先配置抓包范围，并在 `requires` 中为相应断言声明 `network`。
 - 从探索会话生成动作草稿时，Studio 的「仅操作本地界面」选项对应同一设置：勾选后草稿请求带上 `network.proxyOptional`，生成的用例同样声明 `network: { proxyOptional: true }`。
 
 `timeoutMs` 未显式给出时，继承 `vilox.config.ts` 里 `run.timeouts.test`（`"30s"` 这类写法，`duration()` 支持 `ms`/`s`/`m`）；断言预算来自 `run.timeouts.assertion`。

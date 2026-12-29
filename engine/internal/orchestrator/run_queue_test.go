@@ -197,7 +197,7 @@ func TestExecuteDeviceBatchCancelsUndispatchedCells(t *testing.T) {
 	batch := make([]*queuedCell, 0, len(cases))
 	for _, item := range cases {
 		batch = append(batch, &queuedCell{
-			state: state, caseItem: item, test: test, definition: definition,
+			state: state, caseItem: item, test: test,
 			provider: provider, deviceID: deviceID, collected: true, applicable: true,
 		})
 	}

@@ -4,13 +4,15 @@ import { call } from "../bridge";
 import type { RunStorageUsage } from "../generated/protocol";
 import {
   formatDuration,
+  isRunActive,
   listRuns,
   runDuration,
   type RunSummary,
   runNeedsAttention,
 } from "../run-submission";
+import { groupsOf, runIdentity, runScopeKey as scopeKey } from "./run-history";
 import { runStatus } from "../studio-state";
-import { Badge, Button, Dialog, Drawer, EmptyState, Input, SegmentedControl, Skeleton, toast } from "../ui";
+import { Badge, Button, Dialog, Drawer, EmptyState, Input, SegmentedControl, Select, Skeleton, toast } from "../ui";
 import { type RunAppOption, appOptionLabel, canonicalAppScope, runAppOptions, runMatchesApp, workspaceAppOptions } from "./run-applications";
 import "../styles/run-management.css";
 
@@ -103,10 +105,6 @@ function emptyUsage(runId: string): RunUsage {
     attachments: 0,
     other: 0,
   };
-}
-
-function scopeKey(workspaceId: string, runId: string) {
-  return `${workspaceId}\u0000${runId}`;
 }
 
 function splitScopeKey(key: string) {
@@ -383,7 +381,7 @@ export function RunManagement({
   }, [appRows, query, statusFilter, sortMode, pinnedSet]);
 
   const allFilteredSelected = rows.length > 0 && rows.every(item => selected.has(item.key));
-  const selectedRows = rows.filter(item => selected.has(item.key));
+  const selectedRows = mergedRows.filter(item => selected.has(item.key));
   const totalBytes = totalUsage(scopedUsage);
   const aggregate = useMemo(() => {
     const result = emptyUsage("aggregate");
@@ -449,8 +447,24 @@ export function RunManagement({
     setDeletePreview(keys);
   }
 
+  // A continuation's evidence belongs to the whole history, even when a
+  // search or an application filter hides some of its members.
+  const related = useMemo(() => {
+    if (!deletePreview.length) return [];
+    const included = new Set(deletePreview);
+    return groupsOf(runs).flatMap(({ root, children }) => {
+      const keys = [root, ...children].map(runIdentity);
+      return keys.some(key => included.has(key)) ? keys.filter(key => !included.has(key)) : [];
+    });
+  }, [runs, deletePreview]);
+  const deleteBlocked = deletePreview.some(key => pinnedSet.has(key))
+    ? "请先取消收藏要删除的运行"
+    : deletePreview.some(key => isRunActive(runById.get(key)?.status))
+      ? "所选运行仍在执行"
+      : related.length ? "请同时选择关联的运行记录" : undefined;
+
   async function confirmDelete() {
-    if (!deletePreview.length || deleting) return;
+    if (!deletePreview.length || deleteBlocked || deleting) return;
     setDeleting(true);
     try {
       const grouped = new Map<string, string[]>();
@@ -569,14 +583,14 @@ export function RunManagement({
                 { id: "pinned", label: "已收藏", count: counts.pinned },
               ]}
             />
-            <div style={{ display: "flex", alignItems: "center", gap: "var(--s2)", minWidth: 0 }}>
-              <select value={sortMode} aria-label="排序方式" onChange={event => setSortMode(event.target.value as SortMode)}>
+            <div className="run-mgmt-order">
+              <Select value={sortMode} aria-label="排序方式" onChange={event => setSortMode(event.target.value as SortMode)}>
                 <option value="recent">最近优先</option>
                 <option value="largest">空间最大</option>
                 <option value="oldest">最早优先</option>
-              </select>
+              </Select>
               {filterOptions.length > 0 && (
-                <select
+                <Select
                   value={appFilter}
                   aria-label="按应用筛选"
                   onChange={event => setAppFilter(event.target.value)}
@@ -585,7 +599,7 @@ export function RunManagement({
                   {filterOptions.map(item => (
                     <option key={item.key} value={item.key}>{appOptionLabel(item, filterOptions)}</option>
                   ))}
-                </select>
+                </Select>
               )}
             </div>
             <Button variant="ghost" size="sm" icon={<RefreshCw size={15} strokeWidth={1.75} />} disabled={loading || deleting} onClick={() => void read()}>
@@ -665,7 +679,7 @@ export function RunManagement({
                         variant="ghost"
                         size="sm"
                         aria-label={isPinned ? "取消收藏" : "收藏"}
-                        title={isPinned ? "取消收藏" : "收藏后防自动清理"}
+                        title={isPinned ? "取消收藏" : "收藏后保留整组复跑记录"}
                         disabled={busyRow}
                         onClick={() => void togglePinned(item)}
                       >
@@ -698,7 +712,7 @@ export function RunManagement({
         footer={
           <>
             <Button variant="secondary" disabled={deleting} onClick={() => setDeletePreview([])}>取消</Button>
-            <Button variant="danger" disabled={deleting} onClick={() => void confirmDelete()}>
+            <Button variant="danger" disabled={deleting} disabledReason={deleteBlocked} onClick={() => void confirmDelete()}>
               {deleting ? "删除中…" : `删除 ${deletePreview.length} 个运行`}
             </Button>
           </>
@@ -706,8 +720,16 @@ export function RunManagement({
       >
         <div className="run-mgmt-delete-preview">
           <p>
-            将删除这些运行的截图、界面树、流量、日志和附件，预计释放 {formatBytes(previewBytes)}。该操作不会影响项目源码和用例文件。
+            将删除这些运行的截图、界面树、流量、日志和附件，预计释放 {formatBytes(previewBytes)}。
           </p>
+          {related.length > 0 ? (
+            <div>
+              <p>补跑进度依赖整组记录，需一起删除原运行和关联复跑。</p>
+              <Button size="sm" variant="secondary" onClick={() => setDeletePreview([...deletePreview, ...related])}>
+                一并选择 {related.length} 个关联运行
+              </Button>
+            </div>
+          ) : deleteBlocked && <p role="status">{deleteBlocked}</p>}
           <div className="run-mgmt-delete-list">
             {previewRows.map(item => (
               <div className="run-mgmt-delete-row" key={item.key}>

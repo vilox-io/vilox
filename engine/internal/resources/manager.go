@@ -336,7 +336,7 @@ func (manager *Manager) ResolveBuild(ctx context.Context, workspace string, inpu
 	if err := manager.validate(workspace); err != nil {
 		return nil, err
 	}
-	if err := validateBuildInput(input); err != nil {
+	if err := input.Validate(); err != nil {
 		return nil, err
 	}
 	input.Workspace = workspace

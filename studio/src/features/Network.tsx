@@ -307,6 +307,9 @@ export default function CapturePage({
     let querying = false;
     let changed = false;
     let timer = 0;
+    let refreshHistory = includeArchive;
+    let historyError = "";
+    let archived = new Map<string, CaptureFlowSummary>();
 
     function schedule() {
       changed = true;
@@ -321,14 +324,27 @@ export default function CapturePage({
     async function load() {
       querying = true;
       const requestEpoch = flowEpoch.current;
+      const history = refreshHistory;
+      refreshHistory = false;
       try {
-        const next = await captureFlows(workspace, activeQuery, includeArchive);
+        const next = await captureFlows(workspace, activeQuery, history);
         if (cancelled || requestEpoch !== flowEpoch.current) return;
-        setFlows(next.sort(flowOrder));
-        setFlowsError("");
+        if (history) {
+          historyError = "";
+          archived = new Map(next.filter(flow => flow.runCell).map(flow => [flow.flowId, flow]));
+        }
+        // A live snapshot includes open requests and evictions. Keep archived
+        // copies for their runCell pointers when the same flow is still live.
+        const rows = history || !archived.size
+          ? next
+          : [...archived.values(), ...next.filter(flow => !archived.has(flow.flowId))];
+        setFlows(rows.sort(flowOrder));
+        setFlowsError(historyError);
       } catch (reason) {
         if (!cancelled && requestEpoch === flowEpoch.current) {
-          setFlowsError(displayWorkspaceIds(errorMessage(reason, "流量读取失败"), labelsRef.current));
+          const message = displayWorkspaceIds(errorMessage(reason, "流量读取失败"), labelsRef.current);
+          if (history) historyError = message;
+          setFlowsError(message);
         }
       } finally {
         querying = false;
@@ -340,9 +356,14 @@ export default function CapturePage({
     }
 
     const unsubscribe = subscribeEngineEvents(event => {
-      if (event.kind === "engine.events.gap" || (event.kind === "capture.flow" && (!event.workspaceId || event.workspaceId === workspace))) {
-        schedule();
-      }
+      if (event.workspaceId && event.workspaceId !== workspace) return;
+      const status = (event.data as { status?: string } | undefined)?.status;
+      const historyChanged = includeArchive && (
+        event.kind === "run.archives.removed" || event.kind === "storage_cleanup_state.updated"
+        || (event.kind === "run.updated" && status && status !== "running" && status !== "queued")
+      );
+      if (event.kind === "engine.events.gap" || historyChanged) refreshHistory = includeArchive;
+      if (event.kind === "capture.flow" || event.kind === "engine.events.gap" || historyChanged) schedule();
     });
     setFlowsLoading(true);
     void load();

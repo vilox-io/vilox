@@ -109,9 +109,9 @@ func (s *Server) invokeAction(ctx context.Context, m extensions.Manager, workspa
 		}
 		input = decoded
 	}
-	var app orchestrator.RunApp
+	var app contracts.RunApp
 	if params["app"] != nil {
-		decoded, err := decodeParams[orchestrator.RunApp](params["app"])
+		decoded, err := decodeParams[contracts.RunApp](params["app"])
 		if err != nil {
 			return nil, errors.New("PLUGIN_APP_INVALID")
 		}

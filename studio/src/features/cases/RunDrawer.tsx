@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Play, ShieldCheck } from "lucide-react";
 import { Button, Drawer } from "../../ui";
-import { caseApi, type CasePlatform, type DeviceLite } from "./api";
-import { caseRunSelector, startRun } from "../../run-submission";
+import type { CasePlatform, DeviceLite } from "./api";
+import { PreflightReport } from "../PreflightReport";
+import { caseRunSelector, useRunSubmission } from "../../run-submission";
 import {
   DeviceChoices,
   deviceScopeChoiceReason,
@@ -45,19 +46,8 @@ export function RunDrawer({
   onStarted: (runId: string) => void;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const submitVisit = useRef(0);
-
   useEffect(() => {
-    submitVisit.current++;
-    if (!open) return;
     setSelected([]);
-    setError("");
-    setBusy(false);
-    return () => {
-      submitVisit.current++;
-    };
   }, [open, workspace, path, testId, mode]);
 
   const activeScopes: DeviceScope[] = scopes?.length
@@ -80,26 +70,20 @@ export function RunDrawer({
       : deviceScopesAllow(device, activeScopes, requireAllScopes)
   );
 
-  async function submit() {
-    if (!eligible.length || busy) return;
-    setBusy(true);
-    setError("");
-    const visit = ++submitVisit.current;
-    try {
-      const result = mode === "qualify"
-        ? await caseApi.qualify(workspace, path, eligible)
-        : await startRun(workspace, { cases: [caseRunSelector({ path, testId })], deviceIds: eligible });
-      if (visit !== submitVisit.current) return;
-      onStarted(result.runId);
-      onClose();
-    } catch (cause) {
-      if (visit === submitVisit.current) {
-        setError(cause instanceof Error ? cause.message : "启动失败");
-      }
-    } finally {
-      if (visit === submitVisit.current) setBusy(false);
-    }
-  }
+  const qualify = mode === "qualify";
+  const submission = useRunSubmission(workspace, open && online && eligible.length ? {
+    cases: [qualify ? path : caseRunSelector({ path, testId })],
+    deviceIds: eligible,
+    kind: mode,
+  } : null, runId => {
+    onStarted(runId);
+    onClose();
+  });
+  const { preflight, busy, error, readyCount, submit } = submission;
+  const disabledReason = !online ? "引擎未连接"
+    : !eligible.length ? "先选择设备"
+    : qualify && submission.qualificationBlocked ? "验证需要整个文件在所选设备上就绪"
+    : preflight && !readyCount ? "没有就绪格" : undefined;
 
   return (
     <Drawer
@@ -114,11 +98,11 @@ export function RunDrawer({
           <Button
             variant="primary"
             icon={mode === "qualify" ? <ShieldCheck size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
-            disabled={!online || !eligible.length || busy}
-            disabledReason={!online ? "引擎未连接" : !eligible.length ? "先选择设备" : undefined}
-            onClick={() => void submit()}
+            disabled={busy}
+            disabledReason={disabledReason}
+            onClick={() => void submit(qualify ? "qualify" : "ready")}
           >
-            {busy ? "处理中…" : mode === "qualify" ? "验证" : "开始运行"}
+            {busy ? "处理中…" : qualify ? "验证" : preflight ? `运行所选项（${readyCount}）` : "开始运行"}
           </Button>
         </>
       }
@@ -146,6 +130,7 @@ export function RunDrawer({
           requireAllScopes={requireAllScopes}
           onChange={setSelected}
         />
+        <PreflightReport submission={submission} deviceList={devices} allowDebug={!qualify} />
         {error && <p className="case-error-text" role="alert">{error}</p>}
       </div>
     </Drawer>

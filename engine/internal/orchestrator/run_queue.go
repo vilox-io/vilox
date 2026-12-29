@@ -101,10 +101,9 @@ type queuedCell struct {
 	state         *fileRun
 	caseItem      rundir.Case
 	test          workersup.ManifestTest
-	definition    workersup.Definition
 	provider      providers.Provider
 	deviceID      string
-	appID         string
+	target        cellTarget
 	collected     bool
 	applicable    bool
 	ensureCapture func(context.Context) (string, error)
@@ -350,6 +349,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		return
 	}
 	var decisions []rundir.QueueDecision
+	targets := planDeviceTargets(state.definition, liveDevice, state.run.Plan().App.Path)
 	runnable := make([]*queuedCell, 0, len(batch))
 	for _, item := range batch {
 		switch {
@@ -358,7 +358,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		case !item.applicable:
 			decisions = append(decisions, item.decision(rundir.StatusSkipped, "PLATFORM_NOT_APPLICABLE"))
 		default:
-			appID, appErr := resolveRunApp(item.definition, liveDevice, item.caseItem.AppID)
+			target, appErr := targets.resolveCellTarget(item.caseItem.AppID, item.test.Options.Reset[liveDevice.Platform])
 			if appErr != nil {
 				decisions = append(decisions, item.decision(rundir.StatusBlocked, appErr.Error()))
 				continue
@@ -367,7 +367,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 				decisions = append(decisions, item.decision(rundir.StatusBlocked, blockedReason(item.capture.err, "NETWORK_CAPTURE_INVALID")))
 				continue
 			}
-			item.appID = appID
+			item.target = target
 			runnable = append(runnable, item)
 		}
 	}
@@ -461,14 +461,14 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	checkedApps := map[string]bool{}
 	freshErrors := map[string]error{}
 	for _, item := range batch {
-		if checkedApps[item.appID] {
+		if checkedApps[item.target.app.PackageID] {
 			continue
 		}
-		checkedApps[item.appID] = true
+		checkedApps[item.target.app.PackageID] = true
 		checked, freshErr := o.ensureRunDeviceAppFresh(ctx, deviceID, item)
 		freshChecked = freshChecked || checked
 		if freshErr != nil {
-			freshErrors[item.appID] = freshErr
+			freshErrors[item.target.app.PackageID] = freshErr
 		}
 	}
 	if freshChecked {
@@ -478,9 +478,9 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		decisions = decisions[:0]
 		remaining := batch[:0]
 		for _, item := range batch {
-			if freshErr, failed := freshErrors[item.appID]; failed {
+			if freshErr, failed := freshErrors[item.target.app.PackageID]; failed {
 				code := blockedReason(freshErr, "APP_FRESHNESS_CHECK_FAILED")
-				slog.Error("batch app freshness failed", "deviceId", deviceID, "appId", item.appID, "code", code, "error", freshErr)
+				slog.Error("batch app freshness failed", "deviceId", deviceID, "appId", item.target.app.PackageID, "code", code, "error", freshErr)
 				decisions = append(decisions, item.decision(rundir.StatusBlocked, code))
 				continue
 			}
@@ -568,13 +568,7 @@ func recordCleanupFailure(run *rundir.Run, deviceID, resource string, err error)
 // A repeat starts with a new app process. Termination preserves user data
 // and stays inside the same device lease as the final batch cleanup.
 func terminateBatchApp(ctx context.Context, item *queuedCell, device contracts.Device) error {
-	appID := item.appID
-	if appID == "" {
-		appID, _ = resolveRunApp(item.definition, device, item.caseItem.AppID)
-	}
-	if appID == "" {
-		return nil
-	}
+	appID := item.target.app.PackageID
 	return terminateManagedApp(ctx, item.provider, device, appID)
 }
 
@@ -702,28 +696,9 @@ func (o *Orchestrator) ensureRunDeviceAppFresh(ctx context.Context, deviceID str
 	if err != nil {
 		return false, err
 	}
-	appID := item.appID
-	if appID == "" {
-		appID, err = resolveRunApp(item.definition, device, item.caseItem.AppID)
-		if err != nil {
-			return false, err
-		}
-	}
-	if appID == "" {
-		return false, nil
-	}
-	workspace, err := o.Workspace(ctx, item.state.workspace)
-	if err != nil {
-		return false, err
-	}
-	artifact := resetArtifact(item.definition, device, workspace.Root, item.state.run.Plan().App.Path, appID)
+	appID := item.target.app.PackageID
+	artifact := item.target.installPath(item.state.run.Root())
 	if artifact == "" {
-		// A run whose plan carries no artifact and whose definition declares no
-		// install target cannot be freshened: the Engine has nothing to compare
-		// the installed copy against. This is the same skip the reinstall reset
-		// already makes when its artifact input is missing, so it stays a skip
-		// here — but it is recorded, because a stale-device false failure is
-		// undiagnosable without it.
 		slog.Warn("skip batch app freshness check", "deviceId", deviceID, "appId", appID, "reason", "APP_ARTIFACT_NOT_DECLARED")
 		return false, nil
 	}
@@ -799,8 +774,8 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell, 
 		}
 		if err == nil {
 			err = o.ExecuteCell(ctx, CellJob{
-				Run: run, Cell: cell, Definition: item.definition, Test: item.test,
-				CaseAppID: item.caseItem.AppID, CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
+				Run: run, Cell: cell, Definition: item.state.definition, Test: item.test,
+				Target: item.target, CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
 				EnsureCapture: item.ensureCapture, Capture: item.capture, BatchLogs: item.batchLogs,
 				cleanupApps: cleanupApps,
 			})

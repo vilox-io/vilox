@@ -89,7 +89,7 @@ func captureBypassDomains(current, targets []string) []string {
 
 // The empty device ID denotes a manual workspace edit. It must not
 // change the exceptions while a run is using this simulator.
-func (n *Netplane) prepareMacBypass(ctx context.Context, deviceID, workspace string, replacement *captureRules) error {
+func (n *Netplane) prepareMacBypass(ctx context.Context, deviceID, workspace string, replacement *CaptureRules) error {
 	n.capture.proxyMu.RLock()
 	defer n.capture.proxyMu.RUnlock()
 	n.capture.macProxyMu.Lock()
@@ -105,7 +105,7 @@ func (n *Netplane) prepareMacBypass(ctx context.Context, deviceID, workspace str
 	return n.syncMacBypassLocked(ctx, owner, deviceID, replacement)
 }
 
-func (n *Netplane) syncMacBypassLocked(ctx context.Context, owner *captureDevice, deviceID string, replacement *captureRules) error {
+func (n *Netplane) syncMacBypassLocked(ctx context.Context, owner *captureDevice, deviceID string, replacement *CaptureRules) error {
 	owned, err := macProxyPointsAtVilox(ctx, owner.Port)
 	if err != nil {
 		return err
@@ -116,7 +116,7 @@ func (n *Netplane) syncMacBypassLocked(ctx context.Context, owner *captureDevice
 	return n.prepareMacBypassLocked(ctx, owner, deviceID, replacement)
 }
 
-func (n *Netplane) prepareMacBypassLocked(ctx context.Context, owner *captureDevice, deviceID string, replacement *captureRules) error {
+func (n *Netplane) prepareMacBypassLocked(ctx context.Context, owner *captureDevice, deviceID string, replacement *CaptureRules) error {
 	macProxyOwned.Lock()
 	snapshot := macProxyOwned.snapshot
 	macProxyOwned.Unlock()

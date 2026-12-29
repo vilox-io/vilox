@@ -24,11 +24,8 @@ func (s *Server) response(result any, e error, seq string) contracts.APIResponse
 		seq, _ = s.Store.Seq(context.Background())
 	}
 	if e == nil {
-		if snapshot, ok := result.(map[string]any); ok {
-			if cursor, ok := snapshot["asOf"].(string); ok {
-				seq = cursor
-			}
-		}
+		// A run's own asOf is its snapshot time. Only the event store supplies
+		// the outer cursor consumed by Studio's event stream.
 		return contracts.APIResponse{Result: result, AsOf: seq}
 	}
 	code := errs.CodeOf(e)

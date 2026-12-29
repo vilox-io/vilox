@@ -263,7 +263,7 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 				return stepOutcome{Target: target, Err: err}
 			}
 		}
-		output, err := o.InvokePluginAction(ctx, manager, plugin, action, object(params, "input"), c.device, c.appID, &bindings, RunApp{})
+		output, err := o.InvokePluginAction(ctx, manager, plugin, action, object(params, "input"), c.device, c.appID, &bindings, contracts.RunApp{})
 		return stepOutcome{Target: target, Value: output, Err: err}
 	}
 	return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_NOT_FOUND")}
@@ -281,7 +281,7 @@ func copyActionInput(input map[string]any) map[string]any {
 // A case supplies frozen bindings. A direct call resolves the workspace selection.
 func (o *Orchestrator) InvokePluginAction(ctx context.Context, manager extensions.Manager,
 	plugin extensions.Installed, action extensions.Action, supplied map[string]any,
-	device contracts.Device, appID string, frozen *contracts.RunBindings, app RunApp) (output any, err error) {
+	device contracts.Device, appID string, frozen *contracts.RunBindings, app contracts.RunApp) (output any, err error) {
 	if frozen == nil {
 		manager.ExpectedPackageDigest = plugin.PackageDigest
 	}

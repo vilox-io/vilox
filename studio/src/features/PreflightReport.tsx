@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type Ref } from "react";
+import { useMemo, useState, type Ref } from "react";
 import { ShieldCheck } from "lucide-react";
-import type { RunPreflight, RunPreflightSelection } from "../generated/protocol";
-import { caseFileName, deviceName, formatSize } from "../run-submission";
-import { SegmentedControl, StatusDot, Switch } from "../ui";
+import type { RunPreflight } from "../generated/protocol";
+import { caseFileName, deviceName, formatSize, type useRunSubmission } from "../run-submission";
+import { Button, Field, Input, Select, SegmentedControl, StatusDot, Switch } from "../ui";
 
 const READINESS_ROW_LIMIT = 200;
 
@@ -22,49 +22,52 @@ const STATUS_TONES = {
   unknown: "muted",
 } as const;
 
-// Backend groups are disjoint and purpose-specific. Keep the exact sparse
-// pairs while deduplicating their two axes for run.start.
-function selectedCells(base: RunPreflightSelection, extra?: RunPreflightSelection): RunPreflightSelection {
-  if (!extra?.cells.length) return base;
-  return {
-    cases: [...new Set([...base.cases, ...extra.cases])],
-    deviceIds: [...new Set([...base.deviceIds, ...extra.deviceIds])],
-    cells: [...base.cells, ...extra.cells],
-  };
-}
+type Submission = ReturnType<typeof useRunSubmission>;
 
-// Only the eligible pairs in this preflight may be opted in.
-export function usePreflightSelection(preflight: RunPreflight | null | undefined) {
-  const [allowedReport, setAllowedReport] = useState<RunPreflight>();
-  useEffect(() => {
-    setAllowedReport(undefined);
-  }, [preflight]);
-  const optional = preflight?.unconfirmedCa?.ready;
-  const checked = Boolean(optional && preflight === allowedReport);
-  const selection = useMemo(
-    () => preflight ? selectedCells(preflight.ready, checked ? optional : undefined) : undefined,
-    [preflight, checked, optional],
+export function PreflightReport({ submission, deviceList, resultPanel, allowDebug = false }: {
+  submission: Submission;
+  deviceList: Parameters<typeof deviceName>[1];
+  resultPanel?: Ref<HTMLDivElement>;
+  allowDebug?: boolean;
+}) {
+  const { build, changeBuild, preflight, choice, busy } = submission;
+  return (
+    <>
+      {build && (
+        <div className="s4-advanced-grid">
+          <Field label="构建依据">
+            <Select value={build.by} disabled={busy}
+              onChange={event => changeBuild(event.target.value === "commit" ? "commit" : "build", "")}>
+              <option value="commit">源码提交</option>
+              <option value="build">构建号</option>
+            </Select>
+          </Field>
+          <Field label={build.by === "commit" ? "提交 SHA" : "构建号"}>
+            <Input value={build.value} disabled={busy} placeholder={build.by === "commit" ? "完整提交 ID" : "应用构建号"}
+              onChange={event => changeBuild(build.by, event.target.value)} />
+          </Field>
+        </div>
+      )}
+      {preflight && (
+        <ReadinessRows preflight={preflight} deviceList={deviceList} resultPanel={resultPanel}
+          caChoice={choice} debugOriginal={allowDebug ? submission.debugOriginal : undefined} />
+      )}
+    </>
   );
-  return {
-    selection,
-    choice: {
-      extra: optional?.cells.length ?? 0,
-      checked,
-      onChange: (value: boolean) => setAllowedReport(value && preflight ? preflight : undefined),
-    },
-  };
 }
 
-export function PreflightReport({
+function ReadinessRows({
   preflight,
   deviceList,
   resultPanel,
   caChoice,
+  debugOriginal,
 }: {
   preflight: RunPreflight;
   deviceList: Parameters<typeof deviceName>[1];
   resultPanel?: Ref<HTMLDivElement>;
-  caChoice: ReturnType<typeof usePreflightSelection>["choice"] & { disabled: boolean };
+  caChoice: Submission["choice"];
+  debugOriginal?: Submission["debugOriginal"];
 }) {
   const [statusFilter, setStatusFilter] = useState<string>(ALL_STATUSES);
   const [expanded, setExpanded] = useState(false);
@@ -172,6 +175,15 @@ export function PreflightReport({
               显示其余 {overflow} 格
             </button>
           )}
+        </div>
+      )}
+
+      {debugOriginal && (
+        <div className="s4-launcher-heading">
+          <span>原计划含 {debugOriginal.unknown} 格未知项，需在运行时确认。</span>
+          <Button size="sm" variant="secondary" disabled={caChoice.disabled} onClick={debugOriginal.start}>
+            仍按原计划运行（{preflight.readiness.length} 格）
+          </Button>
         </div>
       )}
 

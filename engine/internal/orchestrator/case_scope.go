@@ -6,11 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,9 +55,10 @@ type CaseView struct {
 }
 
 type CaseCheck struct {
-	OK         bool             `json:"ok"`
-	Errors     []CaseParseError `json:"errors"`
-	UsesVision *bool            `json:"usesVision,omitempty"`
+	OK         bool                        `json:"ok"`
+	Errors     []CaseParseError            `json:"errors"`
+	UsesVision *bool                       `json:"usesVision,omitempty"`
+	Scopes     []contracts.CaseDeviceScope `json:"scopes,omitempty"`
 }
 
 type caseMarks struct {
@@ -518,15 +519,20 @@ func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original, proje
 	if err != nil {
 		return CaseCheck{OK: false, Errors: []CaseParseError{collectCaseError(err)}}, nil
 	}
-	usesVision := view.outline.UsesVision
+	check := CaseCheck{OK: true, Errors: []CaseParseError{}, UsesVision: view.outline.UsesVision}
 	for _, test := range definition.Manifest {
 		if len(test.VisualChecks) > 0 {
 			enabled := true
-			usesVision = &enabled
-			break
+			check.UsesVision = &enabled
+		}
+		scope := contracts.CaseDeviceScope{Platforms: test.Options.Platforms, RuntimeKinds: test.Options.RuntimeKinds}
+		if !slices.ContainsFunc(check.Scopes, func(old contracts.CaseDeviceScope) bool {
+			return slices.Equal(old.Platforms, scope.Platforms) && slices.Equal(old.RuntimeKinds, scope.RuntimeKinds)
+		}) {
+			check.Scopes = append(check.Scopes, scope)
 		}
 	}
-	return CaseCheck{OK: true, Errors: []CaseParseError{}, UsesVision: usesVision}, nil
+	return check, nil
 }
 
 var collectLinePattern = regexp.MustCompile(`:(\d+):(\d+):`)
@@ -832,7 +838,7 @@ func recordingPrefixCase(w contracts.Workspace, name, appID string, definition w
 // ExecuteRecordingPrefix replays the selected step and everything before it
 // through the normal TypeScript executor. The temporary run lives below
 // .vilox so a recording gesture never becomes a visible run.
-func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recording.Session, prefix string) error {
+func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recording.Session, prefix string) (resultErr error) {
 	workspace, deviceID, name := session.WorkspaceID, session.DeviceID, session.Path
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
@@ -880,7 +886,9 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	if err != nil {
 		return err
 	}
-	if _, err := resolveRunApp(definition, device, item.AppID); err != nil {
+	targets := planDeviceTargets(definition, device, "")
+	target, err := targets.resolveCellTarget(item.AppID, definition.Manifest[0].Options.Reset[device.Platform])
+	if err != nil {
 		return err
 	}
 	provider := o.Providers[device.Platform]
@@ -890,23 +898,16 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	if err := run.Begin(); err != nil {
 		return err
 	}
-	if o.Net != nil {
-		// Recording owns its capture session like a run batch does: establish
-		// before the cell, release after it. Cells never create capture sessions
-		// themselves anymore.
-		defer func() {
-			if err := o.Net.StopRunDevice(context.WithoutCancel(ctx), deviceID, workspace, run.ID()); err != nil {
-				slog.Error("release recording prefix proxy", "runId", run.ID(), "deviceId", deviceID, "error", err)
-			}
-		}()
-		if _, err := o.Net.EnsureRunDevice(ctx, device, workspace, run.ID()); err != nil {
-			return err
+	batch := newBatchCapture(o, deviceID, workspace, run.ID())
+	defer func() {
+		if err := batch.close(context.WithoutCancel(ctx)); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("RECORDING_CAPTURE_CLEANUP_FAILED: %w", err))
 		}
-	}
+	}()
 	cell := run.Cell(item.CaseID, deviceID)
 	if err := o.ExecuteCell(ctx, CellJob{
-		Run: run, Cell: cell, Definition: definition, Test: definition.Manifest[0], Capture: capture,
-		CaseAppID: item.AppID, CasePath: item.Path, WorkspaceID: workspace, Device: device, Provider: provider,
+		Run: run, Cell: cell, Definition: definition, Test: definition.Manifest[0], Capture: capture, EnsureCapture: batch.ensure,
+		Target: target, CasePath: item.Path, WorkspaceID: workspace, Device: device, Provider: provider,
 	}); err != nil {
 		return err
 	}
