@@ -281,7 +281,7 @@ returned `path` and `testId` as `path#testId`. The Worker assigns `testId`;
 reports and reruns use that same `caseId`.
 
 ```sh
-vilox case list --collect
+vilox case list --collect true
 vilox run start --cases '["cases/example.vilox.ts#TEST_ID"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 

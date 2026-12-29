@@ -547,9 +547,34 @@
   white-space: nowrap;
 }
 
-.case-visual-checks {
+.case-visual-inventory {
   display: grid;
-  gap: 8px;
+  gap: var(--s2);
+}
+
+.case-reference-link {
+  justify-self: start;
+  text-align: left;
+}
+
+.case-reference-preview {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  text-align: center;
+}
+
+.case-reference-preview img {
+  max-width: 100%;
+  max-height: 65vh;
+  justify-self: center;
+  border-radius: var(--radius-sm);
+}
+
+.case-reference-preview figcaption {
+  font: var(--fs-sm) var(--font-mono);
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
 }
 
 .case-visual-checks-summary {
@@ -978,7 +1003,15 @@
   font: 12px var(--font-mono);
 }
 
+.case-visual-compact {
+  display: none;
+}
+
 @media (max-width: 1180px) {
+  .case-visual-compact {
+    display: inline;
+  }
+
   /* 窄屏收掉属性栏,编辑器 + 列表两栏够用;右栏拖柄随栏一起隐去。 */
   .case-properties {
     display: none;

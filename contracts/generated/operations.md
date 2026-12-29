@@ -47,6 +47,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `catalog.list` | `vilox catalog list` | `vilox_catalog` | view | required | `view` |
 | `catalog.plan` | `vilox catalog plan` | `vilox_catalog` | view | required | `view` |
 | `catalog.publishStatus` | `vilox catalog publish-status` | `vilox_catalog` | view | required | `view` |
+| `catalog.referenceChanges` | `vilox catalog reference-changes` | `vilox_catalog` | view | required | `view` |
 | `catalog.source.add` | `vilox catalog source add` | `vilox_catalog` | view | required | `view` |
 | `catalog.source.preview` | `vilox catalog source preview` | `vilox_catalog` | view | required | `view` |
 | `catalog.source.remove` | `vilox catalog source remove` | `vilox_catalog` | view | required | `view` |

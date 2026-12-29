@@ -2,9 +2,7 @@ package orchestrator
 
 import (
 	"context"
-	"image/png"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -15,7 +13,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
-// Reuse the image inventory and PNG headers across registered tests in a file.
+// Reuse the image inventory and PNG validation results across registered tests in a file.
 type caseVisualInventory struct {
 	entry   string
 	images  map[string]bool
@@ -48,9 +46,13 @@ func (v *caseVisualInventory) validImage(name string) bool {
 	if invalid, checked := v.invalid[name]; checked {
 		return !invalid
 	}
-	file, err := os.Open(filepath.Join(v.root, filepath.FromSlash(name)))
+	root, err := os.OpenRoot(v.root)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	file, err := casepkg.OpenReference(root, name)
 	if err == nil {
-		_, err = png.DecodeConfig(file)
 		file.Close()
 	}
 	v.invalid[name] = err != nil
@@ -83,7 +85,10 @@ func (v *caseVisualInventory) describe(test workersup.ManifestTest) []contracts.
 			}
 			if v.images[path] {
 				if v.validImage(path) {
-					check.AvailableOn = append(check.AvailableOn, platform)
+					if check.Images == nil {
+						check.Images = make(map[string]string)
+					}
+					check.Images[platform] = path
 				} else {
 					check.InvalidOn = append(check.InvalidOn, platform)
 				}
@@ -138,7 +143,7 @@ func (o *Orchestrator) preflightVisual(ctx context.Context, workspace, root stri
 			if check.Reference == "" {
 				continue
 			}
-			if slices.Contains(check.AvailableOn, platform) {
+			if check.Images[platform] != "" {
 				decide = true
 				continue
 			}

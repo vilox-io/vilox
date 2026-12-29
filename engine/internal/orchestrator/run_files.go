@@ -703,22 +703,18 @@ func lastCellResult(run *rundir.Run, caseID, deviceID string) rundir.CellResult 
 }
 
 func (o *Orchestrator) finishUnstartedCells(run *rundir.Run, reason string) {
-	selected := selectedCellSet(run.Plan().Cells)
-	finished := map[string]bool{}
-	for _, cell := range run.Results() {
-		finished[cell.CaseID+"\x00"+cell.DeviceID] = true
-	}
-	for _, item := range run.Plan().Cases {
-		for _, device := range run.Plan().Devices {
-			if !selected.includes(item.CaseID, device) {
-				continue
-			}
-			if finished[item.CaseID+"\x00"+device] {
-				continue
-			}
-			cell := run.Cell(item.CaseID, device)
-			_ = cell.Finish(rundir.StatusCancelled, reason, 0)
+	record, rows := run.Snapshot()
+	var decisions []rundir.QueueDecision
+	for _, cell := range rundir.Matrix(record, rows) {
+		if cell.Status == rundir.StatusQueued {
+			decisions = append(decisions, rundir.QueueDecision{
+				CellRef: rundir.CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID},
+				Status:  rundir.StatusCancelled, Reason: reason,
+			})
 		}
+	}
+	if err := run.FinishQueued(decisions); err != nil {
+		slog.Error("cancel unstarted run", "runId", run.ID(), "error", err)
 	}
 }
 
@@ -1018,20 +1014,15 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	if summary := rundir.TimingSummary(record, deviceStats, now); summary != nil {
 		details["timingSummary"] = summary
 	}
-	if record.RerunOf == "" && rundir.NeedsRerun(record.Status) {
-		summaries, err := rundir.List(w.Root)
-		if err != nil {
-			return nil, err
-		}
-		for i := range summaries {
-			if summaries[i].RunID == runID {
-				rundir.ApplyRerunResolutions(w.Root, summaries, runID)
-				if resolution := summaries[i].RerunResolution; resolution != nil {
-					details["rerunResolution"] = resolution
-				}
-				break
-			}
-		}
+	resolution, remaining, err := rundir.RerunStatus(w.Root, record, matrix)
+	if err != nil {
+		return nil, err
+	}
+	if resolution != nil {
+		details["rerunResolution"] = resolution
+	}
+	if len(remaining) > 0 {
+		details["remainingCells"] = remaining
 	}
 	return details, nil
 }
@@ -1155,7 +1146,7 @@ func (o *Orchestrator) FileRuns(ctx context.Context, workspace string) ([]rundir
 	if err != nil {
 		return nil, err
 	}
-	rundir.ApplyRerunResolutions(w.Root, runs, "")
+	rundir.ApplyRerunResolutions(w.Root, runs)
 	return runs, nil
 }
 
@@ -1188,11 +1179,19 @@ func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID strin
 
 func (o *Orchestrator) RerunFileRun(
 	ctx context.Context, workspace, runID string, cells []RunCellRef,
-	mode string, deviceMap map[string]string, fixedDeviceID string,
+	mode string, deviceMap map[string]string, remainingOnly bool, fixedDeviceID string,
 ) (string, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return "", err
+	}
+	if remainingOnly {
+		if len(cells) > 0 || len(deviceMap) > 0 || (mode != "" && mode != "reproduce") {
+			return "", errors.New("RUN_REMAINING_CONFLICT: use the original inputs and devices without cells or deviceMap")
+		}
+		// A second click from another client must see the first child in run.json.
+		unlock := rundir.LockRunManagement(w.Root)
+		defer unlock()
 	}
 	if mode == "" {
 		mode = "reproduce"
@@ -1201,15 +1200,25 @@ func (o *Orchestrator) RerunFileRun(
 	if err != nil {
 		return "", err
 	}
-	if !rundir.Terminal(run.Record().Status) {
+	record := run.Record()
+	if !rundir.Terminal(record.Status) {
 		return "", errors.New("RUN_NOT_FINISHED")
 	}
-	plan := run.Plan()
+	plan := record.Plan
+	if remainingOnly {
+		_, cells, err = rundir.RerunStatus(w.Root, record, rundir.Matrix(record, run.Results()))
+		if err != nil {
+			return "", err
+		}
+		if len(cells) == 0 {
+			return "", errors.New("RUN_REMAINING_EMPTY: no undispatched cells remain")
+		}
+	}
 	paths, devices, selected, err := rerunSelection(run, cells)
 	if err != nil {
 		return "", err
 	}
-	if len(paths) == 0 || len(devices) == 0 {
+	if len(selected) == 0 {
 		return "", errors.New("RUN_RERUN_EMPTY")
 	}
 	if err := o.remapRunDevices(ctx, plan, devices, selected, deviceMap); err != nil {
@@ -1239,64 +1248,44 @@ func (o *Orchestrator) RerunFileRun(
 	return o.StartFiles(ctx, workspace, request)
 }
 
-type RunCellRef struct {
-	CaseID   string `json:"caseId"`
-	DeviceID string `json:"deviceId"`
-}
+type RunCellRef = rundir.CellRef
 
 func rerunSelection(run *rundir.Run, cells []RunCellRef) ([]string, []string, []rundir.CellRef, error) {
 	plan := run.Plan()
-	byCase := map[string]rundir.Case{}
-	for _, item := range plan.Cases {
-		byCase[item.CaseID] = item
-	}
-	caseSeen, deviceSeen := map[string]bool{}, map[string]bool{}
-	paths, devices := []string{}, []string{}
-	selected := []rundir.CellRef{}
-	if len(cells) > 0 {
-		for _, cell := range cells {
-			if cell.DeviceID == "" {
-				return nil, nil, nil, errors.New("RUN_CELLS_INVALID")
+	if len(cells) == 0 {
+		for _, row := range rundir.AggregateCells(run.Results()) {
+			if rundir.NeedsRerun(row.Status) {
+				cells = append(cells, RunCellRef{CaseID: row.CaseID, DeviceID: row.DeviceID})
 			}
-			if !plan.HasCell(cell.CaseID, cell.DeviceID) {
-				return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
-			}
-			item := byCase[cell.CaseID]
-			selector := runCaseSelector(item)
-			if !caseSeen[selector] {
-				caseSeen[selector] = true
-				paths = append(paths, selector)
-			}
-			if !deviceSeen[cell.DeviceID] {
-				deviceSeen[cell.DeviceID] = true
-				devices = append(devices, cell.DeviceID)
-			}
-			selected = append(selected, rundir.CellRef{CaseID: item.CaseID, DeviceID: cell.DeviceID})
-		}
-		return paths, devices, selected, nil
-	}
-	last := map[string]string{}
-	for _, result := range rundir.AggregateCells(run.Results()) {
-		last[result.CaseID+"\x00"+result.DeviceID] = result.Status
-	}
-	for _, item := range plan.Cases {
-		for _, device := range plan.Devices {
-			if !rundir.NeedsRerun(last[item.CaseID+"\x00"+device]) {
-				continue
-			}
-			selector := runCaseSelector(item)
-			if !caseSeen[selector] {
-				caseSeen[selector] = true
-				paths = append(paths, selector)
-			}
-			if !deviceSeen[device] {
-				deviceSeen[device] = true
-				devices = append(devices, device)
-			}
-			selected = append(selected, rundir.CellRef{CaseID: item.CaseID, DeviceID: device})
 		}
 	}
-	return paths, devices, selected, nil
+	hasCell := plan.CellMatcher()
+	selected := make([]rundir.CellRef, 0, len(cells))
+	cases, devices := map[string]bool{}, map[string]bool{}
+	for _, cell := range cells {
+		if cell.DeviceID == "" {
+			return nil, nil, nil, errors.New("RUN_CELLS_INVALID")
+		}
+		if !hasCell(cell.CaseID, cell.DeviceID) {
+			return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
+		}
+		cases[cell.CaseID] = true
+		devices[cell.DeviceID] = true
+		selected = append(selected, cell)
+	}
+	// Preserve the original axes even when results finished out of order.
+	var paths, ids []string
+	for _, item := range plan.Cases {
+		if cases[item.CaseID] {
+			paths = append(paths, runCaseSelector(item))
+		}
+	}
+	for _, id := range plan.Devices {
+		if devices[id] {
+			ids = append(ids, id)
+		}
+	}
+	return paths, ids, selected, nil
 }
 
 func runCaseSelector(item rundir.Case) string {

@@ -270,7 +270,11 @@ When `publishResult.status` is `partial`, inspect the recorded `branch` and any 
 
 Publication previews mark matching file digests as `unchanged`. Only changed files enter the commit. Studio disables submission when all files match. The API returns `PUBLISH_NO_CHANGES` for an empty submission. A declared case dependency ships separately and owns its own references.
 
-Check the receipt in Studio under the target source, or use `vilox catalog publish-status --source-id SOURCE_ID --merge-request 123`. For a commit, replace the last option with `--commit FULL_SHA`. The `vilox_catalog` MCP tool exposes the `publishStatus` action. Results distinguish `draft`, `merged` into the target branch and `closed`.
+In **用例 → 视觉检查**, open the reference selected for each platform. In the publish wizard, select a destination and choose **检查所有用例包的参考图变更**. Review added, modified and missing local PNGs for each local package. The comparison checks the logical application and the destination manifest. Select a package to preview the exact file actions.
+
+Run `vilox --workspace WORKSPACE_ID catalog reference-changes --source-id SOURCE_ID` with optional `--entry-id PACKAGE_ID`. The `vilox_catalog` MCP tool supports `referenceChanges` with `sourceId` and optional `entryId`. Inspect `problem` entries and check files listed under `missingLocal` before submitting.
+
+Check the receipt in Studio under the target source, or use `vilox --workspace WORKSPACE_ID catalog publish-status --source-id SOURCE_ID --merge-request 123`. For a commit, replace the last option with `--commit FULL_SHA`. The `vilox_catalog` MCP tool exposes the `publishStatus` action. Results distinguish `draft`, `merged` into the target branch and `closed`.
 
 ## Private repositories and publishing
 

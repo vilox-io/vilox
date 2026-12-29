@@ -137,12 +137,12 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 运行前检查也可以在 Studio 的「新建运行」中触发。参考用量来自相同用例设备组合和重复数的历史归档，实际用量随截图、日志和请求变化。磁盘写满或超出配额时，Engine 会停止派发该次运行的后续操作，保留已完成的结果。
 
-有多条用例时，先点「运行前检查」。点「仅运行就绪项」只派发检查通过的组合。排查问题时可点「暂停派发」，当前格收尾后再继续。首次使用动作草稿时，保存并检查后选择设备，点「调试前检查」即可单次试跑。从失败步骤打开源码，可返回原用例编辑器。
+有多条用例时，先点「运行前检查」。点「仅运行就绪项」只派发检查通过的组合。排查问题时可点「暂停派发」，当前格收尾后再继续。取消或中断后，打开原运行点「继续剩余」，按原输入补跑仍未派发的格。首次使用动作草稿时，保存并检查后选择设备，点「调试前检查」即可单次试跑。从失败步骤打开源码，可返回原用例编辑器。
 
 同一文件可以注册多个 `test()`。只传文件路径会运行其中所有已注册测试；要只跑一个测试，请先列出收集结果，再把返回的 `path` 与 `testId` 拼成 `path#testId`。`testId` 由 Worker 分配，报告、定位失败和复跑沿用同一个 `caseId`。
 
 ```sh
-vilox case list --collect
+vilox case list --collect true
 vilox run start --cases '["cases/example.vilox.ts#TEST_ID"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
@@ -179,7 +179,7 @@ vilox run rerun --run-id RUN_ID --cells '[{"caseId":"CASE_ID","deviceId":"DEVICE
 
 ```sh
 vilox run export --run-id RUN_ID
-vilox run import --workspace TARGET_WORKSPACE_ID --file path/to/run.vilox.zip
+vilox --workspace TARGET_WORKSPACE_ID run import --file path/to/run.vilox.zip
 ```
 
 `TARGET_WORKSPACE_ID` 是目标工作区的 `workspaceId`。导入将归档恢复到该工作区的 `runs/<全新本机ID>`，返回本机 `runId` 与来源 `sourceRunId`，再用该 `runId` 复跑，并可在目标工作区的运行历史中看到所属逻辑应用。内联资源随包恢复，Git 引用与插件仅保留精确锁，目标工作区须已有对应内容和插件。导入不安装插件，也不启动复跑或执行设备操作。字段和 MCP 映射见 [CLI 与 MCP](cli-and-mcp.md#运行矩阵与历史)。

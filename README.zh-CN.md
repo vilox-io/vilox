@@ -132,7 +132,7 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 同一文件可以注册多个 `test()`。只传文件路径会运行其中所有已注册测试；要只跑一个测试，请先收集测试，再把返回的 `path` 与 `testId` 拼成 `path#testId`。`testId` 由 Worker 分配，报告和复跑沿用同一个 `caseId`。
 
 ```sh
-vilox case list --collect
+vilox case list --collect true
 vilox run start --cases '["cases/example.vilox.ts#TEST_ID"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 

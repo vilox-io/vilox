@@ -79,8 +79,6 @@ func (o *Orchestrator) parkCells(state *fileRun, deviceID, phase string, items [
 		return
 	}
 	o.runMu.Unlock()
-	for _, item := range items {
-		o.finishStoppedCell(item, true)
-	}
+	o.finishStoppedBatch(items)
 	_ = state.moveBatch(phase, "", len(items))
 }

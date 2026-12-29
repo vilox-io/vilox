@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, FileCode2, GitBranch, Package, Upload } from "lucide-react";
-import type { CatalogEntryRef, CatalogPlan, CatalogSourceInfo, PublishPreview, PublishResult } from "../../generated/protocol";
+import type { CaseReferenceChanges, CatalogEntryRef, CatalogPlan, CatalogSourceInfo, PublishPreview, PublishResult } from "../../generated/protocol";
 import { call } from "../../bridge";
 import { Badge, Button, Dialog, Field, Input, Skeleton } from "../../ui";
 import {
@@ -150,7 +150,7 @@ function ReceiptLookup({ workspace, sourceId, storageKey }: {
   }
 
   return (
-    <details open={Boolean(result || error)}>
+    <details className="market-receipt">
       <summary>查询发布状态</summary>
       <Field label="目标仓库的合并请求编号或完整提交 SHA">
         <Input value={reference} disabled={busy} placeholder="!123 或提交 SHA" onChange={event => {
@@ -194,6 +194,8 @@ export function PublishWizard({
   const [entriesLoading, setEntriesLoading] = useState(false);
   const [entriesError, setEntriesError] = useState("");
   const [plan, setPlan] = useState<CatalogPlan>();
+  const [imageChanges, setImageChanges] = useState<CaseReferenceChanges[]>();
+  const [comparing, setComparing] = useState(false);
   const preview = plan?.publishPreview;
   const [partial, setPartial] = useState<PublishResult>();
   const pending = useRef<Promise<unknown> | null>(null);
@@ -270,11 +272,37 @@ export function PublishWizard({
     setError("");
   }
 
-  function chooseKind(next: PublishType) {
+  function changeTarget(sourceId: string) {
     invalidatePreview();
+    setSourceId(sourceId);
+    setImageChanges(undefined);
+    setComparing(false);
+  }
+
+  async function compareReferences() {
+    if (!selectedSource || pending.current) return;
+    setComparing(true);
+    setImageChanges(undefined);
+    setError("");
+    const request = call("catalog.referenceChanges", workspace, { sourceId: selectedSource.sourceId });
+    pending.current = request;
+    try {
+      const changed = await request;
+      if (pending.current === request) setImageChanges(changed);
+    } catch (cause) {
+      if (pending.current === request) setError(cause instanceof Error ? cause.message : "检查参考图变更失败");
+    } finally {
+      if (pending.current === request) {
+        pending.current = null;
+        setComparing(false);
+      }
+    }
+  }
+
+  function chooseKind(next: PublishType) {
+    changeTarget("");
     setKind(next);
     setSelection("");
-    setSourceId("");
   }
 
   function close() {
@@ -368,6 +396,7 @@ export function PublishWizard({
               disabled={busy}
               onClick={() => {
                 invalidatePreview();
+                setComparing(false);
                 setStep(current => current - 1);
               }}
             >
@@ -387,7 +416,7 @@ export function PublishWizard({
             <Button
               variant="primary"
               icon={<ArrowRight size={15} strokeWidth={1.75} />}
-              disabled={busy || !canPreview}
+              disabled={busy || comparing || !canPreview}
               disabledReason={!workspace ? "未选择应用" : !online ? "引擎未连接" : undefined}
               onClick={() => void loadPreview()}
             >
@@ -518,8 +547,7 @@ export function PublishWizard({
                 className="market-select"
                 value={selectedSource?.sourceId ?? ""}
                 onChange={event => {
-                  invalidatePreview();
-                  setSourceId(event.target.value);
+                  changeTarget(event.target.value);
                 }}
               >
                 {!selectedSource && <option value="">选择发布目标</option>}
@@ -542,6 +570,39 @@ export function PublishWizard({
                   目标分支为 <strong>{selectedSource.ref}</strong>。
                 </span>
               </div>
+            )}
+            {kind === "case" && selectedSource && (
+              <section className="market-reference-diff">
+                <div>
+                  <Button size="sm" variant="secondary" onClick={() => void compareReferences()}
+                    disabled={!online || busy || comparing}>
+                    {comparing ? "正在对照目录…" : "检查所有用例包的参考图变更"}
+                  </Button>
+                </div>
+                {imageChanges && (
+                  <p className="market-muted" role="status">
+                    {imageChanges.length
+                      ? `${imageChanges.length} 个用例包有差异或需要核对，选择包后可生成发布预览。`
+                      : "本地用例包的参考图与目标源一致。"}
+                  </p>
+                )}
+                {imageChanges?.map(item => (
+                  <details key={item.packageId}>
+                    <summary>{item.packageId} · {item.problem ? "需核对" :
+                      `新增 ${item.added.length} · 修改 ${item.modified.length} · 本地缺失 ${item.missingLocal.length}`}</summary>
+                    {item.problem && <p className="market-error-text">{item.problem}</p>}
+                    {item.added.map(file => <p key={file}>新增 <code>{file}</code></p>)}
+                    {item.modified.map(file => <p key={file}>修改 <code>{file}</code></p>)}
+                    {item.missingLocal.map(file => <p key={file}>本地缺失 <code>{file}</code></p>)}
+                    {!item.problem && (item.added.length || item.modified.length) > 0 && (
+                      <Button size="sm" variant="ghost" disabled={busy || item.packageId === selection}
+                        onClick={() => setSelection(item.packageId)}>
+                        {item.packageId === selection ? "当前选择" : "选择此包"}
+                      </Button>
+                    )}
+                  </details>
+                ))}
+              </section>
             )}
             {selectedSource && (
               <ReceiptLookup key={receiptKey} workspace={workspace} sourceId={selectedSource.sourceId} storageKey={receiptKey} />

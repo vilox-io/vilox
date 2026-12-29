@@ -341,9 +341,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		return
 	}
 	if err := ctx.Err(); err != nil {
-		for _, item := range batch {
-			o.finishStoppedCell(item, true)
-		}
+		o.finishStoppedBatch(batch)
 		return
 	}
 	liveDevice, err := o.Authority.LiveDevice(ctx, deviceID)
@@ -351,27 +349,29 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		o.failBatchBlocked(ctx, batch, blockedReason(err, "DEVICE_UNAVAILABLE"))
 		return
 	}
+	var decisions []rundir.QueueDecision
 	runnable := make([]*queuedCell, 0, len(batch))
 	for _, item := range batch {
 		switch {
 		case !item.collected:
-			o.finishQueuedCell(item, rundir.StatusBlocked, "RUN_CASE_NOT_COLLECTED")
+			decisions = append(decisions, item.decision(rundir.StatusBlocked, "RUN_CASE_NOT_COLLECTED"))
 		case !item.applicable:
-			o.finishQueuedCell(item, rundir.StatusSkipped, "PLATFORM_NOT_APPLICABLE")
+			decisions = append(decisions, item.decision(rundir.StatusSkipped, "PLATFORM_NOT_APPLICABLE"))
 		default:
 			appID, appErr := resolveRunApp(item.definition, liveDevice, item.caseItem.AppID)
 			if appErr != nil {
-				o.finishQueuedCell(item, rundir.StatusBlocked, appErr.Error())
+				decisions = append(decisions, item.decision(rundir.StatusBlocked, appErr.Error()))
 				continue
 			}
 			if item.capture.err != nil {
-				o.finishQueuedCell(item, rundir.StatusBlocked, blockedReason(item.capture.err, "NETWORK_CAPTURE_INVALID"))
+				decisions = append(decisions, item.decision(rundir.StatusBlocked, blockedReason(item.capture.err, "NETWORK_CAPTURE_INVALID")))
 				continue
 			}
 			item.appID = appID
 			runnable = append(runnable, item)
 		}
 	}
+	state.finishDecisions(decisions)
 	if len(runnable) == 0 {
 		return
 	}
@@ -384,12 +384,10 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	// Engine can replace the session, including its control transport.
 	release, err := o.acquireQueuedDevice(ctx, deviceID, state)
 	if err != nil {
-		for _, item := range batch {
-			if ctx.Err() != nil || errors.Is(err, ErrStopping) {
-				o.finishStoppedCell(item, true)
-				continue
-			}
-			o.finishQueuedCell(item, rundir.StatusBlocked, blockedReason(err, "DEVICE_ACQUIRE_FAILED"))
+		if errors.Is(err, ErrStopping) {
+			o.finishStoppedBatch(batch)
+		} else {
+			o.failBatchBlocked(ctx, batch, blockedReason(err, "DEVICE_ACQUIRE_FAILED"))
 		}
 		return
 	}
@@ -477,16 +475,18 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(freshStarted).Milliseconds())
 	}
 	if len(freshErrors) != 0 {
+		decisions = decisions[:0]
 		remaining := batch[:0]
 		for _, item := range batch {
 			if freshErr, failed := freshErrors[item.appID]; failed {
 				code := blockedReason(freshErr, "APP_FRESHNESS_CHECK_FAILED")
 				slog.Error("batch app freshness failed", "deviceId", deviceID, "appId", item.appID, "code", code, "error", freshErr)
-				o.finishQueuedCell(item, rundir.StatusBlocked, code)
+				decisions = append(decisions, item.decision(rundir.StatusBlocked, code))
 				continue
 			}
 			remaining = append(remaining, item)
 		}
+		state.finishDecisions(decisions)
 		batch = remaining
 		if len(batch) == 0 {
 			return
@@ -518,9 +518,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 	}
 	if ctx.Err() != nil {
-		for _, item := range batch {
-			o.finishStoppedCell(item, true)
-		}
+		o.finishStoppedBatch(batch)
 		return
 	}
 	if err = advance(rundir.PhaseRunning); err != nil {
@@ -543,9 +541,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	// before teardown. A host storage failure blocks pending work.
 	for index, item := range batch {
 		if ctx.Err() != nil {
-			for _, pending := range batch[index:] {
-				o.finishStoppedCell(pending, true)
-			}
+			o.finishStoppedBatch(batch[index:])
 			return
 		}
 		if state.pause.Load() {
@@ -927,20 +923,41 @@ func (o *Orchestrator) cancelQueuedCells(state *fileRun) {
 	o.runMu.Unlock()
 	count := 0
 	for _, batch := range held {
-		for _, item := range batch {
-			o.finishStoppedCell(item, true)
-			count++
-		}
+		o.finishStoppedBatch(batch)
+		count += len(batch)
 	}
 	if count > 0 {
 		_ = state.moveBatch(rundir.PhasePaused, "", count)
 	}
-	for _, item := range removed {
-		o.finishStoppedCell(item, true)
-	}
-	if len(removed) != 0 {
+	if len(removed) > 0 {
+		o.finishStoppedBatch(removed)
 		_ = state.moveBatch(rundir.StatusQueued, "", len(removed))
 	}
+}
+
+func (item *queuedCell) decision(status, reason string) rundir.QueueDecision {
+	return rundir.QueueDecision{
+		CellRef: rundir.CellRef{CaseID: item.caseItem.CaseID, DeviceID: item.deviceID},
+		Status:  status, Reason: reason,
+	}
+}
+
+func (state *fileRun) finishDecisions(decisions []rundir.QueueDecision) {
+	if len(decisions) == 0 {
+		return
+	}
+	if err := state.run.FinishQueued(decisions); err != nil {
+		slog.Error("finish queued batch", "runId", state.run.ID(), "error", err)
+	}
+	state.o.publishRunRecord(state.workspace, state.run.Record())
+}
+
+func finishPendingBatch(batch []*queuedCell, status, reason string) {
+	decisions := make([]rundir.QueueDecision, len(batch))
+	for i, item := range batch {
+		decisions[i] = item.decision(status, reason)
+	}
+	batch[0].state.finishDecisions(decisions)
 }
 
 func blockedReason(err error, stage string) string {
@@ -952,13 +969,19 @@ func blockedReason(err error, stage string) string {
 
 // A failed prerequisite provides no business verdict for the waiting cells.
 func (o *Orchestrator) failBatchBlocked(ctx context.Context, batch []*queuedCell, reason string) {
-	for _, item := range batch {
-		if ctx.Err() != nil {
-			o.finishStoppedCell(item, true)
-			continue
-		}
-		o.finishQueuedCell(item, rundir.StatusBlocked, reason)
+	if ctx.Err() != nil {
+		o.finishStoppedBatch(batch)
+		return
 	}
+	finishPendingBatch(batch, rundir.StatusBlocked, reason)
+}
+
+func (o *Orchestrator) finishStoppedBatch(batch []*queuedCell) {
+	status, reason := stoppedCell(batch[0].state.ctx)
+	if status == rundir.StatusCancelled {
+		reason = rundir.ReasonNotDispatched
+	}
+	finishPendingBatch(batch, status, reason)
 }
 
 func (o *Orchestrator) finishStoppedCell(item *queuedCell, undispatched bool) {

@@ -164,7 +164,9 @@ export function RunLauncher({
       if (appFilter !== ALL_APPS && caseAppKey(item) !== appFilter) return false;
       if (!caseSupportsPlatform(item, platformFilter)) return false;
       return !needle
-        || `${item.title} ${item.path} ${item.appName ?? ""}`.toLowerCase().includes(needle);
+        || [item.title, item.path, item.appName, item.testId,
+          ...(item.visualChecks ?? []).flatMap(check => [check.reference, check.obligationId]),
+        ].join(" ").toLowerCase().includes(needle);
     });
   }, [appFilter, cases, platformFilter, query]);
 

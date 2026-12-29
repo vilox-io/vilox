@@ -57,6 +57,7 @@ func interruptRun(root, id string) error {
 		return err
 	}
 	plan := run.Plan()
+	hasCell := plan.CellMatcher()
 	running := map[CellRef]CellResult{}
 	for _, row := range run.observedRunning {
 		running[CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}] = row
@@ -68,7 +69,7 @@ func interruptRun(root, id string) error {
 	}
 	for _, item := range plan.Cases {
 		for _, device := range plan.Devices {
-			if !plan.HasCell(item.CaseID, device) {
+			if !hasCell(item.CaseID, device) {
 				continue
 			}
 			ref := CellRef{CaseID: item.CaseID, DeviceID: device}

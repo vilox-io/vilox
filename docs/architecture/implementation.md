@@ -18,12 +18,14 @@ GOWORK=off go -C engine list -m -f '{{.Version}} {{.Dir}}' github.com/vilox-io/v
 
 ## 批量执行维护入口
 
+- `api/app_library.go` 和工作区内查询都走 `orchestrator.FindCases`。精确路径在加载 Worker 前筛选，跨工作区搜索在合并后统一分页。注册失败的编辑器可通过只读文件列表打开源码。
 - `worker/src/visual-checks.ts` 解析源检查点，`runner-collect.ts` 将检查点绑定到注册测试。Engine 在 `orchestrator/readiness.go` 结合用例包内的图与模型配置生成选择。Studio、CLI、MCP 共用同一份选择，空集合禁止提交。
 - `orchestrator/run_pause.go` 在设备队列与暂停列表之间移交未派发格，`rundir.MoveBatch` 记录阶段数量。当前格完成、设备清理后才可继续。进程中断按归档中的执行记录和尝试目录区分已派发与未派发。
 - `diagnosis.go` 按故障证据分组，`trace_facts.go` 提供下一步核对建议。界面沿用运行详情与分组复验。历史结论使用原始尝试与 `rerunResolution` 分别展示。
-
+- `rundir.RerunStatus` 从 `run.json`、`result.json` 和 `rerunOf` 计算可补跑范围。`run.get.remainingCells` 供显示，`run.rerun` 的 `remainingOnly` 在工作区归档锁内重查并创建子运行。暂停恢复继续使用原队列。清理归档前保留需要追踪的首轮和关联复跑。
+- `rundir.Run.FinishQueued` 将同一批次在派发前做出的阻塞、跳过或取消决定一次落盘。已进入执行的尝试仍由 `Cell.BeginExecution` 和 `Cell.Finish` 分别持久化。并发验证要同时检查取消、暂停、磁盘失败与跨设备独立收尾。
 - `replay-inputs.ts` 与 `visual-checks.ts` 复用每份源码的一次解析。前者提供导入、数据、Mock 和布局资源，后者按用例与回调定位检查点。跨文件调用沿 esbuild 解析的边关联，行号指向用例侧调用点。
-- `casepkg.Collect` 在运行时冻结被引用的依赖，在发布时沿清单边界排除独立交付的包。发布预览对比远端内容摘要，`catalog.publishStatus` 经当前工作区的目标源核对分支或合并请求。离线复核时向 `publish.Config.HTTPClient` 注入只在内存应答的客户端。
+- `casepkg.Collect` 在运行时冻结被引用的依赖，在发布时沿清单边界排除独立交付的包。`casepkg.OpenReference` 统一校验预检、用例预览与冻结输入读取的路径和 PNG 内容。`catalog.referenceChanges` 对照目标目录源声明的参考图与本地用例包。发布预览对比远端内容摘要，`catalog.publishStatus` 经当前工作区的目标源核对分支或合并请求。离线复核时向 `publish.Config.HTTPClient` 注入只在内存应答的客户端。
 - 清理归档时，`rundir/retention.go` 最后删除 `run.json`，子目录删除失败后仍可再次清理。批次暂停后累计设备耗时，暂停期间仅增加本轮墙钟时间。
 
 ## 一次运行的数据流

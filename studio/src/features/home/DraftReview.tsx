@@ -77,7 +77,7 @@ async function inspectSavedCase(workspace: string, path: string) {
   let platforms: CasePlatform[] = [];
   if (check.ok) {
     try {
-      const cases = await call("case.list", workspace, {});
+      const cases = await call("case.list", workspace, { path });
       const entry = Array.isArray(cases) ? cases.find(item => item.path === path) : undefined;
       platforms = Array.isArray(entry?.platforms) ? entry.platforms as CasePlatform[] : [];
     } catch {

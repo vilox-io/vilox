@@ -65,7 +65,9 @@ type runPinState struct {
 
 var runManageLocks sync.Map
 
-func lockRunManagement(workspaceRoot string) func() {
+// LockRunManagement serializes retention, pin changes and the check-to-create
+// interval of a remaining-only rerun against the same workspace archives.
+func LockRunManagement(workspaceRoot string) func() {
 	key := workspaceRoot
 	if resolved, err := filepath.EvalSymlinks(workspaceRoot); err == nil {
 		key = resolved
@@ -161,7 +163,7 @@ func PinRuns(workspaceRoot string, ids []string, pinned bool) ([]string, error) 
 	if len(ids) == 0 {
 		return nil, errors.New("RUN_IDS_REQUIRED")
 	}
-	unlock := lockRunManagement(workspaceRoot)
+	unlock := LockRunManagement(workspaceRoot)
 	defer unlock()
 	unique := map[string]bool{}
 	for _, id := range ids {
@@ -390,7 +392,7 @@ func recordCellSet(record Record, want map[CellRef]bool) bool {
 // concurrent pin, delete or retention pass cannot appear between the two
 // halves of the answer.
 func RunManagementSnapshot(ctx context.Context, workspaceRoot string) (map[string]bool, []contracts.RunStorageUsage, error) {
-	unlock := lockRunManagement(workspaceRoot)
+	unlock := LockRunManagement(workspaceRoot)
 	defer unlock()
 	root, err := openRunsRoot(workspaceRoot)
 	if errors.Is(err, os.ErrNotExist) {
@@ -525,7 +527,7 @@ func DeleteRuns(workspaceRoot string, ids []string) ([]string, error) {
 	if len(ids) == 0 {
 		return nil, errors.New("RUN_IDS_REQUIRED")
 	}
-	unlock := lockRunManagement(workspaceRoot)
+	unlock := LockRunManagement(workspaceRoot)
 	defer unlock()
 	unique := make([]string, 0, len(ids))
 	seen := map[string]bool{}
@@ -622,7 +624,7 @@ func readTerminalRun(workspace WorkspaceRef, runs *os.Root, id string, now time.
 // is still re-checked for existence but its subtree is not walked again.
 func scanWorkspaceRuns(ctx context.Context, workspace WorkspaceRef, now time.Time, reused map[string]int64) (RetentionWorkspaceUsage, []retainedRun, error) {
 	usage := RetentionWorkspaceUsage{WorkspaceID: workspace.WorkspaceID, Name: workspace.Name, Root: workspace.Root}
-	unlock := lockRunManagement(workspace.Root)
+	unlock := LockRunManagement(workspace.Root)
 	defer unlock()
 	root, err := openRunsRoot(workspace.Root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -712,7 +714,7 @@ func storageRoots(workspaces []WorkspaceRef) ([]WorkspaceRef, error) {
 // management lock and pins read, then optionally removes them. Removed ids
 // are returned even on error so partial progress is reflected in the report.
 func processRetentionTargets(ctx context.Context, targets []retainedRun, apply bool) (removed []retainedRun, err error) {
-	unlock := lockRunManagement(targets[0].workspace.Root)
+	unlock := LockRunManagement(targets[0].workspace.Root)
 	defer unlock()
 	root, err := openRunsRoot(targets[0].workspace.Root)
 	if err != nil {

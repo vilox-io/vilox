@@ -170,15 +170,14 @@ function activityTime(run: RunSummary) {
 
 function recoveredRerunLabel(run: RunSummary) {
   const resolution = run.rerunResolution;
-  if (!resolution || !needsRerun(run.status)
-    || resolution.recoveredFailures === 0
+  if (!resolution || resolution.recoveredFailures === 0
     || resolution.recoveredFailures === resolution.originalFailures) return "";
   return `补过 ${resolution.recoveredFailures}/${resolution.originalFailures}`;
 }
 
 function originalFailureLabel(run: RunSummary) {
   const resolution = run.rerunResolution;
-  if (!resolution || !needsRerun(run.status) || !resolution.originalFailures) return "";
+  if (!resolution?.originalFailures) return "";
   return `首跑异常 ${resolution.originalFailures}`;
 }
 
@@ -215,6 +214,9 @@ function resolutionStatusLabel(resolution: NonNullable<RunSummary["rerunResoluti
 function resolutionSummaryLabel(resolution?: RunSummary["rerunResolution"]) {
   if (!resolution) return "";
   const parts = [resolutionStatusLabel(resolution)];
+  if (resolution.originalUndispatched > 0) {
+    parts.push(`未派发格已补跑通过 ${resolution.recoveredUndispatched}/${resolution.originalUndispatched}`);
+  }
   if (resolution.originalFailures > 0) {
     parts.push(`真实失败已验证 ${resolution.recoveredFailures}/${resolution.originalFailures}`);
   }
@@ -659,7 +661,7 @@ function RunHistory({
                   onClick={() => onSelect(group.root)}
                 >
                   <div className="s4-history-row-top">
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--s1)", minWidth: 0 }}>
+                    <span className="s4-history-statuses">
                       <RunStatusBadge
                         status={resolvedStatus ?? group.root.status}
                         label={resolvedStatus && resolution
@@ -668,6 +670,9 @@ function RunHistory({
                         dot
                       />
                       {originalLabel && <Badge tone="err">{originalLabel}</Badge>}
+                      {resolution && resolution.originalUndispatched > 0 && (
+                        <Badge tone="info">补跑通过 {resolution.recoveredUndispatched}/{resolution.originalUndispatched}</Badge>
+                      )}
                       {originalUnverified && <Badge tone="warn">{originalUnverified}</Badge>}
                       {recoveredLabel && <Badge tone="warn">{recoveredLabel}</Badge>}
                       {recoveredUnverified && <Badge tone="info">{recoveredUnverified}</Badge>}
@@ -2059,7 +2064,7 @@ export default function RunsPage() {
     });
   }, [appScopedRuns, query, caseIndex]);
 
-  const selectedResolution = selectedSummary ? selectedSummary.rerunResolution : selectedRun && loaded?.rerunResolution;
+  const selectedResolution = selectedRun ? loaded?.rerunResolution : selectedSummary?.rerunResolution;
   const attempts = selectedResult?.cells.filter(row =>
     row.caseId === selectedCell?.caseId && row.deviceId === selectedCell.deviceId,
   ) ?? [];
@@ -2107,9 +2112,7 @@ export default function RunsPage() {
   }, [loaded?.deviceStats, matrix.cells, notApplicableCount]);
   const failedCells = matrix.cells.filter(cell => needsRerun(cell.status));
   const replayImported = Boolean(selectedRun?.sourceRunId) && failedCells.length === 0;
-  // 格边界暂停或队列取消后终态中未派发的格由 Engine 标 RUN_NOT_DISPATCHED，
-  // 它们从未执行动作，可以安全按原输入补跑；执行过的格不属于此集合。
-  const undispatchedCells = matrix.cells.filter(cell => cell.reason === "RUN_NOT_DISPATCHED");
+  const remainingCount = loaded?.remainingCells?.length ?? 0;
   const rerunCells = replayImported
     ? matrix.cells.filter(cell => cell.status === "passed")
     : failedCells;
@@ -2286,18 +2289,15 @@ export default function RunsPage() {
 
   async function handleResumeRemaining() {
     const targetWorkspace = detailWorkspace || workspace;
-    if (!targetWorkspace || !selectedRunId || rerunBusy || !undispatchedCells.length) return;
+    if (!targetWorkspace || !selectedRunId || rerunBusy || !remainingCount) return;
     setRerunBusy(true);
     try {
-      const result = await rerunRun(targetWorkspace, {
-        runId: selectedRunId,
-        mode: "reproduce",
-        cells: undispatchedCells.map(({ caseId, deviceId }) => ({ caseId, deviceId })),
-      });
+      const result = await rerunRun(targetWorkspace, { runId: selectedRunId, remainingOnly: true });
       focusRun(targetWorkspace, result.runId);
       if (targetWorkspace === workspace) bump();
-      toast(`已按原输入补跑 ${undispatchedCells.length} 个未派发格`, "ok");
+      toast("已按原输入提交剩余格", "ok");
     } catch (reason) {
+      setDetailRefreshKey(value => value + 1);
       toast(reason instanceof Error ? reason.message : "补跑未派发格失败", "err");
     } finally {
       setRerunBusy(false);
@@ -2477,7 +2477,7 @@ export default function RunsPage() {
                 {rerunBusy ? "提交中…" : "按原输入复跑"}
               </Button>
             )}
-            {selectedRun && !active && undispatchedCells.length > 0 && (
+            {selectedRun && !active && remainingCount > 0 && (
               <Button
                 variant="secondary"
                 size="sm"
@@ -2487,7 +2487,7 @@ export default function RunsPage() {
                 title="只补跑从未派发的格，沿用原输入与原设备"
                 onClick={() => void handleResumeRemaining()}
               >
-                {rerunBusy ? "提交中…" : `继续剩余 ${undispatchedCells.length} 格`}
+                {rerunBusy ? "提交中…" : `继续剩余 ${remainingCount} 格`}
               </Button>
             )}
             {selectedRun && !active && (
@@ -2720,8 +2720,8 @@ export default function RunsPage() {
                   {counts.blocked > 0 && <span>{counts.blocked} 环境阻塞</span>}
                   {counts.interrupted > 0 && <span>{counts.interrupted} 已中断</span>}
                   {counts.cancelled > 0 && <span>{counts.cancelled} 已取消</span>}
-                  {undispatchedCells.length > 0 && (
-                    <span>{undispatchedCells.length} 格未派发</span>
+                  {remainingCount > 0 && (
+                    <span>{remainingCount} 格未派发</span>
                   )}
                   {cleanupErrors.length > 0 && (
                     <button type="button" className="s4-summary-action" onClick={() => openDeviceTiming(cleanupErrors[0].deviceId)}>

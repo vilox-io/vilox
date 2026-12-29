@@ -185,8 +185,7 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     return title;
   }
 
-  function helperCall(node: ts.CallExpression, platform: string | undefined, dynamic: boolean): HelperCall | undefined {
-    const callee = node.expression;
+  function helperCall(callee: ts.Expression, platform: string | undefined, dynamic: boolean): HelperCall | undefined {
     if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return;
     const symbol = ts.isIdentifier(callee) ? callee : callee.expression;
     if (!ts.isIdentifier(symbol)) return;
@@ -197,6 +196,9 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     if (ts.isImportSpecifier(decl) && ts.isIdentifier(callee)) {
       module = literalString(decl.parent.parent.parent.moduleSpecifier);
       name = (decl.propertyName ?? decl.name).text;
+    } else if (ts.isImportClause(decl) && ts.isIdentifier(callee)) {
+      module = literalString(decl.parent.moduleSpecifier);
+      name = "default";
     } else if (ts.isNamespaceImport(decl) && ts.isPropertyAccessExpression(callee)) {
       module = literalString(decl.parent.parent.moduleSpecifier);
       name = callee.name.text;
@@ -207,7 +209,7 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
       return;
     }
     if (module && !module.startsWith(".")) return;
-    return { module, name, platform, dynamic, line: tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1 };
+    return { module, name, platform, dynamic, line: tree.getLineAndCharacterOfPosition(callee.getStart(tree)).line + 1 };
   }
 
   function collectBody(node: ts.Node, result: VisualSites, platform?: string, dynamic = false) {
@@ -216,7 +218,16 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
       collectBody(node.initializer.body, result, propertyName(node.name), dynamic);
       return;
     }
-    if (ts.isFunctionLike(node) && !ts.isCallExpression(node.parent)) dynamic = true;
+    // A conditional check can require a reference that never gets used.
+    // Preserve its identity, but do not block the whole test as missing it.
+    if (ts.isIfStatement(node) || ts.isConditionalExpression(node) || ts.isCaseOrDefaultClause(node)
+        || (ts.isFunctionLike(node) && !ts.isCallExpression(node.parent))) dynamic = true;
+    if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+        || node.operatorToken.kind === ts.SyntaxKind.BarBarToken || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) {
+      collectBody(node.left, result, platform, dynamic);
+      collectBody(node.right, result, platform, true);
+      return;
+    }
     if (ts.isCallExpression(node)) {
       const check = readCheck(node);
       if (check) {
@@ -225,11 +236,22 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
         if (dynamic) check.dynamic = true;
         result.checks.push(check);
       } else {
-        const call = helperCall(node, platform, dynamic);
+        const call = helperCall(node.expression, platform, dynamic);
         if (call) result.calls.push(call);
       }
     }
     ts.forEachChild(node, child => collectBody(child, result, platform, dynamic));
+  }
+
+  function collectCallback(value: ts.Expression | undefined, target: VisualSites, platform?: string, dynamic = false) {
+    if (!value) return;
+    const body = callbackBody(value);
+    if (body) {
+      collectBody(body, target, platform, dynamic);
+      return;
+    }
+    const call = helperCall(value, platform, dynamic);
+    if (call) target.calls.push(call);
   }
 
   function registration(call: ts.CallExpression) {
@@ -240,8 +262,7 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     const method = ts.isPropertyAccessExpression(callee) && importedName(callee.expression, checker) === "test"
       ? callee.name.text : name;
     if (method === "beforeEach" || method === "afterEach") {
-      const body = callbackBody(call.arguments[0]);
-      if (body) collectBody(body, scan.hooks, undefined, true);
+      collectCallback(call.arguments[0], scan.hooks, undefined, true);
       return;
     }
     const direct = name === "test" || each;
@@ -252,16 +273,14 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     if (!direct && !id && !title) return;
     const bodySites = sites();
     if (direct) {
-      const body = callbackBody(call.arguments[2]);
-      if (body) collectBody(body, bodySites);
+      collectCallback(call.arguments[2], bodySites);
     } else if (object) {
       // Local wrappers pass registration literals through to test().
       for (const property of object.properties) {
         if (!ts.isPropertyAssignment(property)) continue;
         const key = propertyName(property.name);
         if (key !== "run" && !PLATFORM_KEYS.has(key)) continue;
-        const body = callbackBody(property.initializer);
-        if (body) collectBody(body, bodySites, key === "run" ? undefined : key);
+        collectCallback(property.initializer, bodySites, key === "run" ? undefined : key);
       }
     }
     if (bodySites.checks.length || bodySites.calls.length) scan.tests.push({ title, id, ...bodySites });
@@ -275,18 +294,25 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
   visitRegistration(tree);
   // Imports can expose dozens of helpers. Only walk those reached through
   // calls from a registered body. Keep the entry call line for source jumps.
-  function inspectHelper(name: ts.Identifier) {
-    const body = callbackBody(name);
+  function inspectHelper(name: string, body: ts.Node | undefined) {
     if (!body) return;
     const helper = sites();
     collectBody(body, helper);
-    if (helper.checks.length || helper.calls.length) scan.helpers.set(name.text, helper);
+    if (helper.checks.length || helper.calls.length) scan.helpers.set(name, helper);
   }
   for (const statement of tree.statements) {
-    if (ts.isFunctionDeclaration(statement) && statement.name) inspectHelper(statement.name);
-    if (ts.isVariableStatement(statement)) {
+    if (ts.isFunctionDeclaration(statement)) {
+      const name = statement.name?.text ?? "default";
+      inspectHelper(name, statement.body);
+      const helper = scan.helpers.get(name);
+      if (helper && statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword)) {
+        scan.helpers.set("default", helper);
+      }
+    } else if (ts.isExportAssignment(statement)) {
+      inspectHelper("default", callbackBody(statement.expression));
+    } else if (ts.isVariableStatement(statement)) {
       for (const decl of statement.declarationList.declarations) {
-        if (ts.isIdentifier(decl.name)) inspectHelper(decl.name);
+        if (ts.isIdentifier(decl.name)) inspectHelper(decl.name.text, callbackBody(decl.name));
       }
     }
   }

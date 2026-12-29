@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "d8151af0857b56ed694d41a03f28fd97539b4023e07706e29b6a925bf1dcbaeb"
+const SchemaHash = "9a749220f0872ac953edbc5c22cfcb091f1580cad7379508add25feae4f042b4"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1010,6 +1010,13 @@ type CaseHistoryVersion struct {
 type CaseHistoryVersions struct {
 	Versions []CaseHistoryVersion `json:"versions"`
 }
+type CaseReferenceChanges struct {
+	PackageID    string   `json:"packageId"`
+	Added        []string `json:"added"`
+	Modified     []string `json:"modified"`
+	MissingLocal []string `json:"missingLocal"`
+	Problem      string   `json:"problem,omitempty,omitzero"`
+}
 type CaseStep struct {
 	Index     int64          `json:"index"`
 	Operation string         `json:"operation"`
@@ -1018,17 +1025,17 @@ type CaseStep struct {
 	Source    string         `json:"source,omitempty,omitzero"`
 }
 type CaseVisualCheck struct {
-	ObligationID    string   `json:"obligationId"`
-	Reference       string   `json:"reference,omitempty,omitzero"`
-	Platform        string   `json:"platform,omitempty,omitzero"`
-	PlatformOnly    bool     `json:"platformOnly,omitempty,omitzero"`
-	RequireExisting bool     `json:"requireExisting,omitempty,omitzero"`
-	Dynamic         bool     `json:"dynamic,omitempty,omitzero"`
-	Line            int64    `json:"line,omitempty,omitzero"`
-	AvailableOn     []string `json:"availableOn,omitempty,omitzero"`
-	Authorable      bool     `json:"authorable,omitempty,omitzero"`
-	Grounding       bool     `json:"grounding,omitempty,omitzero"`
-	InvalidOn       []string `json:"invalidOn,omitempty,omitzero"`
+	ObligationID    string            `json:"obligationId"`
+	Reference       string            `json:"reference,omitempty,omitzero"`
+	Platform        string            `json:"platform,omitempty,omitzero"`
+	PlatformOnly    bool              `json:"platformOnly,omitempty,omitzero"`
+	RequireExisting bool              `json:"requireExisting,omitempty,omitzero"`
+	Dynamic         bool              `json:"dynamic,omitempty,omitzero"`
+	Line            int64             `json:"line,omitempty,omitzero"`
+	Authorable      bool              `json:"authorable,omitempty,omitzero"`
+	Grounding       bool              `json:"grounding,omitempty,omitzero"`
+	InvalidOn       []string          `json:"invalidOn,omitempty,omitzero"`
+	Images          map[string]string `json:"images,omitempty,omitzero"`
 }
 type CatalogEntryDetail struct {
 	SourceID     string           `json:"sourceId"`
@@ -2377,6 +2384,7 @@ type RunDetails struct {
 	AsOf              string             `json:"asOf"`
 	Timings           []DeviceTiming     `json:"timings,omitempty,omitzero"`
 	DeviceStats       []DeviceRunStats   `json:"deviceStats,omitempty,omitzero"`
+	RemainingCells    []RunCellRef       `json:"remainingCells,omitempty,omitzero"`
 }
 type RunDeviceSnapshot struct {
 	DeviceID   string `json:"deviceId"`
@@ -2468,14 +2476,16 @@ type RunRecoveredCell struct {
 	Attempt  int64  `json:"attempt"`
 }
 type RunRerunResolution struct {
-	OriginalFailures     int64              `json:"originalFailures"`
-	RecoveredFailures    int64              `json:"recoveredFailures"`
-	OriginalUnverified   int64              `json:"originalUnverified"`
-	RecoveredUnverified  int64              `json:"recoveredUnverified"`
-	UnresolvedUnverified int64              `json:"unresolvedUnverified"`
-	RemainingUnverified  int64              `json:"remainingUnverified"`
-	RecoveredCells       []RunRecoveredCell `json:"recoveredCells,omitempty,omitzero"`
-	Status               string             `json:"status"`
+	OriginalFailures      int64              `json:"originalFailures"`
+	RecoveredFailures     int64              `json:"recoveredFailures"`
+	OriginalUnverified    int64              `json:"originalUnverified"`
+	RecoveredUnverified   int64              `json:"recoveredUnverified"`
+	UnresolvedUnverified  int64              `json:"unresolvedUnverified"`
+	RemainingUnverified   int64              `json:"remainingUnverified"`
+	RecoveredCells        []RunRecoveredCell `json:"recoveredCells,omitempty,omitzero"`
+	Status                string             `json:"status"`
+	OriginalUndispatched  int64              `json:"originalUndispatched"`
+	RecoveredUndispatched int64              `json:"recoveredUndispatched"`
 }
 type RunResult struct {
 	Running            []RunCell         `json:"running,omitempty,omitzero"`
@@ -2851,133 +2861,134 @@ type MethodInfo struct {
 }
 
 var Methods = map[string]MethodInfo{
-	"workspace.list":         {"view", false, false, "optional", "workspace list", "vilox_workspace", "view", "List workspaces.", "rpc", false},
-	"workspace.create":       {"view", true, false, "optional", "workspace create", "vilox_workspace", "view", "Create a managed workspace by name, or register an existing project by providing its root.", "rpc", false},
-	"workspace.update":       {"view", true, false, "optional", "workspace update", "vilox_workspace", "view", "Update the primary application, one additional application, workspace name or environment.", "rpc", false},
-	"workspace.remove":       {"view", true, false, "optional", "workspace remove", "vilox_workspace", "view", "Remove workspace configuration and live capture. Preserve project files unless deleteFiles is requested for a managed workspace.", "rpc", true},
-	"lab.install":            {"view", true, false, "optional", "lab install", "vilox_workspace", "view", "Install selected Android, iOS and HarmonyOS simulator apps into the managed Lab example workspace, keeping one Lab release version.", "rpc", false},
-	"device.list":            {"device.manage", false, false, "optional", "device list", "vilox_device", "device", "List currently connected devices from adb, hdc, simctl and devicectl.", "rpc", false},
-	"device.discover":        {"device.manage", false, false, "optional", "device discover", "vilox_device", "device", "Discover wireless setup candidates for one platform without connecting, pairing or changing device state.", "rpc", false},
-	"device.prepare":         {"device.manage", true, false, "required", "device prepare", "vilox_device", "device", "Prepare a device for automation; progress arrives on engine.events.", "rpc", false},
-	"device.connect":         {"device.manage", true, false, "optional", "device connect", "vilox_device", "device", "Pair and connect a wireless device.", "rpc", false},
-	"device.rename":          {"device.manage", true, false, "optional", "device rename", "vilox_device", "device", "Rename a device.", "rpc", false},
-	"device.observe":         {"control.manual", false, false, "required", "device observe", "vilox_device", "device", "Capture a screenshot and optionally the interface tree. While a run occupies the device this returns the run's latest validated evidence frame instead of contending for the device's single UI read slot, marked source=run-evidence and stale=true; a frame may carry only pixels or only a tree. When the run has not produced any evidence yet it fails with DEVICE_OBSERVATION_EXECUTING. Live reads (source=live, stale=false) are available whenever no run occupies the device.", "rpc", false},
-	"device.act":             {"control.manual", true, false, "required", "device act", "vilox_device", "device", "Perform one native action on a device.", "rpc", false},
-	"device.screen":          {"control.manual", false, false, "required", "device screen", "vilox_device", "device", "Return the live H.264 or JPEG WebSocket URL for a device.", "rpc", false},
-	"device.logs":            {"control.manual", false, false, "required", "device logs", "vilox_device", "device", "Return the device log SSE URL.", "rpc", false},
-	"app.list":               {"device.manage", false, false, "required", "app list", "vilox_app", "device", "List installed apps on a device.", "rpc", false},
-	"app.install":            {"device.manage", true, false, "required", "app install", "vilox_app", "device", "Install an app package on a device.", "rpc", false},
-	"app.uninstall":          {"device.manage", true, false, "required", "app uninstall", "vilox_app", "device", "Uninstall an app from a device.", "rpc", true},
-	"app.launch":             {"device.manage", true, false, "required", "app launch", "vilox_app", "device", "Launch an app on a device.", "rpc", false},
-	"app.stop":               {"device.manage", true, false, "required", "app stop", "vilox_app", "device", "Stop an app on a device.", "rpc", false},
-	"case.list":              {"view", false, false, "optional", "case list", "vilox_case", "view", "List cases for one application or across all accessible applications.", "rpc", false},
-	"case.read":              {"view", false, false, "required", "case read", "vilox_case", "view", "Read a case source and, for linear cases, its steps.", "rpc", false},
-	"case.history":           {"view", false, false, "required", "case history", "vilox_case", "view", "List a case file's git history or read the file at a commit.", "rpc", false},
-	"case.save":              {"run", true, false, "required", "case save", "vilox_case", "run", "Save source or steps. Set createOnly for a new case or expectedVersion from case.read for an edit.", "rpc", false},
-	"case.delete":            {"run", true, false, "required", "case delete", "vilox_case", "run", "Delete a case file.", "rpc", true},
-	"case.check":             {"view", false, false, "required", "case check", "vilox_case", "view", "Type-check and collect a case file.", "rpc", false},
-	"case.qualify":           {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run a case twice without a model to verify it.", "rpc", false},
-	"case.record.start":      {"control.manual", true, false, "required", "case record start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
-	"case.record.stop":       {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording. Save only new actions from a ready recording unless discard is set.", "rpc", false},
-	"run.preflight":          {"view", false, false, "required", "run preflight", "vilox_run", "view", "Check cases and devices without starting a run. Inspect readiness per cell. Pass a nonempty ready or authoring selection to run.start with the original settings. Authoring requires referenceDeviceId.", "rpc", false},
-	"run.start":              {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices. With requireDevicesIdle, occupied, offline, or unprepared devices reject the request before a run is created or queued.", "rpc", false},
-	"run.list":               {"view", false, false, "optional", "run list", "vilox_run", "view", "List runs for one application or across all accessible applications.", "rpc", false},
-	"run.get":                {"view", false, false, "optional", "run get", "vilox_run", "view", "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.", "rpc", false},
-	"run.cancel":             {"run", true, false, "optional", "run cancel", "vilox_run", "run", "Cancel a run.", "rpc", false},
-	"run.rerun":              {"run", true, false, "optional", "run rerun", "vilox_run", "run", "Reproduce selected cells or all failed, unstable, unverified, interrupted and blocked cells.", "rpc", false},
-	"run.triage":             {"view", false, false, "optional", "run triage", "vilox_run", "view", "Explain one caseId/deviceId attempt with cited steps, bounded network decisions, evidence gaps and the first verifiable difference from a comparable previous pass. Preceding observations alone do not establish causality.", "rpc", false},
-	"run.export":             {"view", false, false, "optional", "run export", "vilox_run", "view", "Export a reproduction zip after the run finishes. A cell selection includes all attempts for the selected cells and reports their combined verdict.", "rpc", false},
-	"run.import":             {"run", true, false, "required", "run import", "vilox_run", "run", "Restore an archived run under a new local run ID without executing the imported case. Use run.rerun explicitly to reproduce it.", "rpc", false},
-	"capture.start":          {"network.manual", true, false, "required", "capture start", "vilox_capture", "network", "Start capture on a device and return its proxy address.", "rpc", false},
-	"capture.stop":           {"network.manual", true, false, "required", "capture stop", "vilox_capture", "network", "Stop capture on a device.", "rpc", false},
-	"capture.flows":          {"network.manual", false, false, "required", "capture flows", "vilox_capture", "network", "List captured flows.", "rpc", false},
-	"capture.clear":          {"network.manual", true, false, "required", "capture clear", "vilox_capture", "network", "Clear live capture flows for one device or the workspace. Requests that were in flight before the clear are discarded when they finish. Run archives are immutable evidence and are not removed. Clearing a device whose traffic is in use by an active run fails.", "rpc", true},
-	"capture.flow":           {"network.manual", false, false, "required", "capture flow", "vilox_capture", "network", "Read one captured flow with decoded bodies from current capture or a run cell.", "rpc", false},
-	"capture.ca":             {"network.manual", false, false, "required", "capture ca", "vilox_capture", "network", "Read or install the capture CA certificate.", "rpc", false},
-	"mock.list":              {"network.manual", false, false, "required", "mock list", "vilox_mock", "network", "List mock rules, scenes and the current scene.", "rpc", false},
-	"mock.save":              {"network.manual", true, false, "required", "mock save", "vilox_mock", "network", "Save a mock rule.", "rpc", false},
-	"mock.delete":            {"network.manual", true, false, "required", "mock delete", "vilox_mock", "network", "Delete a mock rule.", "rpc", true},
-	"mock.select":            {"network.manual", true, false, "required", "mock select", "vilox_mock", "network", "Select a response for a rule in the current scene.", "rpc", false},
-	"mock.scene":             {"network.manual", true, false, "required", "mock scene", "vilox_mock", "network", "Save, activate or delete a mock scene, or pause or resume the active scene by name and sceneId without changing its selections.", "rpc", false},
-	"mock.fromFlow":          {"network.manual", true, false, "required", "mock from-flow", "vilox_mock", "network", "Create a mock rule from a captured flow.", "rpc", false},
-	"env.get":                {"view", false, false, "required", "env get", "vilox_env", "view", "Read the current environment.", "rpc", false},
-	"env.set":                {"network.manual", true, false, "required", "env set", "vilox_env", "network", "Set a plugin environment or workspace upstream CA paths.", "rpc", false},
-	"env.hosts":              {"network.manual", true, false, "required", "env hosts", "vilox_env", "network", "Read or replace capture targets.", "rpc", false},
-	"env.vars.get":           {"view", false, false, "required", "env vars get", "vilox_env", "view", "Read the workspace environment variables state; values are never echoed, only set state and metadata.", "rpc", false},
-	"env.vars.set":           {"view", true, false, "required", "env vars set", "vilox_env", "view", "Write workspace environment variables; merge-updates entries and deletes keys listed in remove.", "rpc", false},
-	"env.vars.resolve":       {"view", false, false, "required", "env vars resolve", "", "", "Resolve full workspace environment variable values for a local same-user CLI spawn. Not exposed as an MCP tool; values never cross a privilege boundary because the operator socket is same-user.", "rpc", false},
-	"context.sources":        {"view", false, false, "required", "context sources", "vilox_context", "view", "List declared protocol, code and knowledge sources.", "rpc", false},
-	"context.search":         {"view", false, false, "required", "context search", "vilox_context", "view", "Search declared sources.", "rpc", false},
-	"context.read":           {"view", false, false, "required", "context read", "vilox_context", "view", "Read a source reference.", "rpc", false},
-	"context.publish":        {"view", true, false, "required", "context publish", "vilox_context", "view", "Publish a knowledge entry.", "rpc", false},
-	"catalog.list":           {"view", false, false, "required", "catalog list", "vilox_catalog", "view", "List catalog entries filtered by source, kind or search text.", "rpc", false},
-	"catalog.sources":        {"view", false, false, "required", "catalog sources", "vilox_catalog", "view", "List configured catalog sources with reachability, revision, and publish capability.", "rpc", false},
-	"catalog.source.add":     {"view", true, false, "required", "catalog source add", "vilox_catalog", "view", "Add a Git catalog source, or replace the configuration of an existing source with the same id. The catalog refreshes immediately.", "rpc", false},
-	"catalog.source.remove":  {"view", true, false, "required", "catalog source remove", "vilox_catalog", "view", "Remove a configured catalog source. Entries already installed into workspaces are not affected.", "rpc", false},
-	"catalog.caseSource.get": {"view", false, false, "required", "catalog case-source get", "vilox_catalog", "view", "Read the default case publishing destination for this application.", "rpc", false},
-	"catalog.caseSource.set": {"view", true, false, "required", "catalog case-source set", "vilox_catalog", "view", "Set the default case publishing destination for this application. Discovery and installation include all configured sources.", "rpc", false},
-	"catalog.get":            {"view", false, false, "required", "catalog get", "vilox_catalog", "view", "Read the current catalog entry, optionally checking its revision.", "rpc", false},
-	"catalog.plan":           {"view", false, false, "required", "catalog plan", "vilox_catalog", "view", "Plan catalog changes with exact revisions, conflicts and missing permissions. Submit one publish item separately with empty bindings and review the returned publishPreview.", "rpc", false},
-	"catalog.apply":          {"view", true, false, "required", "catalog apply", "vilox_catalog", "view", "Apply the complete reviewed plan in its workspace. Re-plan on publish drift. A partial publishResult identifies remote writes already made and the failed step. Inspect the branch before further action.", "rpc", false},
-	"catalog.check":          {"view", false, false, "required", "catalog check", "vilox_catalog", "view", "Refresh catalog sources. With a workspace, compare installed entries and report current, update, unreadable or removed with a reason.", "rpc", false},
-	"plugin.list":            {"view", false, false, "required", "plugin list", "vilox_plugin", "view", "List installed plugins and declared capabilities.", "rpc", false},
-	"plugin.install":         {"view", true, false, "required", "plugin install", "vilox_plugin", "view", "Install a plugin from a local package path.", "rpc", false},
-	"plugin.remove":          {"view", true, false, "required", "plugin remove", "vilox_plugin", "view", "Remove a plugin.", "rpc", false},
-	"plugin.enable":          {"view", true, false, "required", "plugin enable", "vilox_plugin", "view", "Enable or disable a plugin.", "rpc", false},
-	"plugin.invoke":          {"view", true, false, "required", "plugin invoke", "vilox_plugin", "view", "Invoke a plugin action declared in the actions contract; backs the vilox <platform> CLI projection.", "rpc", false},
-	"plugin.account.list":    {"engine.manage", false, false, "required", "plugin account list", "", "", "List local accounts and workspace bindings using the plugin version selected in this workspace.", "rpc", false},
-	"plugin.account.save":    {"engine.manage", true, false, "required", "plugin account save", "", "", "Create or edit a named plugin account. Empty values remove individual keys.", "rpc", false},
-	"plugin.account.bind":    {"engine.manage", true, false, "required", "plugin account bind", "", "", "Bind a named plugin account to this workspace. An empty account ID restores its private configuration.", "rpc", false},
-	"plugin.account.remove":  {"engine.manage", true, false, "required", "plugin account remove", "", "", "Remove an unused local plugin account.", "rpc", false},
-	"plugin.settings.get":    {"view", false, false, "required", "plugin settings get", "vilox_plugin", "view", "Read declared plugin settings in this workspace. Secrets return presence only.", "rpc", false},
-	"plugin.settings.set":    {"view", true, false, "required", "plugin settings set", "vilox_plugin", "view", "Update declared plugin settings in this workspace. Empty strings clear keys.", "rpc", false},
-	"task.plan":              {"run", true, false, "required", "task plan", "vilox_task", "run", "Draft a task plan from text, issue or MR input.", "caller", false},
-	"task.start":             {"run", true, false, "required", "task start", "vilox_task", "run", "Start a planned task.", "caller", false},
-	"task.get":               {"view", false, false, "required", "task get", "vilox_task", "view", "Read a task.", "rpc", false},
-	"task.list":              {"view", false, false, "required", "task list", "vilox_task", "view", "List tasks.", "rpc", false},
-	"agent.create":           {"run", true, false, "required", "agent create", "vilox_agent", "run", "Create and advance a Vilox task-loop session for mobile testing and device operation.", "caller", false},
-	"agent.draft":            {"view", false, false, "required", "agent draft", "vilox_agent", "view", "Preview TypeScript from recorded actions and explicit author checks, including auditable provenance, without writing or executing a case. Visual checks emit context.agent.check for model review; previews stay verified=false.", "rpc", false},
-	"agent.evidence":         {"control.manual", false, false, "required", "agent evidence", "vilox_agent", "device", "Read a screenshot, tree or DOM snapshot recorded by this session in its workspace.", "rpc", false},
-	"agent.get":              {"view", false, false, "optional", "agent get", "vilox_agent", "view", "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.", "rpc", false},
-	"agent.list":             {"view", false, false, "optional", "agent list", "vilox_agent", "view", "List conversations for one application or across all accessible applications.", "rpc", false},
-	"agent.demonstrate":      {"run", true, false, "optional", "agent demonstrate", "vilox_agent", "run", "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.", "caller", false},
-	"agent.localInput":       {"run", true, false, "optional", "", "", "", "Only for a paused live session; enters protected input locally, records a value-free action fact, observes readback and resumes the loop.", "caller", false},
-	"agent.update":           {"run", true, false, "optional", "agent update", "vilox_agent", "run", "Rename or archive a workspace conversation.", "rpc", false},
-	"agent.history":          {"view", false, false, "optional", "agent history", "vilox_agent", "view", "Search conversation titles, messages and operation summaries for one application or across all accessible applications.", "rpc", false},
-	"agent.message":          {"run", true, false, "optional", "agent message", "vilox_agent", "run", "Append a user message to a task-loop session and advance it.", "caller", false},
-	"agent.step":             {"run", true, false, "optional", "agent step", "vilox_agent", "run", "Advance a non-terminal task-loop session once.", "caller", false},
-	"agent.approve":          {"run", true, true, "optional", "agent approve", "", "", "Approve or deny a pending high-risk task-loop operation from the local operator channel. Not exposed to MCP.", "caller", false},
-	"agent.cancel":           {"run", true, false, "optional", "agent cancel", "vilox_agent", "run", "Cancel a non-terminal Vilox task-loop session.", "rpc", false},
-	"model.get":              {"view", false, false, "required", "model get", "vilox_model", "view", "Read model connections and role assignments for the current workspace.", "rpc", false},
-	"model.probe":            {"view", true, false, "required", "model probe", "vilox_model", "view", "Probe one existing workspace model connection with public synthetic samples. Reports verified, unverified, or unavailable for generate, decide, and vision, including structured JSON, image input, visual text reading, and region grounding. Uses the shared gateway request path and records model.call usage; never edits bindings or settings.", "caller", false},
-	"model.set":              {"view", true, false, "required", "model set", "vilox_model", "view", "Pass expectedRevision from model.get to edit, create, bind or remove connections. Flat edits target the generate connection by default. Send only changed fields. Changing provider or baseUrl clears credentials unless you explicitly supply apiKey or apiKeyEnv for that destination.", "rpc", false},
-	"engine.storageStatus":   {"view", false, false, "optional", "engine storage-status", "vilox_engine", "view", "Read the Engine-local run artifact retention settings, current disk usage, and latest cleanup result.", "rpc", false},
-	"engine.storageSet":      {"view", true, false, "optional", "engine storage-set", "vilox_engine", "view", "Update the Engine-local run artifact retention policy. Omitted fields keep their current values; defaults are 7 days and 10 GiB.", "rpc", false},
-	"engine.storageCleanup":  {"view", true, false, "optional", "engine storage-cleanup", "vilox_engine", "view", "Run retention cleanup now: delete finished run directories exceeding the age or capacity policy and return the refreshed storage state.", "rpc", true},
-	"engine.status":          {"view", false, false, "optional", "engine status", "vilox_engine", "view", "Read Engine status.", "rpc", false},
-	"engine.stop":            {"view", true, false, "optional", "engine stop", "vilox_engine", "view", "Stop the Engine and cancel active runs. To let them finish, wait for a terminal run.get status first. The drain option waits for in-flight requests.", "rpc", false},
-	"engine.update":          {"view", true, false, "optional", "engine update", "vilox_engine", "view", "Ask the running Engine to re-evaluate the payload selected by active.json for handover. The vilox update CLI downloads, verifies, stages and publishes releases before sending this request.", "rpc", false},
-	"engine.updateStatus":    {"view", false, false, "optional", "engine update-status", "vilox_engine", "view", "Read the self-update state machine, including a ready update waiting for sessions to finish.", "rpc", false},
-	"service.install":        {"view", true, false, "optional", "service install", "", "", "Install the launchd login-resident Engine service.", "rpc", false},
-	"service.uninstall":      {"view", true, false, "optional", "service uninstall", "", "", "Remove the launchd service; the Engine stops and no longer starts at login.", "rpc", true},
-	"service.status":         {"view", false, false, "optional", "service status", "", "", "Read the launchd service install and running state.", "rpc", false},
-	"engine.events":          {"view", false, false, "optional", "engine events", "", "", "Subscribe to Engine events over SSE. This is a CLI/SSE streaming operation, not a unary RPC method.", "stream", false},
-	"attempt.op":             {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
-	"workspace.preview":      {"view", false, false, "optional", "workspace preview", "vilox_workspace", "view", "Inspect workspace ownership, contents and activity before removal.", "rpc", false},
-	"workspace.export":       {"view", true, false, "optional", "workspace export", "vilox_workspace", "view", "Export portable workspace settings, cases and mocks to a local archive.", "rpc", false},
-	"workspace.import":       {"view", true, false, "optional", "workspace import", "vilox_workspace", "view", "Import into a new managed workspace. Bind each package in missingCaseBindings locally before running it.", "rpc", false},
-	"device.groups":          {"device.manage", true, false, "optional", "device groups", "vilox_device", "device", "List, save or remove named selections of device IDs.", "rpc", false},
-	"run.manage":             {"run", true, false, "required", "run manage", "vilox_run", "run", "Inspect run storage, pin runs against cleanup, unpin or remove finished runs.", "rpc", true},
-	"workspace.setDataScope": {"control.manual", true, true, "required", "workspace set-data-scope", "", "", "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.", "rpc", false},
-	"workspace.reveal":       {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
-	"run.diagnose":           {"view", false, false, "optional", "run diagnose", "vilox_run", "view", "Compare frozen case inputs with the workspace and group unresolved matrix cells by observed failure signals. The first member is representative. Use run.triage for its evidence. Groups do not establish common causes.", "rpc", false},
-	"run.impact":             {"view", false, false, "required", "run impact", "vilox_run", "view", "Collect current registrations with the archived project and preview affected cells. Submit the returned cases, deviceIds, nonempty cells, project, scene and application settings together to preflight and start.", "rpc", false},
-	"run.quality":            {"view", false, false, "required", "run quality", "vilox_run", "view", "Review recent version trends and case assets in a workspace. Build and commit are declared values. Unknown versions stay separate. Incomplete evidence is a separate count. Use run.get or run.impact on a representative run.", "rpc", false},
-	"catalog.source.preview": {"view", false, false, "required", "catalog source preview", "vilox_catalog", "view", "Fetch the proposed Git source into the local catalog cache and inspect its revision, valid entries and problems without saving configuration or installing packages.", "rpc", false},
-	"run.review":             {"run", true, false, "required", "run review", "vilox_run", "run", "Ask the configured vision model to judge one archived step against an explicit expectation, optionally comparing a reference step in this workspace. A new assessment leaves the original verdict intact and never operates a device.", "caller", false},
-	"case.reference":         {"run", true, false, "required", "case reference", "vilox_case", "run", "Explicitly update the owning case package reference from a completed visual step. Does not publish to a remote repository.", "rpc", false},
-	"run.reviews":            {"view", false, false, "required", "run reviews", "vilox_run", "view", "List independent visual reviews recorded for this exact archived step. Original run status is separate.", "rpc", false},
-	"run.pause":              {"run", true, false, "optional", "run pause", "vilox_run", "run", "Stop dispatch at the next case boundary on each device. Running attempts finish and release their devices.", "rpc", false},
-	"run.resume":             {"run", true, false, "optional", "run resume", "vilox_run", "run", "Continue a paused run from its remaining cells with the frozen inputs and original devices.", "rpc", false},
-	"catalog.publishStatus":  {"view", false, false, "required", "catalog publish-status", "vilox_catalog", "view", "Read a GitLab publish receipt against a configured workspace source. Supply exactly one commit SHA or merge request IID. This never submits or retries a publication.", "rpc", false},
+	"workspace.list":           {"view", false, false, "optional", "workspace list", "vilox_workspace", "view", "List workspaces.", "rpc", false},
+	"workspace.create":         {"view", true, false, "optional", "workspace create", "vilox_workspace", "view", "Create a managed workspace by name, or register an existing project by providing its root.", "rpc", false},
+	"workspace.update":         {"view", true, false, "optional", "workspace update", "vilox_workspace", "view", "Update the primary application, one additional application, workspace name or environment.", "rpc", false},
+	"workspace.remove":         {"view", true, false, "optional", "workspace remove", "vilox_workspace", "view", "Remove workspace configuration and live capture. Preserve project files unless deleteFiles is requested for a managed workspace.", "rpc", true},
+	"lab.install":              {"view", true, false, "optional", "lab install", "vilox_workspace", "view", "Install selected Android, iOS and HarmonyOS simulator apps into the managed Lab example workspace, keeping one Lab release version.", "rpc", false},
+	"device.list":              {"device.manage", false, false, "optional", "device list", "vilox_device", "device", "List currently connected devices from adb, hdc, simctl and devicectl.", "rpc", false},
+	"device.discover":          {"device.manage", false, false, "optional", "device discover", "vilox_device", "device", "Discover wireless setup candidates for one platform without connecting, pairing or changing device state.", "rpc", false},
+	"device.prepare":           {"device.manage", true, false, "required", "device prepare", "vilox_device", "device", "Prepare a device for automation; progress arrives on engine.events.", "rpc", false},
+	"device.connect":           {"device.manage", true, false, "optional", "device connect", "vilox_device", "device", "Pair and connect a wireless device.", "rpc", false},
+	"device.rename":            {"device.manage", true, false, "optional", "device rename", "vilox_device", "device", "Rename a device.", "rpc", false},
+	"device.observe":           {"control.manual", false, false, "required", "device observe", "vilox_device", "device", "Capture a screenshot and optionally the interface tree. While a run occupies the device this returns the run's latest validated evidence frame instead of contending for the device's single UI read slot, marked source=run-evidence and stale=true; a frame may carry only pixels or only a tree. When the run has not produced any evidence yet it fails with DEVICE_OBSERVATION_EXECUTING. Live reads (source=live, stale=false) are available whenever no run occupies the device.", "rpc", false},
+	"device.act":               {"control.manual", true, false, "required", "device act", "vilox_device", "device", "Perform one native action on a device.", "rpc", false},
+	"device.screen":            {"control.manual", false, false, "required", "device screen", "vilox_device", "device", "Return the live H.264 or JPEG WebSocket URL for a device.", "rpc", false},
+	"device.logs":              {"control.manual", false, false, "required", "device logs", "vilox_device", "device", "Return the device log SSE URL.", "rpc", false},
+	"app.list":                 {"device.manage", false, false, "required", "app list", "vilox_app", "device", "List installed apps on a device.", "rpc", false},
+	"app.install":              {"device.manage", true, false, "required", "app install", "vilox_app", "device", "Install an app package on a device.", "rpc", false},
+	"app.uninstall":            {"device.manage", true, false, "required", "app uninstall", "vilox_app", "device", "Uninstall an app from a device.", "rpc", true},
+	"app.launch":               {"device.manage", true, false, "required", "app launch", "vilox_app", "device", "Launch an app on a device.", "rpc", false},
+	"app.stop":                 {"device.manage", true, false, "required", "app stop", "vilox_app", "device", "Stop an app on a device.", "rpc", false},
+	"case.list":                {"view", false, false, "optional", "case list", "vilox_case", "view", "Find case files or collect registered tests. Narrow by path or application, then search and page by offset and limit.", "rpc", false},
+	"case.read":                {"view", false, false, "required", "case read", "vilox_case", "view", "Read a case source and, for linear cases, its steps.", "rpc", false},
+	"case.history":             {"view", false, false, "required", "case history", "vilox_case", "view", "List a case file's git history or read the file at a commit.", "rpc", false},
+	"case.save":                {"run", true, false, "required", "case save", "vilox_case", "run", "Save source or steps. Set createOnly for a new case or expectedVersion from case.read for an edit.", "rpc", false},
+	"case.delete":              {"run", true, false, "required", "case delete", "vilox_case", "run", "Delete a case file.", "rpc", true},
+	"case.check":               {"view", false, false, "required", "case check", "vilox_case", "view", "Type-check and collect a case file.", "rpc", false},
+	"case.qualify":             {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run a case twice without a model to verify it.", "rpc", false},
+	"case.record.start":        {"control.manual", true, false, "required", "case record start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
+	"case.record.stop":         {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording. Save only new actions from a ready recording unless discard is set.", "rpc", false},
+	"run.preflight":            {"view", false, false, "required", "run preflight", "vilox_run", "view", "Check cases and devices without starting a run. Inspect readiness per cell. Pass a nonempty ready or authoring selection to run.start with the original settings. Authoring requires referenceDeviceId.", "rpc", false},
+	"run.start":                {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices. With requireDevicesIdle, occupied, offline, or unprepared devices reject the request before a run is created or queued.", "rpc", false},
+	"run.list":                 {"view", false, false, "optional", "run list", "vilox_run", "view", "List runs for one application or across all accessible applications.", "rpc", false},
+	"run.get":                  {"view", false, false, "optional", "run get", "vilox_run", "view", "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.", "rpc", false},
+	"run.cancel":               {"run", true, false, "optional", "run cancel", "vilox_run", "run", "Cancel a run.", "rpc", false},
+	"run.rerun":                {"run", true, false, "optional", "run rerun", "vilox_run", "run", "Rerun selected or failed cells. Set remainingOnly to continue never-dispatched cells using the original inputs and devices.", "rpc", false},
+	"run.triage":               {"view", false, false, "optional", "run triage", "vilox_run", "view", "Explain one caseId/deviceId attempt with cited steps, bounded network decisions, evidence gaps and the first verifiable difference from a comparable previous pass. Preceding observations alone do not establish causality.", "rpc", false},
+	"run.export":               {"view", false, false, "optional", "run export", "vilox_run", "view", "Export a reproduction zip after the run finishes. A cell selection includes all attempts for the selected cells and reports their combined verdict.", "rpc", false},
+	"run.import":               {"run", true, false, "required", "run import", "vilox_run", "run", "Restore an archived run under a new local run ID without executing the imported case. Use run.rerun explicitly to reproduce it.", "rpc", false},
+	"capture.start":            {"network.manual", true, false, "required", "capture start", "vilox_capture", "network", "Start capture on a device and return its proxy address.", "rpc", false},
+	"capture.stop":             {"network.manual", true, false, "required", "capture stop", "vilox_capture", "network", "Stop capture on a device.", "rpc", false},
+	"capture.flows":            {"network.manual", false, false, "required", "capture flows", "vilox_capture", "network", "List captured flows.", "rpc", false},
+	"capture.clear":            {"network.manual", true, false, "required", "capture clear", "vilox_capture", "network", "Clear live capture flows for one device or the workspace. Requests that were in flight before the clear are discarded when they finish. Run archives are immutable evidence and are not removed. Clearing a device whose traffic is in use by an active run fails.", "rpc", true},
+	"capture.flow":             {"network.manual", false, false, "required", "capture flow", "vilox_capture", "network", "Read one captured flow with decoded bodies from current capture or a run cell.", "rpc", false},
+	"capture.ca":               {"network.manual", false, false, "required", "capture ca", "vilox_capture", "network", "Read or install the capture CA certificate.", "rpc", false},
+	"mock.list":                {"network.manual", false, false, "required", "mock list", "vilox_mock", "network", "List mock rules, scenes and the current scene.", "rpc", false},
+	"mock.save":                {"network.manual", true, false, "required", "mock save", "vilox_mock", "network", "Save a mock rule.", "rpc", false},
+	"mock.delete":              {"network.manual", true, false, "required", "mock delete", "vilox_mock", "network", "Delete a mock rule.", "rpc", true},
+	"mock.select":              {"network.manual", true, false, "required", "mock select", "vilox_mock", "network", "Select a response for a rule in the current scene.", "rpc", false},
+	"mock.scene":               {"network.manual", true, false, "required", "mock scene", "vilox_mock", "network", "Save, activate or delete a mock scene, or pause or resume the active scene by name and sceneId without changing its selections.", "rpc", false},
+	"mock.fromFlow":            {"network.manual", true, false, "required", "mock from-flow", "vilox_mock", "network", "Create a mock rule from a captured flow.", "rpc", false},
+	"env.get":                  {"view", false, false, "required", "env get", "vilox_env", "view", "Read the current environment.", "rpc", false},
+	"env.set":                  {"network.manual", true, false, "required", "env set", "vilox_env", "network", "Set a plugin environment or workspace upstream CA paths.", "rpc", false},
+	"env.hosts":                {"network.manual", true, false, "required", "env hosts", "vilox_env", "network", "Read or replace capture targets.", "rpc", false},
+	"env.vars.get":             {"view", false, false, "required", "env vars get", "vilox_env", "view", "Read the workspace environment variables state; values are never echoed, only set state and metadata.", "rpc", false},
+	"env.vars.set":             {"view", true, false, "required", "env vars set", "vilox_env", "view", "Write workspace environment variables; merge-updates entries and deletes keys listed in remove.", "rpc", false},
+	"env.vars.resolve":         {"view", false, false, "required", "env vars resolve", "", "", "Resolve full workspace environment variable values for a local same-user CLI spawn. Not exposed as an MCP tool; values never cross a privilege boundary because the operator socket is same-user.", "rpc", false},
+	"context.sources":          {"view", false, false, "required", "context sources", "vilox_context", "view", "List declared protocol, code and knowledge sources.", "rpc", false},
+	"context.search":           {"view", false, false, "required", "context search", "vilox_context", "view", "Search declared sources.", "rpc", false},
+	"context.read":             {"view", false, false, "required", "context read", "vilox_context", "view", "Read a source reference.", "rpc", false},
+	"context.publish":          {"view", true, false, "required", "context publish", "vilox_context", "view", "Publish a knowledge entry.", "rpc", false},
+	"catalog.list":             {"view", false, false, "required", "catalog list", "vilox_catalog", "view", "List catalog entries filtered by source, kind or search text.", "rpc", false},
+	"catalog.sources":          {"view", false, false, "required", "catalog sources", "vilox_catalog", "view", "List configured catalog sources with reachability, revision, and publish capability.", "rpc", false},
+	"catalog.source.add":       {"view", true, false, "required", "catalog source add", "vilox_catalog", "view", "Add a Git catalog source, or replace the configuration of an existing source with the same id. The catalog refreshes immediately.", "rpc", false},
+	"catalog.source.remove":    {"view", true, false, "required", "catalog source remove", "vilox_catalog", "view", "Remove a configured catalog source. Entries already installed into workspaces are not affected.", "rpc", false},
+	"catalog.caseSource.get":   {"view", false, false, "required", "catalog case-source get", "vilox_catalog", "view", "Read the default case publishing destination for this application.", "rpc", false},
+	"catalog.caseSource.set":   {"view", true, false, "required", "catalog case-source set", "vilox_catalog", "view", "Set the default case publishing destination for this application. Discovery and installation include all configured sources.", "rpc", false},
+	"catalog.get":              {"view", false, false, "required", "catalog get", "vilox_catalog", "view", "Read the current catalog entry, optionally checking its revision.", "rpc", false},
+	"catalog.plan":             {"view", false, false, "required", "catalog plan", "vilox_catalog", "view", "Plan catalog changes with exact revisions, conflicts and missing permissions. Submit one publish item separately with empty bindings and review the returned publishPreview.", "rpc", false},
+	"catalog.apply":            {"view", true, false, "required", "catalog apply", "vilox_catalog", "view", "Apply the complete reviewed plan in its workspace. Re-plan on publish drift. A partial publishResult identifies remote writes already made and the failed step. Inspect the branch before further action.", "rpc", false},
+	"catalog.check":            {"view", false, false, "required", "catalog check", "vilox_catalog", "view", "Refresh catalog sources. With a workspace, compare installed entries and report current, update, unreadable or removed with a reason.", "rpc", false},
+	"plugin.list":              {"view", false, false, "required", "plugin list", "vilox_plugin", "view", "List installed plugins and declared capabilities.", "rpc", false},
+	"plugin.install":           {"view", true, false, "required", "plugin install", "vilox_plugin", "view", "Install a plugin from a local package path.", "rpc", false},
+	"plugin.remove":            {"view", true, false, "required", "plugin remove", "vilox_plugin", "view", "Remove a plugin.", "rpc", false},
+	"plugin.enable":            {"view", true, false, "required", "plugin enable", "vilox_plugin", "view", "Enable or disable a plugin.", "rpc", false},
+	"plugin.invoke":            {"view", true, false, "required", "plugin invoke", "vilox_plugin", "view", "Invoke a plugin action declared in the actions contract; backs the vilox <platform> CLI projection.", "rpc", false},
+	"plugin.account.list":      {"engine.manage", false, false, "required", "plugin account list", "", "", "List local accounts and workspace bindings using the plugin version selected in this workspace.", "rpc", false},
+	"plugin.account.save":      {"engine.manage", true, false, "required", "plugin account save", "", "", "Create or edit a named plugin account. Empty values remove individual keys.", "rpc", false},
+	"plugin.account.bind":      {"engine.manage", true, false, "required", "plugin account bind", "", "", "Bind a named plugin account to this workspace. An empty account ID restores its private configuration.", "rpc", false},
+	"plugin.account.remove":    {"engine.manage", true, false, "required", "plugin account remove", "", "", "Remove an unused local plugin account.", "rpc", false},
+	"plugin.settings.get":      {"view", false, false, "required", "plugin settings get", "vilox_plugin", "view", "Read declared plugin settings in this workspace. Secrets return presence only.", "rpc", false},
+	"plugin.settings.set":      {"view", true, false, "required", "plugin settings set", "vilox_plugin", "view", "Update declared plugin settings in this workspace. Empty strings clear keys.", "rpc", false},
+	"task.plan":                {"run", true, false, "required", "task plan", "vilox_task", "run", "Draft a task plan from text, issue or MR input.", "caller", false},
+	"task.start":               {"run", true, false, "required", "task start", "vilox_task", "run", "Start a planned task.", "caller", false},
+	"task.get":                 {"view", false, false, "required", "task get", "vilox_task", "view", "Read a task.", "rpc", false},
+	"task.list":                {"view", false, false, "required", "task list", "vilox_task", "view", "List tasks.", "rpc", false},
+	"agent.create":             {"run", true, false, "required", "agent create", "vilox_agent", "run", "Create and advance a Vilox task-loop session for mobile testing and device operation.", "caller", false},
+	"agent.draft":              {"view", false, false, "required", "agent draft", "vilox_agent", "view", "Preview TypeScript from recorded actions and explicit author checks, including auditable provenance, without writing or executing a case. Visual checks emit context.agent.check for model review; previews stay verified=false.", "rpc", false},
+	"agent.evidence":           {"control.manual", false, false, "required", "agent evidence", "vilox_agent", "device", "Read a screenshot, tree or DOM snapshot recorded by this session in its workspace.", "rpc", false},
+	"agent.get":                {"view", false, false, "optional", "agent get", "vilox_agent", "view", "Read one Vilox task-loop session, including messages, tool calls, evidence references and pending approvals.", "rpc", false},
+	"agent.list":               {"view", false, false, "optional", "agent list", "vilox_agent", "view", "List conversations for one application or across all accessible applications.", "rpc", false},
+	"agent.demonstrate":        {"run", true, false, "optional", "agent demonstrate", "vilox_agent", "run", "Demonstrate one explicitly selected action on a paused session, observe the resulting screen and resume exploration.", "caller", false},
+	"agent.localInput":         {"run", true, false, "optional", "", "", "", "Only for a paused live session; enters protected input locally, records a value-free action fact, observes readback and resumes the loop.", "caller", false},
+	"agent.update":             {"run", true, false, "optional", "agent update", "vilox_agent", "run", "Rename or archive a workspace conversation.", "rpc", false},
+	"agent.history":            {"view", false, false, "optional", "agent history", "vilox_agent", "view", "Search conversation titles, messages and operation summaries for one application or across all accessible applications.", "rpc", false},
+	"agent.message":            {"run", true, false, "optional", "agent message", "vilox_agent", "run", "Append a user message to a task-loop session and advance it.", "caller", false},
+	"agent.step":               {"run", true, false, "optional", "agent step", "vilox_agent", "run", "Advance a non-terminal task-loop session once.", "caller", false},
+	"agent.approve":            {"run", true, true, "optional", "agent approve", "", "", "Approve or deny a pending high-risk task-loop operation from the local operator channel. Not exposed to MCP.", "caller", false},
+	"agent.cancel":             {"run", true, false, "optional", "agent cancel", "vilox_agent", "run", "Cancel a non-terminal Vilox task-loop session.", "rpc", false},
+	"model.get":                {"view", false, false, "required", "model get", "vilox_model", "view", "Read model connections and role assignments for the current workspace.", "rpc", false},
+	"model.probe":              {"view", true, false, "required", "model probe", "vilox_model", "view", "Probe one existing workspace model connection with public synthetic samples. Reports verified, unverified, or unavailable for generate, decide, and vision, including structured JSON, image input, visual text reading, and region grounding. Uses the shared gateway request path and records model.call usage; never edits bindings or settings.", "caller", false},
+	"model.set":                {"view", true, false, "required", "model set", "vilox_model", "view", "Pass expectedRevision from model.get to edit, create, bind or remove connections. Flat edits target the generate connection by default. Send only changed fields. Changing provider or baseUrl clears credentials unless you explicitly supply apiKey or apiKeyEnv for that destination.", "rpc", false},
+	"engine.storageStatus":     {"view", false, false, "optional", "engine storage-status", "vilox_engine", "view", "Read the Engine-local run artifact retention settings, current disk usage, and latest cleanup result.", "rpc", false},
+	"engine.storageSet":        {"view", true, false, "optional", "engine storage-set", "vilox_engine", "view", "Update the Engine-local run artifact retention policy. Omitted fields keep their current values; defaults are 7 days and 10 GiB.", "rpc", false},
+	"engine.storageCleanup":    {"view", true, false, "optional", "engine storage-cleanup", "vilox_engine", "view", "Run retention cleanup now: delete finished run directories exceeding the age or capacity policy and return the refreshed storage state.", "rpc", true},
+	"engine.status":            {"view", false, false, "optional", "engine status", "vilox_engine", "view", "Read Engine status.", "rpc", false},
+	"engine.stop":              {"view", true, false, "optional", "engine stop", "vilox_engine", "view", "Stop the Engine and cancel active runs. To let them finish, wait for a terminal run.get status first. The drain option waits for in-flight requests.", "rpc", false},
+	"engine.update":            {"view", true, false, "optional", "engine update", "vilox_engine", "view", "Ask the running Engine to re-evaluate the payload selected by active.json for handover. The vilox update CLI downloads, verifies, stages and publishes releases before sending this request.", "rpc", false},
+	"engine.updateStatus":      {"view", false, false, "optional", "engine update-status", "vilox_engine", "view", "Read the self-update state machine, including a ready update waiting for sessions to finish.", "rpc", false},
+	"service.install":          {"view", true, false, "optional", "service install", "", "", "Install the launchd login-resident Engine service.", "rpc", false},
+	"service.uninstall":        {"view", true, false, "optional", "service uninstall", "", "", "Remove the launchd service; the Engine stops and no longer starts at login.", "rpc", true},
+	"service.status":           {"view", false, false, "optional", "service status", "", "", "Read the launchd service install and running state.", "rpc", false},
+	"engine.events":            {"view", false, false, "optional", "engine events", "", "", "Subscribe to Engine events over SSE. This is a CLI/SSE streaming operation, not a unary RPC method.", "stream", false},
+	"attempt.op":               {"attempt", false, false, "required", "", "", "", "attempt.op through the authoritative Vilox Engine.", "caller", false},
+	"workspace.preview":        {"view", false, false, "optional", "workspace preview", "vilox_workspace", "view", "Inspect workspace ownership, contents and activity before removal.", "rpc", false},
+	"workspace.export":         {"view", true, false, "optional", "workspace export", "vilox_workspace", "view", "Export portable workspace settings, cases and mocks to a local archive.", "rpc", false},
+	"workspace.import":         {"view", true, false, "optional", "workspace import", "vilox_workspace", "view", "Import into a new managed workspace. Bind each package in missingCaseBindings locally before running it.", "rpc", false},
+	"device.groups":            {"device.manage", true, false, "optional", "device groups", "vilox_device", "device", "List, save or remove named selections of device IDs.", "rpc", false},
+	"run.manage":               {"run", true, false, "required", "run manage", "vilox_run", "run", "Inspect run storage, pin runs against cleanup, unpin or remove finished runs.", "rpc", true},
+	"workspace.setDataScope":   {"control.manual", true, true, "required", "workspace set-data-scope", "", "", "Declare which applications in this workspace contain only resettable test data, so agent-driven input inside the declared scope can run without per-action approval. The declaration is a local operator decision: it is never exported, imported or installed from a directory, and any change to package mappings, backend origins or the network environment voids it until redeclared.", "rpc", false},
+	"workspace.reveal":         {"view", true, false, "optional", "workspace reveal", "vilox_workspace", "view", "Open the registered workspace directory in Finder on the Engine Mac.", "rpc", false},
+	"run.diagnose":             {"view", false, false, "optional", "run diagnose", "vilox_run", "view", "Compare frozen case inputs with the workspace and group unresolved matrix cells by observed failure signals. The first member is representative. Use run.triage for its evidence. Groups do not establish common causes.", "rpc", false},
+	"run.impact":               {"view", false, false, "required", "run impact", "vilox_run", "view", "Collect current registrations with the archived project and preview affected cells. Submit the returned cases, deviceIds, nonempty cells, project, scene and application settings together to preflight and start.", "rpc", false},
+	"run.quality":              {"view", false, false, "required", "run quality", "vilox_run", "view", "Review recent version trends and case assets in a workspace. Build and commit are declared values. Unknown versions stay separate. Incomplete evidence is a separate count. Use run.get or run.impact on a representative run.", "rpc", false},
+	"catalog.source.preview":   {"view", false, false, "required", "catalog source preview", "vilox_catalog", "view", "Fetch the proposed Git source into the local catalog cache and inspect its revision, valid entries and problems without saving configuration or installing packages.", "rpc", false},
+	"run.review":               {"run", true, false, "required", "run review", "vilox_run", "run", "Ask the configured vision model to judge one archived step against an explicit expectation, optionally comparing a reference step in this workspace. A new assessment leaves the original verdict intact and never operates a device.", "caller", false},
+	"case.reference":           {"run", true, false, "required", "case reference", "vilox_case", "run", "Explicitly update the owning case package reference from a completed visual step. Does not publish to a remote repository.", "rpc", false},
+	"run.reviews":              {"view", false, false, "required", "run reviews", "vilox_run", "view", "List independent visual reviews recorded for this exact archived step. Original run status is separate.", "rpc", false},
+	"run.pause":                {"run", true, false, "optional", "run pause", "vilox_run", "run", "Stop dispatch at the next case boundary on each device. Running attempts finish and release their devices.", "rpc", false},
+	"run.resume":               {"run", true, false, "optional", "run resume", "vilox_run", "run", "Continue a paused run from its remaining cells with the frozen inputs and original devices.", "rpc", false},
+	"catalog.publishStatus":    {"view", false, false, "required", "catalog publish-status", "vilox_catalog", "view", "Read a GitLab publish receipt against a configured workspace source. Supply exactly one commit SHA or merge request IID. This never submits or retries a publication.", "rpc", false},
+	"catalog.referenceChanges": {"view", false, false, "required", "catalog reference-changes", "vilox_catalog", "view", "Compare local case reference PNGs against one refreshed catalog source. Return differing packages and unreadable entries. The operation only reads content.", "rpc", false},
 }

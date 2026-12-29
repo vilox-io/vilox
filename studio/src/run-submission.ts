@@ -116,6 +116,7 @@ export interface RunGet {
   bindings?: GeneratedRunDetails["bindings"];
   bindingsError?: GeneratedRunDetails["bindingsError"];
   rerunResolution?: GeneratedRunDetails["rerunResolution"];
+  remainingCells?: GeneratedRunDetails["remainingCells"];
   deviceStats: GeneratedRunDetails["deviceStats"];
   timings?: GeneratedRunDetails["timings"];
   matrix: GeneratedRunDetails["matrix"];
@@ -143,7 +144,7 @@ export function needsRerun(status: string) {
 
 export function runNeedsAttention(run: RunSummary) {
   if (isRunActive(run.status) || run.rerunResolution?.status === "passed") return false;
-  return needsRerun(run.status) || Boolean(run.evidenceIncomplete || run.cleanupErrors?.length);
+  return needsRerun(run.rerunResolution?.status ?? run.status) || Boolean(run.evidenceIncomplete || run.cleanupErrors?.length);
 }
 
 export function runPhaseLabel(run: RunPlan | RunSummary | RunResult, result?: RunResult | null) {
@@ -342,6 +343,7 @@ export async function rerunRun(
     mode?: "current" | "reproduce";
     cells?: Array<{ caseId: string; deviceId: string }>;
     deviceMap?: RunDeviceMap;
+    remainingOnly?: boolean;
   },
 ) {
   const value = await rpc<{ runId: string }>("run.rerun", workspace, params);

@@ -44,14 +44,23 @@ export function importedName(node: ts.Expression, checker: ts.TypeChecker): stri
 }
 
 export function contextChannel(receiver: ts.Expression, channel: string, checker: ts.TypeChecker): boolean {
-  if (ts.isPropertyAccessExpression(receiver) && receiver.name.text === channel) {
-    const parameter = checker.getSymbolAtLocation(receiver.expression)?.valueDeclaration;
-    return !!parameter && ts.isParameter(parameter);
+  function isParameter(node: ts.Expression | undefined) {
+    const decl = node && checker.getSymbolAtLocation(node)?.valueDeclaration;
+    return !!decl && ts.isParameter(decl);
   }
-  if (!ts.isIdentifier(receiver)) return false;
+  function channelAccess(node: ts.Expression | undefined) {
+    return !!node && ts.isPropertyAccessExpression(node) && node.name.text === channel && isParameter(node.expression);
+  }
+  if (!ts.isIdentifier(receiver)) return channelAccess(receiver);
   const binding = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
-  return !!binding && ts.isBindingElement(binding) && ts.isParameter(binding.parent.parent)
-    && (binding.propertyName ?? binding.name).getText() === channel;
+  if (!binding) return false;
+  if (ts.isVariableDeclaration(binding)) {
+    return !!(binding.parent.flags & ts.NodeFlags.Const) && channelAccess(binding.initializer);
+  }
+  if (!ts.isBindingElement(binding) || (binding.propertyName ?? binding.name).getText() !== channel) return false;
+  const owner = binding.parent.parent;
+  return ts.isParameter(owner) || (ts.isVariableDeclaration(owner)
+    && !!(owner.parent.flags & ts.NodeFlags.Const) && isParameter(owner.initializer));
 }
 
 export function replayInputs({ tree, checker }: AuthoredSource): ReplayInputs {

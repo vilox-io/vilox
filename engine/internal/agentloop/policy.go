@@ -30,7 +30,7 @@ var toolWhitelist = map[string]string{
 	"env.get": "", "env.hosts": "", "env.vars.get": "", "env.set": "修改当前工作区的网络环境",
 	"plugin.list": "", "plugin.invoke": "调用扩展提供的操作", "plugin.enable": "切换当前工作区的插件启用状态",
 	"plugin.remove": "从当前工作区移除插件", "catalog.list": "", "catalog.get": "", "catalog.check": "",
-	"catalog.sources": "", "catalog.publishStatus": "", "catalog.plan": "", "catalog.apply": "应用扩展变更计划",
+	"catalog.sources": "", "catalog.referenceChanges": "", "catalog.publishStatus": "", "catalog.plan": "", "catalog.apply": "应用扩展变更计划",
 	"model.get": "", "model.set": "调整当前工作区的模型绑定",
 	"engine.status": "", "engine.storageStatus": "", "engine.storageSet": "修改本机存储保留策略",
 	"engine.storageCleanup": "按时间与容量限制删除运行记录和相关证据", "engine.updateStatus": "",

@@ -71,7 +71,7 @@ vilox run get --run-id RUN_ID
 - `run` 是运行计划与来源快照，包含用例、设备、App、环境、场景、提交和运行时快照。重新打开历史运行读取归档时，不依赖当前工作区里的同名文件。
 - `result.status` 是整个运行的状态。`result.cells` 是原始 attempt 行，同一格执行多次就有多行，`attempt` 从 1 开始。磁盘上的 `result.json` 用 `running` 记录正在执行的尝试，结束时将结果移入 `cells`。`run.get` 合并两者。若返回 `externalExecution: true`，运行由另一个 Engine 执行，需在发起端取消。
 - `result.cells[].app` 给出该次尝试的逻辑应用、解析出的 `packageId` 和匹配的声明制品文件名。旧档无法核实时省略。矩阵和诊断分组成员使用代表尝试的绑定。
-- 原运行有复跑结论时，`run.get` 和 `run.list` 都返回 `rerunResolution`。`result.status` 保留原始结论。叠加复跑后的 `status` 独立为 `passed`、`failed` 或 `unverified`。`originalFailures` / `recoveredFailures` 区分原始真实失败与复跑后已验证，`originalUnverified`、`recoveredUnverified`、`unresolvedUnverified` 和 `remainingUnverified` 分别记录原始无法判定、复跑后已验证、复跑仍无法判定和最终仍无法判定的格数。`recoveredCells` 列出已恢复格对应的 `caseId`、`deviceId`、复跑 `runId` 和代表 `attempt`。
+- 原运行有复跑结论时，`run.get` 和 `run.list` 都返回 `rerunResolution`。`result.status` 保留原始结论。叠加复跑后的 `status` 独立为 `passed`、`failed` 或 `unverified`。`originalFailures` 与 `recoveredFailures` 统计原始失败及其恢复数。`originalUndispatched` 与 `recoveredUndispatched` 统计首轮未派发和其中补跑通过的格数。`originalUnverified`、`recoveredUnverified`、`unresolvedUnverified` 和 `remainingUnverified` 分别记录原始无法判定、复跑后已验证、复跑仍无法判定和最终仍无法判定的格数。`recoveredCells` 列出已恢复格对应的 `caseId`、`deviceId`、复跑 `runId` 和代表 `attempt`。
 - `matrix` 是每个 `caseId` 与 `deviceId` 组合的一行聚合。`attempts` 和 `passedAttempts` 给出尝试总数与通过数，其他字段来自矩阵选中的代表 attempt。同格既有通过又有失败时，聚合状态为 `unstable`；真实失败优先于 `unverified`，`unverified` 优先于通过。`deviceStats[]` 的 `unverified` 是独立计数，同时计入 `finished` 和 `total`。
 - `result.attachments` 按 `<caseId>/<deviceId>/attempts/<三位 attempt>` 分组。`stepsBytes`、`flowsBytes` 和 `evidenceIncomplete` 描述选中 attempt 或整格的实时证据状态。
 
@@ -96,7 +96,9 @@ vilox run get --run-id RUN_ID
 vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]'
 ```
 
-用 `vilox case list --collect` 查看注册测试。编译失败的入口在文件行返回 `diagnostic`，可从编辑器定位后重新检查。每个测试的 `visualChecks` 给出检查点、调用行、所需参考图与适用平台。`invalidOn` 表示已存在但无法读取的图片，需修正原文件。
+用 `vilox case list --collect true` 查看注册测试。已知文件时可加 `--path cases/shop/cart.vilox.ts`，仅检查和收集这份入口及依赖。通过 `--search cart --limit 20 --offset 0` 按标题、路径、测试 ID、检查点或参考图键检索。分页作用于跨工作区排序后的匹配结果，下一页增加 `offset`。省略 `limit` 时返回所有匹配项。
+
+编译失败或没有注册测试的入口在文件行返回 `diagnostic`，可从编辑器定位后重新检查。每个测试的 `visualChecks` 给出检查点、调用行以及各平台实际选用的图片路径 `images`。在 Studio 的用例属性中预览。窄窗口可点「视觉检查」查看同一份清单。`invalidOn` 表示已存在但无法读取的图片，需修正原文件。
 
 预检返回 `cells`（适用格按重复次数展开后的执行数）、`checks[]` 和逐格 `readiness`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检按用例与设备报告 `ready`、`blocked`、`unknown` 或 `authoring`，并附原因。静态检查失败的文件单独列出。运行时计算的 Mock、输入和外部服务仍需核实。查看 `case list --collect true` 的 `visualChecks` 可核对参考图键、源码行、已有图片的平台和本地创作资格。
 
@@ -116,7 +118,22 @@ fi
 
 `vilox run pause --run-id RUN_ID` 发出暂停请求。各设备完成当前格的所有尝试，释放日志、代理与设备。运行的 `status` 保持 `running`，`phase` 从 `pausing` 进入 `paused`。最后一格已派发时运行可直接结束。用 `vilox run resume --run-id RUN_ID` 在同一 Engine 沿用冻结输入继续排队。MCP 使用 `vilox_run` 的 `pause`、`resume` 动作，参数为 `{"runId":"RUN_ID"}`。
 
-取消或重启后，使用 `run get` 的矩阵查找 `reason=RUN_NOT_DISPATCHED` 的格。仅将这些格的 `caseId` 和 `deviceId` 交给 `run rerun --mode reproduce --cells`。已经开始的操作可能产生外部效果，需要单独检查。修复后按诊断组复验用 `--mode current`。首轮证据和复跑结果独立保存。
+取消或重启后，`run get` 的 `remainingCells` 给出仍能补跑的格。Engine 按应用、用例和设备核对本地关联归档，排除已派发、其他复跑正在处理以及执行情况不明的格。首轮矩阵中的 `RUN_NOT_DISPATCHED` 保留当时的记录。执行下面的命令会在提交时重新核对范围，以原设备及冻结输入创建关联运行。
+
+```sh
+vilox run rerun --run-id RUN_ID --remaining-only true
+```
+
+MCP 使用 `vilox_run` 的 `rerun` 动作，参数为 `{"runId":"RUN_ID","remainingOnly":true}`。省略 `cells`、`deviceMap` 和 `mode`。剩余集合为空时返回 `RUN_REMAINING_EMPTY`。创作参考图需在新运行中明确选定参考设备。修复用例后，按诊断组指定 `cells` 和 `--mode current` 复验。首轮与复跑证据独立保存。
+
+### 对照用例包参考图
+
+```sh
+vilox --workspace WORKSPACE_ID catalog reference-changes --source-id SOURCE_ID
+vilox --workspace WORKSPACE_ID catalog publish-status --source-id SOURCE_ID --merge-request 123
+```
+
+`catalog.referenceChanges` 刷新目标源并按用例包比较 PNG，可加 `--entry-id PACKAGE_ID` 限定一个包。返回的 `added`、`modified` 和 `missingLocal` 分别列出新增、修改和本地缺失的图片。先处理 `problem`，再用 `catalog.plan` 核对本次提交文件。`catalog.publishStatus` 用合并请求编号或完整提交 SHA 查询已有回执。两个动作都属于 `vilox_catalog`。
 
 ### 版本与资产
 
@@ -220,7 +237,7 @@ vilox run rerun --run-id RUN_ID --mode current
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"cases/example.vilox.ts#TEST_ID","deviceId":"DEVICE_ID"}]'
 ```
 
-`--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、参考图、Mock、场景和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数和执行顺序，应用和环境按当前工作区解析，场景使用当前工作区的活动场景。省略 `cells` 时，复跑所有聚合为 `failed`、`unstable`、`unverified`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。`run.rerun` 接受可选的 `deviceMap`，将原设备 ID 显式映射为同平台、同设备类型的本机设备 ID，`cells` 中的 `deviceId` 按原运行设备 ID 选择。
+`--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、参考图、Mock、场景和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数和执行顺序，应用和环境按当前工作区解析，场景使用当前工作区的活动场景。同时省略 `cells` 和 `remainingOnly` 时，复跑所有聚合为 `failed`、`unstable`、`unverified`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。`run.rerun` 接受可选的 `deviceMap`，将原设备 ID 显式映射为同平台、同设备类型的本机设备 ID，`cells` 中的 `deviceId` 按原运行设备 ID 选择。
 
 整次运行结束后才能导出复现包。排队、执行或收尾期间请求导出会收到 `RUN_NOT_FINISHED`。整包保留原运行结论，指定 `cells` 时按所选格的全部尝试重新汇总结论，并保留涉及设备的清理错误。
 
@@ -271,7 +288,7 @@ export const launch = fixture<string>("launch", async (context, use) => {
 });
 ```
 
-草稿以 `await context.use(launch)` 替换轨迹开头的启动动作。此选项要求轨迹仅有一次启动且它是第一个执行步骤。请核对草稿中的预期值与应用归属，保存后执行 `case.qualify`，在同一验证运行中重置后连续回放两次。
+草稿以 `await context.use(launch)` 替换轨迹开头的启动动作。此选项要求轨迹仅有一次启动且它是第一个执行步骤。请核对草稿的预期值与应用归属。保存并检查后，用 `run.preflight` 选择就绪项单次调试。整份确定性用例可用 `case.qualify` 连续验证两次，含模型检查的用例使用 `run.start`。
 
 如果探索中途由人接管了输入，可以在对应的检查时点添加「本机步骤」。例如，用例需要在点击提交前填入测试密码时，选中填写前的那次观察，指定模块 `./fixtures/sign-in`。CLI 和 MCP 在 `agent.draft` 中传入 `localSteps`，其中的 `observationId` 来自这次会话的观察调用。
 

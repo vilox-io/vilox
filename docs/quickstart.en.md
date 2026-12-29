@@ -146,7 +146,7 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 Studio also offers this check in the run launcher. The disk reference measures the most recent passing archive that ran the same case/device combinations at the same repeat count. Screenshots, logs and captured requests change actual usage. If the host runs out of space or quota, the Engine stops dispatching work for this run and retains completed verdicts.
 
-For a batch, choose **运行前检查** (Preflight) and **仅运行就绪项** (Run ready cells only). Pause dispatch to let active cells finish, then resume with the same inputs. For a saved exploration draft, select a device and choose **调试前检查** to try it once. Open a failed step’s source to return to the case editor.
+For a batch, choose **运行前检查** (Preflight) and **仅运行就绪项** (Run ready cells only). Pause dispatch to let active cells finish, then resume with the same inputs. After cancellation or interruption, open the original run and choose **继续剩余** to run only the slots that still have no dispatch. For a saved exploration draft, select a device and choose **调试前检查** to try it once. Open a failed step’s source to return to the case editor.
 
 A file can register multiple `test()` blocks. Passing the file path runs every
 registered test. To select one, list the collected tests and combine their
@@ -154,7 +154,7 @@ returned `path` and `testId` as `path#testId`. The Worker assigns `testId`;
 reports, triage, and reruns use that same `caseId`.
 
 ```sh
-vilox case list --collect
+vilox case list --collect true
 vilox run start --cases '["cases/example.vilox.ts#TEST_ID"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
@@ -191,7 +191,7 @@ A rerun returns a new `RUN_ID` and keeps the archived run. To carry the source, 
 
 ```sh
 vilox run export --run-id RUN_ID
-vilox run import --workspace TARGET_WORKSPACE_ID --file path/to/run.vilox.zip
+vilox --workspace TARGET_WORKSPACE_ID run import --file path/to/run.vilox.zip
 ```
 
 `TARGET_WORKSPACE_ID` is the target workspace's `workspaceId`. Import restores the archive under that workspace's `runs/<fresh-local-ID>` and returns the local `runId` and the archive's `sourceRunId`. Pass that `runId` to `run.rerun`. The imported record appears in the workspace's run history with its logical application. Inline resources travel with the archive. Git references and plugins retain exact locks only, and the target workspace must already have the locked content and plugin packages available. Import does not install plugins, start a rerun, or perform device operations. For fields and MCP mappings, see [CLI and MCP](cli-and-mcp.md#运行矩阵与历史).

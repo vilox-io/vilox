@@ -262,9 +262,13 @@ Go 插件在本地构建、首发和市场安装时都离线编译根目录的�
 
 把完整返回值放入 `catalog.apply` 的 `plan` 字段，首发路径已在预览内。Engine 复核后提交同一批内容。更新或删除文件时将原 `lastCommitId` 交给 GitLab 校验，新增文件要求路径仍为空。预览后目标分支被他人提交更新，或同一 `entryId` 由多人并发发布时，后续计划会因分支基线变化返回 `PUBLISH_PLAN_STALE` 或 `PUBLISH_COMMIT_CONFLICT`，重新生成计划即可。返回的 `plan.publishPreview` 标识实际目标，`publishResult` 记录已写分支、提交和已创建的 MR 编号。
 
+在「用例」的「视觉检查」中核对实际引用的共享图或平台图。进入发布向导，选好目标源后点击「检查所有用例包的参考图变更」。目录刷新一次，按本地包列出新增、修改、本地缺失和需要核对的问题。切换目标源后重新检查。选中有差异的包再生成发布预览，最终以预览中的文件动作为准。
+
+CLI 使用 `vilox --workspace WORKSPACE_ID catalog reference-changes --source-id SOURCE_ID`，可加 `--entry-id PACKAGE_ID`。MCP 的 `vilox_catalog` 使用 `referenceChanges`，传 `sourceId` 和可选的 `entryId`。`missingLocal` 表示目标清单包含此图，需由作者核实本地文件。源目录中的同名包须与本地包属于同一个逻辑应用。
+
 发布预览按目标仓库文件摘要标记 `unchanged`。这些文件只供核对，实际提交只包含有变化的文件。全部相同时，Studio 禁用提交，CLI 调用返回 `PUBLISH_NO_CHANGES`。已声明的依赖包独立交付，各自维护自己的参考图。
 
-在 Studio 发布向导的目标源下展开「查询发布状态」。可输入合并请求编号或完整提交 SHA，当前标签页会记住上次提交的编号。CLI 使用 `vilox catalog publish-status --source-id SOURCE_ID --merge-request 123`，也可以将最后一个选项替换为 `--commit FULL_SHA`。MCP 使用 `vilox_catalog` 的 `publishStatus` 动作。结果中的 `draft` 表示尚未合入目标分支，`merged` 表示已合入，`closed` 表示合并请求已关闭。
+在 Studio 发布向导的目标源下展开「查询发布状态」。可输入合并请求编号或完整提交 SHA，当前标签页会记住上次提交的编号。CLI 使用 `vilox --workspace WORKSPACE_ID catalog publish-status --source-id SOURCE_ID --merge-request 123`，也可以将最后一个选项替换为 `--commit FULL_SHA`。MCP 使用 `vilox_catalog` 的 `publishStatus` 动作。结果中的 `draft` 表示尚未合入目标分支，`merged` 表示已合入，`closed` 表示合并请求已关闭。
 
 收到 `publishResult.status = partial` 时，按 `branch` 与已有的 `commit` 到仓库核对。`failedAction` 表示未确认完成的步骤，`error` 说明原因。若提交已成功、创建 MR 失败，请从现有分支继续处理。Studio 显示回执，Engine 不会自动重发。
 

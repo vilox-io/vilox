@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -227,13 +228,70 @@ func applicationName(apps []contracts.Application, id, fallback string) string {
 	return fallback
 }
 
-// DiscoverCases can expand files into their actual registered tests.
+type CaseQuery struct {
+	AppID   string `json:"appId"`
+	Path    string `json:"path"`
+	Search  string `json:"search"`
+	Collect bool   `json:"collect"`
+	Offset  int    `json:"offset"`
+	Limit   int    `json:"limit"`
+}
+
+// Pagination belongs after merging the authorized workspaces. Stable sorting
+// preserves the Worker's registration order for tests from the same file.
+func (o *Orchestrator) FindCases(ctx context.Context, workspaces []string, query CaseQuery) ([]CaseSummary, error) {
+	if query.Offset < 0 || query.Limit < 0 {
+		return nil, errors.New("INVALID_CASE_PAGE")
+	}
+	if query.Path != "" && (!fs.ValidPath(query.Path) || strings.Contains(query.Path, `\`) || !strings.HasSuffix(query.Path, ".vilox.ts")) {
+		return nil, errors.New("CASE_PATH_INVALID")
+	}
+	needle := strings.ToLower(strings.TrimSpace(query.Search))
+	rows := []CaseSummary{}
+	for _, workspace := range workspaces {
+		items, err := o.discoverCases(ctx, workspace, query)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if needle == "" || item.matches(needle) {
+				rows = append(rows, item)
+			}
+		}
+	}
+	if len(workspaces) > 1 {
+		sort.SliceStable(rows, func(i, j int) bool {
+			a, b := rows[i], rows[j]
+			return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.AppName, b.AppName), cmp.Compare(a.WorkspaceID, b.WorkspaceID)) < 0
+		})
+	}
+	rows = rows[min(query.Offset, len(rows)):]
+	if query.Limit > 0 && len(rows) > query.Limit {
+		rows = rows[:query.Limit]
+	}
+	return rows, nil
+}
+
+func (item CaseSummary) matches(needle string) bool {
+	contains := func(text string) bool { return strings.Contains(strings.ToLower(text), needle) }
+	if contains(item.Title) || contains(item.Path) || contains(item.TestID) {
+		return true
+	}
+	for _, check := range item.VisualChecks {
+		if contains(check.ObligationID) || contains(check.Reference) {
+			return true
+		}
+	}
+	return false
+}
+
 // Read-only browsing never evaluates a project's TypeScript.
-func (o *Orchestrator) DiscoverCases(ctx context.Context, workspace, appID string, collect bool) ([]CaseSummary, error) {
-	files, err := o.ListCases(ctx, workspace)
+func (o *Orchestrator) discoverCases(ctx context.Context, workspace string, query CaseQuery) ([]CaseSummary, error) {
+	files, err := o.listCaseFiles(ctx, workspace, query.Path)
 	if err != nil {
 		return nil, err
 	}
+	appID, collect := query.AppID, query.Collect
 	selected := files[:0]
 	for _, file := range files {
 		if appID == "" || file.AppID == appID || (collect && file.PackageID == "") {
@@ -268,7 +326,12 @@ func (o *Orchestrator) DiscoverCases(ctx context.Context, workspace, appID strin
 	rows := make([]CaseSummary, 0, len(definition.Manifest))
 	tests := indexManifest(w.Root, definition.Manifest)
 	for _, file := range selected {
-		if issue, broken := issues[file.Path]; broken {
+		issue, broken := issues[file.Path]
+		if !broken && len(tests[file.Path]) == 0 {
+			issue = CaseParseError{Line: 1, Message: "此文件未注册测试，请检查 test 定义和注册条件"}
+			broken = true
+		}
+		if broken {
 			if appID == "" || file.AppID == appID {
 				file.Diagnostic = &issue
 				rows = append(rows, file)
@@ -304,6 +367,10 @@ func (o *Orchestrator) DiscoverCases(ctx context.Context, workspace, appID strin
 }
 
 func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseSummary, error) {
+	return o.listCaseFiles(ctx, workspace, "")
+}
+
+func (o *Orchestrator) listCaseFiles(ctx context.Context, workspace, onlyPath string) ([]CaseSummary, error) {
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -324,13 +391,16 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 			case "node_modules", "runs", ".vilox":
 				return fs.SkipDir
 			}
+			if onlyPath != "" && name != "." && !strings.HasPrefix(onlyPath, name+"/") {
+				return fs.SkipDir
+			}
 			if strings.HasPrefix(entry.Name(), ".") && name != "." {
 				return fs.SkipDir
 			}
 			return nil
 		}
 		relative := filepath.ToSlash(name)
-		if !strings.HasSuffix(relative, ".vilox.ts") {
+		if onlyPath != "" && relative != onlyPath || !strings.HasSuffix(relative, ".vilox.ts") {
 			return nil
 		}
 		body, err := root.ReadFile(filepath.FromSlash(relative))
@@ -358,6 +428,9 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 	})
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
+	}
+	if len(items) == 0 {
+		return items, nil
 	}
 	marks, err := o.qualificationMarks(ctx, workspace, caseHashes)
 	if err != nil {

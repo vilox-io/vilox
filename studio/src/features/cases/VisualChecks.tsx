@@ -1,10 +1,12 @@
+import { useState } from "react";
 import { ImagePlus, RefreshCw, Upload } from "lucide-react";
 import type {
   CaseEntry,
   CaseVisualCheck,
   Workspace,
 } from "../../generated/protocol";
-import { Badge, Button } from "../../ui";
+import { Badge, Button, Dialog, Skeleton } from "../../ui";
+import { useEngineFile } from "../RunTrace";
 import { platformLabel } from "../../device-display";
 import {
   sourceLabel,
@@ -29,7 +31,7 @@ function checkAppliesToPlatforms(check: CaseVisualCheck, declared?: string[]) {
 // count as missing.
 export function missingCheckPlatforms(check: CaseVisualCheck, declared?: string[]) {
   if (!check.reference || check.dynamic) return [] as string[];
-  const available = new Set([...(check.availableOn ?? []), ...(check.invalidOn ?? [])]);
+  const available = new Set([...Object.keys(check.images ?? {}), ...(check.invalidOn ?? [])]);
   return checkAppliesToPlatforms(check, declared).filter(platform => !available.has(platform));
 }
 
@@ -57,8 +59,6 @@ export function installedCaseEntry(
 
 function checkBadges(check: CaseVisualCheck, declared?: string[]) {
   const missing = missingCheckPlatforms(check, declared);
-  const available = (check.availableOn ?? [])
-    .filter(platform => checkAppliesToPlatforms(check, declared).includes(platform));
   return (
     <span className="case-visual-check-badges">
       {check.reference
@@ -68,14 +68,37 @@ function checkBadges(check: CaseVisualCheck, declared?: string[]) {
       {check.platform && <Badge tone="info">仅{platformLabel(check.platform)}</Badge>}
       {check.platformOnly && <Badge tone="muted">平台专属图</Badge>}
       {check.requireExisting && <Badge tone="muted">仅比对</Badge>}
-      {available.length > 0 && (
-        <Badge tone="ok">已有 {available.map(platformLabel).join(" / ")}</Badge>
-      )}
       {check.invalidOn?.length ? <Badge tone="err">图片无效 {check.invalidOn.map(platformLabel).join(" / ")}</Badge> : null}
       {missing.length > 0 && (
         <Badge tone="err">缺 {missing.map(platformLabel).join(" / ")}</Badge>
       )}
     </span>
+  );
+}
+
+function ReferenceImages({ workspace, images }: { workspace: string; images: Record<string, string> }) {
+  const [path, setPath] = useState("");
+  const file = useEngineFile(workspace, path, "blob");
+  const paths = [...new Set(Object.values(images))];
+  return (
+    <>
+      {paths.map(name => (
+        <button key={name} type="button" className="case-link case-reference-link"
+          title={name} onClick={() => setPath(name)}>
+          查看参考图 · {ALL_PLATFORMS.filter(platform => images[platform] === name).map(platformLabel).join(" / ")}
+        </button>
+      ))}
+      {path && (
+        <Dialog open title="用例参考图" onClose={() => setPath("")}>
+          <figure className="case-reference-preview">
+            {file.loading && <Skeleton lines={5} />}
+            {file.error && <p role="alert" className="case-error-text">{file.error}</p>}
+            {file.url && <img src={file.url} alt={path} />}
+            <figcaption>{path}</figcaption>
+          </figure>
+        </Dialog>
+      )}
+    </>
   );
 }
 
@@ -123,7 +146,7 @@ export function VisualChecksPanel({
           : "没有缺图的检查";
 
   return (
-    <div className="case-visual-checks">
+    <div className="case-visual-inventory">
       <p className="case-visual-checks-summary">
         {checks.length} 个检查点
         {missingChecks.length > 0 && ` · ${missingChecks.length} 个缺图`}
@@ -144,6 +167,9 @@ export function VisualChecksPanel({
               ) : null}
             </span>
             {checkBadges(check, declared)}
+            {check.images && summary.workspaceId && (
+              <ReferenceImages workspace={summary.workspaceId} images={check.images} />
+            )}
           </li>
         ))}
       </ul>
@@ -173,9 +199,9 @@ export function VisualChecksPanel({
       )}
       {referenced && hasLatestRun && (
         <p className="case-muted-line">
-          更新已有参考图：
+          在
           <button type="button" className="case-link" onClick={onOpenLatestRun}>最近运行</button>
-          中展开视觉检查步骤，用「更新参考图」写入本地包。
+          中展开视觉检查步骤，选择「更新参考图」写入本地包。
         </p>
       )}
 

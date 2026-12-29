@@ -257,6 +257,7 @@
 
 .s4-history-row{
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto auto;
   align-content: start;
   gap: 2px;
@@ -289,6 +290,18 @@
   gap: var(--s2);
 }
 
+.s4-history-statuses{
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.s4-history-row-wrap:has(.s4-history-toggle) .s4-history-title{
+  padding-right: 24px;
+}
+
 .s4-history-row strong{
   overflow: hidden;
   font-size: var(--fs-base);
@@ -318,6 +331,9 @@
 }
 
 .s4-history-time{
+  flex: none;
+  white-space: nowrap;
+  align-self: flex-start;
   color: var(--text-weak);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -334,7 +350,7 @@
 
 .s4-history-toggle{
   position: absolute;
-  top: 34px;
+  bottom: 24px;
   right: 8px;
   display: inline-flex;
   align-items: center;
@@ -355,6 +371,7 @@
 }
 
 .s4-history-child{
+  width: calc(100% - var(--s3));
   min-height: 72px;
   margin-left: var(--s3);
   padding: var(--s2);

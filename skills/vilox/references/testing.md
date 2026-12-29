@@ -2,13 +2,13 @@
 
 ## 参考图交付
 
-先核对 `case.list` 的 `diagnostic` 与 `visualChecks`，区分缺图、无效图、纯语义和视觉定位。已有图用完成的历史步骤和原版本执行 `case.reference`。发布预览使用 `catalog.plan`，排除 `unchanged`。用户授权发布后才用 `catalog.apply`。查询回执用 `catalog.publishStatus`，提供目标 `sourceId`，再传 `commit` 或 `mergeRequest` 其中一项。部分成功先查已有分支与提交。
+先核对 `case.list` 的 `diagnostic` 与 `visualChecks`，区分缺图、无效图、纯语义和视觉定位。`images` 按平台给出实际选用的共享图或专属图，`invalidOn` 标出损坏的图。更新已有图用完成的历史步骤和原版本执行 `case.reference`。提供目标 `sourceId` 调用 `catalog.referenceChanges`，可用 `entryId` 限定包。检查 `added`、`modified`、`missingLocal` 与 `problem`。发布预览使用 `catalog.plan`，排除 `unchanged`。用户授权发布后才用 `catalog.apply`。查询回执用 `catalog.publishStatus`，提供目标 `sourceId`，再传 `commit` 或 `mergeRequest` 其中一项。部分成功先查已有分支与提交。
 
 ## 批量执行
 
 - `case.list` 传 `collect:true` 查看注册用例和 `visualChecks`。动态引用需人工核实。通过 `run.preflight` 检查每个适用格的 `readiness` 和 `reasons`。
 - 仅执行就绪项时用 `ready` 的三组数组覆盖原请求的 `cases`、`deviceIds`、`cells`，去掉 `referenceDeviceId`。经用户授权建图时改用 `authoring`，预检和执行须选同一参考设备。任一组为空时停止该组派发。
-- 用 `run.pause` 等当前格执行结束并释放设备，`run.get` 的 `phase=paused` 后用 `run.resume`。两者均传 `runId`。取消或进程中断后，仅对明确标记 `RUN_NOT_DISPATCHED` 的格发起原输入补跑。未知效果保留待核。
+- 用 `run.pause` 等当前格执行结束并释放设备，`run.get` 的 `run.phase=paused` 后用 `run.resume`。两者均传 `runId`。取消或进程中断后，查询 `run.get.remainingCells`。用户要求继续剩余时传 `{"runId":"RUN_ID","remainingOnly":true}` 给 `run.rerun`。Engine 会重查关联归档并排除已补格。`RUN_REMAINING_EMPTY` 表示无需派发。原始 `RUN_NOT_DISPATCHED` 只记录首轮情况。
 - 用 `run.diagnose` 选择具有相同证据的失败组，仅传每个成员的 `caseId` 和 `deviceId` 到 `run.rerun`。修复验证用 `current`，归档复现用 `reproduce`。分别报告首轮与复验结果。
 
 ## 可执行循环
@@ -19,18 +19,20 @@ AI 宿主从查找、编写到精准复验的完整链路如下。每一步都�
 
 1. 定位工作区与用例：`vilox workspace list` 取工作区 ID，`vilox case list`
    或 `vilox case list --app-id APP_ID` 枚举用例，`--collect true` 同时收集
-   TypeScript 里注册的测试及其平台约束。
+   TypeScript 里注册的测试及其平台约束。优先用 `--path cases/shop/cart.vilox.ts`
+   指定入口，或用 `--search cart --limit 20 --offset 0` 查找标题、测试 ID 或参考图。
+   结果页满时递增 `offset`。截断的返回值不能用作执行选择。
 2. 读取并编辑：`vilox case read --path ...` 取得 `version`；
    `vilox case save` 新建传 `--create-only true`，编辑传 `--expected-version VERSION`。
 3. 静态检查：`vilox case check --path ...` 返回 `{ok, errors}`，
    `errors` 各项带 `line` 与 `message`。`usesVision` 表示源码使用模型检查，
    用这类断言的工作区必须先有可用模型绑定（`model.get`）。
 4. 预检：`vilox run preflight --cases '[...]' --device-ids '[...]'` 返回
-   `{cells, checks}`，`checks` 按 `level`（ok/warning/blocked/unknown）标注
+   `{cells, checks, readiness, ready, authoring}`，`checks` 按 `level`（ok/warning/blocked/unknown）标注
    设备与应用条件；`blocked` 时先解决再启动。预检与启动使用同一组
    `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`，保证校验的就是要跑的格。
 5. 执行：`vilox run start` 返回 `{runId}`，CLI 的 `--wait` 轮询到终态；
-   MCP 调用者用 `run.get` 轮询。`case.qualify --path ... --device-ids '["ID"]'`
+   MCP 调用者用 `run.get` 轮询。`vilox case qualify --path ... --device-ids '["ID"]'`
    是固定 `repeat=2` 的无模型运行，返回 `{runId}`，同样用 `run.get` 等终态。
 6. 诊断：`vilox run diagnose --run-id RUN_ID` 把已结束运行按 `category`/`code`
    分组并给出 `nextCheck`；`vilox run triage --run-id RUN_ID --cell-id
@@ -40,7 +42,7 @@ AI 宿主从查找、编写到精准复验的完整链路如下。每一步都�
 7. 修复与复验：改用例后 `vilox run rerun --run-id RUN_ID --mode current`
    用当前源码重收集输入；验证冻结原输入时用默认 `reproduce`。
    `--cells '[{"caseId":"...","deviceId":"..."}]'` 限定具体格，
-   省略时复跑失败、不稳定、无法判定、阻塞和中断格。
+   同时省略 `cells` 和 `remainingOnly` 时复跑失败、不稳定、无法判定、阻塞和中断格。
 8. 变更后回归：对一个已完成的基准运行执行 `vilox run impact --run-id RUN_ID`，
    对照归档快照收集当前用例并预览受影响格。返回的
    `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`
@@ -108,7 +110,7 @@ Mock 场景)、`project`、`app`。返回 `{runId}`;CLI 加 `--wait` 会等到�
 设备日志与流量。只有同一次执行的 `expect.rejection` 明确核对了失败步骤和错误码，
 该步骤才属于预期拒绝。
 
-- `vilox run cancel --run-id RUN_ID` 取消运行。
+- `vilox run cancel --run-id RUN_ID` 取消运行。用 `vilox run rerun --run-id RUN_ID --remaining-only true` 补跑仍未派发的格。
 - `vilox run rerun --run-id RUN_ID` 创建新运行，默认复跑失败、不稳定、无法判定（`unverified`）、阻塞和中断格。
   可以用 `--cells` 指定格。默认 `--mode reproduce` 使用冻结输入，验证修改后的源码时使用 `--mode current`。
 - `vilox run quality --limit 30` 按工作区查看声明版本、缺证和用例输入变化。只在能核对构建和覆盖范围时比较趋势。

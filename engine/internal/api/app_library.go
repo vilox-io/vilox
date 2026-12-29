@@ -12,12 +12,6 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
-type appLibraryCase struct {
-	orchestrator.CaseSummary
-	WorkspaceID string `json:"workspaceId"`
-	AppName     string `json:"appName"`
-}
-
 type appLibraryRun struct {
 	rundir.Summary
 	WorkspaceID string `json:"workspaceId"`
@@ -44,34 +38,11 @@ func (s *Server) appLibraryOperation(ctx context.Context, p authz.Principal, r c
 	}
 	switch r.Method {
 	case "case.list":
-		items := []appLibraryCase{}
-		for _, workspace := range workspaces {
-			cases, err := s.Orchestrator.DiscoverCases(ctx, workspace.WorkspaceID, str(r.Params, "appId"), boolean(r.Params, "collect"))
-			if err != nil {
-				return nil, err
-			}
-			for _, item := range cases {
-				appName := item.AppName
-				if appName == "" {
-					appName = workspace.Name
-				}
-				items = append(items, appLibraryCase{
-					CaseSummary: item,
-					WorkspaceID: workspace.WorkspaceID,
-					AppName:     appName,
-				})
-			}
+		ids := make([]string, 0, len(workspaces))
+		for _, w := range workspaces {
+			ids = append(ids, w.WorkspaceID)
 		}
-		sort.Slice(items, func(i, j int) bool {
-			if items[i].Path != items[j].Path {
-				return items[i].Path < items[j].Path
-			}
-			if items[i].AppName != items[j].AppName {
-				return items[i].AppName < items[j].AppName
-			}
-			return items[i].WorkspaceID < items[j].WorkspaceID
-		})
-		return items, nil
+		return s.listCases(ctx, ids, r.Params)
 	case "run.list":
 		items := []appLibraryRun{}
 		for _, workspace := range workspaces {
@@ -130,6 +101,14 @@ func (s *Server) appLibraryOperation(ctx context.Context, p authz.Principal, r c
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
+}
+
+func (s *Server) listCases(ctx context.Context, workspaces []string, params map[string]any) ([]orchestrator.CaseSummary, error) {
+	query, err := decodeParams[orchestrator.CaseQuery](params)
+	if err != nil {
+		return nil, err
+	}
+	return s.Orchestrator.FindCases(ctx, workspaces, query)
 }
 
 // resolveObjectOwner is used only for requests containing a durable object

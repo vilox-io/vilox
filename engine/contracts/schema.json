@@ -6131,6 +6131,44 @@
       ],
       "additionalProperties": false
     },
+    "CaseReferenceChanges": {
+      "type": "object",
+      "properties": {
+        "packageId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "modified": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "missingLocal": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Images present in the source but absent locally. Missing images do not authorize deletion."
+        },
+        "problem": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "packageId",
+        "added",
+        "modified",
+        "missingLocal"
+      ],
+      "additionalProperties": false
+    },
     "CaseStep": {
       "type": "object",
       "properties": {
@@ -6183,12 +6221,6 @@
         "line": {
           "type": "integer"
         },
-        "availableOn": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
         "authorable": {
           "type": "boolean"
         },
@@ -6202,6 +6234,14 @@
             "type": "string"
           },
           "description": "Platforms whose selected reference exists but cannot be read as a PNG. Replace explicitly before running."
+        },
+        "images": {
+          "type": "object",
+          "description": "Workspace-relative PNG selected for each applicable platform, after resolving platform overrides and shared images.",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "required": [
@@ -18437,7 +18477,9 @@
               "enum": [
                 "preparing",
                 "running",
-                "finishing"
+                "finishing",
+                "pausing",
+                "paused"
               ],
               "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
             },
@@ -18497,6 +18539,13 @@
             "$ref": "#/$defs/DeviceRunStats"
           },
           "description": "Per-device matrix counts and execution wall clock for this run. Omitted for runs archived before device statistics were introduced."
+        },
+        "remainingCells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunCellRef"
+          },
+          "description": "Terminal slots proven never dispatched and still available after related reruns. Use run.rerun remainingOnly to recheck and submit the exact set. Omitted when empty."
         }
       },
       "required": [
@@ -18940,7 +18989,7 @@
         "attempt"
       ],
       "additionalProperties": false,
-      "description": "Effective trusted passing rerun and representative attempt for an initially failing or unverified cell."
+      "description": "Trusted passing rerun of an initially failed, unverified or unfinished slot."
     },
     "RunRerunResolution": {
       "type": "object",
@@ -18948,7 +18997,7 @@
         "originalFailures": {
           "type": "integer",
           "minimum": 0,
-          "description": "Original matrix cells with a real failure-family verdict, excluding unverified cells."
+          "description": "Original failing cells, excluding unverified and never-dispatched slots."
         },
         "recoveredFailures": {
           "type": "integer",
@@ -18973,7 +19022,7 @@
         "remainingUnverified": {
           "type": "integer",
           "minimum": 0,
-          "description": "All cells still unverified in the effective overlaid matrix, including unresolved originals and regressions from other verdicts."
+          "description": "Effective slots without a verdict, including cancelled and never-dispatched slots."
         },
         "recoveredCells": {
           "type": "array",
@@ -18988,6 +19037,16 @@
             "failed",
             "unverified"
           ]
+        },
+        "originalUndispatched": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Original cancelled or interrupted slots that never started an attempt."
+        },
+        "recoveredUndispatched": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Originally undispatched slots with a trusted passing rerun."
         }
       },
       "required": [
@@ -18997,7 +19056,9 @@
         "recoveredUnverified",
         "unresolvedUnverified",
         "remainingUnverified",
-        "status"
+        "status",
+        "originalUndispatched",
+        "recoveredUndispatched"
       ],
       "additionalProperties": false,
       "description": "Display-only outcome for the original matrix after overlaying completed, matching rerun results. failed wins over unverified, and unverified wins over passed. It leaves the original run status and evidence intact."
@@ -22432,6 +22493,27 @@
           "collect": {
             "type": "boolean",
             "description": "Collect registered TypeScript tests with their exact platform and runtime constraints."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exact workspace-relative .vilox.ts file to select before registration and type checking."
+          },
+          "search": {
+            "type": "string",
+            "description": "Case-insensitive text in title, path or test ID. With collect=true also matches a visual obligation or reference key."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "Maximum matching entries to return. Omit to return every match."
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Skip this many matching entries after sorting all selected workspaces together."
           }
         },
         "required": [],
@@ -22440,7 +22522,7 @@
       "workspace": "optional",
       "cli": "case list",
       "mcp": "vilox_case",
-      "description": "List cases for one application or across all accessible applications.",
+      "description": "Find case files or collect registered tests. Narrow by path or application, then search and page by offset and limit.",
       "mcpPolicy": "view",
       "result": {
         "type": "array",
@@ -23115,7 +23197,7 @@
           },
           "cells": {
             "type": "array",
-            "description": "Test-level cells to rerun as object entries {caseId, deviceId}, where caseId is the run case path#testId shown in result.json; omitted reruns all failed, unstable, unverified, interrupted and blocked cells.",
+            "description": "Explicit caseId (path#testId) and deviceId pairs. With neither cells nor remainingOnly, rerun failure, unstable, unverified, interrupted and blocked results.",
             "items": {
               "type": "object",
               "properties": {
@@ -23133,6 +23215,10 @@
               "additionalProperties": true
             },
             "minItems": 1
+          },
+          "remainingOnly": {
+            "type": "boolean",
+            "description": "Recheck the original run and related archives and reproduce only slots still never dispatched. Requires the original devices and frozen inputs. Omit cells, deviceMap and mode. An empty set returns RUN_REMAINING_EMPTY."
           }
         },
         "required": [
@@ -23143,7 +23229,7 @@
       "workspace": "optional",
       "cli": "run rerun",
       "mcp": "vilox_run",
-      "description": "Reproduce selected cells or all failed, unstable, unverified, interrupted and blocked cells.",
+      "description": "Rerun selected or failed cells. Set remainingOnly to continue never-dispatched cells using the original inputs and devices.",
       "mcpPolicy": "run",
       "result": {
         "type": "object",
@@ -26800,6 +26886,39 @@
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/PublishResult"
+      }
+    },
+    "catalog.referenceChanges": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "workspace": "required",
+      "cli": "catalog reference-changes",
+      "mcp": "vilox_catalog",
+      "mcpPolicy": "view",
+      "description": "Compare local case reference PNGs against one refreshed catalog source. Return differing packages and unreadable entries. The operation only reads content.",
+      "params": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "entryId": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "sourceId"
+        ],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/CaseReferenceChanges"
+        }
       }
     }
   },

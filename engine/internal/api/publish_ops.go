@@ -16,6 +16,79 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/publish"
 )
 
+// One source refresh covers all the packages. No per-image GitLab
+// request or publication token is needed to identify pending images.
+func (s *workspaceCatalog) catalogReferenceChanges(ctx context.Context, r contracts.APIRequest) ([]contracts.CaseReferenceChanges, error) {
+	id := str(r.Params, "sourceId")
+	source, ok := s.sources.source(id)
+	if !ok || !source.Supports("case") {
+		return nil, errors.New("CATALOG_CASE_SOURCE_NOT_FOUND")
+	}
+	catalog, err := s.sources.read(ctx, id, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(catalog.Sources) != 1 || catalog.Sources[0].Error != "" {
+		return nil, errors.New("CATALOG_SOURCE_UNREADABLE")
+	}
+	target := catalog.Sources[0]
+	for _, problem := range target.Problems {
+		if problem.EntryID == "" && catalogProblemMatchesKind(source, "case", problem) {
+			return nil, errors.New("CATALOG_SOURCE_UNREADABLE: " + problem.Problem)
+		}
+	}
+	packages := map[string]extensions.CatalogEntry{}
+	for _, entry := range catalog.Entries {
+		if entry.Kind == "case" {
+			packages[entry.EntryID] = entry
+		}
+	}
+	workspace, err := s.workspace(ctx, r.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	files, err := s.Orchestrator.ListCases(ctx, r.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	selected := str(r.Params, "entryId")
+	seen := map[string]bool{}
+	changes := []contracts.CaseReferenceChanges{}
+	for _, file := range files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		key := file.PackageID
+		if key == "" || seen[key] || selected != "" && key != selected {
+			continue
+		}
+		seen[key] = true
+		entry := packages[key]
+		problem := catalogEntryProblem(source, target, "case", key)
+		if entry.PackageRoot != "" && (entry.CaseAppID != file.AppID || !entry.MatchesApplication(workspace)) {
+			problem = "CATALOG_CASE_APP_MISMATCH"
+		}
+		if problem != "" {
+			changes = append(changes, contracts.CaseReferenceChanges{PackageID: key, Problem: problem, Added: []string{}, Modified: []string{}, MissingLocal: []string{}})
+			continue
+		}
+		delta, err := casepkg.ReferenceChanges(ctx, workspace.Root, file.Path, entry.PackageRoot)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			delta.Problem = err.Error()
+		}
+		if delta.Problem != "" || len(delta.Added)+len(delta.Modified)+len(delta.MissingLocal) > 0 {
+			changes = append(changes, delta)
+		}
+	}
+	if selected != "" && !seen[selected] {
+		return nil, errors.New("CASE_PACKAGE_NOT_FOUND")
+	}
+	return changes, nil
+}
+
 func (s *workspaceCatalog) catalogPublishStatus(ctx context.Context, r contracts.APIRequest) (any, error) {
 	source, exists := s.sources.source(str(r.Params, "sourceId"))
 	if !exists {
