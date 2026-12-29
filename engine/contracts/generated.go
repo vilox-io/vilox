@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "46af998db47d9258accaedf7958751092eee8139ef6699c97a51e445998032d3"
+const SchemaHash = "ecbf939051f81aaecdbe824f538229b987fa2b7d8b6b4f333c088b13980fc016"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -720,6 +720,13 @@ type AuthorFailure struct {
 	CauseCode            string `json:"causeCode,omitempty,omitzero"`
 	DiagnosticsTruncated bool   `json:"diagnosticsTruncated,omitempty,omitzero"`
 }
+type AuthorNetworkOptions struct {
+	ProxyOptional bool                `json:"proxyOptional,omitempty,omitzero"`
+	Scope         string              `json:"scope,omitempty,omitzero"`
+	Vars          map[string]any      `json:"vars,omitempty,omitzero"`
+	Environment   *NetworkEnvironment `json:"environment,omitempty,omitzero"`
+	RequiresTls   bool                `json:"requiresTls,omitempty,omitzero"`
+}
 type AuthorPlan struct {
 	Options AuthorTestOptions `json:"options"`
 	Setup   []AuthorPlanStep  `json:"setup"`
@@ -924,15 +931,15 @@ type AuthorProject struct {
 	Use       map[string]any `json:"use,omitempty,omitzero"`
 }
 type AuthorTestOptions struct {
-	AppID        string            `json:"appId,omitempty,omitzero"`
-	ID           string            `json:"id,omitempty,omitzero"`
-	Requires     map[string]any    `json:"requires"`
-	Reset        map[string]string `json:"reset,omitempty,omitzero"`
-	Platforms    []string          `json:"platforms,omitempty,omitzero"`
-	RuntimeKinds []string          `json:"runtimeKinds,omitempty,omitzero"`
-	Network      map[string]any    `json:"network,omitempty,omitzero"`
-	TimeoutMs    int64             `json:"timeoutMs,omitempty,omitzero"`
-	Retry        int64             `json:"retry,omitempty,omitzero"`
+	AppID        string               `json:"appId,omitempty,omitzero"`
+	ID           string               `json:"id,omitempty,omitzero"`
+	Requires     map[string]any       `json:"requires"`
+	Reset        map[string]string    `json:"reset,omitempty,omitzero"`
+	Platforms    []string             `json:"platforms,omitempty,omitzero"`
+	RuntimeKinds []string             `json:"runtimeKinds,omitempty,omitzero"`
+	Network      AuthorNetworkOptions `json:"network,omitempty,omitzero"`
+	TimeoutMs    int64                `json:"timeoutMs,omitempty,omitzero"`
+	Retry        int64                `json:"retry,omitempty,omitzero"`
 }
 type AutomationScope struct {
 	AppID       string `json:"appId"`

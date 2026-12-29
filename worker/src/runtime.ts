@@ -1,5 +1,5 @@
 import type {TestContext} from "./context.js";
-import type {Device,NetworkEnvironment} from "./generated/protocol.js";
+import type {AuthorNetworkOptions,Device} from "./generated/protocol.js";
 /** Lifecycle registration supplied by the one author execution owner. */
 export type AuthorOperationRunner = <T>(action: () => Promise<T>) => Promise<T>;
 export interface AuthorOperationLifecycle {
@@ -16,11 +16,7 @@ export interface TestOptions {
   reset?: Record<string, string>;
   platforms?: string[];
   runtimeKinds?: Array<"physical" | "simulator">;
-  network?: {
-    /** Allow a batch of local UI tests to run without the workspace proxy. */
-    proxyOptional?: boolean;
-    scope?: string;
-    environment?: NetworkEnvironment;
+  network?: Omit<AuthorNetworkOptions, "vars"> & {
     vars?:
       | Record<string, unknown>
       | ((row: Record<string, string>) => Record<string, unknown>);

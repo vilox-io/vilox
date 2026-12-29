@@ -49,7 +49,7 @@ Android 写入后还会从设备侧探测 capture 的 CA 端点。设备无法�
 
 一张 Vilox CA 在所有设备间共用。跑用例时 Engine 只检测不自动安装，`device list` 的 `ca` 字段给出状态：`ready` 已信任、`needs_setup` 缺失、`unknown` 该平台无特权路径读不到。Android 模拟器和 iOS 模拟器可以读出 `ready`/`needs_setup`；iOS 真机、HarmonyOS、未 root 的 Android 真机读不到信任库，`unknown` 是正常状态。只有 `needs_setup` 会阻止声明了网络行为的用例；`unknown` 不会替代用户确认，但不会直接拒绝运行。安装是显式操作：
 
-设备信任影响需要解密 TLS 的目标。抓包范围和规则都显式声明 `http://` 时可以直接使用 HTTP 抓包。裸主机、主机加端口、通配域名、HTTPS 目标以及动态启用的 HTTPS Mock 或回放都要核对信任。Studio 默认仅选已就绪格。用户勾选包含仅证书信任未知的格时，使用预检给出的完整选择 `includingUnconfirmedCa.ready`。
+设备信任影响需要解密 TLS 的目标。抓包范围和规则都显式声明 `http://` 时可以直接使用 HTTP 抓包。裸主机、主机加端口、通配域名、HTTPS 目标以及动态启用的 HTTPS Mock 或回放都要核对信任。若测试在运行时才注册 HTTPS Mock 或回放，在用例选项中声明 `network.requiresTls` 可让预检提前核对信任。Studio 默认仅选已就绪格。用户勾选包含仅证书信任未知的格时，使用预检给出的完整选择 `includingUnconfirmedCa.ready`。
 
 ```sh
 vilox capture ca --device-id DEVICE_ID

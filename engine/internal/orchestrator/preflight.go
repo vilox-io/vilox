@@ -325,7 +325,7 @@ func (o *Orchestrator) preflightCapture(ctx context.Context, device contracts.De
 	for _, item := range batch {
 		if manual || item.capture.required {
 			active = true
-			tls = tls || item.capture.route.RequiresDeviceCA()
+			tls = tls || item.capture.requiresDeviceCA
 		}
 	}
 	if !active {
@@ -343,7 +343,7 @@ func (o *Orchestrator) preflightCapture(ctx context.Context, device contracts.De
 		if !manual && !item.capture.required {
 			continue
 		}
-		if check.Code != "HOST_CA_UNAVAILABLE" && check.Code != "CAPTURE_UNAVAILABLE" && !item.capture.route.RequiresDeviceCA() {
+		if check.Code != "HOST_CA_UNAVAILABLE" && check.Code != "CAPTURE_UNAVAILABLE" && !item.capture.requiresDeviceCA {
 			continue
 		}
 		check.CaseID = item.caseItem.CaseID

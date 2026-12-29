@@ -25,19 +25,14 @@ type ManifestTest struct {
 	Title        string                      `json:"title"`
 	File         string                      `json:"file"`
 	Options      struct {
-		AppID        string            `json:"appId,omitempty"`
-		ID           string            `json:"id,omitempty"`
-		Requires     map[string]any    `json:"requires"`
-		Reset        map[string]string `json:"reset"`
-		Platforms    []string          `json:"platforms"`
-		RuntimeKinds []string          `json:"runtimeKinds"`
-		Network      struct {
-			ProxyOptional bool                          `json:"proxyOptional,omitempty"`
-			Scope         string                        `json:"scope"`
-			Vars          map[string]any                `json:"vars"`
-			Environment   *contracts.NetworkEnvironment `json:"environment,omitempty"`
-		} `json:"network"`
-		TimeoutMs int `json:"timeoutMs"`
+		AppID        string                         `json:"appId,omitempty"`
+		ID           string                         `json:"id,omitempty"`
+		Requires     map[string]any                 `json:"requires"`
+		Reset        map[string]string              `json:"reset"`
+		Platforms    []string                       `json:"platforms"`
+		RuntimeKinds []string                       `json:"runtimeKinds"`
+		Network      contracts.AuthorNetworkOptions `json:"network"`
+		TimeoutMs    int                            `json:"timeoutMs"`
 	} `json:"options"`
 }
 type Snapshot struct {

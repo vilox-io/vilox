@@ -25,7 +25,7 @@ GOWORK=off go -C engine list -m -f '{{.Version}} {{.Dir}}' github.com/vilox-io/v
 - `orchestrator/run_pause.go` 在设备队列与暂停列表之间移交未派发格，`rundir.MoveBatch` 记录阶段数量。当前格完成、设备清理后才可继续。进程中断按归档中的执行记录和尝试目录区分已派发与未派发。
 - `diagnosis.go` 按症状和证据分组，`trace_facts.go` 提供核对建议。`trace_difference.go` 在相同应用、用例和设备的 20 条历史候选中核对绑定与输入。`Runs.tsx` 对顶部复跑和组复验共用设备映射与提交。`currentRunInput` 让本机 `current` 和 `run.impact` 沿用原项目、显式场景和构建选择，解析当前源码、资源与安装包。`reproduce` 读取归档。`ImportedOrigin` 追溯导入来源，`run_replay_artifact.go` 校验目标应用的本地安装包。验证结果按文件和逻辑应用归属。
 - `api/rpc.go` 在工作区快照前读取游标，`store/store.go` 在事件事务中裁剪窗口。`api/events.go` 处理全局与工作区游标。`StudioContext.tsx` 收到缺口后刷新订阅及相关查询，手动抓包连接独立，录制前缀用 `case.record.get` 查询。
-- `netplane/capture_forward.go` 在 CONNECT 首字节确认协议后匹配解密范围。`CaptureRoute` 与 `CaptureRules` 由编译后的拦截目标判断设备信任需求。普通队列和录制前缀共用 `batchCapture` 申请及释放代理。`attempt_execution.go` 按格挂载路由，首次挂载前读取流量返回 `NETWORK_CAPTURE_NOT_STARTED`。
+- `netplane/capture_forward.go` 在 CONNECT 首字节确认协议后匹配解密范围。`CaptureRoute` 与 `CaptureRules` 根据编译后的拦截目标判断证书需求。`planCellCapture` 将结果与动态 HTTPS 声明 `network.requiresTls` 一起交给预检和执行。普通队列和录制前缀共用 `batchCapture` 申请及释放代理。`attempt_execution.go` 按格挂载路由，首次挂载前读取流量返回 `NETWORK_CAPTURE_NOT_STARTED`。
 - `packaging/plugin.py` 将同一份 `skills/vilox` 打入 Runtime，`cmd/vilox/skill.go` 通过 CLI 帮助与 MCP 资源公开。用空状态的安装包核对发现、写入、单次调试和双次验证。
 - `rundir.RerunStatus` 从运行记录和结果推导 `remainingCells`。`run.rerun` 在工作区归档锁内重查剩余格并创建子运行。`rerun_resolution.go` 的关联关系也用于 `retention.go`。自动清理按整组最近的完成时间和总大小选择，收藏保护整组。手动删除须明确选全，独立复审落盘与清理互斥。
 - `rundir.Run.FinishQueued` 将同一批次在派发前做出的阻塞、跳过或取消决定一次落盘。已进入执行的尝试仍由 `Cell.BeginExecution` 和 `Cell.Finish` 分别持久化。并发验证要同时检查取消、暂停、磁盘失败与跨设备独立收尾。

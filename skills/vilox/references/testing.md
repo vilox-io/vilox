@@ -30,6 +30,7 @@ test("编辑后显示已保存的名称", {
 
 - `fill(text)` 替换原文，`type(text)` 可用于追加。原生输入框读回用 `await locator.inputValue()` 配合 `expect(...).toEqual(...)`；`toHaveValue` 只属于 WebView 定位器。界面文字用 `expect(locator, 'obligation').toHaveText(...)`。
 - 长度按产品要求计算。若约定 UTF-16 代码单元，直接取独立输入常量的 `text.length`。组合字符、表情和零宽连接符可能占多个代码单元。用预先准备的输入和业务规则给出期望，避免从实际输出反推。
+- 如果在执行中动态注册 HTTPS Mock 或网络回放，在测试选项填写 `network: { requiresTls: true }`，使预检能提前判断证书条件。
 - 每次保存后执行 `case.check` 再预检。页面展示、实际读回或网络断言以运行证据为准。按错误行修正 SDK 调用，保留需求中的所有断言。
 
 ## 批量执行

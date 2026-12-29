@@ -433,7 +433,7 @@ func (c *cellRun) configureCapture(ctx context.Context, job CellJob) error {
 	c.rules = job.Capture.rules
 	net := c.o.Net
 	open := sync.OnceValue(func() error {
-		if job.Capture.route.RequiresDeviceCA() {
+		if job.Capture.requiresDeviceCA {
 			if reason := c.checkCaptureCA(ctx); reason != "" {
 				return errors.New(reason)
 			}

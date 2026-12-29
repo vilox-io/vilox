@@ -3940,6 +3940,32 @@
       ],
       "additionalProperties": false
     },
+    "AuthorNetworkOptions": {
+      "type": "object",
+      "properties": {
+        "proxyOptional": {
+          "type": "boolean",
+          "description": "A batch containing only opted-in tests can skip workspace proxy setup. Active capture, scene rules and explicit network requirements take precedence."
+        },
+        "scope": {
+          "type": "string"
+        },
+        "vars": {
+          "type": "object"
+        },
+        "environment": {
+          "$ref": "#/$defs/NetworkEnvironment",
+          "x-preserve-presence": true,
+          "description": "An explicitly supplied object completely replaces the frozen workspace network environment; {} clears it. Omission inherits workspaceSnapshot.networkEnvironment. Null is invalid."
+        },
+        "requiresTls": {
+          "type": "boolean",
+          "description": "Declare that runtime Mock or replay rules will intercept HTTPS. Preflight checks CA trust without installing certificates or adding capture targets."
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
     "AuthorPlan": {
       "type": "object",
       "properties": {
@@ -5588,22 +5614,7 @@
               }
             },
             "network": {
-              "type": "object",
-              "properties": {
-                "scope": {
-                  "type": "string"
-                },
-                "vars": {
-                  "type": "object"
-                },
-                "environment": {
-                  "$ref": "#/$defs/NetworkEnvironment",
-                  "x-preserve-presence": true,
-                  "description": "An explicitly supplied object completely replaces the frozen workspace network environment; {} clears it. Omission inherits workspaceSnapshot.networkEnvironment. Null is invalid."
-                }
-              },
-              "required": [],
-              "additionalProperties": false
+              "$ref": "#/$defs/AuthorNetworkOptions"
             },
             "timeoutMs": {
               "type": "integer",
@@ -5712,26 +5723,7 @@
           }
         },
         "network": {
-          "type": "object",
-          "properties": {
-            "proxyOptional": {
-              "type": "boolean",
-              "description": "A batch containing only opted-in tests can skip workspace proxy setup. Active capture, scene rules and explicit network requirements take precedence."
-            },
-            "scope": {
-              "type": "string"
-            },
-            "vars": {
-              "type": "object"
-            },
-            "environment": {
-              "$ref": "#/$defs/NetworkEnvironment",
-              "x-preserve-presence": true,
-              "description": "An explicitly supplied object completely replaces the frozen workspace network environment; {} clears it. Omission inherits workspaceSnapshot.networkEnvironment. Null is invalid."
-            }
-          },
-          "required": [],
-          "additionalProperties": false
+          "$ref": "#/$defs/AuthorNetworkOptions"
         },
         "timeoutMs": {
           "type": "integer",

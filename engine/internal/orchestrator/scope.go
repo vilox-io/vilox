@@ -70,7 +70,7 @@ func networkRules(ctx context.Context, d workersup.Definition, t workersup.Manif
 }
 
 func testCaptureDeclared(t workersup.ManifestTest) bool {
-	if t.Options.Network.Scope != "" || networkEnvironmentEffective(t.Options.Network.Environment) {
+	if t.Options.Network.RequiresTls || t.Options.Network.Scope != "" || networkEnvironmentEffective(t.Options.Network.Environment) {
 		return true
 	}
 	for _, requirement := range t.Options.Requires {
@@ -94,10 +94,11 @@ func networkEnvironmentEffective(environment *contracts.NetworkEnvironment) bool
 }
 
 type cellCapture struct {
-	route    netplane.CaptureRoute
-	rules    []netplane.Rule
-	required bool
-	err      error
+	route            netplane.CaptureRoute
+	rules            []netplane.Rule
+	required         bool
+	requiresDeviceCA bool
+	err              error
 }
 
 func (w WorkspaceSnapshot) networkFor(test workersup.ManifestTest) *contracts.NetworkEnvironment {
@@ -120,7 +121,12 @@ func planCellCapture(ctx context.Context, definition workersup.Definition, test 
 	}
 	defaults := len(frozen.CaptureHosts) != 0 || networkEnvironmentEffective(environment)
 	required := len(scene) != 0 || testCaptureDeclared(test) || (!test.Options.Network.ProxyOptional && defaults)
-	return cellCapture{route: route, rules: rules, required: required}
+	// The declaration describes a future route. It does not widen the set
+	// of hosts intercepted before that runtime rule has been registered.
+	return cellCapture{
+		route: route, rules: rules, required: required,
+		requiresDeviceCA: test.Options.Network.RequiresTls || route.RequiresDeviceCA(),
+	}
 }
 
 // Optional cells can share the batch proxy. No workspace lookup here:
