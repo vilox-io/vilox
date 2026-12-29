@@ -96,7 +96,27 @@ vilox run get --run-id RUN_ID
 vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]'
 ```
 
-返回 `cells`（格数）和 `checks[]`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检会枚举可归档的基线文件，动态依赖与实际设备的渲染配置仍需在运行时核实。
+用 `vilox case list --collect` 查看注册测试。编译失败的入口在文件行返回 `diagnostic`，可从编辑器定位后重新检查。每个测试的 `visualChecks` 给出检查点、调用行、所需参考图与适用平台。`invalidOn` 表示已存在但无法读取的图片，需修正原文件。
+
+预检返回 `cells`（适用格按重复次数展开后的执行数）、`checks[]` 和逐格 `readiness`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检按用例与设备报告 `ready`、`blocked`、`unknown` 或 `authoring`，并附原因。静态检查失败的文件单独列出。运行时计算的 Mock、输入和外部服务仍需核实。查看 `case list --collect true` 的 `visualChecks` 可核对参考图键、源码行、已有图片的平台和本地创作资格。
+
+### 仅运行就绪项与批量建图
+
+`ready` 与 `authoring` 各自包含完整的 `cases`、`deviceIds`、`cells`。将选中的一整组字段覆盖到原请求上，保留应用、项目、场景和重复数。仅运行就绪项时去掉 `referenceDeviceId`。建图时在预检与启动中指定同一台参考设备。空分组结束操作。下面的例子使用 jq，先保存预检结果，只有存在就绪项时才发起运行。
+
+```sh
+vilox --workspace "$WORKSPACE_ID" run preflight --json @request.json > preflight.json
+if jq -e '.ready.cells | length > 0' preflight.json >/dev/null; then
+  jq -s '.[0] + .[1].ready | del(.referenceDeviceId)' request.json preflight.json > ready.json
+  vilox --workspace "$WORKSPACE_ID" run start --json @ready.json
+fi
+```
+
+### 暂停、继续与修复复验
+
+`vilox run pause --run-id RUN_ID` 发出暂停请求。各设备完成当前格的所有尝试，释放日志、代理与设备。运行的 `status` 保持 `running`，`phase` 从 `pausing` 进入 `paused`。最后一格已派发时运行可直接结束。用 `vilox run resume --run-id RUN_ID` 在同一 Engine 沿用冻结输入继续排队。MCP 使用 `vilox_run` 的 `pause`、`resume` 动作，参数为 `{"runId":"RUN_ID"}`。
+
+取消或重启后，使用 `run get` 的矩阵查找 `reason=RUN_NOT_DISPATCHED` 的格。仅将这些格的 `caseId` 和 `deviceId` 交给 `run rerun --mode reproduce --cells`。已经开始的操作可能产生外部效果，需要单独检查。修复后按诊断组复验用 `--mode current`。首轮证据和复跑结果独立保存。
 
 ### 版本与资产
 
@@ -111,6 +131,8 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 逐格查看 `items` 的选择原因和变更路径。正文、依赖或生效配置变化、上次待排查、未核实及新增的适用格会入选。移除和平台不适用的格只列出说明。参照运行只包含部分用例时，已知的未选同文件用例仍在原范围之外。
 
 `options` 表示生效配置有变化，例如所选项目的默认超时、断言预算、测试引用的网络规则、抓包目标、实际生效的网络环境或当前设备的应用包。旧记录缺少冻结的抓包目标时，预览把对应格标为 `unverified` 并选入，首次使用新版本运行后即可按实测配置比较。活动场景与显式指定的场景均按实际启用的响应比较。按名称调用 `net.mock` 时，单独检查用例选择的响应。
+
+参考图新增、修改或缺失时，`run impact` 根据检查点和平台选择受影响格。平台专属图优先，动态检查按文件保守处理。
 
 当 `cells` 非空时，将返回的 `cases`、`deviceIds`、`cells` 和非空的 `appId`、`app`、`scene`、`project` 交给 `run preflight`，核对后用相同参数 `run start`。省略 `cells` 会展开整个矩阵，显式空列表会报错。项目来自原始收集快照。原项目被删除或注册清单不可读时，修正输入或显式新建运行。实际执行使用当前工作区内容，输入有改动时应重新预览。
 
@@ -198,7 +220,7 @@ vilox run rerun --run-id RUN_ID --mode current
 vilox run rerun --run-id RUN_ID --cells '[{"caseId":"cases/example.vilox.ts#TEST_ID","deviceId":"DEVICE_ID"}]'
 ```
 
-`--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、baseline、Mock、场景和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数和执行顺序，应用和环境按当前工作区解析，场景使用当前工作区的活动场景。省略 `cells` 时，复跑所有聚合为 `failed`、`unstable`、`unverified`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。`run.rerun` 接受可选的 `deviceMap`，将原设备 ID 显式映射为同平台、同设备类型的本机设备 ID，`cells` 中的 `deviceId` 按原运行设备 ID 选择。
+`--mode reproduce` 是默认值，从原运行归档恢复冻结的 Worker 快照、用例源码、数据文件、参考图、Mock、场景和绑定的资源修订。`--mode current` 从当前工作区重新收集源码并解析绑定，沿用原运行的格选择、重复次数和执行顺序，应用和环境按当前工作区解析，场景使用当前工作区的活动场景。省略 `cells` 时，复跑所有聚合为 `failed`、`unstable`、`unverified`、`interrupted` 或 `blocked` 的格。指定的 `caseId` 必须使用运行中显示的 `路径#testId`。`run.rerun` 接受可选的 `deviceMap`，将原设备 ID 显式映射为同平台、同设备类型的本机设备 ID，`cells` 中的 `deviceId` 按原运行设备 ID 选择。
 
 整次运行结束后才能导出复现包。排队、执行或收尾期间请求导出会收到 `RUN_NOT_FINISHED`。整包保留原运行结论，指定 `cells` 时按所选格的全部尝试重新汇总结论，并保留涉及设备的清理错误。
 

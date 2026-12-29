@@ -101,7 +101,7 @@ func (s *Server) blocksHandover(method string) bool {
 	}
 	switch method {
 	case "device.prepare", "device.act", "capture.start", "case.record.start", "capture.ca", "app.install", "app.uninstall",
-		"run.start", "run.rerun", "case.qualify", "run.import", "task.start", "plugin.invoke":
+		"run.start", "run.rerun", "run.resume", "run.pause", "case.qualify", "run.import", "task.start", "plugin.invoke":
 		return s.Orchestrator.AdmissionFrozen()
 	}
 	return backgroundAgentTurn(method) && s.Orchestrator.AdmissionFrozen()

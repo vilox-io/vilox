@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -14,6 +15,31 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/publish"
 )
+
+func (s *workspaceCatalog) catalogPublishStatus(ctx context.Context, r contracts.APIRequest) (any, error) {
+	source, exists := s.sources.source(str(r.Params, "sourceId"))
+	if !exists {
+		return nil, errors.New("PUBLISH_TARGET_SOURCE_NOT_FOUND")
+	}
+	if source.Publish == "" {
+		return nil, errors.New("PUBLISH_TARGET_SOURCE_READ_ONLY")
+	}
+	reference := publish.StatusReference{Commit: str(r.Params, "commit")}
+	if value := str(r.Params, "mergeRequest"); value != "" {
+		number, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || number <= 0 {
+			return nil, errors.New("PUBLISH_REFERENCE_INVALID")
+		}
+		reference.MergeRequest = number
+	}
+	result, err := publish.Status(ctx, publish.Config{
+		Repository: source.Repository, Branch: source.Ref, WorkspaceID: r.WorkspaceID, Environment: s.envVarsService(),
+	}, reference)
+	if err != nil {
+		return nil, err
+	}
+	return result.Contract, nil
+}
 
 func (s *workspaceCatalog) publishPreview(ctx context.Context, workspace string, ref contracts.CatalogEntryRef, targetID, localPath string, reviewed *contracts.PublishPreview) (publish.Preview, error) {
 	if targetID == "" {
@@ -126,6 +152,9 @@ func (s *workspaceCatalog) workspaceCasePublishInput(ctx context.Context, worksp
 	if err != nil {
 		return publish.Input{}, nil, err
 	}
+	if manifest.ID != entryID {
+		return publish.Input{}, nil, errors.New("CASE_PACKAGE_ID_MISMATCH")
+	}
 	if !(extensions.CatalogEntry{CatalogEntryRef: extensions.CatalogEntryRef{Kind: "case"}, CaseAppID: manifest.App.ID}).MatchesApplication(workspace) {
 		return publish.Input{}, nil, errors.New("CATALOG_CASE_APP_MISMATCH")
 	}
@@ -146,17 +175,9 @@ func (s *workspaceCatalog) workspaceCasePublishInput(ctx context.Context, worksp
 	if err != nil {
 		return publish.Input{}, nil, err
 	}
-	realCaseDir, err := filepath.EvalSymlinks(caseDir)
-	if err != nil {
-		return publish.Input{}, nil, err
-	}
 	collected := map[string]int{}
 	for index, item := range collection.Files {
 		collected[filepath.Clean(item.Source)] = index
-		relative, err := filepath.Rel(realCaseDir, item.Source)
-		if err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-			collection.Files[index].Path = filepath.ToSlash(relative)
-		}
 	}
 	for _, item := range manifest.Files {
 		source := filepath.Join(workspaceRoot, filepath.FromSlash(item.Target))

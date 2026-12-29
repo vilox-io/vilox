@@ -1,31 +1,17 @@
 package casepkg
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
-)
-
-var (
-	importPattern           = regexp.MustCompile(`(?:from\s+|import\s*)["']([^"']+)["']`)
-	requirePattern          = regexp.MustCompile(`require\s*\(\s*["']([^"']+)["']\s*\)`)
-	dynamicImportPattern    = regexp.MustCompile(`\bimport\s*\(\s*`)
-	dynamicMockPattern      = regexp.MustCompile(`(?:context\.net\.)?mock\s*\(\s*`)
-	mockPattern             = regexp.MustCompile(`(?:context\.net\.)?mock\s*\(\s*["']([^"']+)["'](?:\s*,\s*["']([^"'\\]+)["']\s*[,\)])?`)
-	assetPattern            = regexp.MustCompile(`(?:data\.(?:json|csv)|asset)\s*\(\s*["']([^"']+)["']`)
-	dynamicAssetPattern     = regexp.MustCompile(`(?:\basset|data\.(?:json|csv))\s*\(\s*`)
-	quotedPattern           = regexp.MustCompile(`"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\\\r\n]|\\.)*)'`)
-	expectedSnapshotPattern = regexp.MustCompile(`expectedSnapshotPath\s*:\s*["']([^"']+)["']`)
 )
 
 func Collect(request CollectRequest) (Collection, error) {
@@ -62,6 +48,19 @@ func Collect(request CollectRequest) (Collection, error) {
 		entrySet[relative] = true
 	}
 
+	// Dependencies supply their own files on installation. A run has no
+	// package dependencies here and freezes its whole import tree.
+	provided := map[string]bool{}
+	for _, dependency := range request.Dependencies {
+		if dependency.Kind == "case" {
+			provided[dependency.ID] = true
+		}
+	}
+	supplied := func(name string) bool {
+		parts := strings.SplitN(name, "/", 3)
+		return len(parts) == 3 && parts[0] == "cases" && provided[parts[1]]
+	}
+
 	visited := map[string]bool{}
 	sources := map[string]bool{}
 	inputRefs := slices.Clone(request.InputRefs)
@@ -71,7 +70,7 @@ func Collect(request CollectRequest) (Collection, error) {
 	for len(queue) > 0 {
 		relative := queue[0]
 		queue = queue[1:]
-		if visited[relative] {
+		if visited[relative] || supplied(relative) {
 			continue
 		}
 		visited[relative] = true
@@ -81,8 +80,14 @@ func Collect(request CollectRequest) (Collection, error) {
 		}
 		sources[relative] = true
 
-		for _, match := range importPattern.FindAllSubmatchIndex(raw, -1) {
-			spec := string(raw[match[2]:match[3]])
+		if fileKind(relative) == KindData {
+			continue
+		}
+		inputs, err := request.sourceInputs(relative, raw)
+		if err != nil {
+			return Collection{}, err
+		}
+		for _, spec := range inputs.Imports {
 			if !strings.HasPrefix(spec, ".") {
 				continue
 			}
@@ -92,67 +97,23 @@ func Collect(request CollectRequest) (Collection, error) {
 			}
 			queue = append(queue, resolved)
 		}
-		for _, match := range requirePattern.FindAllSubmatchIndex(raw, -1) {
-			spec := string(raw[match[2]:match[3]])
-			if !strings.HasPrefix(spec, ".") {
-				continue
-			}
-			resolved, err := resolveImport(realRoot, relative, spec)
-			if err != nil {
-				return Collection{}, fmt.Errorf("CASE_IMPORT_NOT_FOUND: %s requires %s", relative, spec)
-			}
-			queue = append(queue, resolved)
-		}
-		for _, match := range dynamicImportPattern.FindAllIndex(raw, -1) {
-			if startsLiteral(raw, match[1]) {
-				continue
-			}
+		for _, line := range inputs.DynamicImports {
 			confirmations = append(confirmations, AuthorConfirmation{
-				File: relative, Line: lineAt(raw, match[0]),
-				Reason: "dynamic import path requires author confirmation",
+				File: relative, Line: line, Reason: "dynamic import path requires author confirmation",
 			})
 		}
-		for _, match := range dynamicMockPattern.FindAllIndex(raw, -1) {
-			if startsLiteral(raw, match[1]) || nextByte(raw, match[1]) == '[' {
-				continue
-			}
+		for _, line := range inputs.DynamicMocks {
 			confirmations = append(confirmations, AuthorConfirmation{
-				File: relative, Line: lineAt(raw, match[0]),
-				Reason: "dynamic Mock reference requires author confirmation",
+				File: relative, Line: line, Reason: "dynamic Mock reference requires author confirmation",
 			})
 		}
-		for _, match := range dynamicAssetPattern.FindAllIndex(raw, -1) {
-			if startsLiteral(raw, match[1]) {
-				continue
-			}
-			confirmations = append(confirmations, AuthorConfirmation{
-				File: relative, Line: lineAt(raw, match[0]),
-				Reason: "dynamic data path requires author confirmation",
-			})
+		for _, mock := range inputs.Mocks {
+			mockResponses[mock.Name] = append(mockResponses[mock.Name], mock.Response)
 		}
-		for _, match := range mockPattern.FindAllSubmatch(raw, -1) {
-			// An empty response means the author computes it at runtime.
-			name := string(match[1])
-			mockResponses[name] = append(mockResponses[name], string(match[2]))
-		}
-		for _, match := range assetPattern.FindAllSubmatch(raw, -1) {
-			resolved, err := resolvePathLiteral(realRoot, relative, string(match[1]))
-			if err == nil {
+		for _, name := range inputs.Snapshots {
+			if resolved, ok := resolveLayoutSnapshotLiteral(realRoot, relative, name); ok {
 				queue = append(queue, resolved)
 			}
-		}
-
-		for _, match := range expectedSnapshotPattern.FindAllSubmatch(raw, -1) {
-			snapName := string(match[1])
-			resolved, ok := resolveLayoutSnapshotLiteral(realRoot, relative, snapName)
-			if ok {
-				queue = append(queue, resolved)
-				sources[resolved] = true
-			}
-		}
-		inputs, err := request.sourceInputs(relative, raw)
-		if err != nil {
-			return Collection{}, err
 		}
 		inputRefs = append(inputRefs, inputs.Paths...)
 		for _, line := range inputs.DynamicLines {
@@ -172,7 +133,7 @@ func Collect(request CollectRequest) (Collection, error) {
 		}
 	}
 
-	references, err := packageReferences(realRoot, entrySet)
+	references, err := PackageReferences(realRoot, entrySet)
 	if err != nil {
 		return Collection{}, err
 	}
@@ -190,6 +151,9 @@ func Collect(request CollectRequest) (Collection, error) {
 		relative, err := cleanRelativePath(name)
 		if err != nil {
 			return Collection{}, err
+		}
+		if supplied(relative) {
+			continue
 		}
 		workspaceAssets[relative] = true
 		if sources[relative] {
@@ -241,6 +205,11 @@ func Collect(request CollectRequest) (Collection, error) {
 			return Collection{}, err
 		}
 		packagePath := filepath.ToSlash(relative)
+		if local, ok := strings.CutPrefix(source, "cases/"+request.ID+"/"); ok {
+			// The workspace path of an existing package is already canonical.
+			// A sibling helper or a nested entry must not shift the package root.
+			packagePath = local
+		}
 		if _, err := cleanRelativePath(packagePath); err != nil {
 			return Collection{}, invalid("CASE_FILE_PATH_INVALID", source)
 		}
@@ -376,25 +345,14 @@ func resolveLayoutSnapshotLiteral(root, source, name string) (string, bool) {
 // Runs already have the AST facts from bundling. Publication supplies the
 // same parser for source files without loading the author's modules.
 func (request CollectRequest) sourceInputs(file string, raw []byte) (contracts.ReplayInputs, error) {
-	if inputs, ok := request.ReplayInputs[file]; ok {
-		return inputs, nil
+	if request.InspectReplay != nil {
+		return request.InspectReplay(file, raw)
 	}
-	if request.InspectReplay != nil && bytes.Contains(raw, []byte("replay")) {
-		kind := fileKind(file)
-		if kind == KindCase || kind == KindHelper {
-			return request.InspectReplay(file, raw)
-		}
-	}
-	// Keep quoted matches on one line so a comment cannot hide a later asset.
-	var inputs contracts.ReplayInputs
-	for _, match := range quotedPattern.FindAllSubmatch(raw, -1) {
-		value := string(match[1])
-		if value == "" {
-			value = string(match[2])
-		}
-		if strings.HasPrefix(value, ".") || strings.Contains(value, "/") {
-			inputs.OtherLiterals = append(inputs.OtherLiterals, value)
-		}
+	inputs, ok := request.ReplayInputs[file]
+	if !ok && fileKind(file) == KindCase {
+		// Historical bundles without dependency facts cannot establish
+		// which entry used a changed file. Keep the comparison unknown.
+		return inputs, invalid("CASE_SOURCE_INPUTS_UNAVAILABLE", file)
 	}
 	return inputs, nil
 }
@@ -474,7 +432,8 @@ func fileKind(source string) string {
 		return KindCase
 	case strings.HasSuffix(source, ".ts"), strings.HasSuffix(source, ".tsx"),
 		strings.HasSuffix(source, ".js"), strings.HasSuffix(source, ".mjs"),
-		strings.HasSuffix(source, ".cjs"):
+		strings.HasSuffix(source, ".cjs"), strings.HasSuffix(source, ".jsx"),
+		strings.HasSuffix(source, ".mts"), strings.HasSuffix(source, ".cts"):
 		return KindHelper
 	default:
 		return KindData
@@ -501,31 +460,4 @@ func commonDirectory(root string, values []string) string {
 		}
 	}
 	return common
-}
-
-func lineAt(raw []byte, offset int) int {
-	if offset < 0 {
-		return 0
-	}
-	if offset > len(raw) {
-		offset = len(raw)
-	}
-	return 1 + strings.Count(string(raw[:offset]), "\n")
-}
-
-func startsLiteral(raw []byte, offset int) bool {
-	value := nextByte(raw, offset)
-	return value == '\'' || value == '"'
-}
-
-func nextByte(raw []byte, offset int) byte {
-	for offset < len(raw) {
-		switch raw[offset] {
-		case ' ', '\t', '\r', '\n':
-			offset++
-		default:
-			return raw[offset]
-		}
-	}
-	return 0
 }

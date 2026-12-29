@@ -6006,6 +6006,16 @@
         "publishable": {
           "type": "boolean",
           "description": "True when the owning package directory has a valid cases/<id>/case.json manifest."
+        },
+        "diagnostic": {
+          "$ref": "#/$defs/CaseError",
+          "description": "File-level diagnostic when the entry cannot be collected. Select the file for preflight or open it for editing."
+        },
+        "visualChecks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CaseVisualCheck"
+          }
         }
       },
       "required": [
@@ -6146,6 +6156,56 @@
         "operation",
         "target",
         "params"
+      ],
+      "additionalProperties": false
+    },
+    "CaseVisualCheck": {
+      "type": "object",
+      "properties": {
+        "obligationId": {
+          "type": "string"
+        },
+        "reference": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "platformOnly": {
+          "type": "boolean"
+        },
+        "requireExisting": {
+          "type": "boolean"
+        },
+        "dynamic": {
+          "type": "boolean"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "availableOn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "authorable": {
+          "type": "boolean"
+        },
+        "grounding": {
+          "type": "boolean",
+          "description": "A vision-assisted locator. Requires the vision binding and has no comparison image."
+        },
+        "invalidOn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Platforms whose selected reference exists but cannot be read as a PNG. Replace explicitly before running."
+        }
+      },
+      "required": [
+        "obligationId"
       ],
       "additionalProperties": false
     },
@@ -17095,7 +17155,8 @@
           "enum": [
             "add",
             "modify",
-            "delete"
+            "delete",
+            "unchanged"
           ]
         },
         "lastCommitId": {
@@ -17121,7 +17182,8 @@
               "change": {
                 "enum": [
                   "modify",
-                  "delete"
+                  "delete",
+                  "unchanged"
                 ]
               }
             }
@@ -17138,7 +17200,8 @@
               "change": {
                 "enum": [
                   "add",
-                  "modify"
+                  "modify",
+                  "unchanged"
                 ]
               }
             }
@@ -17989,7 +18052,9 @@
           "enum": [
             "preparing",
             "running",
-            "finishing"
+            "finishing",
+            "pausing",
+            "paused"
           ],
           "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
         },
@@ -18684,11 +18749,26 @@
           "items": {
             "$ref": "#/$defs/RunPreflightCheck"
           }
+        },
+        "readiness": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunReadiness"
+          }
+        },
+        "ready": {
+          "$ref": "#/$defs/RunPreflightSelection"
+        },
+        "authoring": {
+          "$ref": "#/$defs/RunPreflightSelection"
         }
       },
       "required": [
         "cells",
-        "checks"
+        "checks",
+        "readiness",
+        "ready",
+        "authoring"
       ],
       "additionalProperties": false
     },
@@ -18736,6 +18816,35 @@
       ],
       "additionalProperties": false
     },
+    "RunPreflightSelection": {
+      "type": "object",
+      "properties": {
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deviceIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cells": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunCellRef"
+          }
+        }
+      },
+      "required": [
+        "cases",
+        "deviceIds",
+        "cells"
+      ],
+      "additionalProperties": false
+    },
     "RunQuality": {
       "type": "object",
       "properties": {
@@ -18767,6 +18876,43 @@
         "versions",
         "assets",
         "unavailable"
+      ],
+      "additionalProperties": false
+    },
+    "RunReadiness": {
+      "type": "object",
+      "properties": {
+        "caseId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ready",
+            "blocked",
+            "unknown",
+            "authoring"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "caseId",
+        "title",
+        "deviceId",
+        "status",
+        "reasons"
       ],
       "additionalProperties": false
     },
@@ -18895,7 +19041,9 @@
           "enum": [
             "preparing",
             "running",
-            "finishing"
+            "finishing",
+            "pausing",
+            "paused"
           ],
           "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
         },
@@ -19192,7 +19340,9 @@
           "enum": [
             "preparing",
             "running",
-            "finishing"
+            "finishing",
+            "pausing",
+            "paused"
           ],
           "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
         },
@@ -22736,7 +22886,7 @@
       "workspace": "required",
       "cli": "run preflight",
       "mcp": "vilox_run",
-      "description": "Check the selected tests, live devices, dependencies and host disk space without preparing devices or starting a run. Checks reflect the current state and do not reserve devices.",
+      "description": "Check cases and devices without starting a run. Inspect readiness per cell. Pass a nonempty ready or authoring selection to run.start with the original settings. Authoring requires referenceDeviceId.",
       "mcpPolicy": "view",
       "result": {
         "$ref": "#/$defs/RunPreflight"
@@ -22961,7 +23111,7 @@
               "current"
             ],
             "default": "reproduce",
-            "description": "Execution input selection. reproduce reruns the exact input archived with the original run: frozen worker snapshot, case sources, data files, baselines, mocks and the run-bound resource revisions. current ignores archived execution inputs, collects the current workspace source again and resolves bindings from the current workspace; only the case/device selection, repeat count and ordering choice carry over. Omit for reproduce."
+            "description": "Execution input selection. reproduce reruns the exact input archived with the original run: frozen worker snapshot, case sources, data files, reference images, mocks and the run-bound resource revisions. current ignores archived execution inputs, collects the current workspace source again and resolves bindings from the current workspace; only the case/device selection, repeat count and ordering choice carry over. Omit for reproduce."
           },
           "cells": {
             "type": "array",
@@ -22981,7 +23131,8 @@
                 "deviceId"
               ],
               "additionalProperties": true
-            }
+            },
+            "minItems": 1
           }
         },
         "required": [
@@ -26551,6 +26702,104 @@
         "items": {
           "$ref": "#/$defs/RunReviewResult"
         }
+      }
+    },
+    "run.pause": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "Run ID."
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "run pause",
+      "mcp": "vilox_run",
+      "description": "Stop dispatch at the next case boundary on each device. Running attempts finish and release their devices.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "null"
+      }
+    },
+    "run.resume": {
+      "scope": "run",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "Run ID."
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "optional",
+      "cli": "run resume",
+      "mcp": "vilox_run",
+      "description": "Continue a paused run from its remaining cells with the frozen inputs and original devices.",
+      "mcpPolicy": "run",
+      "result": {
+        "type": "null"
+      }
+    },
+    "catalog.publishStatus": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$|^[0-9a-f]{64}$"
+          },
+          "mergeRequest": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*$"
+          }
+        },
+        "required": [
+          "sourceId"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "commit"
+            ]
+          },
+          {
+            "required": [
+              "mergeRequest"
+            ]
+          }
+        ],
+        "additionalProperties": false
+      },
+      "workspace": "required",
+      "cli": "catalog publish-status",
+      "mcp": "vilox_catalog",
+      "description": "Read a GitLab publish receipt against a configured workspace source. Supply exactly one commit SHA or merge request IID. This never submits or retries a publication.",
+      "mcpPolicy": "view",
+      "result": {
+        "$ref": "#/$defs/PublishResult"
       }
     }
   },

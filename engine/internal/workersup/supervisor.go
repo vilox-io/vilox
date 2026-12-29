@@ -20,10 +20,11 @@ import (
 )
 
 type ManifestTest struct {
-	TestID  string `json:"testId"`
-	Title   string `json:"title"`
-	File    string `json:"file"`
-	Options struct {
+	VisualChecks []contracts.CaseVisualCheck `json:"visualChecks,omitempty"`
+	TestID       string                      `json:"testId"`
+	Title        string                      `json:"title"`
+	File         string                      `json:"file"`
+	Options      struct {
 		AppID        string            `json:"appId,omitempty"`
 		ID           string            `json:"id,omitempty"`
 		Requires     map[string]any    `json:"requires"`

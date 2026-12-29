@@ -31,6 +31,8 @@ func (s *workspaceCatalog) dispatchCatalog(ctx context.Context, r contracts.APIR
 		return s.catalogGet(ctx, r)
 	case "catalog.check":
 		return s.catalogCheck(ctx, r)
+	case "catalog.publishStatus":
+		return s.catalogPublishStatus(ctx, r)
 	case "catalog.plan":
 		return s.catalogPlan(ctx, r)
 	case "catalog.apply":

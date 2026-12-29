@@ -10,6 +10,7 @@ import {
   Link2,
   MessageCircleQuestion,
   MoreHorizontal,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -20,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import type { RunCleanupError, RunDeviceSnapshot, UINode } from "../generated/protocol";
-import { runUpdatedCell, type RunUpdatedCell } from "../bridge";
+import { call, runUpdatedCell, type RunUpdatedCell } from "../bridge";
 import { routeHash } from "../navigation";
 import { runStatus } from "../studio-state";
 import { useStudio, type ApplicationRun } from "../StudioContext";
@@ -1635,6 +1636,7 @@ export default function RunsPage() {
   const [timingDeviceId, setTimingDeviceId] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
+  const [pauseBusy, setPauseBusy] = useState(false);
   const [rerunBusy, setRerunBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
@@ -2105,6 +2107,9 @@ export default function RunsPage() {
   }, [loaded?.deviceStats, matrix.cells, notApplicableCount]);
   const failedCells = matrix.cells.filter(cell => needsRerun(cell.status));
   const replayImported = Boolean(selectedRun?.sourceRunId) && failedCells.length === 0;
+  // 格边界暂停或队列取消后终态中未派发的格由 Engine 标 RUN_NOT_DISPATCHED，
+  // 它们从未执行动作，可以安全按原输入补跑；执行过的格不属于此集合。
+  const undispatchedCells = matrix.cells.filter(cell => cell.reason === "RUN_NOT_DISPATCHED");
   const rerunCells = replayImported
     ? matrix.cells.filter(cell => cell.status === "passed")
     : failedCells;
@@ -2256,6 +2261,46 @@ export default function RunsPage() {
       toast(reason instanceof Error ? reason.message : "取消失败", "err");
     } finally {
       setCancelBusy(false);
+    }
+  }
+
+  async function handlePauseToggle(paused: boolean) {
+    const targetWorkspace = detailWorkspace || workspace;
+    if (!targetWorkspace || !selectedRunId || pauseBusy) return;
+    setPauseBusy(true);
+    try {
+      if (paused) {
+        await call("run.resume", targetWorkspace, { runId: selectedRunId });
+      } else {
+        await call("run.pause", targetWorkspace, { runId: selectedRunId });
+      }
+      if (targetWorkspace === workspace) bump();
+      else setRefreshKey(value => value + 1);
+      toast(paused ? "已继续派发" : "已请求在格边界暂停派发", "ok");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : (paused ? "继续失败" : "暂停失败"), "err");
+    } finally {
+      setPauseBusy(false);
+    }
+  }
+
+  async function handleResumeRemaining() {
+    const targetWorkspace = detailWorkspace || workspace;
+    if (!targetWorkspace || !selectedRunId || rerunBusy || !undispatchedCells.length) return;
+    setRerunBusy(true);
+    try {
+      const result = await rerunRun(targetWorkspace, {
+        runId: selectedRunId,
+        mode: "reproduce",
+        cells: undispatchedCells.map(({ caseId, deviceId }) => ({ caseId, deviceId })),
+      });
+      focusRun(targetWorkspace, result.runId);
+      if (targetWorkspace === workspace) bump();
+      toast(`已按原输入补跑 ${undispatchedCells.length} 个未派发格`, "ok");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "补跑未派发格失败", "err");
+    } finally {
+      setRerunBusy(false);
     }
   }
 
@@ -2430,6 +2475,19 @@ export default function RunsPage() {
                 onClick={() => requestRerun("reproduce")}
               >
                 {rerunBusy ? "提交中…" : "按原输入复跑"}
+              </Button>
+            )}
+            {selectedRun && !active && undispatchedCells.length > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Play size={15} strokeWidth={1.75} />}
+                disabled={!online}
+                disabledReason={rerunBusy ? "正在提交" : !online ? "引擎未连接" : undefined}
+                title="只补跑从未派发的格，沿用原输入与原设备"
+                onClick={() => void handleResumeRemaining()}
+              >
+                {rerunBusy ? "提交中…" : `继续剩余 ${undispatchedCells.length} 格`}
               </Button>
             )}
             {selectedRun && !active && (
@@ -2650,6 +2708,9 @@ export default function RunsPage() {
                   cells={applicableCells}
                   cancelBusy={cancelBusy}
                   onCancel={loaded?.externalExecution ? undefined : () => setCancelOpen(true)}
+                  pauseBusy={pauseBusy}
+                  onPause={loaded?.externalExecution ? undefined : () => void handlePauseToggle(false)}
+                  onResume={loaded?.externalExecution ? undefined : () => void handlePauseToggle(true)}
                 />
                 <div className="s4-run-summary-line">
                   <span>{counts.passed} 通过</span>
@@ -2659,6 +2720,9 @@ export default function RunsPage() {
                   {counts.blocked > 0 && <span>{counts.blocked} 环境阻塞</span>}
                   {counts.interrupted > 0 && <span>{counts.interrupted} 已中断</span>}
                   {counts.cancelled > 0 && <span>{counts.cancelled} 已取消</span>}
+                  {undispatchedCells.length > 0 && (
+                    <span>{undispatchedCells.length} 格未派发</span>
+                  )}
                   {cleanupErrors.length > 0 && (
                     <button type="button" className="s4-summary-action" onClick={() => openDeviceTiming(cleanupErrors[0].deviceId)}>
                       {cleanupErrors.length} 项清理异常
@@ -2851,7 +2915,12 @@ export default function RunsPage() {
               variant="secondary"
               onClick={() => {
                 setSourcePath("");
-                navigate("cases", { workspaceId: detailWorkspace || workspace });
+                navigate("cases", {
+                  workspaceId: detailWorkspace || workspace,
+                  casesTab: "mine",
+                  casePath: sourcePath,
+                  caseTestId: selectedCell?.casePath === sourcePath ? selectedCell.testId : undefined,
+                });
               }}
             >
               在编辑器中打开

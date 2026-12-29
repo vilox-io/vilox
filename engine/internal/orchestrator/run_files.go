@@ -573,11 +573,12 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	// can dequeue far apart, even after the original CA files change.
 	captures := map[string]cellCapture{}
 	batches := map[string][]*queuedCell{}
+	selected := selectedCellSet(run.Plan().Cells)
 	count := 0
 	for _, device := range devices {
 		provider := o.Providers[device.Platform]
 		for _, item := range cases {
-			if !cellSelected(run, item.CaseID, device.DeviceID) {
+			if !selected.includes(item.CaseID, device.DeviceID) {
 				continue
 			}
 			test, collected := tests[item.TestID]
@@ -615,10 +616,15 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	}
 	if state.ctx.Err() != nil {
 		o.runMu.Unlock()
-		o.finishUnstartedCells(run, "CANCELLED")
+		o.finishUnstartedCells(run, rundir.ReasonNotDispatched)
 		return run.ID(), state.finish(rundir.StatusCancelled)
 	}
-	o.enqueueCells(batches)
+	if state.pause.Load() {
+		state.parked = batches
+		_ = state.moveBatch(rundir.StatusQueued, rundir.PhasePaused, count)
+	} else {
+		o.enqueueCells(batches)
+	}
 	if deviceAdmission != nil {
 		deviceAdmission.release()
 	}
@@ -697,13 +703,14 @@ func lastCellResult(run *rundir.Run, caseID, deviceID string) rundir.CellResult 
 }
 
 func (o *Orchestrator) finishUnstartedCells(run *rundir.Run, reason string) {
+	selected := selectedCellSet(run.Plan().Cells)
 	finished := map[string]bool{}
 	for _, cell := range run.Results() {
 		finished[cell.CaseID+"\x00"+cell.DeviceID] = true
 	}
 	for _, item := range run.Plan().Cases {
 		for _, device := range run.Plan().Devices {
-			if !cellSelected(run, item.CaseID, device) {
+			if !selected.includes(item.CaseID, device) {
 				continue
 			}
 			if finished[item.CaseID+"\x00"+device] {
@@ -715,20 +722,18 @@ func (o *Orchestrator) finishUnstartedCells(run *rundir.Run, reason string) {
 	}
 }
 
-func cellSelected(run *rundir.Run, caseID, deviceID string) bool {
-	return cellInSet(run.Plan().Cells, caseID, deviceID)
+type cellSet map[rundir.CellRef]bool
+
+func selectedCellSet(cells []rundir.CellRef) cellSet {
+	selected := make(cellSet, len(cells))
+	for _, cell := range cells {
+		selected[cell] = true
+	}
+	return selected
 }
 
-func cellInSet(cells []rundir.CellRef, caseID, deviceID string) bool {
-	if len(cells) == 0 {
-		return true
-	}
-	for _, cell := range cells {
-		if cell.CaseID == caseID && cell.DeviceID == deviceID {
-			return true
-		}
-	}
-	return false
+func (selected cellSet) includes(caseID, deviceID string) bool {
+	return len(selected) == 0 || selected[rundir.CellRef{CaseID: caseID, DeviceID: deviceID}]
 }
 
 func validateRunCells(request RunRequest, cases []rundir.Case) error {
@@ -841,50 +846,59 @@ func workspacePath(root, name string) (string, error) {
 	return relative, nil
 }
 
-func manifestTestsForFile(root string, manifest []workersup.ManifestTest, file string) []workersup.ManifestTest {
-	clean := path.Clean(filepath.ToSlash(file))
-	tests := []workersup.ManifestTest{}
+func indexManifest(root string, manifest []workersup.ManifestTest) map[string][]workersup.ManifestTest {
+	files := make(map[string][]workersup.ManifestTest)
 	for _, test := range manifest {
-		candidate := test.File
-		if filepath.IsAbs(candidate) {
-			if relative, err := filepath.Rel(root, candidate); err == nil {
-				candidate = relative
+		name := test.File
+		if filepath.IsAbs(name) {
+			if relative, err := filepath.Rel(root, name); err == nil {
+				name = relative
 			}
 		}
-		if path.Clean(filepath.ToSlash(candidate)) == clean {
-			tests = append(tests, test)
-		}
+		name = path.Clean(filepath.ToSlash(name))
+		files[name] = append(files[name], test)
 	}
-	return tests
+	return files
 }
 
 func runCasesForManifest(root string, manifest []workersup.ManifestTest, selections []runCaseSelection) ([]rundir.Case, error) {
 	cases := []rundir.Case{}
 	seen := map[string]bool{}
+	byFile := indexManifest(root, manifest)
+	packages := map[string]casepkg.Manifest{}
+	type lookup struct {
+		byID    map[string]workersup.ManifestTest
+		byTitle map[string][]workersup.ManifestTest
+	}
+	indexes := map[string]lookup{}
 	for _, selection := range selections {
-		pkg, _, err := caseManifestForEntry(root, selection.Path)
-		if err != nil {
-			return nil, err
+		pkg, found := packages[selection.Path]
+		if !found {
+			var err error
+			pkg, _, err = caseManifestForEntry(root, selection.Path)
+			if err != nil {
+				return nil, err
+			}
+			packages[selection.Path] = pkg
 		}
 		base := rundir.Case{Path: selection.Path, AppID: pkg.App.ID, AppName: pkg.App.Name}
 		if base.AppName == "" {
 			base.AppName = base.AppID
 		}
-		tests := manifestTestsForFile(root, manifest, selection.Path)
+		tests := byFile[selection.Path]
 		if selection.Test != "" {
-			matched := []workersup.ManifestTest{}
-			for _, test := range tests {
-				if test.TestID == selection.Test {
-					matched = []workersup.ManifestTest{test}
-					break
-				}
-			}
-			if len(matched) == 0 {
+			index, ok := indexes[selection.Path]
+			if !ok {
+				index = lookup{byID: map[string]workersup.ManifestTest{}, byTitle: map[string][]workersup.ManifestTest{}}
 				for _, test := range tests {
-					if test.Title == selection.Test {
-						matched = append(matched, test)
-					}
+					index.byID[test.TestID] = test
+					index.byTitle[test.Title] = append(index.byTitle[test.Title], test)
 				}
+				indexes[selection.Path] = index
+			}
+			matched := index.byTitle[selection.Test]
+			if test, ok := index.byID[selection.Test]; ok {
+				matched = []workersup.ManifestTest{test}
 			}
 			if len(matched) == 0 {
 				return nil, errors.New("RUN_CASE_TEST_NOT_FOUND")
@@ -1186,6 +1200,9 @@ func (o *Orchestrator) RerunFileRun(
 	run, err := rundir.Open(w.Root, runID)
 	if err != nil {
 		return "", err
+	}
+	if !rundir.Terminal(run.Record().Status) {
+		return "", errors.New("RUN_NOT_FINISHED")
 	}
 	plan := run.Plan()
 	paths, devices, selected, err := rerunSelection(run, cells)

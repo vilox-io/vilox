@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -17,9 +18,14 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
+func inspectRunInputs(ctx context.Context, root string, run *rundir.Run) (map[string]contracts.InputComparison, error) {
+	inputs, _, err := compareRunInputs(ctx, root, run)
+	return inputs, err
+}
+
 // Compare every recorded path once. Device matrices and parameterized tests
 // share this work, including the dependency traversal for a given entry.
-func inspectRunInputs(ctx context.Context, root string, run *rundir.Run) (map[string]contracts.InputComparison, error) {
+func compareRunInputs(ctx context.Context, root string, run *rundir.Run) (map[string]contracts.InputComparison, map[string]bool, error) {
 	result := map[string]contracts.InputComparison{}
 	for _, item := range run.Plan().Cases {
 		result[item.Path] = contracts.InputComparison{
@@ -28,22 +34,22 @@ func inspectRunInputs(ctx context.Context, root string, run *rundir.Run) (map[st
 	}
 	manifest, err := rundir.ReadInputsManifest(run.Dir())
 	if err != nil || len(manifest.Files) == 0 {
-		return result, nil
+		return result, nil, nil
 	}
 	workspace, err := os.OpenRoot(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer workspace.Close()
 	recorded := make(map[string]rundir.InputsFile, len(manifest.Files))
 	for _, file := range manifest.Files {
 		if _, duplicate := recorded[file.Path]; duplicate || !fs.ValidPath(file.Path) || file.Path == "." {
-			return result, nil
+			return result, nil, nil
 		}
 		recorded[file.Path] = file
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	archive := rundir.InputsFilePath(run.Dir(), "")
 	if real, err := filepath.EvalSymlinks(archive); err != nil || real != archive {
@@ -56,7 +62,7 @@ func inspectRunInputs(ctx context.Context, root string, run *rundir.Run) (map[st
 	var differences []string
 	for name, file := range recorded {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, shared := scene[name]; shared {
 			continue
@@ -81,7 +87,7 @@ func inspectRunInputs(ctx context.Context, root string, run *rundir.Run) (map[st
 		}
 		for entry := range result {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if states[entry] == "" {
 				continue
@@ -98,6 +104,20 @@ func inspectRunInputs(ctx context.Context, root string, run *rundir.Run) (map[st
 	for name, state := range scene {
 		if state != "unchanged" {
 			differences = append(differences, name)
+		}
+	}
+	// A newly created image has no entry in the frozen manifest. It can
+	// also replace a previously selected shared image on just one platform.
+	entries := make(map[string]bool, len(result))
+	for entry := range result {
+		entries[entry] = true
+	}
+	images, imageErr := casepkg.PackageReferences(root, entries)
+	added := make(map[string][]string)
+	for name := range images {
+		if _, exists := recorded[name]; !exists {
+			dir := path.Dir(name)
+			added[dir] = append(added[dir], name)
 		}
 	}
 	slices.Sort(differences)
@@ -137,9 +157,21 @@ func inspectRunInputs(ctx context.Context, root string, run *rundir.Run) (map[st
 				}
 			}
 		}
+		if dir := casepkg.ReferenceDirectory(entry); dir != "" {
+			if imageErr != nil {
+				row.UnknownPaths = append(row.UnknownPaths, dir)
+				if row.Dependencies != "changed" {
+					row.Dependencies = "unknown"
+				}
+			} else if len(added[dir]) > 0 {
+				row.ChangedPaths = append(row.ChangedPaths, added[dir]...)
+				slices.Sort(row.ChangedPaths)
+				row.Dependencies = "changed"
+			}
+		}
 		result[entry] = row
 	}
-	return result, nil
+	return result, images, nil
 }
 
 // Scene effects apply to every cell. The same file can also supply a

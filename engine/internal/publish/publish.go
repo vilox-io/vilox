@@ -18,6 +18,9 @@ func Publish(ctx context.Context, reviewed contracts.PublishPreview, current Pre
 		return contracts.PublishResult{}, errors.New("PUBLISH_PLAN_STALE")
 	}
 
+	if len(current.files) == 0 {
+		return contracts.PublishResult{}, errors.New("PUBLISH_NO_CHANGES")
+	}
 	client := current.client
 	branch := reviewed.CommitBranch
 	viaMR := reviewed.WriteMode == "merge-request"

@@ -24,7 +24,7 @@ description: 使用 Vilox 执行 Android、iOS、HarmonyOS 的移动研发验证
 ## 任务入口
 
 - **开发自测或接入宿主**：外部 agent 负责项目代码，通过 Vilox 查看用例、运行回归并取回证据。接口选择、工作区参数和任务方法见[外部 agent 接入](references/agent-access.md)。
-- **测试与回归**：从需求确定断言，编写、录制或选择用例，按运行结果定位失败。见[用例与运行](references/testing.md)。
+- **测试与回归**：从需求确定断言，编写、录制或选择用例，按运行结果定位失败。宿主代写用例时，按[用例与运行](references/testing.md)里的可执行循环走查 `case.list → case.save → case.check → run.preflight → run.start → run.diagnose/triage → run.rerun`，每步都有明确入参和返回。
 - **设备与 App**：连接或准备目标设备，观察界面、执行操作或管理安装包时，见[设备与 App](references/devices.md)。
 - **网络验证**：配置系统代理和证书、检查流量或设置 Mock 时，见[Mock 与抓包](references/network.md)。
 

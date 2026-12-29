@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { call } from "./bridge";
 import type {
+  RunCellRef,
   Run as GeneratedRun,
   RunAttachment as GeneratedRunAttachment,
   RunCell as GeneratedRunCell,
   RunCommit as GeneratedRunCommit,
   RunDetails as GeneratedRunDetails,
   RunPreflight,
+  CaseEntry,
+  RunApp as GeneratedRunApp,
   ReproExportResult,
   ReproImportResult,
   RunResult as GeneratedRunResult,
@@ -103,18 +106,7 @@ export type RunFlow = Partial<Omit<NetworkFlowSummary, "status">> & {
   path?: string;
 };
 
-export interface CaseSummary {
-  workspaceId?: string;
-  appId?: string;
-  appName?: string;
-  path: string;
-  testId?: string;
-  title: string;
-  platforms: string[];
-  runtimeKinds?: string[];
-  verified: boolean;
-  lastRunId?: string;
-}
+export type CaseSummary = CaseEntry;
 
 export type DeviceLike = DeviceSummary;
 
@@ -160,6 +152,8 @@ export function runPhaseLabel(run: RunPlan | RunSummary | RunResult, result?: Ru
     case "preparing": return "准备中";
     case "running": return "运行中";
     case "finishing": return "收尾中";
+    case "pausing": return "正在暂停";
+    case "paused": return "已暂停";
   }
 }
 
@@ -322,7 +316,7 @@ export async function getRun(workspace: string, runId: string) {
 
 async function startRun(
   workspace: string,
-  params: { cases: string[]; deviceIds: string[]; kind?: RunKind; repeat?: number; order?: "sequential" | "random"; seed?: number; scene?: string },
+  params: { cases: string[]; deviceIds: string[]; kind?: RunKind; repeat?: number; order?: "sequential" | "random"; seed?: number; scene?: string; cells?: RunCellRef[]; referenceDeviceId?: string; appId?: string; project?: string; app?: GeneratedRunApp; requireDevicesIdle?: boolean },
 ) {
   const value = await rpc<{ runId: string }>("run.start", workspace, params);
   if (!value?.runId) throw new Error("运行未返回 runId");
@@ -331,10 +325,13 @@ async function startRun(
 
 export async function preflightRun(
   workspace: string,
-  params: { cases: string[]; deviceIds: string[]; appId?: string; repeat?: number; project?: string; scene?: string },
+  params: { cases: string[]; deviceIds: string[]; appId?: string; repeat?: number; project?: string; scene?: string; cells?: RunCellRef[]; referenceDeviceId?: string; app?: GeneratedRunApp },
 ) {
   const value = await rpc<RunPreflight>("run.preflight", workspace, params);
-  if (!value || !Array.isArray(value.checks)) throw new Error("预检查返回格式无效");
+  if (!value || !Array.isArray(value.checks) || !Array.isArray(value.readiness)
+    || !Array.isArray(value.ready?.cells) || !Array.isArray(value.authoring?.cells)) {
+    throw new Error("预检查返回格式无效");
+  }
   return value;
 }
 

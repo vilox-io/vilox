@@ -39,6 +39,8 @@ const (
 	PhasePreparing = "preparing"
 	PhaseRunning   = "running"
 	PhaseFinishing = "finishing"
+	PhasePausing   = "pausing"
+	PhasePaused    = "paused"
 )
 
 // Plan is the immutable part of run.json.
@@ -246,6 +248,7 @@ type Run struct {
 	timings         []timingFileRow
 	byCell          map[string]*Cell
 	phaseCells      map[string]int
+	pauseRequested  bool
 	batchByDevice   map[string]*deviceBatch
 }
 
@@ -587,12 +590,15 @@ func (r *Run) MoveBatch(from, to string, count int, publish func(Record)) (done 
 	if to != "" {
 		r.phaseCells[to] += count
 	}
-	for _, phase := range [...]string{PhaseRunning, PhasePreparing, PhaseFinishing, StatusQueued} {
+	for _, phase := range [...]string{PhaseRunning, PhasePreparing, PhaseFinishing, StatusQueued, PhasePaused} {
 		if r.phaseCells[phase] == 0 {
 			continue
 		}
 		if phase == StatusQueued {
 			phase = ""
+		}
+		if r.pauseRequested && phase != PhasePaused {
+			phase = PhasePausing
 		}
 		if r.record.Phase == phase {
 			return false, nil
@@ -604,6 +610,37 @@ func (r *Run) MoveBatch(from, to string, count int, publish func(Record)) (done 
 		return false, nil
 	}
 	return true, nil
+}
+
+// Pause between cells. A paused phase is visible only after every device
+// batch has released its resources and parked the remaining cells.
+func (r *Run) SetPaused(pause bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if Terminal(r.record.Status) || r.phaseCells == nil {
+		return errors.New("RUN_NOT_ACTIVE")
+	}
+	if r.pauseRequested == pause {
+		return nil
+	}
+	if !pause && r.record.Phase != PhasePaused {
+		return errors.New("RUN_STILL_PAUSING")
+	}
+	before := r.record
+	phase := PhasePausing
+	if !pause {
+		phase = ""
+	}
+	if err := r.setPhaseLocked(phase); err != nil {
+		r.record = before
+		return err
+	}
+	r.pauseRequested = pause
+	if !pause {
+		r.phaseCells[StatusQueued] += r.phaseCells[PhasePaused]
+		r.phaseCells[PhasePaused] = 0
+	}
+	return nil
 }
 
 func (r *Run) setPhaseLocked(phase string) error {
@@ -698,9 +735,12 @@ func (r *Run) writeAttemptsLocked() (err error) {
 	result := Result{
 		RunID: r.id, Status: r.record.Status, Phase: r.record.Phase, StartedAt: r.record.StartedAt, FinishedAt: r.record.FinishedAt,
 		CleanupErrors: r.record.CleanupErrors, EvidenceIncomplete: r.record.EvidenceIncomplete,
-		Cells: append([]CellResult{}, r.cells...), Running: r.runningLocked(),
+		Cells: r.cells, Running: r.runningLocked(),
 	}
-	raw, err := json.MarshalIndent(result, "", "  ")
+	if result.Cells == nil {
+		result.Cells = []CellResult{}
+	}
+	raw, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
@@ -969,10 +1009,14 @@ func Matrix(record Record, rows []CellResult) []CellResult {
 	for _, cell := range AggregateCells(rows) {
 		indexed[CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}] = cell
 	}
+	selected := make(map[CellRef]bool, len(record.Cells))
+	for _, ref := range record.Cells {
+		selected[ref] = true
+	}
 	cells := make([]CellResult, 0, len(indexed))
 	for _, item := range record.Cases {
 		for _, device := range record.Devices {
-			if !record.Plan.HasCell(item.CaseID, device) {
+			if len(selected) > 0 && !selected[CellRef{CaseID: item.CaseID, DeviceID: device}] {
 				continue
 			}
 			cell, found := indexed[CellRef{CaseID: item.CaseID, DeviceID: device}]

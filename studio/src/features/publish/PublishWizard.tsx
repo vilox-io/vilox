@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, FileCode2, GitBranch, Package, Upload } from "lucide-react";
 import type { CatalogEntryRef, CatalogPlan, CatalogSourceInfo, PublishPreview, PublishResult } from "../../generated/protocol";
-import { Badge, Button, Dialog, Field, Skeleton } from "../../ui";
+import { call } from "../../bridge";
+import { Badge, Button, Dialog, Field, Input, Skeleton } from "../../ui";
 import {
   applyMarketPlan,
   entryKey,
@@ -58,6 +59,8 @@ function missingPermissions(plan?: CatalogPlan) {
 }
 
 function PublishPreviewPanel({ preview }: { preview: PublishPreview }) {
+  const changed = preview.files.filter(file => file.change !== "unchanged");
+  const images = changed.filter(file => file.path.includes("/references/") && file.path.endsWith(".png"));
   return (
     <div className="market-publish-preview">
       <section className="market-publish-preview-section">
@@ -81,9 +84,12 @@ function PublishPreviewPanel({ preview }: { preview: PublishPreview }) {
         </section>
       )}
       <section className="market-publish-preview-section">
-        <h3>文件清单</h3>
+        <h3>待提交 {changed.length} 个文件{images.length > 0 && ` · 参考图变更 ${images.length} 张`}</h3>
+        {changed.length < preview.files.length && (
+          <p className="market-muted">与目标分支一致的 {preview.files.length - changed.length} 个文件已排除。</p>
+        )}
         <ul className="market-file-list">
-          {preview.files.map(file => (
+          {changed.map(file => (
             <li key={file.path}>
               <Badge tone={file.change === "add" ? "ok" : file.change === "delete" ? "err" : "warn"}>
                 {file.change === "add" ? "新增" : file.change === "delete" ? "删除" : "修改"}
@@ -107,7 +113,66 @@ function PublishPreviewPanel({ preview }: { preview: PublishPreview }) {
   );
 }
 
+function ReceiptLookup({ workspace, sourceId, storageKey }: {
+  workspace: string;
+  sourceId: string;
+  storageKey: string;
+}) {
+  const [reference, setReference] = useState(() => {
+    try {
+      return sessionStorage.getItem(storageKey) ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [result, setResult] = useState<PublishResult>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const value = reference.trim();
+  const isMR = /^!?[1-9]\d*$/.test(value);
+  const isCommit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
+
+  async function lookup() {
+    if (busy || !(isMR || isCommit)) return;
+    setBusy(true);
+    setError("");
+    setResult(undefined);
+    try {
+      const params = isCommit
+        ? { sourceId, commit: value }
+        : { sourceId, mergeRequest: value.replace(/^!/, "") };
+      setResult(await call("catalog.publishStatus", workspace, params));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "无法读取发布状态");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details open={Boolean(result || error)}>
+      <summary>查询发布状态</summary>
+      <Field label="目标仓库的合并请求编号或完整提交 SHA">
+        <Input value={reference} disabled={busy} placeholder="!123 或提交 SHA" onChange={event => {
+          setReference(event.target.value);
+          setResult(undefined);
+          setError("");
+        }} />
+      </Field>
+      <Button size="sm" disabled={busy || !(isMR || isCommit)} onClick={() => void lookup()}>
+        {busy ? "查询中…" : "查询回执"}
+      </Button>
+      {result && <p role="status">
+        {{ draft: "尚未合入目标分支", merged: "已合入目标分支", closed: "合并请求已关闭", partial: "部分提交" }[result.status]}
+        {result.commit && <code> · {result.commit.slice(0, 10)}</code>}
+      </p>}
+      {error && <p className="market-error-text" role="alert">{error}</p>}
+    </details>
+  );
+}
+
 export function PublishWizard({
+  initialPackage,
   workspace,
   online,
   onClose,
@@ -116,11 +181,12 @@ export function PublishWizard({
   workspace: string;
   online: boolean;
   onClose: () => void;
+  initialPackage?: string;
   onPublished: (result: PublishResult) => void;
 }) {
   const [step, setStep] = useState(1);
   const [kind, setKind] = useState<PublishType>("case");
-  const [selection, setSelection] = useState("");
+  const [selection, setSelection] = useState(initialPackage ?? "");
   const [sourceId, setSourceId] = useState("");
   const [entries, setEntries] = useState<MarketEntryDetail[]>([]);
   const [workspaceCases, setWorkspaceCases] = useState<WorkspaceCasePackage[]>([]);
@@ -156,10 +222,12 @@ export function PublishWizard({
     && preview
     && !preview.files.some(file => file.path === preview.targetSource.manifestPath.replace(/plugin\.json$/, "vendor/modules.txt")),
   );
+  const receiptKey = JSON.stringify(["vilox:publish", workspace, selectedSource?.repository, selectedSource?.ref, kind, selectedEntry?.entryId]);
   const blockers = conflictCount(plan) + missingPermissions(plan).length;
   const canPreview = Boolean(selectedEntry && selectedSource && workspace && online);
   const submitting = busy && step === 3;
   const submitBlocker = !online ? "引擎未连接"
+    : preview?.files.every(file => file.change === "unchanged") ? "内容已与目标分支一致"
     : preview?.authorConfirmations?.length ? "需要作者处理确认项"
     : missingPluginVendor ? "缺少 vendor/，请先运行 go mod vendor"
     : blockers ? "发布计划存在阻断项"
@@ -266,6 +334,14 @@ export function PublishWizard({
       setStep(2);
       setError(cause instanceof Error ? cause.message : "提交发布失败");
       return;
+    }
+    const reference = receipt.mergeRequest ? "!" + receipt.mergeRequest : receipt.commit;
+    if (reference) {
+      try {
+        sessionStorage.setItem(receiptKey, reference);
+      } catch {
+        // A storage restriction must not turn a completed remote write into a failed submission.
+      }
     }
     if (receipt.status === "partial") {
       pending.current = null;
@@ -466,6 +542,9 @@ export function PublishWizard({
                   目标分支为 <strong>{selectedSource.ref}</strong>。
                 </span>
               </div>
+            )}
+            {selectedSource && (
+              <ReceiptLookup key={receiptKey} workspace={workspace} sourceId={selectedSource.sourceId} storageKey={receiptKey} />
             )}
             {kind === "plugin" && (
               <p className="market-muted">

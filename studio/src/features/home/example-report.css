@@ -6,6 +6,13 @@
   gap: 20px;
 }
 
+.example-report-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+
 .example-report img {
   display: block;
   width: min(156px, 37vw);

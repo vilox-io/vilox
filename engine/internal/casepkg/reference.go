@@ -12,6 +12,15 @@ import (
 
 var referenceKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$`)
 
+// ReferenceDirectory identifies the owning package even for a nested entry.
+func ReferenceDirectory(entry string) string {
+	parts := strings.SplitN(entry, "/", 3)
+	if len(parts) != 3 || parts[0] != "cases" || !stableIDPattern.MatchString(parts[1]) {
+		return ""
+	}
+	return path.Join("cases", parts[1], "references")
+}
+
 // ReferencePath returns the workspace-relative path of a case package
 // reference image. The key identifies the reference, platform narrows it to
 // "ios", "android" or "harmony"; an empty platform names the shared image.
@@ -20,8 +29,8 @@ func ReferencePath(casePath, key, platform string) (string, error) {
 	if err != nil || !strings.HasSuffix(clean, ".vilox.ts") || clean != casePath || strings.Contains(casePath, "\\") {
 		return "", invalid("CASE_REFERENCE_PATH_INVALID", casePath)
 	}
-	parts := strings.Split(clean, "/")
-	if len(parts) < 3 || parts[0] != "cases" || !stableIDPattern.MatchString(parts[1]) {
+	dir := ReferenceDirectory(clean)
+	if dir == "" {
 		return "", invalid("CASE_REFERENCE_PATH_INVALID", casePath)
 	}
 	if !referenceKeyPattern.MatchString(key) {
@@ -36,28 +45,22 @@ func ReferencePath(casePath, key, platform string) (string, error) {
 		}
 		name += "." + platform
 	}
-	return path.Join("cases", parts[1], "references", name+".png"), nil
+	return path.Join(dir, name+".png"), nil
 }
 
-// packageReferences lists the existing reference images of the packages the
+// PackageReferences lists the existing reference images of the packages the
 // selected entries live in. A missing references directory collects nothing;
 // the run resolves the image at execution and reports it unverified.
-func packageReferences(root string, entries map[string]bool) (map[string]bool, error) {
-	packages := map[string]bool{}
+func PackageReferences(root string, entries map[string]bool) (map[string]bool, error) {
+	directories := map[string]bool{}
 	for entry := range entries {
-		parent, pkg, ok := strings.Cut(entry, "/")
-		if !ok || parent != "cases" {
-			continue
+		if dir := ReferenceDirectory(entry); dir != "" {
+			directories[dir] = true
 		}
-		pkg, _, ok = strings.Cut(pkg, "/")
-		if !ok || pkg == "" || !stableIDPattern.MatchString(pkg) {
-			continue
-		}
-		packages[pkg] = true
 	}
 	found := map[string]bool{}
-	for pkg := range packages {
-		dir := filepath.Join(root, "cases", pkg, "references")
+	for relative := range directories {
+		dir := filepath.Join(root, filepath.FromSlash(relative))
 		info, err := os.Lstat(dir)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -66,16 +69,16 @@ func packageReferences(root string, entries map[string]bool) (map[string]bool, e
 			return nil, err
 		}
 		if !info.IsDir() {
-			return nil, invalid("CASE_REFERENCE_DIR_INVALID", "cases/"+pkg+"/references")
+			return nil, invalid("CASE_REFERENCE_DIR_INVALID", relative)
 		}
 		realDir, err := filepath.EvalSymlinks(dir)
 		if err != nil {
 			return nil, err
 		}
-		packageDir := filepath.Join(root, "cases", pkg)
+		packageDir := filepath.Dir(dir)
 		escape, err := filepath.Rel(packageDir, realDir)
 		if err != nil || escape == ".." || strings.HasPrefix(escape, ".."+string(filepath.Separator)) {
-			return nil, invalid("CASE_REFERENCE_PATH_INVALID", "cases/"+pkg+"/references")
+			return nil, invalid("CASE_REFERENCE_PATH_INVALID", relative)
 		}
 		items, err := os.ReadDir(realDir)
 		if err != nil {
@@ -86,9 +89,9 @@ func packageReferences(root string, entries map[string]bool) (map[string]bool, e
 				continue
 			}
 			if !item.Type().IsRegular() {
-				return nil, invalid("CASE_REFERENCE_FILE_INVALID", "cases/"+pkg+"/references/"+item.Name())
+				return nil, invalid("CASE_REFERENCE_FILE_INVALID", path.Join(relative, item.Name()))
 			}
-			found["cases/"+pkg+"/references/"+item.Name()] = true
+			found[path.Join(relative, item.Name())] = true
 		}
 	}
 	return found, nil

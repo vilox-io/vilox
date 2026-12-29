@@ -198,6 +198,9 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			if err != nil {
 				return nil, err
 			}
+			if len(decoded) == 0 {
+				return nil, errors.New("RUN_CELLS_EMPTY")
+			}
 			cells = decoded
 		}
 		deviceMap, err := decodeParams[map[string]string](x["deviceMap"])
@@ -211,6 +214,8 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			return nil, err
 		}
 		return map[string]any{"runId": runID}, nil
+	case "run.pause", "run.resume":
+		return nil, s.Orchestrator.SetFileRunPaused(ctx, ws, str(x, "runId"), r.Method == "run.pause", agentloop.ToolSessionDeviceID(ctx))
 	case "run.cancel":
 		return nil, s.Orchestrator.CancelFileRun(ctx, ws, str(x, "runId"))
 	case "attempt.op":

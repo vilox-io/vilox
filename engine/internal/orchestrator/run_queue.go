@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vilox-io/vilox-device/errs"
@@ -24,6 +25,9 @@ import (
 // fileRun coordinates one run across all device queues. A batch settles its
 // cells together after returning the device and releasing its capture.
 type fileRun struct {
+	pause  atomic.Bool
+	parked map[string][]*queuedCell // protected by o.runMu
+
 	captions          model.CaptionCache
 	referenceDeviceID string
 	o                 *Orchestrator
@@ -38,6 +42,11 @@ func (o *Orchestrator) registerFileRun(workspace string, run *rundir.Run, defini
 	ctx, cancel := context.WithCancelCause(context.Background())
 	state := &fileRun{o: o, run: run, ctx: ctx, cancel: cancel, workspace: workspace, definition: definition}
 	run.OnStorageFailure(cancel)
+	context.AfterFunc(ctx, func() {
+		if hoststorage.Failure(context.Cause(ctx)) != nil {
+			o.cancelQueuedCells(state)
+		}
+	})
 	o.fileRuns.Store(run.ID(), state)
 	return state
 }
@@ -258,6 +267,7 @@ func (q *deviceQueue) removeRun(runID string) []*queuedCell {
 		}
 		kept = append(kept, item)
 	}
+	clear(q.items[len(kept):])
 	q.items = kept
 	return removed
 }
@@ -312,11 +322,27 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		return state.moveBatch(previous, next, count)
 	}
 	// Registered first so the batch clock includes app and proxy cleanup.
-	defer advance("")
+	var pending []*queuedCell
+	defer func() {
+		// Defer parking until logs, proxy and lease have closed. The remaining
+		// count still belongs to this phase while those resources are live.
+		state.run.AdvanceDeviceBatch(deviceID, "")
+		if len(pending) > 0 {
+			o.parkCells(state, deviceID, phase, pending)
+			count -= len(pending)
+		}
+		if count > 0 {
+			_ = state.moveBatch(phase, "", count)
+		}
+	}()
 	ctx := state.ctx
+	if state.pause.Load() {
+		pending = batch
+		return
+	}
 	if err := ctx.Err(); err != nil {
 		for _, item := range batch {
-			o.markQueuedCancelled(item)
+			o.finishStoppedCell(item, true)
 		}
 		return
 	}
@@ -356,15 +382,19 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	}
 	// Claim the device before probing its executor. A prepare from another
 	// Engine can replace the session, including its control transport.
-	release, err := o.acquireQueuedDevice(ctx, deviceID, batch[0].state.run.ID())
+	release, err := o.acquireQueuedDevice(ctx, deviceID, state)
 	if err != nil {
 		for _, item := range batch {
 			if ctx.Err() != nil || errors.Is(err, ErrStopping) {
-				o.markQueuedCancelled(item)
+				o.finishStoppedCell(item, true)
 				continue
 			}
 			o.finishQueuedCell(item, rundir.StatusBlocked, blockedReason(err, "DEVICE_ACQUIRE_FAILED"))
 		}
+		return
+	}
+	if release == nil {
+		pending = batch
 		return
 	}
 	o.Authority.DescribeDeviceRun(deviceID, batch[0].state.run.ID(), "", "")
@@ -489,7 +519,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	}
 	if ctx.Err() != nil {
 		for _, item := range batch {
-			o.markQueuedCancelled(item)
+			o.finishStoppedCell(item, true)
 		}
 		return
 	}
@@ -514,8 +544,12 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	for index, item := range batch {
 		if ctx.Err() != nil {
 			for _, pending := range batch[index:] {
-				o.markQueuedCancelled(pending)
+				o.finishStoppedCell(pending, true)
 			}
+			return
+		}
+		if state.pause.Load() {
+			pending = batch[index:]
 			return
 		}
 		item.batchLogs = logs
@@ -718,11 +752,14 @@ func (o *Orchestrator) ensureRunDeviceAppFresh(ctx context.Context, deviceID str
 	return true, nil
 }
 
-func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID, runID string) (func(), error) {
+func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID string, state *fileRun) (func(), error) {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		release, err := o.Authority.AcquireDevice(deviceID, runID)
+		if state.pause.Load() {
+			return nil, nil
+		}
+		release, err := o.Authority.AcquireDevice(deviceID, state.run.ID())
 		if err == nil {
 			return release, nil
 		}
@@ -746,7 +783,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell, 
 	cell := run.Cell(item.caseItem.CaseID, item.deviceID)
 	for attempt := 0; attempt < run.Plan().Repeat; attempt++ {
 		if ctx.Err() != nil {
-			o.markQueuedCancelled(item)
+			o.finishStoppedCell(item, attempt == 0)
 			return
 		}
 		// A case that started against the now-dead runner has already failed
@@ -784,7 +821,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell, 
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				o.markQueuedCancelled(item)
+				o.finishStoppedCell(item, false)
 			} else {
 				o.finishQueuedCell(item, rundir.StatusBlocked, operationFailure(err))
 			}
@@ -883,9 +920,23 @@ func (o *Orchestrator) recoverRunDevice(ctx context.Context, deviceID string) (c
 }
 
 func (o *Orchestrator) cancelQueuedCells(state *fileRun) {
+	o.runMu.Lock()
+	held := state.parked
+	state.parked = nil
 	removed := o.removeQueuedRun(state.run.ID())
+	o.runMu.Unlock()
+	count := 0
+	for _, batch := range held {
+		for _, item := range batch {
+			o.finishStoppedCell(item, true)
+			count++
+		}
+	}
+	if count > 0 {
+		_ = state.moveBatch(rundir.PhasePaused, "", count)
+	}
 	for _, item := range removed {
-		o.markQueuedCancelled(item)
+		o.finishStoppedCell(item, true)
 	}
 	if len(removed) != 0 {
 		_ = state.moveBatch(rundir.StatusQueued, "", len(removed))
@@ -903,15 +954,18 @@ func blockedReason(err error, stage string) string {
 func (o *Orchestrator) failBatchBlocked(ctx context.Context, batch []*queuedCell, reason string) {
 	for _, item := range batch {
 		if ctx.Err() != nil {
-			o.markQueuedCancelled(item)
+			o.finishStoppedCell(item, true)
 			continue
 		}
 		o.finishQueuedCell(item, rundir.StatusBlocked, reason)
 	}
 }
 
-func (o *Orchestrator) markQueuedCancelled(item *queuedCell) {
+func (o *Orchestrator) finishStoppedCell(item *queuedCell, undispatched bool) {
 	status, reason := stoppedCell(item.state.ctx)
+	if undispatched && status == rundir.StatusCancelled {
+		reason = rundir.ReasonNotDispatched
+	}
 	o.finishQueuedCell(item, status, reason)
 }
 

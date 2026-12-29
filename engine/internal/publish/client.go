@@ -252,19 +252,23 @@ func (c *gitLabClient) mergeRequest(ctx context.Context, iid int64) (mergeReques
 }
 
 func (c *gitLabClient) commitBranches(ctx context.Context, sha string) ([]string, error) {
-	query := url.Values{"type": {"branch"}}
-	var refs []commitRef
-	err := c.do(ctx, http.MethodGet, "/projects/"+c.projectPath+"/repository/commits/"+url.PathEscape(sha)+"/refs", query, nil, &refs)
-	if err != nil {
-		return nil, err
-	}
 	branches := []string{}
-	for _, ref := range refs {
-		if ref.Type == "branch" {
-			branches = append(branches, ref.Name)
+	for page := 1; ; page++ {
+		query := url.Values{"type": {"branch"}, "per_page": {"100"}, "page": {fmt.Sprint(page)}}
+		var refs []commitRef
+		err := c.do(ctx, http.MethodGet, "/projects/"+c.projectPath+"/repository/commits/"+url.PathEscape(sha)+"/refs", query, nil, &refs)
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range refs {
+			if ref.Type == "branch" {
+				branches = append(branches, ref.Name)
+			}
+		}
+		if len(refs) < 100 {
+			return branches, nil
 		}
 	}
-	return branches, nil
 }
 
 func commitConflict(detail string) bool {

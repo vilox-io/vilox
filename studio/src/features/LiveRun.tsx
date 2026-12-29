@@ -1,4 +1,4 @@
-import { CircleStop, Radio } from "lucide-react";
+import { CircleStop, Pause, Play, Radio } from "lucide-react";
 import type { RunCell, RunGet, RunPlan, RunResult } from "../run-submission";
 import { assertionFailureLabel, formatDuration, isRunActive, runDuration, runPhaseLabel } from "../run-submission";
 import { runStatus } from "../studio-state";
@@ -77,12 +77,18 @@ export function LiveRun({
   cells,
   onCancel,
   cancelBusy,
+  onPause,
+  onResume,
+  pauseBusy,
 }: {
   run: RunPlan;
   result?: RunResult | null;
   cells: RunCell[];
   onCancel?: () => void;
   cancelBusy: boolean;
+  onPause?: () => void;
+  onResume?: () => void;
+  pauseBusy?: boolean;
 }) {
   const total = cells.length;
   const counts = countCells(cells);
@@ -90,6 +96,9 @@ export function LiveRun({
   const progress = total ? Math.round((completed / total) * 100) : 0;
   const active = isRunActive(run.status);
   const status = runStatus(run.status);
+  const phase = run.phase ?? result?.phase;
+  const paused = phase === "paused";
+  const pausing = phase === "pausing";
   return (
     <section className="s4-live" aria-label="运行进度">
       <div className="s4-live-head">
@@ -105,18 +114,47 @@ export function LiveRun({
         )}
         <span className="s4-live-progress-copy">
           {completed} / {total || "—"} 格 · {progress}%
-          {active ? ` · ${counts.running} 运行中 · ${counts.queued} 排队中` : ""}
+          {active && (paused ? ` · ${counts.queued} 待继续` : ` · ${counts.running} 运行中 · ${counts.queued} 排队中`)}
         </span>
-        {active && onCancel && (
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<CircleStop size={16} strokeWidth={1.75} />}
-            disabled={cancelBusy}
-            onClick={onCancel}
-          >
-            {cancelBusy ? "取消中…" : "取消"}
-          </Button>
+        {active && (onPause || onResume || onCancel) && (
+          <div className="s4-live-actions">
+            {onPause && !paused && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Pause size={16} strokeWidth={1.75} />}
+                disabled={pausing || pauseBusy}
+                disabledReason={pausing ? "正在等待当前格完成" : undefined}
+                title="在格边界停止派发，已开始的格会执行完"
+                onClick={onPause}
+              >
+                {pausing || pauseBusy ? "暂停中…" : "暂停派发"}
+              </Button>
+            )}
+            {paused && onResume && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Play size={16} strokeWidth={1.75} />}
+                disabled={pauseBusy}
+                title="继续派发剩余格，沿用原输入与原设备"
+                onClick={onResume}
+              >
+                {pauseBusy ? "继续中…" : "继续运行"}
+              </Button>
+            )}
+            {onCancel && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<CircleStop size={16} strokeWidth={1.75} />}
+                disabled={cancelBusy}
+                onClick={onCancel}
+              >
+                {cancelBusy ? "取消中…" : "取消"}
+              </Button>
+            )}
+          </div>
         )}
       </div>
       <div

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.9
+
+- Inspect individual test and device combinations before a run. Launch the ready subset or create missing references on an explicitly selected device.
+- Pause dispatch at a cell boundary, resume with the same frozen inputs, and select untouched cells after cancellation or interruption.
+- Inspect the evidence for a failure group. Retry the group against current inputs or reproduce the archived run. Keep first-run outcomes alongside rerun results.
+- Navigate from an example, a saved AI draft or a failed run to the case editor. Check a draft and try ready cells before qualification.
+- Track new and updated case references in impact analysis. Reduce repeated work on large selections and make interrupted archive cleanup retryable.
+
 ## 0.6.8
 
 - Use `ctx.agent.check` for semantic checks, case reference images and observations selected within an attempt. Reference comparisons record visible facts and the decision for each requirement.

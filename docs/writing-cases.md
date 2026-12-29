@@ -343,6 +343,38 @@ vilox case record stop --recording-id RECORDING_ID [--discard true]
 
 录制把设备操作翻译成 `locator.click()`、`type()` 等调用。录完通常要手工编辑，把脆弱的坐标操作换成语义 Locator、补上断言、抽公共 helper。编辑后用 `vilox case check --path cases/x.vilox.ts` 做类型检查与收集验证，`vilox case qualify` 可以无模型连跑两遍验证稳定性。
 
+## 程序化创作与验证
+
+AI 宿主（Codex、Pi 等）或脚本按同一套 Engine 接口完成"找、写、查、跑、修、复验"：
+
+1. **查找**：`vilox case list --collect true` 列出用例和注册的测试；
+   `vilox case read --path ...` 取得当前 `source` 与 `version`。
+2. **写入**：`vilox case save --path cases/x.vilox.ts --create-only true --source "$(cat x.vilox.ts)"`
+   新建文件；编辑已有文件传 `--expected-version VERSION`。`source` 与 `steps` 互斥，
+   保存返回新的 `version`，冲突后重读再改。
+3. **静态检查**：`vilox case check --path cases/x.vilox.ts` 返回 `{ok, errors}`；
+   `usesVision: true` 的用例需要 `model.get` 里已有可用绑定，否则相关断言保留未验证。
+4. **预检**：`vilox run preflight` 与 `run.start` 传同一组
+   `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`，返回的 `checks` 里
+   `level=blocked` 表示 App 未解析、缺图等阻塞。设备未准备、忙碌或动态检查无法确认时，查看对应格的 `readiness` 与 `reasons`。
+   仅调试就绪项时同时采用 `ready.cases`、`ready.deviceIds`、`ready.cells`，移除建图设备。空选择直接结束。
+5. **执行**：`vilox run start --cases '["cases/x.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait`；
+   无 `--wait` 时用返回的 `runId` 轮询 `vilox run get`。稳定性验证用
+   `vilox case qualify --path ... --device-ids '["DEVICE_ID"]'`（固定 `repeat=2`，
+   不调用模型）。
+6. **诊断**：`vilox run diagnose --run-id RUN_ID` 给出分组、证据缺口和 `nextCheck`；
+   `vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'` 查看代表尝试的
+   `summary`、`failedStep` 与证据路径，`cellId` 即 `run.get` 的 `matrix` 里
+   `caseId/deviceId`。
+7. **修复后复验**：`vilox run rerun --run-id RUN_ID --mode current` 用当前源码重收集；
+   验证冻结输入时用默认 `reproduce`。`--cells` 传 `[{"caseId":"...","deviceId":"..."}]`
+   只复验目标格。对照某个已完成运行做变更回归时，`vilox run impact --run-id RUN_ID`
+   返回可整组转交给预检与启动的 `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`。
+
+需求驱动的创作可交给 `task.plan --text "..."` 起草测试计划；计划引入新用例或新 Mock
+时 `task.start` 必传 `confirm: true`，并按 `pointId` 把每条 suggested 检查恰一次列入
+`acceptedChecks` 或 `rejectedChecks`，缺依据或依据为 user 的新点同时补 `expected`。
+
 ## 插件调用
 
 用例里可以调用已安装插件声明的能力：`ctx.plugin.call(pluginId, name, input?)`。

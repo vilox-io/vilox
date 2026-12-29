@@ -1,5 +1,56 @@
 # 用例与运行
 
+## 参考图交付
+
+先核对 `case.list` 的 `diagnostic` 与 `visualChecks`，区分缺图、无效图、纯语义和视觉定位。已有图用完成的历史步骤和原版本执行 `case.reference`。发布预览使用 `catalog.plan`，排除 `unchanged`。用户授权发布后才用 `catalog.apply`。查询回执用 `catalog.publishStatus`，提供目标 `sourceId`，再传 `commit` 或 `mergeRequest` 其中一项。部分成功先查已有分支与提交。
+
+## 批量执行
+
+- `case.list` 传 `collect:true` 查看注册用例和 `visualChecks`。动态引用需人工核实。通过 `run.preflight` 检查每个适用格的 `readiness` 和 `reasons`。
+- 仅执行就绪项时用 `ready` 的三组数组覆盖原请求的 `cases`、`deviceIds`、`cells`，去掉 `referenceDeviceId`。经用户授权建图时改用 `authoring`，预检和执行须选同一参考设备。任一组为空时停止该组派发。
+- 用 `run.pause` 等当前格执行结束并释放设备，`run.get` 的 `phase=paused` 后用 `run.resume`。两者均传 `runId`。取消或进程中断后，仅对明确标记 `RUN_NOT_DISPATCHED` 的格发起原输入补跑。未知效果保留待核。
+- 用 `run.diagnose` 选择具有相同证据的失败组，仅传每个成员的 `caseId` 和 `deviceId` 到 `run.rerun`。修复验证用 `current`，归档复现用 `reproduce`。分别报告首轮与复验结果。
+
+## 可执行循环
+
+AI 宿主从查找、编写到精准复验的完整链路如下。每一步都是同一个 Engine 的接口；
+设备命令要求目标设备已出现在 `device.list` 且 `state` 为 `idle`，未准备时先
+`device prepare --device-id DEVICE_ID`。
+
+1. 定位工作区与用例：`vilox workspace list` 取工作区 ID，`vilox case list`
+   或 `vilox case list --app-id APP_ID` 枚举用例，`--collect true` 同时收集
+   TypeScript 里注册的测试及其平台约束。
+2. 读取并编辑：`vilox case read --path ...` 取得 `version`；
+   `vilox case save` 新建传 `--create-only true`，编辑传 `--expected-version VERSION`。
+3. 静态检查：`vilox case check --path ...` 返回 `{ok, errors}`，
+   `errors` 各项带 `line` 与 `message`。`usesVision` 表示源码使用模型检查，
+   用这类断言的工作区必须先有可用模型绑定（`model.get`）。
+4. 预检：`vilox run preflight --cases '[...]' --device-ids '[...]'` 返回
+   `{cells, checks}`，`checks` 按 `level`（ok/warning/blocked/unknown）标注
+   设备与应用条件；`blocked` 时先解决再启动。预检与启动使用同一组
+   `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`，保证校验的就是要跑的格。
+5. 执行：`vilox run start` 返回 `{runId}`，CLI 的 `--wait` 轮询到终态；
+   MCP 调用者用 `run.get` 轮询。`case.qualify --path ... --device-ids '["ID"]'`
+   是固定 `repeat=2` 的无模型运行，返回 `{runId}`，同样用 `run.get` 等终态。
+6. 诊断：`vilox run diagnose --run-id RUN_ID` 把已结束运行按 `category`/`code`
+   分组并给出 `nextCheck`；`vilox run triage --run-id RUN_ID --cell-id
+   'CASE_ID/DEVICE_ID' [--attempt N]` 读取代表记录的失败步与证据路径。
+   `cellId` 来自 `matrix` 里每格的 `caseId/deviceId`，`caseId` 是
+   `casePath#testId` 的形式。
+7. 修复与复验：改用例后 `vilox run rerun --run-id RUN_ID --mode current`
+   用当前源码重收集输入；验证冻结原输入时用默认 `reproduce`。
+   `--cells '[{"caseId":"...","deviceId":"..."}]'` 限定具体格，
+   省略时复跑失败、不稳定、无法判定、阻塞和中断格。
+8. 变更后回归：对一个已完成的基准运行执行 `vilox run impact --run-id RUN_ID`，
+   对照归档快照收集当前用例并预览受影响格。返回的
+   `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`
+   原样传给 `run.preflight` 和 `run.start`，且只在有选中格时执行。
+
+本地配置要求：需要工作区的方法传 `--workspace WORKSPACE_ID` 或设
+`VILOX_WORKSPACE`；用例对被测 App 的引用依赖工作区 `apps` 映射或
+`vilox.config.ts` 的 `app.<平台>.id`；运行需要目标平台 SDK 环境
+（`ANDROID_HOME`、iOS 工具链、`OHOS_BASE_SDK_HOME`）和已连接设备。
+
 用例是工作区内的 `*.vilox.ts` 文件，通常放在 `cases/`,沿用 `@vilox/test`。`requires` 是可选的
 说明字段。Engine 会据其中的 `network` 声明准备批次代理。写给用户看的断言应来自需求、已有测试结论或用户口述;
 代码只用于入口、选择器和 Mock 目标。

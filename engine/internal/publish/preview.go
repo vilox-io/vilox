@@ -130,10 +130,14 @@ func (t Target) PreviewPublish(ctx context.Context, input Input) (Preview, error
 		if file.Action == ActionUpdate {
 			change = "modify"
 		}
-		files = append(files, file)
 		review := contracts.PublishFile{Path: filePath, Change: change, LastCommitID: file.lastCommitID}
 		if file.Action != ActionDelete {
 			review.ContentDigest = fmt.Sprintf("sha256:%x", sha256.Sum256(file.Content))
+		}
+		if file.Action == ActionUpdate && state.ContentSHA256 != "" && strings.EqualFold(review.ContentDigest, "sha256:"+state.ContentSHA256) {
+			review.Change = "unchanged"
+		} else {
+			files = append(files, file)
 		}
 		previewFiles = append(previewFiles, review)
 	}

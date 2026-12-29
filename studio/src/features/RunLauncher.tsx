@@ -1,3 +1,4 @@
+import { caseMissingPlatforms } from "./cases/VisualChecks";
 import { PreflightReport } from "./PreflightReport";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, ShieldCheck } from "lucide-react";
@@ -109,12 +110,14 @@ export function RunLauncher({
   const [checking, setChecking] = useState(false);
   const [preflight, setPreflight] = useState<RunPreflight | null>(null);
   const [preflightError, setPreflightError] = useState("");
+  const [checkedSignature, setCheckedSignature] = useState("");
   const deviceList = devices as unknown as DeviceLike[];
 
   const caseByKey = useMemo(
     () => new Map(cases.map(item => [caseIdentity(item), item])),
     [cases],
   );
+  const selectedKeys = useMemo(() => new Set(selectedCases), [selectedCases]);
   const selectedCaseItems = useMemo(
     () => selectedCases
       .map(key => caseByKey.get(key))
@@ -302,6 +305,28 @@ export function RunLauncher({
     return "";
   }
 
+  const selectable = filteredCases.filter(item => !caseBlockReason(item));
+  const authoringPlatform = selectedDeviceItems.find(item => item.deviceId === authoringDeviceId)?.platform;
+  const missing = selectable.filter(item => caseMissingPlatforms(item).some(platform =>
+    (!platformFilter || platform === platformFilter) && (!authoringPlatform || platform === authoringPlatform)
+    && (!selectedDeviceItems.length || selectedDeviceItems.some(device => device.platform === platform && caseAppliesToDevice(item, device))),
+  ));
+
+  function selectionReason(items: CaseSummary[]) {
+    if (!items.length) return "没有符合条件的用例";
+    const first = items[0];
+    if (items.some(item => caseOwnerKey(item) !== caseOwnerKey(first) || caseAppKey(item) !== caseAppKey(first))) {
+      return "筛选结果包含多个应用或工作区，请先选择一条用例确定范围";
+    }
+  }
+
+  function selectVisible(items: CaseSummary[]) {
+    if (selectionReason(items)) return;
+    setAppFilter(caseAppKey(items[0]));
+    setSelectedCases(items.map(caseIdentity));
+    pruneDevicesForCases(items);
+  }
+
   function toggleCase(key: string, checked: boolean) {
     const item = caseByKey.get(key);
     if (!item) return;
@@ -365,13 +390,35 @@ export function RunLauncher({
     };
   }
 
+  const launchExtras = useMemo(() => ({
+    kind: "run" as const,
+    ...(order === "random" ? { order } : {}),
+    ...(order === "random" && seedValue !== undefined ? { seed: seedValue } : {}),
+  }), [order, seedValue]);
+
+  const runParamsSignature = useMemo(
+    () => JSON.stringify({ ...runParams(), ...launchExtras }),
+    [launchExtras, selectedCaseItems, selectedDeviceItems, repeat, scene, authoringDeviceId],
+  );
+
   function start() {
     if (unavailable) return;
+    void starter.start({ ...runParams(), ...launchExtras });
+  }
+
+  function startSelection(kind: "ready" | "authoring") {
+    if (!preflight || checkedSignature !== runParamsSignature || starter.busy) return;
+    const selection = kind === "ready" ? preflight.ready : preflight.authoring;
+    if (!selection || selection.cells.length === 0
+      || selection.cases.length === 0 || selection.deviceIds.length === 0) return;
+    const { referenceDeviceId, ...base } = runParams();
     void starter.start({
-      ...runParams(),
-      kind: "run",
-      ...(order === "random" ? { order } : {}),
-      ...(order === "random" && seedValue !== undefined ? { seed: seedValue } : {}),
+      ...base,
+      ...launchExtras,
+      cases: selection.cases,
+      deviceIds: selection.deviceIds,
+      cells: selection.cells,
+      ...(kind === "authoring" && referenceDeviceId ? { referenceDeviceId } : {}),
     });
   }
 
@@ -380,11 +427,15 @@ export function RunLauncher({
     setChecking(true);
     setPreflight(null);
     setPreflightError("");
+    const signature = runParamsSignature;
     const request = preflightRun(selectedWorkspaceId, runParams());
     currentCheck.current = request;
     try {
       const result = await request;
-      if (currentCheck.current === request) setPreflight(result);
+      if (currentCheck.current === request) {
+        setPreflight(result);
+        setCheckedSignature(signature);
+      }
     } catch (reason) {
       if (currentCheck.current === request) {
         setPreflightError(reason instanceof Error ? reason.message : "运行前检查失败");
@@ -418,7 +469,7 @@ export function RunLauncher({
             disabledReason={unavailable || undefined}
             onClick={start}
           >
-            {starter.busy ? "…" : `开始运行（${executableCellCount} 个可执行格）`}
+            {starter.busy ? "…" : `运行全部（${executableCellCount} 格）`}
           </Button>
         </>
       }
@@ -472,7 +523,7 @@ export function RunLauncher({
             fontSize: "var(--fs-sm)",
             fontVariantNumeric: "tabular-nums",
           }}>
-            已选 {selectedCaseItems.length} 条用例 · {selectedDeviceItems.length} 台设备 · {executableCellCount} 个可执行格
+            已选 {selectedCaseItems.length} 条用例 · {selectedDeviceItems.length} 台设备 · {executableCellCount} 格
           </p>
         )}
 
@@ -480,6 +531,12 @@ export function RunLauncher({
           <div className="s4-launcher-heading">
             <h3>用例</h3>
             <span>{selectedCaseItems.length} 已选</span>
+            <Button size="sm" variant="ghost" onClick={() => selectVisible(selectable)}
+              disabledReason={selectionReason(selectable)} title="用当前筛选结果替换已选用例">全选筛选结果</Button>
+            <Button size="sm" variant="ghost" onClick={() => selectVisible(missing)}
+              disabledReason={selectionReason(missing)} title="仅选择当前筛选范围内缺少参考图的用例">仅选缺图用例</Button>
+            <Button size="sm" variant="ghost" disabled={!selectedCases.length}
+              onClick={() => setSelectedCases([])}>清空</Button>
           </div>
           {loading ? (
             <Skeleton lines={5} />
@@ -489,7 +546,7 @@ export function RunLauncher({
             <div className="s4-pick-list">
               {filteredCases.map(item => {
                 const key = caseIdentity(item);
-                const checked = selectedCases.includes(key);
+                const checked = selectedKeys.has(key);
                 const blockReason = checked ? "" : caseBlockReason(item);
                 const disabled = Boolean(blockReason);
                 const detail = [
@@ -511,6 +568,9 @@ export function RunLauncher({
                     <span className="s4-pick-copy">
                       <strong>{item.title || caseFileName(item.path)}</strong>
                       <small>{detail}</small>
+                      {item.diagnostic && (
+                        <small className="s4-pick-reason">第 {item.diagnostic.line} 行 · {item.diagnostic.message}</small>
+                      )}
                       {blockReason && <small className="s4-pick-reason">{blockReason}</small>}
                     </span>
                     {item.verified && <Badge tone="ok">已验证</Badge>}
@@ -645,7 +705,17 @@ export function RunLauncher({
 
         {preflightError && <div ref={resultPanel} className="s4-inline-error" role="alert">{preflightError}</div>}
 
-        {preflight && <PreflightReport resultPanel={resultPanel} preflight={preflight} deviceList={deviceList} />}
+        {preflight && checkedSignature === runParamsSignature && (
+          <PreflightReport
+            resultPanel={resultPanel}
+            preflight={preflight}
+            deviceList={deviceList}
+            launching={starter.busy}
+            authoringReady={Boolean(authoringDeviceId)}
+            authoringHint="先在高级选项指定参考设备"
+            onStartSelection={startSelection}
+          />
+        )}
 
         {starter.error && <p className="s4-inline-error" role="alert">{starter.error}</p>}
       </div>

@@ -236,12 +236,19 @@ export const caseApi = {
     workspace: string,
     selector: string,
     deviceIds: string[],
-    options?: { requireDevicesIdle?: boolean },
+    options?: {
+      requireDevicesIdle?: boolean;
+      cases?: string[];
+      cells?: Array<{ caseId: string; deviceId: string }>;
+      referenceDeviceId?: string;
+    },
   ) =>
     invoke("run.start", workspace, {
-      cases: [selector],
+      cases: options?.cases ?? [selector],
       deviceIds,
       ...(options?.requireDevicesIdle ? { requireDevicesIdle: true } : {}),
+      ...(options?.cells?.length ? { cells: options.cells } : {}),
+      ...(options?.referenceDeviceId ? { referenceDeviceId: options.referenceDeviceId } : {}),
     }) as Promise<{ runId: string }>,
   taskPlan: (workspace: string, params: MethodParams<"task.plan">) =>
     invoke("task.plan", workspace, params) as Promise<TaskPlan>,

@@ -7,6 +7,8 @@ import (
 	"syscall"
 )
 
+const ReasonNotDispatched = "RUN_NOT_DISPATCHED"
+
 // Workspaces may be shared by independent Engine instances. A run holds its
 // directory from creation to Finish. The OS releases it if the process dies.
 func lockRunDir(dir string) (*os.File, error) {
@@ -81,6 +83,12 @@ func interruptRun(root, id string) error {
 			}
 			if active := running[ref]; active.Attempt == interrupted.Attempt {
 				interrupted.App = active.App
+			} else if last.Attempt == 0 && !run.record.EvidenceIncomplete {
+				// BeginExecution creates the attempt directory before any action.
+				_, statErr := os.Lstat(filepath.Join(run.Dir(), AttemptPath(item.CaseID, device, 1)))
+				if errors.Is(statErr, os.ErrNotExist) {
+					interrupted.Reason = ReasonNotDispatched
+				}
 			}
 			run.cells = append(run.cells, interrupted)
 		}

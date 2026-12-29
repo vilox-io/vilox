@@ -20,8 +20,8 @@ func sortedPinned(pins map[string]bool) []string {
 	return out
 }
 
-func runManageResult(workspaceRoot string, removed []string) (map[string]any, error) {
-	pins, rows, err := rundir.RunManagementSnapshot(workspaceRoot)
+func runManageResult(ctx context.Context, workspaceRoot string, removed []string) (map[string]any, error) {
+	pins, rows, err := rundir.RunManagementSnapshot(ctx, workspaceRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +45,7 @@ func (s *Server) runManage(ctx context.Context, r contracts.APIRequest) (any, er
 		return nil, errors.New("RUN_MANAGE_ACTION_INVALID")
 	}
 	if action == "list" {
-		return runManageResult(workspace.Root, nil)
+		return runManageResult(ctx, workspace.Root, nil)
 	}
 	s.mutation.Lock()
 	defer s.mutation.Unlock()
@@ -54,13 +54,13 @@ func (s *Server) runManage(ctx context.Context, r contracts.APIRequest) (any, er
 		if _, err := rundir.PinRuns(workspace.Root, stringsParam(r.Params, "runIds"), action == "pin"); err != nil {
 			return nil, err
 		}
-		return runManageResult(workspace.Root, nil)
+		return runManageResult(ctx, workspace.Root, nil)
 	case "delete":
 		removed, err := rundir.DeleteRuns(workspace.Root, stringsParam(r.Params, "runIds"))
 		if err != nil {
 			return nil, err
 		}
-		return runManageResult(workspace.Root, removed)
+		return runManageResult(ctx, workspace.Root, removed)
 	}
 	return nil, errors.New("RUN_MANAGE_ACTION_INVALID")
 }

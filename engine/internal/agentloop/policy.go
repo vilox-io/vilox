@@ -21,7 +21,7 @@ var toolWhitelist = map[string]string{
 	"case.list":     "", "case.read": "", "case.check": "", "case.history": "",
 	"case.save": "", "case.qualify": "", "case.delete": "删除用例",
 	"case.reference": "更新用例参考图", "run.review": "使用模型复核历史截图", "run.reviews": "",
-	"run.start": "", "run.get": "", "run.list": "", "run.cancel": "停止指定运行",
+	"run.start": "", "run.get": "", "run.list": "", "run.cancel": "停止指定运行", "run.pause": "暂停指定运行", "run.resume": "继续指定运行",
 	"run.rerun": "", "run.triage": "", "run.diagnose": "", "run.quality": "", "run.impact": "", "run.preflight": "", "run.manage": "",
 	"capture.start": "在设备上启用抓包代理", "capture.stop": "", "capture.flows": "",
 	"capture.flow": "", "capture.ca": "", "capture.clear": "清空所选抓包记录",
@@ -30,7 +30,7 @@ var toolWhitelist = map[string]string{
 	"env.get": "", "env.hosts": "", "env.vars.get": "", "env.set": "修改当前工作区的网络环境",
 	"plugin.list": "", "plugin.invoke": "调用扩展提供的操作", "plugin.enable": "切换当前工作区的插件启用状态",
 	"plugin.remove": "从当前工作区移除插件", "catalog.list": "", "catalog.get": "", "catalog.check": "",
-	"catalog.sources": "", "catalog.plan": "", "catalog.apply": "应用扩展变更计划",
+	"catalog.sources": "", "catalog.publishStatus": "", "catalog.plan": "", "catalog.apply": "应用扩展变更计划",
 	"model.get": "", "model.set": "调整当前工作区的模型绑定",
 	"engine.status": "", "engine.storageStatus": "", "engine.storageSet": "修改本机存储保留策略",
 	"engine.storageCleanup": "按时间与容量限制删除运行记录和相关证据", "engine.updateStatus": "",
@@ -50,7 +50,7 @@ var decideOnlyTools = map[string]bool{
 	"device.act": true, "device.prepare": true,
 	"app.install": true, "app.launch": true, "app.stop": true, "app.uninstall": true,
 	"capture.start": true, "capture.stop": true, "capture.ca": true, "capture.clear": true,
-	"case.qualify": true, "run.start": true, "run.cancel": true, "run.rerun": true,
+	"case.qualify": true, "run.start": true, "run.cancel": true, "run.pause": true, "run.resume": true, "run.rerun": true,
 	"task.start": true,
 }
 

@@ -16,6 +16,9 @@ import {
   type ExplorationSession,
 } from "../cases/AiTaskDrawer";
 import { explorationDraftUsesVision } from "./exploration-draft";
+import { preflightRun } from "../../run-submission";
+import { PreflightReport } from "../PreflightReport";
+import type { RunPreflight } from "../../generated/protocol";
 import { DeviceChoices } from "../cases/DeviceChoices";
 import "../cases/cases.css";
 
@@ -108,6 +111,8 @@ export function DraftReview({
   const [saving, setSaving] = useState(false);
   const [checking, setChecking] = useState(false);
   const [qualifying, setQualifying] = useState(false);
+  const [preflight, setPreflight] = useState<RunPreflight>();
+  const [inspecting, setInspecting] = useState(false);
   const [launchFixture, setLaunchFixture] = useState("");
   const [proxyOptional, setProxyOptional] = useState(false);
   const [error, setError] = useState("");
@@ -117,6 +122,12 @@ export function DraftReview({
   const contextRef = useRef(contextKey);
   contextRef.current = contextKey;
 
+  function clearDeviceSelection() {
+    setSelectedDevices([]);
+    setPreflight(undefined);
+    setInspecting(false);
+  }
+
   function invalidateDraftReview() {
     actionVisit.current++;
     explorationDraft.invalidate();
@@ -124,7 +135,7 @@ export function DraftReview({
     setSavedPath("");
     setCheck(undefined);
     setPlatforms([]);
-    setSelectedDevices([]);
+    clearDeviceSelection();
     setSaving(false);
     setChecking(false);
     setQualifying(false);
@@ -156,7 +167,7 @@ export function DraftReview({
     setSavedPath("");
     setCheck(undefined);
     setPlatforms([]);
-    setSelectedDevices([]);
+    clearDeviceSelection();
     setSaving(false);
     setChecking(false);
     setQualifying(false);
@@ -221,7 +232,7 @@ export function DraftReview({
     setSavedPath("");
     setCheck(undefined);
     setPlatforms([]);
-    setSelectedDevices([]);
+    clearDeviceSelection();
     setError("");
   }
 
@@ -244,7 +255,7 @@ export function DraftReview({
     setError("");
     setCheck(undefined);
     setPlatforms([]);
-    setSelectedDevices([]);
+    clearDeviceSelection();
     try {
       await caseApi.saveSource(workspace, target, source, {
         createOnly: true,
@@ -286,7 +297,7 @@ export function DraftReview({
     setError("");
     setCheck(undefined);
     setPlatforms([]);
-    setSelectedDevices([]);
+    clearDeviceSelection();
     try {
       const inspection = await inspectSavedCase(workspace, target);
       if (context !== contextRef.current || visit !== actionVisit.current) return;
@@ -300,35 +311,52 @@ export function DraftReview({
     }
   }
 
-  async function startVerification(vision: boolean) {
-    if (!workspace || !studio.online || !savedPath || !check?.ok || !selectedDevices.length ||
-        saving || checking || qualifying) return;
+  async function inspectDevices() {
+    const context = contextRef.current;
+    const visit = ++actionVisit.current;
+    setInspecting(true);
+    setPreflight(undefined);
+    setError("");
+    try {
+      const report = await preflightRun(workspace, { cases: [savedPath], deviceIds: selectedDevices });
+      if (context === contextRef.current && visit === actionVisit.current) setPreflight(report);
+    } catch (cause) {
+      if (context === contextRef.current && visit === actionVisit.current) setError(messageOf(cause, "运行前检查失败"));
+    } finally {
+      if (context === contextRef.current && visit === actionVisit.current) setInspecting(false);
+    }
+  }
+
+  async function startVerification(vision: boolean, readyOnly = false) {
+    if (!workspace || !studio.online || !savedPath || !check?.ok || !selectedDevices.length || busy) return;
+    const selection = readyOnly ? preflight?.ready : undefined;
+    if (readyOnly && !selection?.cells.length) return;
     const context = contextRef.current;
     const visit = ++actionVisit.current;
     setQualifying(true);
     setError("");
     try {
-      const result = vision
-        ? await call("run.start", workspace, {
-          cases: [savedPath], deviceIds: selectedDevices, kind: "run", requireDevicesIdle: true,
+      const result = vision || readyOnly
+        ? await caseApi.runStart(workspace, savedPath, selection?.deviceIds ?? selectedDevices, {
+          requireDevicesIdle: true, cases: selection?.cases, cells: selection?.cells,
         })
         : await caseApi.qualify(workspace, savedPath, selectedDevices);
       if (context !== contextRef.current || visit !== actionVisit.current) return;
       const runId = typeof result?.runId === "string" ? result.runId.trim() : "";
       if (!runId) throw new Error("验证运行 ID 无效");
-      toast(vision ? "运行已开始" : "验证已开始", "ok");
+      toast(vision || readyOnly ? "运行已开始" : "验证已开始", "ok");
       if (studio.workspace === workspace) void studio.refreshRuns();
       studio.navigate("runs", { workspaceId: workspace, runId });
       onClose();
     } catch (cause) {
       if (context !== contextRef.current || visit !== actionVisit.current) return;
-      setError(messageOf(cause, vision ? "启动视觉审查失败" : "启动验证失败"));
+      setError(messageOf(cause, vision || readyOnly ? "启动运行失败" : "启动验证失败"));
     } finally {
       if (context === contextRef.current && visit === actionVisit.current) setQualifying(false);
     }
   }
 
-  const busy = saving || checking || qualifying;
+  const busy = saving || checking || qualifying || inspecting;
   const pathIssue = casePathError(path);
   const preview = explorationDraft.preview;
   const includesVision = check?.usesVision ??
@@ -508,6 +536,10 @@ export function DraftReview({
                     <div className="case-plan-head">
                       <Badge tone="info">已保存为新文件</Badge>
                       <code style={{ overflowWrap: "anywhere" }}>{savedPath}</code>
+                      <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
+                        studio.navigate("cases", { workspaceId: workspace, casesTab: "mine", casePath: savedPath });
+                        onClose();
+                      }}>在编辑器中打开</Button>
                     </div>
                     {checking && <p className="case-muted-line">正在检查已保存用例…</p>}
                     {check?.ok && (
@@ -562,11 +594,26 @@ export function DraftReview({
                           selected={selectedDevices}
                           platforms={platforms}
                           onChange={deviceIds => {
+                            if (busy) return;
+                            setPreflight(undefined);
                             setSelectedDevices(deviceIds);
                             setError("");
                           }}
                         />
                       )}
+                    <div>
+                      <Button size="sm" variant="secondary" disabled={busy}
+                        disabledReason={qualifyDisabledReason} onClick={() => void inspectDevices()}>
+                        {inspecting ? "检查中…" : "调试前检查"}
+                      </Button>
+                      {preflight && (
+                        <PreflightReport preflight={preflight} deviceList={studio.devices} launching={busy}
+                          onStartSelection={() => void startVerification(false, true)} />
+                      )}
+                      {preflight?.ready.cells.length ? (
+                        <p className="case-muted-line">仅运行就绪项会单次调试所选格。验证资格需要整份用例连续通过两次。</p>
+                      ) : null}
+                    </div>
                   </section>
                 )}
               </>

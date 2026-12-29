@@ -79,6 +79,20 @@
   color: var(--text-muted);
 }
 
+.s4-issue-recheck {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+
+.s4-issue-rerun-status {
+  display: inline-block;
+  margin-left: var(--s1);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+}
+
 .s4-issue small,
 .s4-fact-history small {
   display: block;
@@ -112,7 +126,7 @@
   color: var(--text-muted);
 }
 
-.s4-issues button,
+.s4-issues button:not(.ui-button),
 .s4-failure-facts button {
   display: inline-flex;
   align-items: center;
@@ -126,7 +140,7 @@
   cursor: pointer;
 }
 
-.s4-issues button:hover,
+.s4-issues button:not(.ui-button):hover,
 .s4-failure-facts button:hover {
   text-decoration: underline;
 }

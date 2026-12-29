@@ -5,6 +5,7 @@ import {
   FileClock,
   FileText,
   Folder,
+  Image,
   Play,
   RefreshCw,
   Search,
@@ -35,14 +36,17 @@ import { platformLabel } from "../device-display";
 import { runStatus } from "../studio-state";
 import { AiTaskDrawer, type ExplorationDraft } from "./cases/AiTaskDrawer";
 import { CaseCenter, type CasePlanAction } from "./cases/CaseCenter";
-import { CodeView } from "./cases/CodeView";
+import { CodeView, type CodeViewHandle } from "./cases/CodeView";
 import { RecordingDrawer } from "./cases/RecordingDrawer";
 import { RunDrawer } from "./cases/RunDrawer";
 import { VersionDrawer } from "./cases/VersionDrawer";
+import { VisualChecksPanel, caseMissingPlatforms } from "./cases/VisualChecks";
+import { PublishWizard } from "./publish/PublishWizard";
+import type { Workspace } from "../generated/protocol";
 import { ResizeHandle, usePanelResize } from "../resizable";
 import "./cases/cases.css";
 
-type Modal = "run" | "qualify" | "record" | "ai" | "version" | "check";
+type Modal = "run" | "qualify" | "authoring" | "record" | "ai" | "version" | "check" | "publish";
 
 interface ScopedCase extends CaseSummary {
   workspaceId: string;
@@ -245,6 +249,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   const [query, setQuery] = useState("");
   const [appFilter, setAppFilter] = useState(ALL_APPS);
   const [platformFilter, setPlatformFilter] = useState(ALL_PLATFORMS);
+  const [missingOnly, setMissingOnly] = useState(false);
   const [selected, setSelected] = useState<CaseIdentity | null>(null);
   const [detailRecord, setDetailRecord] = useState<{ workspaceId: string; detail: CaseDetail }>();
   const [source, setSource] = useState("");
@@ -364,6 +369,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     promise: Promise<boolean>;
   } | null>(null);
   const importFile = useRef<HTMLInputElement>(null);
+  const codeEditor = useRef<CodeViewHandle>(null);
 
   // 三栏工作台:用例列表 / 编辑器 / 属性,左右栏宽都可拖拽记忆,左栏拖到
   // 阈值以下吸附成纯图标列。和设备页同一套手势,同一个 resizable。
@@ -462,10 +468,18 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     [appScopedCases, platformFilter],
   );
 
+  const imageScopedCases = useMemo(
+    () => missingOnly
+      ? platformScopedCases.filter(item => caseMissingPlatforms(item)
+        .some(platform => platformFilter === ALL_PLATFORMS || platformFilter === platform))
+      : platformScopedCases,
+    [platformScopedCases, platformFilter, missingOnly],
+  );
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return platformScopedCases;
-    return platformScopedCases.filter(item => {
+    if (!needle) return imageScopedCases;
+    return imageScopedCases.filter(item => {
       const appKey = logicalAppKey(item, currentWorkspace);
       const haystack = [
         item.path,
@@ -480,7 +494,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       ].filter(Boolean).join(" ").toLowerCase();
       return haystack.includes(needle);
     });
-  }, [appLabelByKey, currentWorkspace, platformScopedCases, query]);
+  }, [appLabelByKey, currentWorkspace, imageScopedCases, query]);
 
   const groups = useMemo(() => {
     const byApp = new Map<string, Map<string, ScopedCase[]>>();
@@ -596,6 +610,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     setQuery("");
     setAppFilter(ALL_APPS);
     setPlatformFilter(ALL_PLATFORMS);
+    setMissingOnly(false);
     setSelected(null);
     setDetailRecord(undefined);
     setSource("");
@@ -647,7 +662,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       const exact = workspaceCases.find(item =>
         item.workspaceId === workspace
         && item.path === caseRoutePath
-        && (item.testId ?? "") === caseRouteTestId
+        && (!caseRouteTestId || item.testId === caseRouteTestId)
       );
       if (exact) {
         if (selectedKey === caseKey(exact)) {
@@ -960,6 +975,12 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   const runSummary = studio.allRuns.find(run =>
     run.workspaceId === selectedWorkspace && run.runId === visibleLastRunId
   );
+
+  useEffect(() => {
+    if (!activeRunId || runSummary?.runId !== activeRunId || !runSummary.finishedAt) return;
+    setActiveRunId("");
+    void loadCaseList(true);
+  }, [activeRunId, runSummary?.runId, runSummary?.finishedAt, loadCaseList]);
 
   async function saveCurrent(): Promise<boolean> {
     const target = editor.current;
@@ -1438,13 +1459,15 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   const noCases = Boolean(workspace && online && !listLoading && !listError && !workspaceCases.length && !detail);
   const noScopedCases = Boolean(
     workspace && online && !listLoading && !listError
-    && workspaceCases.length > 0 && !platformScopedCases.length && !detail
+    && workspaceCases.length > 0 && !imageScopedCases.length && !detail
   );
-  const filtersActive = appFilter !== ALL_APPS || platformFilter !== ALL_PLATFORMS || Boolean(query.trim());
+  const filtersActive = appFilter !== ALL_APPS || platformFilter !== ALL_PLATFORMS
+    || missingOnly || Boolean(query.trim());
   const clearFilters = () => {
     setQuery("");
     setAppFilter(ALL_APPS);
     setPlatformFilter(ALL_PLATFORMS);
+    setMissingOnly(false);
   };
   const importTargetLabel = selectedAppLabel
     || currentWorkspace?.name?.trim()
@@ -1605,6 +1628,14 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                 <option key={platform} value={platform}>{platformLabel(platform)}</option>
               ))}
             </Select>
+            <label className="case-filter-missing" title="只显示有视觉检查缺参考图的用例">
+              <input
+                type="checkbox"
+                checked={missingOnly}
+                onChange={event => setMissingOnly(event.target.checked)}
+              />
+              <span>缺参考图</span>
+            </label>
           </div>
           <div className="case-tree-scroll">
             {!workspace && (
@@ -1652,6 +1683,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                   <h2 title={directory}>{label}</h2>
                   {items.map(item => {
                     const key = caseKey(item);
+                    const missingPlatforms = caseMissingPlatforms(item);
                     return (
                       <button
                         type="button"
@@ -1667,6 +1699,15 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                             {platformList(item.platforms) || "通用"}
                           </small>
                         </span>
+                        {missingPlatforms.length > 0 && (
+                          <Image
+                            className="case-verified"
+                            size={15}
+                            strokeWidth={2}
+                            color="var(--err)"
+                            aria-label={`缺参考图：${missingPlatforms.map(platformLabel).join(" / ")}`}
+                          />
+                        )}
                         {item.verified && <CheckCircle2 className="case-verified" size={15} strokeWidth={2} aria-label="已验证" />}
                       </button>
                     );
@@ -1756,6 +1797,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
               {actionError && <p className="case-error-text" role="alert">{actionError}</p>}
               <div className="case-detail-body">
                 <CodeView
+                  ref={codeEditor}
                   key={selectedFileKey}
                   value={source}
                   ariaLabel={`${detail.path} 源码`}
@@ -1823,6 +1865,26 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                   <p className="case-muted-line">还没有运行记录。</p>
                 )}
               </section>
+              {summary?.diagnostic && (
+                <button type="button" className="case-link" onClick={() => codeEditor.current?.revealLine(summary.diagnostic!.line)}>
+                  第 {summary.diagnostic.line} 行 · {summary.diagnostic.message}
+                </button>
+              )}
+              {summary && Boolean(summary.visualChecks?.length) && (
+                <section className="case-property-section">
+                  <h3>视觉检查</h3>
+                  <VisualChecksPanel
+                    summary={summary}
+                    online={online}
+                    workspace={currentWorkspace as Workspace | undefined}
+                    hasLatestRun={Boolean(visibleLastRunId)}
+                    onLocate={line => codeEditor.current?.revealLine(line)}
+                    onAuthor={() => void openModal("authoring")}
+                    onPublish={() => void openModal("publish")}
+                    onOpenLatestRun={() => openRun(visibleLastRunId)}
+                  />
+                </section>
+              )}
               <section className="case-property-section">
                 <h3>操作</h3>
                 <div className="case-property-actions">
@@ -1848,7 +1910,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       {detail && (
         <>
           <RunDrawer
-            open={modal === "run" || modal === "qualify"}
+            open={modal === "run" || modal === "qualify" || modal === "authoring"}
             onClose={() => setModal(null)}
             workspace={selectedWorkspace}
             path={detail.path}
@@ -1858,11 +1920,14 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
             scopes={drawerScopes}
             devices={devices}
             online={online}
-            mode={modal === "qualify" ? "qualify" : "run"}
+            mode={modal === "authoring" ? "authoring" : modal === "qualify" ? "qualify" : "run"}
             onStarted={runId => {
               if (editor.current.workspace !== selectedWorkspace) return;
               setActiveRunId(runId);
-              toast(modal === "qualify" ? "验证已开始" : "运行已开始", "ok");
+              toast(
+                modal === "qualify" ? "验证已开始" : modal === "authoring" ? "建图运行已开始" : "运行已开始",
+                "ok",
+              );
               void loadCaseList(true);
               void refreshRuns();
             }}
@@ -1919,7 +1984,10 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                 <ul className="case-check-errors">
                   {check.errors.map((error, index) => (
                     <li key={index}>
-                      <span>第 {error.line} 行</span>
+                      <button type="button" className="case-link" onClick={() => {
+                        setModal(null);
+                        codeEditor.current?.revealLine(error.line);
+                      }}>第 {error.line} 行</button>
                       <code>{error.message}</code>
                     </li>
                   ))}
@@ -1928,6 +1996,23 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
             </div>
           </Dialog>
         </>
+      )}
+
+      {modal === "publish" && selectedWorkspace && (
+        <PublishWizard
+          key={selectedWorkspace}
+          initialPackage={summary?.packageId}
+          workspace={selectedWorkspace}
+          online={online}
+          onClose={() => setModal(null)}
+          onPublished={receipt => {
+            setModal(null);
+            const reference = receipt.mergeRequest
+              ? "MR !" + receipt.mergeRequest
+              : receipt.commit?.slice(0, 10);
+            toast("发布已提交 · " + reference, "ok");
+          }}
+        />
       )}
 
       <Dialog

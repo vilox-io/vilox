@@ -154,12 +154,13 @@ export function RunImpactDialog({
     }
   }
 
-  async function start() {
-    if (!params?.cells.length || starting || checking || !preflight || blocked) return;
+  async function start(readyOnly = false) {
+    if (!params?.cells.length || starting || checking || !preflight) return;
+    if (readyOnly ? !preflight.ready.cells.length : blocked) return;
     setStarting(true);
     setStartError("");
     try {
-      const result = await call("run.start", workspaceId, params);
+      const result = await call("run.start", workspaceId, readyOnly ? { ...params, ...preflight.ready } : params);
       onClose();
       onStarted(workspaceId, result.runId);
     } catch (reason) {
@@ -326,7 +327,14 @@ export function RunImpactDialog({
           <p className="s4-muted" role="status">选择已变化，之前的预检结果已失效，请重新运行前检查。</p>
         )}
 
-        {preflight && <PreflightReport preflight={preflight} deviceList={devices} />}
+        {preflight && (
+          <PreflightReport
+            preflight={preflight}
+            deviceList={devices}
+            launching={starting || checking}
+            onStartSelection={() => void start(true)}
+          />
+        )}
 
         {startError && <div className="s4-inline-error" role="alert">{startError}</div>}
       </div>

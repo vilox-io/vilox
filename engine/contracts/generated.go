@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "fa34daf5d2fc9a95c69873638887485e9cb22bf1ac38294e167d3bbc053c216c"
+const SchemaHash = "d8151af0857b56ed694d41a03f28fd97539b4023e07706e29b6a925bf1dcbaeb"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -970,18 +970,20 @@ type CaseDraftOrigin struct {
 	Edited     bool                 `json:"edited"`
 }
 type CaseEntry struct {
-	TestID       string   `json:"testId,omitempty,omitzero"`
-	RuntimeKinds []string `json:"runtimeKinds,omitempty,omitzero"`
-	AppID        string   `json:"appId,omitempty,omitzero"`
-	WorkspaceID  string   `json:"workspaceId,omitempty,omitzero"`
-	AppName      string   `json:"appName,omitempty,omitzero"`
-	Path         string   `json:"path"`
-	Title        string   `json:"title"`
-	Platforms    []string `json:"platforms"`
-	Verified     bool     `json:"verified"`
-	LastRunID    string   `json:"lastRunId,omitempty,omitzero"`
-	PackageID    string   `json:"packageId,omitempty,omitzero"`
-	Publishable  bool     `json:"publishable,omitempty,omitzero"`
+	TestID       string            `json:"testId,omitempty,omitzero"`
+	RuntimeKinds []string          `json:"runtimeKinds,omitempty,omitzero"`
+	AppID        string            `json:"appId,omitempty,omitzero"`
+	WorkspaceID  string            `json:"workspaceId,omitempty,omitzero"`
+	AppName      string            `json:"appName,omitempty,omitzero"`
+	Path         string            `json:"path"`
+	Title        string            `json:"title"`
+	Platforms    []string          `json:"platforms"`
+	Verified     bool              `json:"verified"`
+	LastRunID    string            `json:"lastRunId,omitempty,omitzero"`
+	PackageID    string            `json:"packageId,omitempty,omitzero"`
+	Publishable  bool              `json:"publishable,omitempty,omitzero"`
+	Diagnostic   CaseError         `json:"diagnostic,omitempty,omitzero"`
+	VisualChecks []CaseVisualCheck `json:"visualChecks,omitempty,omitzero"`
 }
 type CaseError struct {
 	Line    int64  `json:"line"`
@@ -1014,6 +1016,19 @@ type CaseStep struct {
 	Target    string         `json:"target"`
 	Params    map[string]any `json:"params"`
 	Source    string         `json:"source,omitempty,omitzero"`
+}
+type CaseVisualCheck struct {
+	ObligationID    string   `json:"obligationId"`
+	Reference       string   `json:"reference,omitempty,omitzero"`
+	Platform        string   `json:"platform,omitempty,omitzero"`
+	PlatformOnly    bool     `json:"platformOnly,omitempty,omitzero"`
+	RequireExisting bool     `json:"requireExisting,omitempty,omitzero"`
+	Dynamic         bool     `json:"dynamic,omitempty,omitzero"`
+	Line            int64    `json:"line,omitempty,omitzero"`
+	AvailableOn     []string `json:"availableOn,omitempty,omitzero"`
+	Authorable      bool     `json:"authorable,omitempty,omitzero"`
+	Grounding       bool     `json:"grounding,omitempty,omitzero"`
+	InvalidOn       []string `json:"invalidOn,omitempty,omitzero"`
 }
 type CatalogEntryDetail struct {
 	SourceID     string           `json:"sourceId"`
@@ -2412,8 +2427,11 @@ type RunPlan struct {
 	Snapshot    RunSnapshot          `json:"snapshot,omitempty,omitzero"`
 }
 type RunPreflight struct {
-	Cells  int64               `json:"cells"`
-	Checks []RunPreflightCheck `json:"checks"`
+	Cells     int64                 `json:"cells"`
+	Checks    []RunPreflightCheck   `json:"checks"`
+	Readiness []RunReadiness        `json:"readiness"`
+	Ready     RunPreflightSelection `json:"ready"`
+	Authoring RunPreflightSelection `json:"authoring"`
 }
 type RunPreflightCheck struct {
 	Code           string `json:"code"`
@@ -2425,11 +2443,23 @@ type RunPreflightCheck struct {
 	ReferenceBytes int64  `json:"referenceBytes,omitempty,omitzero"`
 	ReferenceRunID string `json:"referenceRunId,omitempty,omitzero"`
 }
+type RunPreflightSelection struct {
+	Cases     []string     `json:"cases"`
+	DeviceIDs []string     `json:"deviceIds"`
+	Cells     []RunCellRef `json:"cells"`
+}
 type RunQuality struct {
 	Runs        int64            `json:"runs"`
 	Versions    []QualityVersion `json:"versions"`
 	Assets      []QualityAsset   `json:"assets"`
 	Unavailable []string         `json:"unavailable"`
+}
+type RunReadiness struct {
+	CaseID   string   `json:"caseId"`
+	Title    string   `json:"title"`
+	DeviceID string   `json:"deviceId"`
+	Status   string   `json:"status"`
+	Reasons  []string `json:"reasons"`
 }
 type RunRecoveredCell struct {
 	CaseID   string `json:"caseId"`
@@ -2849,7 +2879,7 @@ var Methods = map[string]MethodInfo{
 	"case.qualify":           {"run", true, false, "required", "case qualify", "vilox_case", "run", "Run a case twice without a model to verify it.", "rpc", false},
 	"case.record.start":      {"control.manual", true, false, "required", "case record start", "vilox_case", "device", "Start recording device actions into a case.", "rpc", false},
 	"case.record.stop":       {"run", true, false, "required", "case record stop", "vilox_case", "run", "Stop recording. Save only new actions from a ready recording unless discard is set.", "rpc", false},
-	"run.preflight":          {"view", false, false, "required", "run preflight", "vilox_run", "view", "Check the selected tests, live devices, dependencies and host disk space without preparing devices or starting a run. Checks reflect the current state and do not reserve devices.", "rpc", false},
+	"run.preflight":          {"view", false, false, "required", "run preflight", "vilox_run", "view", "Check cases and devices without starting a run. Inspect readiness per cell. Pass a nonempty ready or authoring selection to run.start with the original settings. Authoring requires referenceDeviceId.", "rpc", false},
 	"run.start":              {"run", true, false, "required", "run start", "vilox_run", "run", "Start a run of cases on devices. With requireDevicesIdle, occupied, offline, or unprepared devices reject the request before a run is created or queued.", "rpc", false},
 	"run.list":               {"view", false, false, "optional", "run list", "vilox_run", "view", "List runs for one application or across all accessible applications.", "rpc", false},
 	"run.get":                {"view", false, false, "optional", "run get", "vilox_run", "view", "Read the run, its environment, individual attempts, aggregate matrix and evidence quality.", "rpc", false},
@@ -2947,4 +2977,7 @@ var Methods = map[string]MethodInfo{
 	"run.review":             {"run", true, false, "required", "run review", "vilox_run", "run", "Ask the configured vision model to judge one archived step against an explicit expectation, optionally comparing a reference step in this workspace. A new assessment leaves the original verdict intact and never operates a device.", "caller", false},
 	"case.reference":         {"run", true, false, "required", "case reference", "vilox_case", "run", "Explicitly update the owning case package reference from a completed visual step. Does not publish to a remote repository.", "rpc", false},
 	"run.reviews":            {"view", false, false, "required", "run reviews", "vilox_run", "view", "List independent visual reviews recorded for this exact archived step. Original run status is separate.", "rpc", false},
+	"run.pause":              {"run", true, false, "optional", "run pause", "vilox_run", "run", "Stop dispatch at the next case boundary on each device. Running attempts finish and release their devices.", "rpc", false},
+	"run.resume":             {"run", true, false, "optional", "run resume", "vilox_run", "run", "Continue a paused run from its remaining cells with the frozen inputs and original devices.", "rpc", false},
+	"catalog.publishStatus":  {"view", false, false, "required", "catalog publish-status", "vilox_catalog", "view", "Read a GitLab publish receipt against a configured workspace source. Supply exactly one commit SHA or merge request IID. This never submits or retries a publication.", "rpc", false},
 }

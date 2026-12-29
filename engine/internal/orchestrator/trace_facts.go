@@ -148,18 +148,22 @@ func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, c
 		}
 		evidence.Screenshot = relative(strings.TrimPrefix(step.Screenshot, dir+"/"))
 		evidence.Tree = relative(strings.TrimPrefix(step.Tree, dir+"/"))
-		if failedStep > 0 {
+		if evidence.Screenshot == "" {
+			// A model review that compared pixels stores a PNG frame; the
+			// conventional names cover archives where the step line recorded
+			// no path for either encoding.
+			evidence.Screenshot = relative(fmt.Sprintf("step-%03d.jpg", step.Index))
 			if evidence.Screenshot == "" {
-				evidence.Screenshot = relative(fmt.Sprintf("step-%03d.jpg", failedStep))
+				evidence.Screenshot = relative(fmt.Sprintf("step-%03d.png", step.Index))
 			}
-			if evidence.Tree == "" {
-				evidence.Tree = relative(fmt.Sprintf("tree-%03d.json", failedStep))
-			}
+		}
+		if evidence.Tree == "" {
+			evidence.Tree = relative(fmt.Sprintf("tree-%03d.json", step.Index))
 		}
 		break
 	}
 	facts := failureFacts(run.Record(), cell, steps, at, evidence)
-	if at < 0 && cell.Status == rundir.StatusFailed {
+	if at < 0 && (cell.Status == rundir.StatusFailed || cell.Status == rundir.StatusUnstable || cell.Status == rundir.StatusInterrupted) {
 		author, err := readTraceAuthor(root, facts.Code)
 		if err != nil {
 			facts.Gaps = append(facts.Gaps, "AUTHOR_FAILURE_UNREADABLE")
@@ -238,11 +242,17 @@ func failureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 			f.Gaps = append(f.Gaps, "INPUT_EFFECT_UNAVAILABLE")
 		}
 	}
-	if evidence.Screenshot == "" {
+	// A protected screen is refused by policy; its missing pixels are not an
+	// evidence gap.
+	protected := f.Code == "AGENT_PROTECTED_SCREEN"
+	if evidence.Screenshot == "" && !protected {
 		f.Gaps = append(f.Gaps, "SCREENSHOT_UNAVAILABLE")
 	}
-	if evidence.Tree == "" {
+	if evidence.Tree == "" && !protected {
 		f.Gaps = append(f.Gaps, "TREE_UNAVAILABLE")
+	}
+	if evidence.DeviceLog == "" && evidence.DeviceLogStatus == "" {
+		f.Gaps = append(f.Gaps, "DEVICE_LOG_UNAVAILABLE")
 	}
 	if a := step.Assertion; a != nil {
 		if traceToken.MatchString(a.Kind) {
@@ -270,11 +280,27 @@ func failureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 			f.NextCheck = "从设备日志核对界面读取时的执行器状态"
 		}
 	}
+	if f.Category == "unverified" || f.Code == "CASE_REFERENCE_IMAGE_INVALID" {
+		switch {
+		case f.Code == "CASE_REFERENCE_CREATED":
+			f.NextCheck = "已建图。使用当前输入复验，原始归档没有这张新图"
+		case f.Code == "CASE_REFERENCE_MISSING":
+			f.NextCheck = "检查用例包的参考图与平台范围，缺图时由作者建图并发布"
+		case f.Code == "CASE_REFERENCE_IMAGE_INVALID":
+			f.NextCheck = "请检查用例包内参考图是否为有效 PNG"
+		case f.Code == "MODEL_EVIDENCE_EMPTY":
+			f.NextCheck = "该步没有任何观测证据，核对观察或抓图为何未归档"
+		case f.Code == "MODEL_GATEWAY_UNAVAILABLE" || strings.HasPrefix(f.Code, "MODEL_"):
+			f.NextCheck = "检查视觉模型配置、凭据和网关连通性后重跑"
+		}
+	}
 	if f.Code == "WORKER_TIMED_OUT" {
 		f.Category = "execution"
 		f.NextCheck = "核对用例总时限、操作等待和各步骤取证耗时"
 	} else if f.Code == "TARGET_COVERED" {
 		f.NextCheck = "检查目标上方的遮挡层和执行器诊断"
+	} else if f.Code == "AMBIGUOUS" || strings.HasSuffix(f.Code, "_AMBIGUOUS") {
+		f.NextCheck = "核对选择器匹配到的多个候选并加入区分条件"
 	} else if f.PrecedingInput != nil && (step.Action == "check.ui" || step.Action == "wait") {
 		f.NextCheck = "对照前一步输入与当前界面，核实目标是否收到事件及是否存在遮挡"
 	}

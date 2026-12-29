@@ -534,17 +534,22 @@
 
 .s4-live-head{
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s3);
   min-height: 24px;
 }
 
-.s4-live-head .ui-button-wrap{
+.s4-live-actions{
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
   margin-left: auto;
 }
 
 .s4-live-pulse{
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 4px;
   color: var(--accent);
@@ -1588,16 +1593,19 @@
 
 .s4-launcher{
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s4);
 }
 
 .s4-launcher-section{
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s2);
 }
 
 .s4-launcher-heading{
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--s2);
@@ -1703,10 +1711,37 @@
   font-variant-numeric: tabular-nums;
 }
 
-.s4-preflight-ok{
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
+.s4-preflight-actions{
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.s4-readiness{
+  display: grid;
+  gap: var(--s1);
+}
+
+.s4-readiness-head{
+  display: flex;
+  min-width: 0;
+  overflow-x: auto;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.s4-readiness-more{
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font-size: var(--fs-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.s4-readiness-more:hover{
+  text-decoration: underline;
 }
 
 .s4-preflight-list{
@@ -1769,6 +1804,15 @@
 }
 
 @media (max-width: 768px) {
+  .s4-live-head{
+    gap: var(--s1) var(--s2);
+  }
+
+  .s4-live-progress-copy{
+    order: 1;
+    flex-basis: 100%;
+  }
+
   .s4-runs-head{
     flex: 0 0 auto;
     flex-wrap: wrap;

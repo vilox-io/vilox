@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide covers Vilox 0.6.8. Check your installed version with `vilox version` and use the
+This guide covers Vilox 0.6.9. Check your installed version with `vilox version` and use the
 matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
@@ -146,6 +146,8 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 Studio also offers this check in the run launcher. The disk reference measures the most recent passing archive that ran the same case/device combinations at the same repeat count. Screenshots, logs and captured requests change actual usage. If the host runs out of space or quota, the Engine stops dispatching work for this run and retains completed verdicts.
 
+For a batch, choose **运行前检查** (Preflight) and **仅运行就绪项** (Run ready cells only). Pause dispatch to let active cells finish, then resume with the same inputs. For a saved exploration draft, select a device and choose **调试前检查** to try it once. Open a failed step’s source to return to the case editor.
+
 A file can register multiple `test()` blocks. Passing the file path runs every
 registered test. To select one, list the collected tests and combine their
 returned `path` and `testId` as `path#testId`. The Worker assigns `testId`;
@@ -243,21 +245,7 @@ The **扩展** (Extensions) page in Studio has four tabs, **插件** (Plugins), 
 - Install `json-tools` under **扩展 → 插件 → 插件市场** (Extensions → Plugins → Plugin marketplace) for the current workspace. You can also inspect `sample-users` under **扩展 → 资源** (Extensions → Resources) or mount it in the current workspace.
 - Default publishing targets are stored per workspace. `catalog.caseSource.get/set` (CLI: `vilox catalog case-source get/set`) only reads and writes the current workspace's default target. You can set or clear it under **扩展 → 来源 → 用例发布** (Extensions → Sources → Case publishing). It does not control discovery or installation. When publishing a case, you can explicitly choose any other source in the current workspace that allows case publishing.
 
-The same setup is available through the CLI. The `--kind repository` source below scans plugins, cases, and resources in one repository or local path. Replace `WORKSPACE_ID` with the target workspace's `workspaceId` from `vilox workspace list`. The command only modifies that workspace and does not change its default publishing target.
-
-Before saving, use `vilox catalog source preview` with the same arguments as `catalog source add` to inspect the commit, entry counts and scan problems.
-
-```sh
-vilox catalog source add --workspace WORKSPACE_ID \
-  --source-id vilox-community \
-  --kind repository \
-  --repository https://github.com/vilox-io/vilox-community.git \
-  --ref main \
-  --name "Vilox Community"
-vilox catalog sources --workspace WORKSPACE_ID
-```
-
-MCP exposes the same operations through the `vilox_catalog` tool. Every `catalog.*` action requires a workspace context. When multiple workspaces are accessible, pass `workspaceId` at the top level of each call, including `source.add`, or use `application` to resolve the owning workspace. With a sole accessible workspace, the Engine selects it automatically. The selector is never reused by a later call. Every plugin operation requires a workspace. Manage and bind local accounts in Studio or the CLI. The plugin version selected in the workspace defines the account fields. See [Extension sources and install plans](catalog-sources.en.md) for the full CLI and MCP mapping, dependency planning, update checks, and installation workflows.
+The same setup is available through the CLI's `vilox catalog source add`, and MCP uses the same `vilox_catalog` tool. Every `catalog.*` action and plugin operation requires a workspace context: CLI selects it with `--workspace WORKSPACE_ID`, while MCP takes `workspaceId` at the top level of each call (or `application` to resolve the owning workspace); with a sole accessible workspace, the Engine selects it automatically. Accounts are stored on the machine and their fields come from the plugin version selected in the workspace. Manage and bind them in Studio or the CLI. See [Extension sources and install plans](catalog-sources.en.md) for connecting shared repositories, dependency expansion, install plans, update checks, publishing, and the full CLI and MCP mapping.
 
 For other versions, use the documentation from the matching release tag.
 

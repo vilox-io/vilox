@@ -38,6 +38,9 @@ func Status(ctx context.Context, config Config, reference StatusReference) (Resu
 			}
 			return Result{}, err
 		}
+		if mr.IID != reference.MergeRequest || mr.TargetBranch != prepared.Branch {
+			return Result{}, errors.New("PUBLISH_MERGE_REQUEST_TARGET_MISMATCH")
+		}
 		status, err := mergeRequestStatus(mr.State)
 		if err != nil {
 			return Result{}, err

@@ -25,6 +25,8 @@ import (
 )
 
 type CaseSummary struct {
+	Diagnostic   *CaseParseError             `json:"diagnostic,omitempty"`
+	VisualChecks []contracts.CaseVisualCheck `json:"visualChecks,omitempty"`
 	declaredApp  bool
 	WorkspaceID  string   `json:"workspaceId"`
 	TestID       string   `json:"testId,omitempty"`
@@ -249,14 +251,32 @@ func (o *Orchestrator) DiscoverCases(ctx context.Context, workspace, appID strin
 	for i, file := range selected {
 		paths[i] = file.Path
 	}
-	definition, err := o.Collect(ctx, workspace, paths, nil, "")
+	// Diagnose syntax before bundling. Loading a group of broken files
+	// could otherwise execute unrelated top-level code twice.
+	valid, issues, err := o.checkEntries(ctx, w.Root, paths)
 	if err != nil {
 		return nil, err
 	}
-	defer o.Workers.ReleaseDefinition(definition)
+	var definition workersup.Definition
+	if len(valid) > 0 {
+		definition, err = o.Collect(ctx, workspace, valid, nil, "")
+		if err != nil {
+			return nil, err
+		}
+		defer o.Workers.ReleaseDefinition(definition)
+	}
 	rows := make([]CaseSummary, 0, len(definition.Manifest))
+	tests := indexManifest(w.Root, definition.Manifest)
 	for _, file := range selected {
-		for _, test := range manifestTestsForFile(w.Root, definition.Manifest, file.Path) {
+		if issue, broken := issues[file.Path]; broken {
+			if appID == "" || file.AppID == appID {
+				file.Diagnostic = &issue
+				rows = append(rows, file)
+			}
+			continue
+		}
+		var inventory *caseVisualInventory
+		for _, test := range tests[file.Path] {
 			row := file
 			if id := test.Options.AppID; id != "" {
 				if row.PackageID != "" && row.AppID != id {
@@ -269,6 +289,12 @@ func (o *Orchestrator) DiscoverCases(ctx context.Context, workspace, appID strin
 				continue
 			}
 			row.Title, row.TestID = test.Title, test.TestID
+			if len(test.VisualChecks) > 0 {
+				if inventory == nil {
+					inventory = inspectCaseImages(w.Root, file.Path)
+				}
+				row.VisualChecks = inventory.describe(test)
+			}
 			row.Platforms = append([]string{}, test.Options.Platforms...)
 			row.RuntimeKinds = test.Options.RuntimeKinds
 			rows = append(rows, row)
@@ -408,11 +434,19 @@ func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original, proje
 		return CaseCheck{OK: false, Errors: view.outline.Errors}, nil
 	}
 	definition, err := o.Collect(ctx, workspace, []string{view.Path}, nil, project)
-	o.Workers.ReleaseDefinition(definition)
+	defer o.Workers.ReleaseDefinition(definition)
 	if err != nil {
 		return CaseCheck{OK: false, Errors: []CaseParseError{collectCaseError(err)}}, nil
 	}
-	return CaseCheck{OK: true, Errors: []CaseParseError{}, UsesVision: view.outline.UsesVision}, nil
+	usesVision := view.outline.UsesVision
+	for _, test := range definition.Manifest {
+		if len(test.VisualChecks) > 0 {
+			enabled := true
+			usesVision = &enabled
+			break
+		}
+	}
+	return CaseCheck{OK: true, Errors: []CaseParseError{}, UsesVision: usesVision}, nil
 }
 
 var collectLinePattern = regexp.MustCompile(`:(\d+):(\d+):`)
