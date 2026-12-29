@@ -360,10 +360,10 @@ MCP 的工具发现和调用共用契约中的公开映射。实际业务请求�
 
 `agent.approve` 和 `workspace.setDataScope` 由本机操作员在 Studio 或 CLI 完成。会话代填 `agent.localInput` 通过 Studio 提交。MCP 宿主遇到等待确认或代填的会话时，应交给用户处理。
 
-每个工具的调用参数形如：
+用 `vilox_app` 查看模拟器上的已装应用时，工作区选择器与 `action`、`params` 同级。
 
 ```json
-{"action": "list", "workspaceId": "WORKSPACE_ID", "params": {}}
+{"action": "list", "workspaceId": "WORKSPACE_ID", "params": {"deviceId": "DEVICE_ID"}}
 ```
 
 `action` 通常是方法去掉资源前缀后的名字（如 `vilox_case` 的 `record.start`）。`lab.install` 在 `vilox_workspace` 下使用 `install-lab`；`workspaceId` 和 `application` 只对当次调用生效，不会跨调用记忆，每次调用都要重新传入。每个工具输入 schema 里的 `oneOf` 按 action 给出各自的参数契约。
