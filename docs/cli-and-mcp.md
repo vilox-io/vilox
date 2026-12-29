@@ -51,6 +51,8 @@ vilox help run start      # 单个方法的参数、必填性与说明
 
 macOS 的登录服务使用 `vilox service install`、`vilox service status` 和 `vilox service uninstall` 管理。`service status` 查看 launchd 注册和运行状态，`vilox engine status` 查看 Engine 实例状态。安装登录服务前先等运行结束并停机。使用自定义目录时，安装时传入 `VILOX_RUNTIME_ROOT`、`--state` 和所需的 `--socket`。登录项保留这些路径，每次启动按当前选中的 Runtime 发布固定路径的 Engine，并使用同一构建的 Worker 和 Studio。此前安装的旧登录项请重新执行一次 `vilox service install`。
 
+全新安装首次启动前，`vilox engine status` 会返回 `ENGINE_NOT_STARTED`。执行 `vilox engine start` 后可查看实例和运行版本。曾经明确停止的实例显示 `phase=stopped`。
+
 主动执行 `vilox engine stop` 会取消活跃运行。要让运行自然结束，先用 `vilox run get --run-id RUN_ID` 或 Studio 确认终态。`--drain` 等待在途请求，`--wait` 等待进程退出并核对停机回执。
 
 已选择工作区时，Studio 的「设置 → 环境变量」可增删工作区变量。CLI 使用 `vilox env vars get` 查看变量名和设置状态，使用 `vilox env vars set` 写入。Engine 使用的本机 SDK 路径由启动环境提供，详见[设备文档](devices.md)。
