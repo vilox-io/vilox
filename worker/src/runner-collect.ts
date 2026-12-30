@@ -16,7 +16,7 @@ import {
 } from "./index.js";
 import { checkedJSONValue, parseJSON } from "./json.js";
 import type { ManifestTest, Snapshot } from "./runner-types.js";
-import type { VisualCheckScan, VisualSite, VisualTest } from "./visual-checks.js";
+import type { VisualCheckScan, VisualSite, CallbackSources } from "./visual-checks.js";
 import { authorRuntimeSpecifier } from "./author-loader.js";
 import { selectProject, applyProjectDefaults } from "./project.js";
 async function readJSON(path: string) {
@@ -81,79 +81,30 @@ function checkedConfigurationValue(key: string, value: unknown): unknown {
   return checkedJSONValue(key, value);
 }
 
-// Reuse esbuild's edges and the actual registrations. Resolve each callback
-// with its own row before deciding which platform requirements can be shared.
+// Use the actual registered functions, including hooks and rows produced by
+// wrappers. A title or a file cannot identify a particular callback.
 async function assignVisualChecks(
   tests: Registration[],
   scans: Record<string, VisualCheckScan>,
   inputs: Metafile["inputs"],
-  eachSources: Map<Registration, VisualTest>,
+  sources: CallbackSources,
 ): Promise<Map<Registration, VisualSite[]>> {
   const { collectVisualSites } = await import("./visual-checks.js");
-  const assigned = new Map<Registration, VisualSite[]>();
-  const files = new Map<string, Registration[]>();
-  for (const test of tests) {
-    if (!files.has(test.file)) files.set(test.file, []);
-    files.get(test.file)!.push(test);
-  }
-  const parents = new Map<string, Set<string>>();
   const imports = new Map<string, Map<string, VisualCheckScan>>();
   for (const [file, input] of Object.entries(inputs)) {
     const edges = new Map<string, VisualCheckScan>();
     imports.set(file, edges);
     for (const dependency of input.imports) {
-      if (dependency.external) continue;
-      if (dependency.original && scans[dependency.path]) edges.set(dependency.original, scans[dependency.path]);
-      if (!parents.has(dependency.path)) parents.set(dependency.path, new Set());
-      parents.get(dependency.path)!.add(file);
-    }
-  }
-  function dependency(file: string, specifier: string) {
-    return imports.get(file)?.get(specifier);
-  }
-  function attach(test: Registration, checks: VisualSite[]) {
-    if (!checks.length) return;
-    if (!assigned.has(test)) assigned.set(test, []);
-    assigned.get(test)!.push(...checks);
-  }
-
-  for (const [file, scan] of Object.entries(scans)) {
-    const registered = files.get(file) ?? [];
-    const matched = new Set<VisualTest>();
-    const byId = new Map<string, VisualTest>();
-    const byTitle = new Map<string, VisualTest>();
-    const wrappers = scan.tests.filter(node => !node.direct);
-    for (const node of scan.tests) {
-      if (!node.direct || node.each) continue;
-      if (node.title) byTitle.set(node.title, node);
-      if (node.id) byId.set(node.id, node);
-    }
-    for (const test of registered) {
-      const { row, title, options } = test;
-      const source = row ? eachSources.get(test) : byId.get(options.id ?? "") ?? byTitle.get(title);
-      const candidates = source ? [source] : wrappers.filter(node =>
-        node.id && options.id ? node.id === options.id : node.title === title);
-      if (test.hooks?.length) attach(test, collectVisualSites(scan.hooks, row, scans, dependency, true));
-      for (const node of candidates) {
-        matched.add(node);
-        attach(test, collectVisualSites(node.callbacks, row, scans, dependency, candidates.length > 1));
+      if (!dependency.external && dependency.original && scans[dependency.path]) {
+        edges.set(dependency.original, scans[dependency.path]);
       }
     }
-
-    // A registration with a computed title cannot be tied to one test. Keep
-    // its conditional checks local to this module and its importers.
-    const shared: VisualSite[] = [];
-    for (const node of scan.tests) {
-      if (matched.has(node) || !node.direct || node.each) continue;
-      if (registered.length && (node.title || node.id)) continue;
-      shared.push(...collectVisualSites(node.callbacks, undefined, scans, dependency, true));
-    }
-    if (!shared.length) continue;
-    const users = new Set([file]);
-    for (const name of users) {
-      for (const test of files.get(name) ?? []) attach(test, shared);
-      for (const importer of parents.get(name) ?? []) users.add(importer);
-    }
+  }
+  const assigned = new Map<Registration, VisualSite[]>();
+  const dependency = (file: string, specifier: string) => imports.get(file)?.get(specifier);
+  for (const test of tests) {
+    const sites = collectVisualSites(test, sources, scans, dependency);
+    if (sites.length) assigned.set(test, sites);
   }
   return assigned;
 }
@@ -182,32 +133,19 @@ async function loadAuthorModules(
   const modulePath = out + ".collect.mjs";
   const replays: NonNullable<Snapshot["replayInputs"]> = {};
   const visualScans: Record<string, VisualCheckScan> = {};
-  const eachSources = new Map<Registration, VisualTest>();
+  const sources: CallbackSources = new WeakMap();
   const authorRuntime = "globalThis[Symbol.for('dev.vilox.author.runtime')]";
   async function inspectSource(file: string, text: string) {
     const { parseAuthoredSource, replayInputs } = await import("./replay-inputs.js");
     const parsed = parseAuthoredSource(file, text);
     replays[file] = replayInputs(parsed);
     const { scanVisualChecks } = await import("./visual-checks.js");
-    const scan = scanVisualChecks(parsed);
+    const scan = scanVisualChecks(parsed, authorRuntime);
     visualScans[file] = scan;
-
-    // each() returns void and registers its rows synchronously. Evaluate the
-    // original call once, in its lexical scope, between reading the count and
-    // recording the new registrations. The attempt has no collection hook.
-    const parts: string[] = [];
-    let cursor = 0;
-    for (const [index, { each }] of scan.tests.entries()) {
-      if (!each) continue;
-      const start = each.getStart(scan.tree);
-      parts.push(text.slice(cursor, start),
-        `void ((start) => ${authorRuntime}.collectEach?.(${JSON.stringify(file)}, ${index}, start))(`,
-        `${authorRuntime}.tests.length, `, text.slice(start, each.end), ")");
-      cursor = each.end;
-    }
-    return parts.join("") + text.slice(cursor);
+    return scan.source;
   }
-  const r: Runtime & { collectEach?: (file: string, index: number, start: number) => void } = {
+  type CollectCallback = (file: string, index: number, ...args: unknown[]) => (value: unknown) => unknown;
+  const r: Runtime & { collectCallback?: CollectCallback } = {
     mode: "collect",
     root,
     tests: [],
@@ -318,15 +256,18 @@ async function loadAuthorModules(
   if (!bytes) throw new WorkerInfrastructureError(new Error("Bundle missing"));
   await workerIO(() => writeFile(modulePath, bytes, { mode: 0o600 }));
   if (!configurationOnly) {
-    r.collectEach = (file, index, start) => {
-      const source = visualScans[file].tests[index];
-      for (let i = start; i < r.tests.length; i++) eachSources.set(r.tests[i], source);
+    r.collectCallback = (file, index, ...args) => value => {
+      const site = visualScans[file].callbacks[index];
+      const fn = site.property ? Object.getOwnPropertyDescriptor(value, site.property)?.value : value;
+      // A hoisted function can pass through a helper before we reach its declaration.
+      if (typeof fn === "function" && (site.definition || !sources.has(fn))) sources.set(fn, { site, args });
+      return value;
     };
   }
   try {
     await import(pathToFileURL(modulePath).href);
   } finally {
-    delete r.collectEach;
+    delete r.collectCallback;
   }
   return {
     out,
@@ -334,7 +275,7 @@ async function loadAuthorModules(
     bytes,
     replays,
     visualScans,
-    eachSources,
+    sources,
     inputs: result.metafile.inputs,
   };
 }
@@ -403,7 +344,7 @@ async function collectAuthored(
   frozenConfig = JSON.parse(
     JSON.stringify(frozenConfig, checkedConfigurationValue),
   );
-  const { out, r, bytes, replays, visualScans, inputs, eachSources } = await loadAuthorModules(
+  const { out, r, bytes, replays, visualScans, inputs, sources } = await loadAuthorModules(
     input,
     outputPath,
     signal,
@@ -411,7 +352,7 @@ async function collectAuthored(
   );
   applyProjectDefaults(frozenConfig, r.tests);
   finalizeRegistrations(frozenConfig);
-  const visualAssignments = await assignVisualChecks(r.tests, visualScans, inputs, eachSources);
+  const visualAssignments = await assignVisualChecks(r.tests, visualScans, inputs, sources);
   const scopes = frozenConfig.mockScopes as Record<string, unknown> | undefined;
   for (const test of r.tests) {
     const scope = test.options.network?.scope;

@@ -220,6 +220,12 @@ func (index *registrationIndex) options(caseID, appID string, device contracts.D
 	test.Options.Reset = map[string]string{device.Platform: test.Options.Reset[device.Platform]}
 	test.Options.Network.Environment = index.workspace.networkFor(test)
 	out := cellOptions{Project: index.project, PackageID: index.packageID(appID, device), Assertion: index.assertion, CaptureHosts: index.workspace.CaptureHosts, Options: test.Options}
+	// Impact pins the archived logical app. Check the project's constraint
+	// against its mapped package just as the execution plan does.
+	target := cellTarget{app: cellApp(appID, out.PackageID, "")}
+	if err := validateCellScope(index.workspace, index.selectedProject, device, target); err != nil {
+		return cellOptions{}, false
+	}
 	if name := test.Options.Network.Scope; name != "" {
 		out.Scope = index.scopes[name]
 		if out.Scope == nil {

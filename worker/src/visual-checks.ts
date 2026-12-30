@@ -1,27 +1,27 @@
+import { types } from "node:util";
 import ts from "typescript";
+import type { Registration } from "./runtime.js";
 import type { AuthoredSource } from "./replay-inputs.js";
 import type { CaseVisualCheck, CapabilityRequirement } from "./generated/protocol.js";
 
 export type VisualSite = CaseVisualCheck | CapabilityRequirement;
 
 type Platform = NonNullable<CapabilityRequirement["platform"]>;
-type Row = Record<string, string>;
-type Callback = { expression: ts.Expression; platform?: Platform };
+type CallbackSite = {
+  expression: ts.Expression | ts.FunctionDeclaration | ts.MethodDeclaration;
+  definition: boolean;
+  property?: string;
+  bindings: ts.Declaration[];
+};
+type Callback = { site: CallbackSite; args: unknown[] };
+export type CallbackSources = WeakMap<object, Callback>;
 type ExportBinding =
   | { local: ts.Expression | ts.FunctionDeclaration }
   | { module: string; name?: string };
 
-export interface VisualTest {
-  title?: string;
-  id?: string;
-  each?: ts.CallExpression;
-  callbacks: Callback[];
-  direct: boolean;
-}
-
 export interface VisualCheckScan extends AuthoredSource {
-  tests: VisualTest[];
-  hooks: Callback[];
+  source: string;
+  callbacks: CallbackSite[];
   exports: Map<string, ExportBinding>;
   exportStars: string[];
 }
@@ -262,11 +262,6 @@ function sdkReference(
   return;
 }
 
-function sdkExportName(expr: ts.Expression, checker: ts.TypeChecker): string {
-  const reference = sdkReference(expr, checker);
-  return reference?.kind === "export" ? reference.name : "";
-}
-
 interface CheckDraft {
   obligationId?: string;
   reference?: string;
@@ -328,63 +323,99 @@ function rawCheckDraft(call: ts.CallExpression, line: number, checker: ts.TypeCh
   return draft;
 }
 
-function constExpression(node: ts.Expression, checker: ts.TypeChecker): ts.Expression {
-  const seen = new Set<ts.Declaration>();
-  node = unwrap(node);
-  while (ts.isIdentifier(node)) {
-    const decl = declarationOf(node, checker);
-    if (!decl || seen.has(decl) || !ts.isVariableDeclaration(decl) || !isConstVariable(decl) || !decl.initializer) break;
-    seen.add(decl);
-    node = unwrap(decl.initializer);
-  }
-  return node;
-}
-
-// Index registration and export bindings once. Analyze callback bodies only
-// after esbuild has resolved imports and test.each has produced actual rows.
-export function scanVisualChecks(source: AuthoredSource): VisualCheckScan {
-  const { tree, checker } = source;
-  const scan: VisualCheckScan = { ...source, tests: [], hooks: [], exports: new Map(), exportStars: [] };
-
-  function registration(call: ts.CallExpression) {
-    const callee = constExpression(call.expression, checker);
-    const reference = sdkReference(callee, checker);
-    const eachReference = ts.isCallExpression(callee) ? sdkReference(callee.expression, checker) : undefined;
-    const each = eachReference?.kind === "test" && eachReference.method === "each";
-    const method = reference?.kind === "test" ? reference.method
-      : reference?.kind === "export" ? reference.name : "";
-    if (method === "beforeEach" || method === "afterEach") {
-      if (call.arguments[0]) scan.hooks.push({ expression: call.arguments[0] });
+// The same registration expression may run repeatedly under different
+// forEach parameters. Keep the lexical inputs of each closure in memory only.
+function enclosingBindings(node: ts.Node, checker: ts.TypeChecker) {
+  const bindings: ts.Declaration[] = [];
+  const names: string[] = [];
+  function add(name: ts.BindingName) {
+    if (!ts.isIdentifier(name)) {
+      for (const element of name.elements) if (ts.isBindingElement(element)) add(element.name);
       return;
     }
-    const direct = method === "test" || each;
-    const object = direct ? resolveObject(call.arguments[1], checker) : call.arguments.find(ts.isObjectLiteralExpression);
-    const title = literalString(direct ? call.arguments[0] : object && literalProperty(object, "title", checker), checker);
-    const id = object && literalString(literalProperty(object, "id", checker), checker);
-    const callbacks: Callback[] = [];
-    if (direct && call.arguments[2]) {
-      callbacks.push({ expression: call.arguments[2] });
-    } else if (object && (id || title)) {
-      // Local wrappers pass registration literals through to test().
-      for (const property of object.properties) {
-        if (!ts.isPropertyAssignment(property)) continue;
-        const key = propertyName(property.name);
-        if (key === "run") callbacks.push({ expression: property.initializer });
-        if (isPlatform(key)) callbacks.push({ expression: property.initializer, platform: key });
-      }
+    const decl = checker.resolveName(name.text, node.parent, ts.SymbolFlags.Value, false)?.valueDeclaration;
+    if (decl === name.parent) {
+      bindings.push(decl);
+      names.push(name.text);
     }
-    if (callbacks.length) {
-      scan.tests.push({ title, id, direct, each: each ? call : undefined, callbacks });
-      return direct;
+  }
+  for (let child = node, parent = child.parent; parent; child = parent, parent = parent.parent) {
+    if (ts.isFunctionLike(parent) && "body" in parent && child === parent.body) {
+      for (const parameter of parent.parameters) add(parameter.name);
+    } else if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) &&
+        child === parent.statement && ts.isVariableDeclarationList(parent.initializer)) {
+      for (const decl of parent.initializer.declarations) add(decl.name);
     }
+  }
+  return { bindings, names };
+}
+
+// Bind source to the function object passed to the author API. This covers
+// registration helpers and test.each without executing a callback or matching
+// titles. During an attempt the registration hook is absent.
+export function scanVisualChecks(source: AuthoredSource, runtime: string): VisualCheckScan {
+  const { tree, checker } = source;
+  const scan: VisualCheckScan = { ...source, source: "", callbacks: [], exports: new Map(), exportStars: [] };
+  const edits: { at: number; text: string }[] = [];
+  function marker(expression: CallbackSite["expression"], property?: string) {
+    const { bindings, names } = enclosingBindings(expression, checker);
+    const index = scan.callbacks.push({ expression, bindings, property, definition: ts.isFunctionLike(expression) }) - 1;
+    return runtime + ".collectCallback?.(" + [JSON.stringify(tree.fileName), index, ...names].join(",") + ")";
   }
 
-  function visitRegistration(node: ts.Node) {
-    if (ts.isFunctionLike(node)) return;
-    if (ts.isCallExpression(node) && registration(node)) return;
-    ts.forEachChild(node, visitRegistration);
+  function visit(node: ts.Node) {
+    // A method or anonymous default export can have no local identifier.
+    // Direct registrations expose the callback expression itself. Nothing
+    // inside a registered body needs instrumentation during an attempt.
+    if (ts.isCallExpression(node)) {
+      const callee = unwrap(node.expression);
+      const ref = sdkReference(ts.isCallExpression(callee) ? callee.expression : callee, checker);
+      const method = ref?.kind === "test" ? ref.method : ref?.kind === "export" ? ref.name : "";
+      const callback = method === "test" || (method === "each" && ts.isCallExpression(callee))
+        ? node.arguments[2]
+        : method === "beforeEach" || method === "afterEach" ? node.arguments[0] : undefined;
+      if (callback && !ts.isSpreadElement(callback)) {
+        wrap(callback);
+        if (!isFunctionLike(unwrap(callback))) ts.forEachChild(callback, visit);
+        return;
+      }
+    }
+    if (ts.isFunctionDeclaration(node) && node.name && node.body && (ts.isBlock(node.parent) || ts.isSourceFile(node.parent))) {
+      edits.push({ at: node.end, text: ";" + marker(node) + "(" + node.name.text + ");" });
+    }
+    // Object methods can reach test() by destructuring in a forEach. Observe
+    // the completed literal, preserving method identity, names and 'super'.
+    if (isFunctionLike(node) || ts.isMethodDeclaration(node)) {
+      const decl = node.parent;
+      const property = ts.isMethodDeclaration(node) ? node : ts.isPropertyAssignment(decl) ? decl : undefined;
+      const key = property && propertyName(property.name);
+      if (property && key && ts.isObjectLiteralExpression(property.parent)) {
+        wrap(property.parent, marker(node, key));
+      } else if (ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) && ts.isVariableStatement(decl.parent.parent)
+          && (ts.isBlock(decl.parent.parent.parent) || ts.isSourceFile(decl.parent.parent.parent))) {
+        // Preserve inferred names and close nested arrows before the marker.
+        ts.forEachChild(node, visit);
+        edits.push({ at: decl.parent.parent.end, text: ";" + marker(node) + "(" + decl.name.text + ");" });
+        return;
+      } else if (isFunctionLike(node)) {
+        wrap(node);
+      }
+    }
+    ts.forEachChild(node, visit);
   }
-  visitRegistration(tree);
+
+  function wrap(expression: ts.Expression, hook = marker(expression)) {
+    edits.push({ at: expression.getStart(tree), text: "(" + hook + " ?? (fn => fn))(" });
+    edits.push({ at: expression.end, text: ")" });
+  }
+  visit(tree);
+  let cursor = 0;
+  const parts: string[] = [];
+  for (const edit of edits.sort((a, b) => a.at - b.at)) {
+    parts.push(tree.text.slice(cursor, edit.at), edit.text);
+    cursor = edit.at;
+  }
+  scan.source = parts.join("") + tree.text.slice(cursor);
 
   for (const statement of tree.statements) {
     if (ts.isExportDeclaration(statement) && !statement.isTypeOnly) {
@@ -422,18 +453,21 @@ interface Callable {
   closure: Scope;
 }
 interface Scope {
-  params: Map<ts.ParameterDeclaration, Value>;
+  params: Map<ts.Node, Value>;
   values: Map<ts.Node, Value>;
 }
 
 // Unknown input is distinct from an omitted argument, which can take a default.
 const unknownValue = Symbol("unknown");
+type Method = { kind: "method"; name: string; options?: Value };
 type Value = typeof unknownValue | string | boolean | number | null | undefined
   | { kind: "record"; fields: Map<string, Value>; partial: boolean }
   | Callable
   | { kind: "namespace"; source: VisualCheckScan }
-  | { kind: "array"; length?: number }
-  | { kind: "method"; name: string };
+  | { kind: "array"; items?: Value[] }
+  | { kind: "captured"; object: object }
+  | { kind: "choice"; yes: Value; no: Value }
+  | Method;
 
 interface Result {
   checks: VisualSite[];
@@ -444,11 +478,22 @@ type Dependency = (file: string, module: string) => VisualCheckScan | undefined;
 function record(fields: Record<string, Value>, partial = true): Value {
   return { kind: "record", fields: new Map(Object.entries(fields)), partial };
 }
-function method(name: string): Value {
+function method(name: string): Method {
   return { kind: "method", name };
 }
+function choice(yes: Value, no: Value): Value {
+  if (yes === no) return yes;
+  if (typeof yes !== "object" && typeof no !== "object") return unknownValue;
+  return { kind: "choice", yes, no };
+}
+function isChoice(value: Value): value is Extract<Value, { kind: "choice" }> {
+  return !!value && typeof value === "object" && value.kind === "choice";
+}
 function truth(value: Value) {
-  return value === unknownValue ? undefined : Boolean(value);
+  return value === unknownValue || isChoice(value) ? undefined : Boolean(value);
+}
+function isMethod(value: Value): value is Method {
+  return !!value && typeof value === "object" && value.kind === "method";
 }
 function isCallable(value: Value): value is Callable {
   return !!value && typeof value === "object" && value.kind === "function";
@@ -462,15 +507,16 @@ enum Flow {
   Continue = 16,
 }
 
-// Each pass has a concrete platform and row. Only registration and hook
-// callbacks get the SDK context. Other parameters take their caller's values.
+// Each pass has a concrete platform and row. Only registered bodies, hooks
+// and fixture setup get the SDK context. Helpers receive their caller's values.
 function platformSites(
-  callbacks: Callback[], row: Row | undefined, platform: Platform,
+  test: Registration, sources: CallbackSources, platform: Platform,
   scans: Record<string, VisualCheckScan>, dependency: Dependency,
 ): VisualSite[] {
   const context = record({
     platform,
-    row: row && record(row, false),
+    row: test.row && record(test.row, false),
+    use: method("use"),
     vision: record({ ocr: method("vision.ocr") }),
     ui: record({
       locateImage: method("ui.locateImage"),
@@ -480,6 +526,24 @@ function platformSites(
     agent: record({ check: method("agent.check") }),
   });
   const root: Scope = { params: new Map(), values: new Map() };
+  const callbacks = new Map<Callback, Value>();
+  // Parameters of registration helpers are real JS values. Read data properties
+  // lazily and never evaluate application getters or invoke user functions.
+  function captured(input: unknown): Value {
+    if (input == null || typeof input === "string" || typeof input === "boolean" || typeof input === "number") return input;
+    if (typeof input === "function") {
+      const callback = sources.get(input);
+      if (!callback) return unknownValue;
+      if (callbacks.has(callback)) return callbacks.get(callback);
+      const scope: Scope = { params: new Map(), values: new Map() };
+      callbacks.set(callback, unknownValue);
+      callback.site.bindings.forEach((decl, i) => scope.params.set(decl, captured(callback.args[i])));
+      const fn = value(callback.site.expression, scope);
+      callbacks.set(callback, fn);
+      return fn;
+    }
+    return typeof input === "object" && !types.isProxy(input) ? { kind: "captured", object: input } : unknownValue;
+  }
   const exports = new Map<ExportBinding, Value>();
   const active = new Set<Body>();
   const completed = new Map<Callable, Map<string, Result>>();
@@ -528,6 +592,10 @@ function platformSites(
   }
 
   function imported(file: string, module: string, name?: string): Value {
+    if (module === "@vilox/test") {
+      const sdk = record({ fixture: method("fixture"), runtime: method("runtime"), op: method("op") });
+      return name === undefined ? sdk : member(sdk, name);
+    }
     const target = dependency(file, module);
     if (!target) return unknownValue;
     return name === undefined ? { kind: "namespace", source: target } : exported(target, name);
@@ -541,7 +609,12 @@ function platformSites(
         return base.fields.get(key);
       }
       if (base.kind === "namespace") return exported(base.source, key);
-      if (base.kind === "array" && key === "length") return base.length ?? unknownValue;
+      if (base.kind === "array" && key === "length") return base.items?.length ?? unknownValue;
+      if (base.kind === "captured") {
+        const field = Object.getOwnPropertyDescriptor(base.object, key);
+        return field && "value" in field ? captured(field.value) : unknownValue;
+      }
+      if (isChoice(base)) return choice(member(base.yes, key), member(base.no, key));
     }
     return unknownValue;
   }
@@ -563,14 +636,15 @@ function platformSites(
     if (node.kind === ts.SyntaxKind.TrueKeyword) return true;
     if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
     if (node.kind === ts.SyntaxKind.NullKeyword) return null;
-    if (ts.isParameter(node)) return scope.params.has(node) ? scope.params.get(node) : unknownValue;
+    if (scope.params.has(node)) return scope.params.get(node);
+    if (ts.isParameter(node)) return unknownValue;
     if (ts.isIdentifier(node)) {
       const source = scans[node.getSourceFile().fileName];
       const decl = declarationOf(node, source.checker);
       if (!decl) return node.text === "undefined" ? undefined : unknownValue;
       const topLevel = decl.parent === source.tree
         || (ts.isVariableDeclaration(decl) && decl.parent.parent.parent === source.tree);
-      return value(decl, topLevel ? root : scope);
+      return value(decl, topLevel && !scope.params.has(decl) ? root : scope);
     }
     if (ts.isVariableDeclaration(node)) {
       return isConstVariable(node) ? value(node.initializer, scope) : unknownValue;
@@ -593,6 +667,10 @@ function platformSites(
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const base = value(node.expression, scope);
       if (node.questionDotToken && base == null) return undefined;
+      if (ts.isElementAccessExpression(node) && !ts.isStringLiteralLike(node.argumentExpression)) {
+        const key = value(node.argumentExpression, scope);
+        if (typeof key === "string" && isPlatform(key)) return member(base, key);
+      }
       return member(base, accessedProperty(node));
     }
     if (ts.isObjectLiteralExpression(node)) {
@@ -621,14 +699,20 @@ function platformSites(
       return { kind: "record", fields, partial };
     }
     if (ts.isArrayLiteralExpression(node)) {
-      return { kind: "array", length: node.elements.some(ts.isSpreadElement) ? undefined : node.elements.length };
+      const uncertain = node.elements.some(e => ts.isSpreadElement(e) || ts.isOmittedExpression(e));
+      return { kind: "array", items: uncertain ? undefined : node.elements.map(e => value(e, scope)) };
     }
     if (ts.isAwaitExpression(node)) return value(node.expression, scope);
     if (ts.isCallExpression(node)) {
-      if (sdkExportName(node.expression, scans[node.getSourceFile().fileName].checker) === "runtime") {
-        return record({ platform, mode: "attempt" });
-      }
       const target = value(node.expression, scope);
+      if (isMethod(target)) {
+        if (target.name === "runtime") return record({ platform, mode: "attempt" });
+        if (target.name === "fixture") return record({ setup: value(node.arguments[1], scope) }, false);
+        if (target.name === "ui.getByImageText") {
+          const resolve = { kind: "method", name: "vision.ocr", options: value(node.arguments[1], scope) } as const;
+          return record({ click: resolve, isVisible: resolve });
+        }
+      }
       if (isCallable(target)) return invoke(target, node.arguments.map(arg => value(arg, scope))).returned;
     }
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
@@ -638,19 +722,21 @@ function platformSites(
     if (ts.isConditionalExpression(node)) {
       const condition = truth(value(node.condition, scope));
       if (condition !== undefined) return value(condition ? node.whenTrue : node.whenFalse, scope);
+      return choice(value(node.whenTrue, scope), value(node.whenFalse, scope));
     }
     if (ts.isBinaryExpression(node)) {
       const kind = node.operatorToken.kind;
       const left = value(node.left, scope);
       if (kind === ts.SyntaxKind.QuestionQuestionToken) {
+        if (left === unknownValue) return choice(left, value(node.right, scope));
         return left == null ? value(node.right, scope) : left;
       }
       if (kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.BarBarToken) {
         const decisive = kind === ts.SyntaxKind.BarBarToken;
         if (truth(left) === decisive) return left;
         const right = value(node.right, scope);
-        if (left !== unknownValue) return right;
-        return truth(right) === decisive && typeof right === "boolean" ? right : unknownValue;
+        if (truth(left) !== undefined) return right;
+        return truth(right) === decisive && typeof right === "boolean" ? right : choice(left, right);
       }
       const right = value(node.right, scope);
       if (left === unknownValue || right === unknownValue) return unknownValue;
@@ -664,16 +750,18 @@ function platformSites(
     return unknownValue;
   }
 
-  function readCheck(node: ts.CallExpression, target: Value, scope: Scope, line: number): VisualSite | undefined {
+  function matchRange(options: Value): Value {
+    if (isChoice(options)) return choice(matchRange(options.yes), matchRange(options.no));
+    if (!options || typeof options !== "object") return false;
+    if (options.kind === "record") return options.fields.get("matchRange") ?? false;
+    if (options.kind === "captured") return member(options, "matchRange") === true;
+    return false;
+  }
+
+  function readCheck(node: ts.CallExpression, method: string, line: number): VisualSite | undefined {
     const checker = scans[node.getSourceFile().fileName].checker;
-    const method = target && typeof target === "object" && target.kind === "method"
-      ? target.name : undefined;
-    if (method === "vision.ocr" || method === "ui.getByImageText") {
-      const options = value(node.arguments[method === "vision.ocr" ? 0 : 1], scope);
-      return { id: "vision.ocr", version: 1, matchRange: member(options, "matchRange") === true || undefined, line };
-    }
     if (method === "ui.locateImage") return { id: "vision.template", version: 1, line };
-    const op = sdkExportName(node.expression, checker) === "op" ? literalString(node.arguments[0], checker) : undefined;
+    const op = method === "op" ? literalString(node.arguments[0], checker) : undefined;
     if (method === "ui.ground" || op === "vision.ground") return { obligationId: "", grounding: true, line };
     if (method === "agent.check" || op === "agent.check") {
       const draft = method === "agent.check" ? agentCheckDraft(node, line, checker) : rawCheckDraft(node, line, checker);
@@ -702,10 +790,6 @@ function platformSites(
     if (previous) return previous;
     active.add(fn);
     const scope: Scope = { params: new Map(target.closure.params), values: new Map() };
-    for (const [index, param] of fn.parameters.entries()) {
-      const arg = args[index];
-      scope.params.set(param, arg === undefined ? value(param.initializer, scope) : arg);
-    }
     let sites = new Map<string, VisualSite>();
     const returns: Value[] = [];
     let visitedCalls = 0;
@@ -743,31 +827,69 @@ function platformSites(
       visitedCalls++;
       visit(call.expression, dynamic);
       const callee = unwrap(call.expression);
-      const target = value(callee, scope);
       const line = lineOf(call);
-      const check = readCheck(call, target, scope, line);
-      if (check) emit(check, dynamic);
       for (const arg of call.arguments) visit(arg, dynamic);
-      if (isCallable(target)) {
-        const result = invoke(target, call.arguments.map(arg => value(arg, scope)));
-        for (const site of result.checks) emit(site, dynamic, line);
+      const args = call.arguments.map(arg => value(arg, scope));
+
+      function apply(target: Value, params: Value[], conditional: boolean): Flow {
+        if (isChoice(target)) {
+          return alternatives(() => apply(target.yes, params, false), () => apply(target.no, params, false), conditional);
+        }
+        if (isCallable(target)) {
+          for (const site of invoke(target, params).checks) emit(site, conditional, line);
+        } else if (isMethod(target)) {
+          if (target.name === "use") {
+            // Only the SDK context runs setup. The second argument publishes a
+            // value, it does not execute a callback passed as the fixture value.
+            apply(member(params[0], "setup"), [context, method("provide")], conditional);
+          } else if (target.name === "vision.ocr" || target.name === "ui.getByImageText") {
+            const locator = target.name === "ui.getByImageText";
+            // A stored locator is lazy. Its click/isVisible call owns the guard.
+            if (locator && ts.isVariableDeclaration(call.parent) && isConstVariable(call.parent)) return Flow.Next;
+            const range = matchRange("options" in target ? target.options : params[locator ? 1 : 0]);
+            emit({ id: "vision.ocr", version: 1, matchRange: range === true || undefined, line }, conditional);
+            if (range === unknownValue || isChoice(range)) {
+              emit({ id: "vision.ocr", version: 1, matchRange: true, line }, true);
+            }
+          } else {
+            const check = readCheck(call, target.name, line);
+            if (check) emit(check, conditional);
+          }
+        }
+        return Flow.Next;
+      }
+
+      const target = value(callee, scope);
+      if (isMethod(target) || isCallable(target) || isChoice(target)) {
+        apply(target, args, dynamic);
         return;
       }
-      // Passing a closure does not guarantee it runs. A known empty array
-      // cannot enter an iteration callback at all.
+      // An external callback can close over a known context, but its own
+      // parameters are unknown. A named callback follows the same rule.
+      function external(callback: Value) {
+        const params: Value[] = isCallable(callback) ? callback.node.parameters.map(() => unknownValue) : [];
+        apply(callback, params, true);
+      }
+
       if (ts.isPropertyAccessExpression(callee) && ["map", "forEach", "filter", "some", "every", "find"].includes(callee.name.text)) {
-        const receiver = value(callee.expression, scope);
-        if (receiver && typeof receiver === "object"
-            && receiver.kind === "array" && receiver.length === 0) return;
-      }
-      for (const arg of call.arguments) {
-        if (!isFunctionLike(unwrap(arg))) continue;
-        const callback = value(arg, scope);
-        if (isCallable(callback)) {
-          const result = invoke(callback, callback.node.parameters.map(() => unknownValue));
-          for (const site of result.checks) emit(site, true);
+        const mayStop = ["some", "every", "find"].includes(callee.name.text);
+        function iterate(receiver: Value, conditional: boolean): Flow {
+          if (isChoice(receiver)) {
+            return alternatives(() => iterate(receiver.yes, false), () => iterate(receiver.no, false), conditional);
+          }
+          if (receiver && typeof receiver === "object" && receiver.kind === "array" && receiver.items) {
+            for (const [i, item] of receiver.items.entries()) {
+              apply(args[0], [item, i, receiver], conditional || (mayStop && i > 0));
+            }
+          } else {
+            external(args[0]);
+          }
+          return Flow.Next;
         }
+        iterate(value(callee.expression, scope), dynamic);
+        return;
       }
+      for (const callback of args) external(callback);
     }
 
     function visit(node: ts.Node, dynamic: boolean) {
@@ -786,6 +908,14 @@ function platformSites(
       }
       if (ts.isBinaryExpression(node)) {
         const kind = node.operatorToken.kind;
+        if (kind === ts.SyntaxKind.EqualsToken && (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left))) {
+          // A const binding does not make its object immutable. After a
+          // reachable write the initializer is no longer proof of a guard.
+          const object = value(node.left.expression, scope);
+          if (object && typeof object === "object" && object.kind === "record") {
+            object.fields.set(accessedProperty(node.left), unknownValue);
+          }
+        }
         if (kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.BarBarToken
             || kind === ts.SyntaxKind.QuestionQuestionToken) {
           visit(node.left, dynamic);
@@ -883,8 +1013,8 @@ function platformSites(
         } else if (ts.isForOfStatement(node) || ts.isForInStatement(node)) {
           visit(node.expression, dynamic);
           const list = value(node.expression, scope);
-          if (list && typeof list === "object" && list.kind === "array" && list.length !== undefined) {
-            enters = list.length > 0;
+          if (list && typeof list === "object" && list.kind === "array" && list.items) {
+            enters = list.items.length > 0;
           }
         }
         if (enters === false) return Flow.Next;
@@ -900,6 +1030,11 @@ function platformSites(
       return Flow.Next;
     }
 
+    for (const [index, param] of fn.parameters.entries()) {
+      const arg = args[index];
+      if (arg === undefined && param.initializer) visit(param.initializer, false);
+      scope.params.set(param, arg === undefined ? value(param.initializer, scope) : arg);
+    }
     if (ts.isBlock(fn.body)) {
       if (statement(fn.body, false) & Flow.Next) returns.push(undefined);
     } else {
@@ -915,26 +1050,23 @@ function platformSites(
   }
 
   const checks: VisualSite[] = [];
-  for (const { expression, platform: only } of callbacks) {
-    if (only && only !== platform) continue;
-    const callback = value(expression, root);
-    if (!isCallable(callback)) continue;
-    const result = invoke(callback, [context]);
-    const local = expression.getSourceFile() === callback.node.getSourceFile();
-    for (const site of result.checks) checks.push(local ? site : { ...site, line: lineOf(expression) });
+  for (const hook of test.hooks ?? []) {
+    const callback = captured(hook.fn);
+    if (isCallable(callback)) {
+      for (const site of invoke(callback, [context]).checks) checks.push({ ...site, dynamic: true });
+    }
   }
+  const callback = captured(test.fn);
+  if (isCallable(callback)) checks.push(...invoke(callback, [context]).checks);
   return checks;
 }
 
 export function collectVisualSites(
-  callbacks: Callback[], row: Row | undefined,
-  scans: Record<string, VisualCheckScan>, dependency: Dependency, dynamic = false,
+  test: Registration, sources: CallbackSources, scans: Record<string, VisualCheckScan>, dependency: Dependency,
 ): VisualSite[] {
-  if (!callbacks.length) return [];
   const merged = new Map<string, { site: VisualSite; platforms: Platform[] }>();
   for (const platform of PLATFORM_KEYS) {
-    for (const check of platformSites(callbacks, row, platform, scans, dependency)) {
-      const site = dynamic ? { ...check, dynamic: true } : check;
+    for (const site of platformSites(test, sources, platform, scans, dependency)) {
       const key = JSON.stringify(site);
       const entry = merged.get(key) ?? { site, platforms: [] };
       if (!entry.platforms.includes(platform)) entry.platforms.push(platform);
