@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "ecbf939051f81aaecdbe824f538229b987fa2b7d8b6b4f333c088b13980fc016"
+const SchemaHash = "871811616c965eceace55800ff788a52e7a4ae376d34ecbe526997a5d19ee5af"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -210,6 +210,17 @@ type AttemptBackgroundParams struct {
 	DurationMs    int64  `json:"durationMs,omitempty,omitzero"`
 	AbilityName   string `json:"abilityName,omitempty,omitzero"`
 	ObservationID string `json:"observationId,omitempty,omitzero"`
+}
+type AttemptCapability struct {
+	AttemptID string                  `json:"attemptId"`
+	Operation any                     `json:"operation"`
+	Params    AttemptCapabilityParams `json:"params"`
+}
+type AttemptCapabilityParams struct {
+	ID         string         `json:"id"`
+	Version    int64          `json:"version"`
+	MatchRange bool           `json:"matchRange,omitempty,omitzero"`
+	Input      map[string]any `json:"input"`
 }
 type AttemptCheckBackend struct {
 	AttemptID string                    `json:"attemptId"`
@@ -925,21 +936,23 @@ type AuthorPlanWebStep struct {
 	Params    AuthorPlanWebParams `json:"params"`
 }
 type AuthorProject struct {
-	Name      string         `json:"name"`
-	Platform  string         `json:"platform"`
-	DeviceIDs []string       `json:"deviceIds,omitempty,omitzero"`
-	Use       map[string]any `json:"use,omitempty,omitzero"`
+	Name      string            `json:"name"`
+	Platform  string            `json:"platform"`
+	DeviceIDs []string          `json:"deviceIds,omitempty,omitzero"`
+	Use       map[string]any    `json:"use,omitempty,omitzero"`
+	Providers []ProjectProvider `json:"providers,omitempty,omitzero"`
 }
 type AuthorTestOptions struct {
-	AppID        string               `json:"appId,omitempty,omitzero"`
-	ID           string               `json:"id,omitempty,omitzero"`
-	Requires     map[string]any       `json:"requires"`
-	Reset        map[string]string    `json:"reset,omitempty,omitzero"`
-	Platforms    []string             `json:"platforms,omitempty,omitzero"`
-	RuntimeKinds []string             `json:"runtimeKinds,omitempty,omitzero"`
-	Network      AuthorNetworkOptions `json:"network,omitempty,omitzero"`
-	TimeoutMs    int64                `json:"timeoutMs,omitempty,omitzero"`
-	Retry        int64                `json:"retry,omitempty,omitzero"`
+	AppID        string                  `json:"appId,omitempty,omitzero"`
+	ID           string                  `json:"id,omitempty,omitzero"`
+	Requires     map[string]any          `json:"requires"`
+	Reset        map[string]string       `json:"reset,omitempty,omitzero"`
+	Platforms    []string                `json:"platforms,omitempty,omitzero"`
+	RuntimeKinds []string                `json:"runtimeKinds,omitempty,omitzero"`
+	Network      AuthorNetworkOptions    `json:"network,omitempty,omitzero"`
+	TimeoutMs    int64                   `json:"timeoutMs,omitempty,omitzero"`
+	Retry        int64                   `json:"retry,omitempty,omitzero"`
+	Capabilities []CapabilityRequirement `json:"capabilities,omitempty,omitzero"`
 }
 type AutomationScope struct {
 	AppID       string `json:"appId"`
@@ -954,6 +967,20 @@ type AutomationStats struct {
 	SlowestCaseID string `json:"slowestCaseId"`
 }
 type Capability = device.Capability
+type CapabilityOffer struct {
+	ID          string `json:"id"`
+	Version     int64  `json:"version"`
+	MatchRange  bool   `json:"matchRange,omitempty,omitzero"`
+	ModelDigest string `json:"modelDigest,omitempty,omitzero"`
+}
+type CapabilityRequirement struct {
+	ID         string `json:"id"`
+	Version    int64  `json:"version"`
+	MatchRange bool   `json:"matchRange,omitempty,omitzero"`
+	Platform   string `json:"platform,omitempty,omitzero"`
+	Dynamic    bool   `json:"dynamic,omitempty,omitzero"`
+	Line       int64  `json:"line,omitempty,omitzero"`
+}
 type CaptureFlowEvent = NetworkFlowSummary
 type CaptureOwner struct {
 	WorkspaceID string `json:"workspaceId"`
@@ -2105,6 +2132,7 @@ type PluginAction struct {
 	DeviceEndpoints []DeviceEndpoint `json:"deviceEndpoints,omitempty,omitzero"`
 	ResourceInputs  []ResourceInput  `json:"resourceInputs,omitempty,omitzero"`
 	Cli             map[string]any   `json:"cli,omitempty,omitzero"`
+	Provides        *CapabilityOffer `json:"provides,omitempty,omitzero"`
 }
 type PluginActionUI struct {
 	Placements  []string        `json:"placements"`
@@ -2186,7 +2214,30 @@ type PluginUIField struct {
 }
 type PreparationRecord = device.PreparationRecord
 type PreparationStep = device.PreparationStep
+type ProjectProvider struct {
+	ID            string         `json:"id"`
+	PluginID      string         `json:"pluginId"`
+	PackageDigest string         `json:"packageDigest,omitempty,omitzero"`
+	ModelDigest   string         `json:"modelDigest,omitempty,omitzero"`
+	Parameters    map[string]any `json:"parameters,omitempty,omitzero"`
+}
 type ProtoPatch = types.ProtoPatch
+type ProviderChoice struct {
+	ID         string         `json:"id"`
+	PluginID   string         `json:"pluginId"`
+	Parameters map[string]any `json:"parameters,omitempty,omitzero"`
+}
+type ProviderSnapshot struct {
+	ID          string          `json:"id"`
+	Version     int64           `json:"version"`
+	PluginID    string          `json:"pluginId,omitempty,omitzero"`
+	Entry       CatalogEntryRef `json:"entry,omitempty,omitzero"`
+	Action      string          `json:"action,omitempty,omitzero"`
+	ModelDigest string          `json:"modelDigest,omitempty,omitzero"`
+	MatchRange  bool            `json:"matchRange,omitempty,omitzero"`
+	Parameters  map[string]any  `json:"parameters,omitempty,omitzero"`
+	Problem     string          `json:"problem,omitempty,omitzero"`
+}
 type PublishFile struct {
 	Path          string `json:"path"`
 	Change        string `json:"change"`
@@ -2341,9 +2392,10 @@ type RunAttachment struct {
 	Step        int64  `json:"step"`
 }
 type RunBindings struct {
-	Plugins   []CatalogEntryRef `json:"plugins"`
-	Resources []ResourceBinding `json:"resources"`
-	Cases     []CatalogEntryRef `json:"cases"`
+	Plugins   []CatalogEntryRef  `json:"plugins"`
+	Resources []ResourceBinding  `json:"resources"`
+	Cases     []CatalogEntryRef  `json:"cases"`
+	Providers []ProviderSnapshot `json:"providers,omitempty,omitzero"`
 }
 type RunCase struct {
 	AppID   string `json:"appId,omitempty,omitzero"`
@@ -3018,4 +3070,6 @@ var Methods = map[string]MethodInfo{
 	"run.resume":               {"run", true, false, "optional", "run resume", "vilox_run", "run", "Continue a paused run from its remaining cells with the frozen inputs and original devices.", "rpc", false},
 	"catalog.publishStatus":    {"view", false, false, "required", "catalog publish-status", "vilox_catalog", "view", "Read a GitLab publish receipt against a configured workspace source. Supply exactly one commit SHA or merge request IID. This never submits or retries a publication.", "rpc", false},
 	"catalog.referenceChanges": {"view", false, false, "required", "catalog reference-changes", "vilox_catalog", "view", "Compare local case reference PNGs against one refreshed catalog source. Return differing packages and unreadable entries. The operation only reads content.", "rpc", false},
+	"plugin.providers":         {"view", false, false, "required", "plugin providers", "vilox_plugin", "view", "List explicit workspace capability selections.", "rpc", false},
+	"plugin.select":            {"view", true, false, "required", "plugin select", "vilox_plugin", "view", "Select a workspace capability provider. Omit pluginId to clear the selection.", "rpc", false},
 }

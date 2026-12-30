@@ -70,18 +70,19 @@ type ContextCommands struct {
 // that executes it, and JSON schemas the Engine validates input and output
 // against.
 type Action struct {
-	UI              *contracts.PluginActionUI `json:"ui,omitempty"`
-	DeviceEndpoints []DeviceEndpoint          `json:"deviceEndpoints,omitempty"`
-	ID              string                    `json:"id"`
-	Name            string                    `json:"name"`
-	Description     string                    `json:"description,omitempty"`
-	Effect          string                    `json:"effect"`
-	Guard           string                    `json:"guard,omitempty"`
-	Command         string                    `json:"command"`
-	Input           json.RawMessage           `json:"input,omitempty"`
-	Output          json.RawMessage           `json:"output,omitempty"`
-	ResourceInputs  []ResourceInput           `json:"resourceInputs,omitempty"`
-	CLI             *ActionCLI                `json:"cli,omitempty"`
+	Provides        *contracts.CapabilityOffer `json:"provides,omitempty"`
+	UI              *contracts.PluginActionUI  `json:"ui,omitempty"`
+	DeviceEndpoints []DeviceEndpoint           `json:"deviceEndpoints,omitempty"`
+	ID              string                     `json:"id"`
+	Name            string                     `json:"name"`
+	Description     string                     `json:"description,omitempty"`
+	Effect          string                     `json:"effect"`
+	Guard           string                     `json:"guard,omitempty"`
+	Command         string                     `json:"command"`
+	Input           json.RawMessage            `json:"input,omitempty"`
+	Output          json.RawMessage            `json:"output,omitempty"`
+	ResourceInputs  []ResourceInput            `json:"resourceInputs,omitempty"`
+	CLI             *ActionCLI                 `json:"cli,omitempty"`
 }
 
 type DeviceEndpoint struct {
@@ -361,6 +362,9 @@ var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // effect and guard, reference declared commands, and parse as JSON schemas;
 // requires fields are well-formed.
 func validateActionsContract(m Manifest) error {
+	if err := validateOffers(m.Actions); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, action := range m.Actions {
 		if !actionID.MatchString(action.ID) || seen[action.ID] || strings.TrimSpace(action.Name) == "" {

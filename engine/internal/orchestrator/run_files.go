@@ -431,6 +431,10 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 			}
 		}
 	}
+	tests := map[string]workersup.ManifestTest{}
+	for _, test := range definition.Manifest {
+		tests[test.TestID] = test
+	}
 	var bindings contracts.RunBindings
 	var sceneInput map[string]any
 	if reproduce {
@@ -441,7 +445,9 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		if request.Scene != "" {
 			sceneInput = map[string]any{"name": request.Scene}
 		}
-		bindings, err = o.resolveRunBindings(ctx, workspace, entries, app)
+		bindings, err = o.resolveRunBindings(ctx, workspace, entries, app, capabilityMatrix{
+			definition: definition, tests: tests, cases: cases, devices: devices, selected: selectedCellSet(request.Cells),
+		})
 	}
 	if err != nil {
 		return "", err
@@ -541,10 +547,7 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 	if run.Plan().Seed != nil {
 		seed = *run.Plan().Seed
 	}
-	tests := map[string]workersup.ManifestTest{}
-	for _, test := range definition.Manifest {
-		tests[test.TestID] = test
-	}
+
 	// Compile selected inputs once before any device queue starts. Devices
 	// can dequeue far apart, even after the original CA files change.
 	captures := map[string]cellCapture{}
@@ -566,7 +569,8 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 			}
 			batches[device.DeviceID] = append(batches[device.DeviceID], &queuedCell{
 				state: state, caseItem: item, test: test,
-				provider: provider, deviceID: device.DeviceID,
+				capabilityProblem: checkCapabilities(bindings.Providers, test, device.Platform, nil),
+				provider:          provider, deviceID: device.DeviceID,
 				collected: collected, applicable: applicable, capture: capture,
 			})
 			count++

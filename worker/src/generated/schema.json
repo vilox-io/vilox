@@ -1002,6 +1002,57 @@
       ],
       "additionalProperties": false
     },
+    "AttemptCapability": {
+      "type": "object",
+      "properties": {
+        "attemptId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "operation": {
+          "const": "capability.call"
+        },
+        "params": {
+          "$ref": "#/$defs/AttemptCapabilityParams"
+        }
+      },
+      "required": [
+        "attemptId",
+        "operation",
+        "params"
+      ],
+      "additionalProperties": false
+    },
+    "AttemptCapabilityParams": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "vision.template",
+            "vision.ocr"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "matchRange": {
+          "type": "boolean"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "input"
+      ],
+      "additionalProperties": false
+    },
     "AttemptCheckBackend": {
       "type": "object",
       "properties": {
@@ -2923,6 +2974,9 @@
         },
         {
           "$ref": "#/$defs/AttemptResourceRead"
+        },
+        {
+          "$ref": "#/$defs/AttemptCapability"
         }
       ]
     },
@@ -5628,6 +5682,12 @@
           },
           "required": [],
           "additionalProperties": false
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectProvider"
+          }
         }
       },
       "required": [
@@ -5733,6 +5793,12 @@
           "type": "integer",
           "minimum": 0,
           "description": "Accepted for forward compatibility. Currently has no effect because the worker does not implement per-test retry."
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CapabilityRequirement"
+          }
         }
       },
       "required": [
@@ -5844,6 +5910,75 @@
         "status",
         "basis",
         "certaintyMode"
+      ],
+      "additionalProperties": false
+    },
+    "CapabilityOffer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "vision.template",
+            "vision.ocr"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "matchRange": {
+          "type": "boolean"
+        },
+        "modelDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "CapabilityRequirement": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "vision.template",
+            "vision.ocr"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "matchRange": {
+          "type": "boolean"
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "android",
+            "ios",
+            "harmony"
+          ]
+        },
+        "dynamic": {
+          "type": "boolean"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "id",
+        "version"
       ],
       "additionalProperties": false
     },
@@ -16707,6 +16842,10 @@
             "action"
           ],
           "additionalProperties": false
+        },
+        "provides": {
+          "$ref": "#/$defs/CapabilityOffer",
+          "x-preserve-presence": true
         }
       },
       "required": [
@@ -17215,6 +17354,39 @@
       ],
       "additionalProperties": false
     },
+    "ProjectProvider": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "vision.template",
+            "vision.ocr"
+          ]
+        },
+        "pluginId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "packageDigest": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modelDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "pluginId"
+      ],
+      "additionalProperties": false
+    },
     "ProtoPatch": {
       "type": "object",
       "properties": {
@@ -17239,6 +17411,79 @@
       "required": [
         "path",
         "op"
+      ],
+      "additionalProperties": false
+    },
+    "ProviderChoice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "vision.template",
+            "vision.ocr"
+          ]
+        },
+        "pluginId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "id",
+        "pluginId"
+      ],
+      "additionalProperties": false
+    },
+    "ProviderSnapshot": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "enum": [
+            "vision.template",
+            "vision.ocr"
+          ]
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "pluginId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "entry": {
+          "$ref": "#/$defs/CatalogEntryRef"
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1
+        },
+        "modelDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "matchRange": {
+          "type": "boolean"
+        },
+        "parameters": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "version"
       ],
       "additionalProperties": false
     },
@@ -18257,6 +18502,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/CatalogEntryRef"
+          }
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProviderSnapshot"
           }
         }
       },
@@ -26862,6 +27113,68 @@
         "type": "array",
         "items": {
           "$ref": "#/$defs/CaseReferenceChanges"
+        }
+      }
+    },
+    "plugin.providers": {
+      "scope": "view",
+      "mutates": false,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "plugin providers",
+      "mcp": "vilox_plugin",
+      "description": "List explicit workspace capability selections.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ProviderChoice"
+        }
+      }
+    },
+    "plugin.select": {
+      "scope": "view",
+      "mutates": true,
+      "human": false,
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "vision.template",
+              "vision.ocr"
+            ]
+          },
+          "pluginId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": true
+      },
+      "workspace": "required",
+      "cli": "plugin select",
+      "mcp": "vilox_plugin",
+      "description": "Select a workspace capability provider. Omit pluginId to clear the selection.",
+      "mcpPolicy": "view",
+      "result": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ProviderChoice"
         }
       }
     }

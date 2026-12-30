@@ -1,4 +1,6 @@
-import { Fragment, type ReactNode } from "react";
+import { call } from "../../bridge";
+import type { InstalledPlugin, ProviderChoice } from "../../generated/protocol";
+import { Fragment, useState, useEffect, type ReactNode } from "react";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 import { Badge, Button, Drawer } from "../../ui";
 import type { MarketAction, MarketCheckResult } from "./api";
@@ -81,6 +83,53 @@ export interface PluginDetailProps {
   onRefresh: () => void;
   onOpenSources: () => void;
   onOpenEnv: () => void;
+}
+
+function ProviderSelection({ workspace, plugin }: { workspace: string; plugin: InstalledPlugin }) {
+  const [choices, setChoices] = useState<ProviderChoice[]>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    call("plugin.providers", workspace, {}).then(
+      rows => { if (active) setChoices(rows); },
+      cause => { if (active) setError(String(cause)); },
+    );
+    return () => { active = false; };
+  }, [workspace]);
+
+  async function select(id: ProviderChoice["id"], clear: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      setChoices(await call("plugin.select", workspace, clear ? { id } : { id, pluginId: plugin.id }));
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    {error && <p role="alert">{error}</p>}
+    {plugin.actions?.map(({ provides }) => {
+      if (!provides) return null;
+      const { id, version, matchRange } = provides;
+      const current = choices?.find(item => item.id === id)?.pluginId;
+      const selected = current === plugin.id;
+      return <div className="plugin-capability-item" key={id}>
+        <div className="plugin-capability-copy">
+          <strong>{id === "vision.ocr" ? "文字识别" : "模板匹配"} · v{version}</strong>
+          {matchRange && <span>支持行内子串定位</span>}
+          {choices && <p>工作区选择 · {current ?? "未指定"}</p>}
+        </div>
+        <Button variant="secondary" size="sm" disabled={!choices || busy || (!selected && (!plugin.enabled || !!plugin.problem))}
+          onClick={() => void select(id, selected)}>
+          {selected ? "清除选择" : "在此工作区使用"}
+        </Button>
+      </div>;
+    })}
+  </>;
 }
 
 export function PluginDetail({
@@ -406,6 +455,9 @@ export function PluginDetail({
         </DetailSection>
 
         <DetailSection title="可用能力">
+          {workspace && plugin?.actions?.some(action => action.provides) && (
+            <ProviderSelection key={workspace + ":" + plugin.id + ":" + plugin.version} plugin={plugin} workspace={workspace} />
+          )}
           {groups.length ? (
             <div className="catalog-capability-grid">
               {groups.map((group) => (

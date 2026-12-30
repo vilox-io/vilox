@@ -116,6 +116,14 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 	if err != nil {
 		add(blockedReason(err, "MOCK_SCENE_COMPILE_FAILED"), "blocked", "请检查工作区 Mock 场景配置", "", "")
 	}
+	selection, err := manager.WorkspaceSelection(ctx, workspace)
+	if err != nil {
+		return result, err
+	}
+	capabilities, err := newCapabilityPlan(manager, selection, definition)
+	if err != nil {
+		return result, err
+	}
 	plans := map[string]cellCapture{}
 	devices := map[string]contracts.Device{}
 	for _, id := range request.DeviceIDs {
@@ -168,6 +176,10 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 			if !runTestApplies(test, device) {
 				continue
 			}
+			capabilities.include(test, device.Platform)
+			checkCapabilities(capabilities.snapshots, test, device.Platform, func(capability, code, level string) {
+				add(code, level, capability+" 请核对工作区提供者和项目锁定配置", id, item.CaseID)
+			})
 			result.Cells += request.Repeat
 			pairs = append(pairs, pair)
 			plan, planned := plans[test.TestID]

@@ -19,6 +19,7 @@ import (
 const workspaceSelectionPolicyKey = "extensionSelection"
 
 type WorkspaceEntry struct {
+	CapabilityOnly  bool                        `json:"capabilityOnly,omitempty"`
 	Dependencies    []contracts.CatalogEntryRef `json:"dependencies,omitempty"`
 	Entry           contracts.CatalogEntryRef   `json:"entry"`
 	PluginID        string                      `json:"pluginId,omitempty"`
@@ -27,6 +28,7 @@ type WorkspaceEntry struct {
 }
 
 type WorkspaceSelection struct {
+	Providers   []contracts.ProviderChoice  `json:"providers,omitempty"`
 	WorkspaceID string                      `json:"workspaceId"`
 	Entries     []WorkspaceEntry            `json:"entries"`
 	Bindings    []contracts.ResourceBinding `json:"bindings"`
@@ -963,6 +965,7 @@ func (m Manager) CatalogApply(ctx context.Context, requested contracts.CatalogPl
 					return contracts.CatalogPlan{}, err
 				} else if ok {
 					entry.Entry.PackageDigest = installed.PackageDigest
+					entry.CapabilityOnly = capabilityOnly(installed.Manifest)
 					entry.InstallBaseline = value.Digest
 					updated.Bindings = pruneUndeclaredPluginResourceBindings(updated.Bindings, entry.PluginID, installed.Manifest)
 				} else {

@@ -64,7 +64,7 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 	// case deadline to reads without interrupting already dispatched input.
 	opCtx := ctx
 	switch operation {
-	case "observe", "artifact.screenshot", "check.ui", "check.visualHealth", "check.layout", "vision.ground", "agent.check", "wait", "native.read":
+	case "capability.call", "observe", "artifact.screenshot", "check.ui", "check.visualHealth", "check.layout", "vision.ground", "agent.check", "wait", "native.read":
 		deadline, _ := c.execution.Deadline()
 		bounded, cancel := context.WithDeadline(ctx, deadline)
 		defer cancel()
@@ -181,6 +181,8 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		return o.networkProxy(ctx, c)
 	case "net.decode":
 		return o.networkDecode(ctx, c, params)
+	case "capability.call":
+		return o.capabilityCall(ctx, c, params)
 	case "plugin.call":
 		return o.pluginCall(ctx, c, params)
 	case "resource.read":

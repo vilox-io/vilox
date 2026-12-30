@@ -17,7 +17,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
-func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string, caseEntries []string, app contracts.RunApp) (contracts.RunBindings, error) {
+func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string, caseEntries []string, app contracts.RunApp, matrix capabilityMatrix) (contracts.RunBindings, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return contracts.RunBindings{}, err
@@ -40,6 +40,10 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 	}
 	for _, entry := range sortedCaseEntries(dependencies.cases) {
 		bound.Cases = append(bound.Cases, entry)
+	}
+	bound.Providers, err = matrix.freeze(manager, dependencies.selection)
+	if err != nil {
+		return contracts.RunBindings{}, err
 	}
 	bound.Plugins = plugins
 	bound.Resources = resourcesBound
@@ -288,6 +292,13 @@ func (o *Orchestrator) replayBindings(ctx context.Context, workspace string, run
 	}
 	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
 	var missing []string
+	for i, p := range bindings.Providers {
+		if p.Problem == "" {
+			if _, _, err := manager.VerifyProvider(p); err != nil {
+				bindings.Providers[i].Problem = "PROVIDER_REPLAY_UNAVAILABLE"
+			}
+		}
+	}
 	for _, binding := range bindings.Plugins {
 		pluginID := binding.EntryID
 		versions, err := manager.Versions(pluginID)

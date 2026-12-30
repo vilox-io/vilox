@@ -8,6 +8,7 @@ export interface AuthorOperationLifecycle {
   readonly deadline: number;
 }
 export interface TestOptions {
+  capabilities?: import("./generated/protocol.js").CapabilityRequirement[];
   appId?: string;
   /** Stable across file moves and title changes. Unique within the workspace. */
   id?: string;

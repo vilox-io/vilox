@@ -32,7 +32,9 @@ func (m Manager) listWorkspacePlugins(ctx context.Context, workspaceID string, i
 			continue
 		}
 		pluginID := workspacePluginIDOf(entry)
-		if !entry.Enabled && !includeDisabled {
+		// Ambient integrations (build, decoding and environment) must not
+		// acquire optional vision dependencies through workspace enumeration.
+		if !includeDisabled && (!entry.Enabled || entry.CapabilityOnly) {
 			continue
 		}
 		if entry.Entry.Version == "" {
@@ -82,8 +84,9 @@ func (m Manager) InstallForWorkspace(ctx context.Context, source string, reserve
 			PackageDigest: installed.PackageDigest,
 			DisplayName:   installed.Name,
 		},
-		PluginID: installed.ID,
-		Enabled:  true,
+		PluginID:       installed.ID,
+		CapabilityOnly: capabilityOnly(installed.Manifest),
+		Enabled:        true,
 	}
 	existing, exists := workspaceEntryByPluginID(selection, installed.ID)
 	if exists && !sameWorkspacePluginEntry(existing, entry) {
@@ -197,6 +200,7 @@ func workspacePluginEntryIndex(selection WorkspaceSelection, pluginID string) in
 func copyWorkspaceSelection(selection WorkspaceSelection) WorkspaceSelection {
 	return WorkspaceSelection{
 		WorkspaceID: selection.WorkspaceID,
+		Providers:   slices.Clone(selection.Providers),
 		Entries:     append([]WorkspaceEntry(nil), selection.Entries...),
 		Bindings:    append([]contracts.ResourceBinding(nil), selection.Bindings...),
 	}

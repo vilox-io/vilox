@@ -1,17 +1,19 @@
 import ts from "typescript";
 import { contextChannel, importedName, type AuthoredSource } from "./replay-inputs.js";
-import type { CaseVisualCheck } from "./generated/protocol.js";
+import type { CaseVisualCheck, CapabilityRequirement } from "./generated/protocol.js";
+
+export type VisualSite = CaseVisualCheck | CapabilityRequirement;
 
 interface HelperCall {
   module?: string;
   name: string;
   line: number;
-  platform?: string;
+  platform?: CapabilityRequirement["platform"];
   dynamic: boolean;
 }
 
 export interface VisualSites {
-  checks: CaseVisualCheck[];
+  checks: VisualSite[];
   calls: HelperCall[];
 }
 
@@ -24,14 +26,17 @@ export interface VisualCheckScan {
   tests: VisualCheckTestNode[];
   hooks: VisualSites;
   helpers: Map<string, VisualSites>;
-  file: CaseVisualCheck[];
+  file: VisualSite[];
 }
 
 function sites(): VisualSites {
   return { checks: [], calls: [] };
 }
 
-const PLATFORM_KEYS = new Set(["android", "ios", "harmony"]);
+const PLATFORM_KEYS = ["android", "ios", "harmony"] as const;
+function isPlatform(value: string): value is typeof PLATFORM_KEYS[number] {
+  return PLATFORM_KEYS.some(key => key === value);
+}
 
 function propertyName(node: ts.PropertyName | ts.Expression): string {
   if (ts.isIdentifier(node)) return node.text;
@@ -138,8 +143,23 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
   const scan: VisualCheckScan = { tests: [], hooks: sites(), helpers: new Map(), file: [] };
   const bound = new Set<ts.CallExpression>();
 
-  function readCheck(node: ts.CallExpression): CaseVisualCheck | undefined {
+  function readCheck(node: ts.CallExpression): VisualSite | undefined {
     const callee = node.expression;
+    if (ts.isPropertyAccessExpression(callee)) {
+      const method = callee.name.text;
+      const template = method === "locateImage";
+      const ocr = method === "ocr";
+      if ((template || ocr || method === "getByImageText")
+          && contextChannel(callee.expression, ocr ? "vision" : "ui", checker)) {
+        const options = node.arguments[ocr ? 0 : 1];
+        const range = options && ts.isObjectLiteralExpression(options) && literalProperty(options, "matchRange");
+        return {
+          id: template ? "vision.template" : "vision.ocr", version: 1,
+          matchRange: !!range && literalBoolean(range) === true || undefined,
+          line: tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1,
+        };
+      }
+    }
     const direct = ts.isPropertyAccessExpression(callee) && callee.name.text === "check"
       && contextChannel(callee.expression, "agent", checker);
     const op = importedName(callee, checker) === "op" ? literalString(node.arguments[0]) : undefined;
@@ -185,7 +205,7 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     return title;
   }
 
-  function helperCall(callee: ts.Expression, platform: string | undefined, dynamic: boolean): HelperCall | undefined {
+  function helperCall(callee: ts.Expression, platform: CapabilityRequirement["platform"], dynamic: boolean): HelperCall | undefined {
     if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return;
     const symbol = ts.isIdentifier(callee) ? callee : callee.expression;
     if (!ts.isIdentifier(symbol)) return;
@@ -212,15 +232,35 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     return { module, name, platform, dynamic, line: tree.getLineAndCharacterOfPosition(callee.getStart(tree)).line + 1 };
   }
 
-  function collectBody(node: ts.Node, result: VisualSites, platform?: string, dynamic = false) {
-    if (ts.isPropertyAssignment(node) && PLATFORM_KEYS.has(propertyName(node.name))
+  function collectBody(node: ts.Node, result: VisualSites, platform?: CapabilityRequirement["platform"], dynamic = false) {
+    const key = ts.isPropertyAssignment(node) ? propertyName(node.name) : "";
+    if (ts.isPropertyAssignment(node) && isPlatform(key)
         && isFunctionLike(node.initializer)) {
-      collectBody(node.initializer.body, result, propertyName(node.name), dynamic);
+      if (!platform || platform === key) collectBody(node.initializer.body, result, key, dynamic);
       return;
     }
     // A conditional check can require a reference that never gets used.
     // Preserve its identity, but do not block the whole test as missing it.
-    if (ts.isIfStatement(node) || ts.isConditionalExpression(node) || ts.isCaseOrDefaultClause(node)
+    if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
+      const guard = ts.isIfStatement(node) ? node.expression : node.condition;
+      const yes = ts.isIfStatement(node) ? node.thenStatement : node.whenTrue;
+      const no = ts.isIfStatement(node) ? node.elseStatement : node.whenFalse;
+      collectBody(guard, result, platform, dynamic);
+      if (ts.isBinaryExpression(guard) && ts.isPropertyAccessExpression(guard.left)
+          && guard.left.name.text === "platform" && guard.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+          && ts.isStringLiteral(guard.right) && isPlatform(guard.right.text)) {
+        const target = guard.right.text;
+        if (!platform || platform === target) collectBody(yes, result, target, dynamic);
+        if (no) for (const other of PLATFORM_KEYS) {
+          if (other !== target && (!platform || other === platform)) collectBody(no, result, other, dynamic);
+        }
+      } else {
+        collectBody(yes, result, platform, true);
+        if (no) collectBody(no, result, platform, true);
+      }
+      return;
+    }
+    if (ts.isCaseOrDefaultClause(node) || ts.isIterationStatement(node, false)
         || (ts.isFunctionLike(node) && !ts.isCallExpression(node.parent))) dynamic = true;
     if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
         || node.operatorToken.kind === ts.SyntaxKind.BarBarToken || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) {
@@ -243,7 +283,7 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     ts.forEachChild(node, child => collectBody(child, result, platform, dynamic));
   }
 
-  function collectCallback(value: ts.Expression | undefined, target: VisualSites, platform?: string, dynamic = false) {
+  function collectCallback(value: ts.Expression | undefined, target: VisualSites, platform?: CapabilityRequirement["platform"], dynamic = false) {
     if (!value) return;
     const body = callbackBody(value);
     if (body) {
@@ -279,7 +319,7 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
       for (const property of object.properties) {
         if (!ts.isPropertyAssignment(property)) continue;
         const key = propertyName(property.name);
-        if (key !== "run" && !PLATFORM_KEYS.has(key)) continue;
+        if (key !== "run" && !isPlatform(key)) continue;
         collectCallback(property.initializer, bodySites, key === "run" ? undefined : key);
       }
     }

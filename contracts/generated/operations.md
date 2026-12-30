@@ -99,7 +99,9 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `plugin.install` | `vilox plugin install` | `vilox_plugin` | view | required | `view` |
 | `plugin.invoke` | `vilox plugin invoke` | `vilox_plugin` | view | required | `view` |
 | `plugin.list` | `vilox plugin list` | `vilox_plugin` | view | required | `view` |
+| `plugin.providers` | `vilox plugin providers` | `vilox_plugin` | view | required | `view` |
 | `plugin.remove` | `vilox plugin remove` | `vilox_plugin` | view | required | `view` |
+| `plugin.select` | `vilox plugin select` | `vilox_plugin` | view | required | `view` |
 | `plugin.settings.get` | `vilox plugin settings get` | `vilox_plugin` | view | required | `view` |
 | `plugin.settings.set` | `vilox plugin settings set` | `vilox_plugin` | view | required | `view` |
 | `run.cancel` | `vilox run cancel` | `vilox_run` | run | optional | `run` |

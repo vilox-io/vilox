@@ -24,6 +24,12 @@ func (s *Server) pluginRPC(ctx context.Context, r contracts.APIRequest) (any, er
 	m := s.workspaceExtensions(r.WorkspaceID)
 	x := r.Params
 	switch r.Method {
+	case "plugin.providers":
+		selection, err := m.WorkspaceSelection(ctx, r.WorkspaceID)
+		return append([]contracts.ProviderChoice{}, selection.Providers...), err
+	case "plugin.select":
+		parameters, _ := x["parameters"].(map[string]any)
+		return m.SelectProvider(ctx, r.WorkspaceID, contracts.ProviderChoice{ID: str(x, "id"), PluginID: str(x, "pluginId"), Parameters: parameters})
 	case "plugin.list":
 		return m.ListForScope(ctx, r.WorkspaceID)
 	case "plugin.install":

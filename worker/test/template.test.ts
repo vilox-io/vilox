@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { matchTemplate, type TemplateMatchBounds } from "../dist/template.js";
+import { matchTemplate, type TemplateMatchBounds } from "./template-reference.ts";
 import { encodePng } from "../dist/visual.js";
 
 const PATTERN_3X3 = [10, 200, 40, 120, 250, 80, 30, 170, 220];

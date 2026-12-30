@@ -65,6 +65,14 @@ func ValidateBindings(bindings contracts.RunBindings) error {
 	if bindings.Plugins == nil || bindings.Resources == nil || bindings.Cases == nil {
 		return errors.New("RUN_BINDINGS_INVALID")
 	}
+	seen := map[string]bool{}
+	for _, p := range bindings.Providers {
+		if seen[p.ID] || (p.ID != "vision.template" && p.ID != "vision.ocr") || p.Version != 1 ||
+			(p.Problem == "" && (p.PluginID == "" || p.Action == "" || p.Entry.Kind != "plugin" || p.Entry.Version == "" || p.Entry.PackageDigest == "")) {
+			return errors.New("RUN_BINDINGS_INVALID")
+		}
+		seen[p.ID] = true
+	}
 	for _, entry := range bindings.Plugins {
 		if entry.Kind != "plugin" || entry.SourceID == "" || entry.EntryID == "" || entry.Revision == "" || entry.Version == "" {
 			return errors.New("RUN_BINDINGS_INVALID")

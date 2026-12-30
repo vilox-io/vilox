@@ -7,6 +7,8 @@ export {test,beforeEach,afterEach,defineConfig,asset,data,hash,executeRegistrati
 export {parseLosslessJSON,stringifyLosslessJSON,JSONNumber} from "./json.js";
 export type {LosslessJSONValue} from "./json.js";
 export {OpError,op} from "./operation.js";
+export type { ImageTextLocator, ImageTextOptions, OCROptions, OCRItem, OCRResult } from "./vision.js";
+export type { CapabilityRequirement, ProjectProvider } from "./generated/protocol.js";
 export {Locator} from "./locator.js";
 export type {TextLocatorOptions,RoleLocatorOptions,LocatorFilter,NativeActionOptions,NativeReadOptions,NativeWaitOptions} from "./locator.js";
 export {expect} from "./expect.js";

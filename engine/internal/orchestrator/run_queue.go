@@ -97,17 +97,18 @@ func (r *fileRun) finish(status string) error {
 }
 
 type queuedCell struct {
-	capture       cellCapture
-	state         *fileRun
-	caseItem      rundir.Case
-	test          workersup.ManifestTest
-	provider      providers.Provider
-	deviceID      string
-	target        cellTarget
-	collected     bool
-	applicable    bool
-	ensureCapture func(context.Context) (string, error)
-	batchLogs     BatchLogSession
+	capabilityProblem string
+	capture           cellCapture
+	state             *fileRun
+	caseItem          rundir.Case
+	test              workersup.ManifestTest
+	provider          providers.Provider
+	deviceID          string
+	target            cellTarget
+	collected         bool
+	applicable        bool
+	ensureCapture     func(context.Context) (string, error)
+	batchLogs         BatchLogSession
 }
 
 // batchCapture owns the capture lifecycle of one device batch. Its zero value
@@ -357,6 +358,8 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			decisions = append(decisions, item.decision(rundir.StatusBlocked, "RUN_CASE_NOT_COLLECTED"))
 		case !item.applicable:
 			decisions = append(decisions, item.decision(rundir.StatusSkipped, "PLATFORM_NOT_APPLICABLE"))
+		case item.capabilityProblem != "":
+			decisions = append(decisions, item.decision(rundir.StatusBlocked, item.capabilityProblem))
 		default:
 			target, appErr := targets.resolveCellTarget(item.caseItem.AppID, item.test.Options.Reset[liveDevice.Platform])
 			if appErr != nil {

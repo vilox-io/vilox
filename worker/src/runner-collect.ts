@@ -16,8 +16,7 @@ import {
 } from "./index.js";
 import { checkedJSONValue, parseJSON } from "./json.js";
 import type { ManifestTest, Snapshot } from "./runner-types.js";
-import type { VisualCheckScan, VisualSites } from "./visual-checks.js";
-import type { CaseVisualCheck } from "./generated/protocol.js";
+import type { VisualCheckScan, VisualSites, VisualSite } from "./visual-checks.js";
 import { authorRuntimeSpecifier } from "./author-loader.js";
 import { selectProject, applyProjectDefaults } from "./project.js";
 async function readJSON(path: string) {
@@ -31,14 +30,17 @@ async function rootPath(root: string, path: string) {
   return full;
 }
 
-function manifest(t: Registration, visualChecks?: CaseVisualCheck[]): ManifestTest {
+function manifest(t: Registration, sites: VisualSite[] = []): ManifestTest {
+  const visualChecks = sites.filter(site => "obligationId" in site);
+  const capabilities = [...(t.options.capabilities ?? []), ...sites.filter(site => "id" in site)];
   return {
     testId: t.id,
     title: t.title,
     file: t.file,
     options: t.options,
     row: t.row,
-    ...(visualChecks !== undefined && visualChecks.length ? { visualChecks } : {}),
+    ...(capabilities.length ? { capabilities } : {}),
+    ...(visualChecks.length ? { visualChecks } : {}),
   };
 }
 function mockScopesFrom(
@@ -85,8 +87,8 @@ function assignVisualChecks(
   tests: Registration[],
   scans: Record<string, VisualCheckScan>,
   inputs: Metafile["inputs"],
-): Map<Registration, CaseVisualCheck[]> {
-  const assigned = new Map<Registration, CaseVisualCheck[]>();
+): Map<Registration, VisualSite[]> {
+  const assigned = new Map<Registration, VisualSite[]>();
   const files = new Map<string, Registration[]>();
   for (const test of tests) {
     if (!files.has(test.file)) files.set(test.file, []);
@@ -100,7 +102,7 @@ function assignVisualChecks(
       parents.get(dependency.path)!.add(file);
     }
   }
-  function resolveCalls(file: string, body: VisualSites, visiting = new Set<VisualSites>()): CaseVisualCheck[] {
+  function resolveCalls(file: string, body: VisualSites, visiting = new Set<VisualSites>()): VisualSite[] {
     if (!body.calls.length || visiting.has(body)) return body.checks;
     visiting.add(body);
     const result = [...body.checks];
@@ -112,14 +114,15 @@ function assignVisualChecks(
       if (!helper || visiting.has(helper)) continue;
       for (const check of resolveCalls(target, helper, visiting)) {
         if (call.platform && check.platform && check.platform !== call.platform) continue;
-        result.push({ ...check, platform: call.platform ?? check.platform, line: call.line,
-          dynamic: call.dynamic || check.dynamic || undefined });
+        const forwarded = { ...check, line: call.line, dynamic: call.dynamic || check.dynamic || undefined };
+        if (call.platform) forwarded.platform = call.platform;
+        result.push(forwarded);
       }
     }
     visiting.delete(body);
     return result;
   }
-  function attach(test: Registration, checks: CaseVisualCheck[]) {
+  function attach(test: Registration, checks: VisualSite[]) {
     if (!checks.length) return;
     if (!assigned.has(test)) assigned.set(test, []);
     assigned.get(test)!.push(...checks);

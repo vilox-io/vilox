@@ -441,7 +441,7 @@ func (walker *caseDependencyWalker) mergeResource(binding contracts.ResourceBind
 
 func (walker *caseDependencyWalker) addLocalCaseWorkspace() error {
 	for _, entry := range walker.selection.Entries {
-		if entry.Entry.Kind == "plugin" && entry.Enabled {
+		if entry.Entry.Kind == "plugin" && entry.Enabled && !entry.CapabilityOnly {
 			if err := walker.addPlugin(entry); err != nil {
 				return err
 			}
