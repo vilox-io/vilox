@@ -19,7 +19,7 @@ type activityKey struct {
 }
 
 type activity struct {
-	cancel      context.CancelFunc
+	cancel      context.CancelCauseFunc
 	done        chan struct{}
 	inputs      []*turnInput
 	cancelled   bool
@@ -27,6 +27,8 @@ type activity struct {
 	cancelOwner bool
 	finished    bool
 	started     bool // this lease has committed at least one session write
+	onDisable   func() error
+	closeErr    error
 }
 
 func (a *Activities) Begin(ctx context.Context, workspace, id string) (context.Context, func(), error) {
@@ -34,30 +36,38 @@ func (a *Activities) Begin(ctx context.Context, workspace, id string) (context.C
 		return nil, nil, err
 	}
 	key := activityKey{workspace: workspace, id: id}
-	sessionCtx, cancel := context.WithCancel(ctx)
-	current := &activity{cancel: cancel, done: make(chan struct{})}
-
 	a.mu.Lock()
-	if _, exists := a.active[key]; exists {
-		a.mu.Unlock()
-		cancel()
+	defer a.mu.Unlock()
+	if a.active[key] != nil {
 		return nil, nil, errSessionActive
 	}
+	sessionCtx, finish := a.startLocked(ctx, key, false)
+	return sessionCtx, finish, nil
+}
+
+func (a *Activities) startLocked(ctx context.Context, key activityKey, cancelOwner bool) (context.Context, func()) {
+	sessionCtx, cancel := context.WithCancelCause(ctx)
+	current := &activity{cancel: cancel, done: make(chan struct{}), cancelOwner: cancelOwner}
 	if a.active == nil {
 		a.active = make(map[activityKey]*activity)
 	}
 	a.active[key] = current
-	a.mu.Unlock()
-
-	return sessionCtx, a.release(key, current), nil
+	return sessionCtx, a.release(key, current)
 }
 
 func (a *Activities) release(key activityKey, current *activity) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			current.cancel()
 			a.mu.Lock()
+			if current.onDisable != nil {
+				// Keep the lease until any in-flight receipt and the terminal
+				// cancellation have both been persisted, including on metadata edits.
+				a.mu.Unlock()
+				current.closeErr = current.onDisable()
+				a.mu.Lock()
+			}
+			current.cancel(nil)
 			current.finished = true
 			if a.active[key] == current && !current.detached {
 				delete(a.active, key)
@@ -94,37 +104,53 @@ func (a *Activities) Cancel(ctx context.Context, workspace, id string) (context.
 	for {
 		a.mu.Lock()
 		current := a.active[key]
-		if current == nil {
-			sessionCtx, cancel := context.WithCancel(base)
-			current = &activity{cancel: cancel, done: make(chan struct{}), cancelOwner: true}
-			if a.active == nil {
-				a.active = make(map[activityKey]*activity)
-			}
-			a.active[key] = current
+		if current == nil || current.finished {
+			sessionCtx, finish := a.startLocked(base, key, true)
 			a.mu.Unlock()
-			return sessionCtx, a.release(key, current), nil
+			return sessionCtx, finish, nil
 		}
-		if current.cancelOwner {
-			done := current.done
-			a.mu.Unlock()
-			<-done
-			continue
-		}
-		if !current.finished {
+		if !current.cancelOwner {
 			current.cancelled = true
 			current.detached = true
-			current.cancel()
-			done := current.done
-			a.mu.Unlock()
-			<-done
+			current.cancel(nil)
+		}
+		done := current.done
+		a.mu.Unlock()
+		<-done
+	}
+}
+
+// Reserve parked sessions and signal all live writers in one critical section.
+// A writer keeps the key through settlement. A concurrent explicit Cancel
+// waits for the same release and observes the terminal record.
+func (a *Activities) stopWorkspace(ctx context.Context, workspace string, saved []string, settle func(string) error) ([]func(), []*activity) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var parked []func()
+	var pending []*activity
+	for key, current := range a.active {
+		if key.workspace != workspace {
 			continue
 		}
-		sessionCtx, cancel := context.WithCancel(base)
-		next := &activity{cancel: cancel, done: make(chan struct{}), cancelOwner: true}
-		a.active[key] = next
-		a.mu.Unlock()
-		return sessionCtx, a.release(key, next), nil
+		if !current.cancelOwner && !current.finished && current.onDisable == nil {
+			current.cancelled = true
+			current.onDisable = func() error { return settle(key.id) }
+			current.cancel(ErrAgentDisabled)
+		}
+		pending = append(pending, current)
 	}
+	for _, id := range saved {
+		key := activityKey{workspace, id}
+		if a.active[key] != nil {
+			continue
+		}
+		_, release := a.startLocked(ctx, key, true)
+		current := a.active[key]
+		current.onDisable = func() error { return settle(id) }
+		parked = append(parked, release)
+		pending = append(pending, current)
+	}
+	return parked, pending
 }
 
 type turnInput struct {

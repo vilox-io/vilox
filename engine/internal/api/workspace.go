@@ -204,13 +204,27 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 		}
 		return map[string]any{"workspaceId": target}, nil
 	case "workspace.update":
+		if _, changingAgent := x["agentDisabled"]; changingAgent && !p.IsOperator() {
+			return nil, errors.New("HUMAN_REQUIRED")
+		}
 		target := str(x, "workspaceId")
 		if target == "" {
 			target = ws
 		}
-		w, err := s.mutateWorkspace(ctx, target, func(w *contracts.Workspace) error {
+		s.mutation.Lock()
+		w, err := s.mutateWorkspaceLocked(ctx, target, func(w *contracts.Workspace) error {
 			return s.applyWorkspaceUpdate(ctx, p, w, x)
 		})
+		// Stop the old turns before another update can re-enable the workspace.
+		// A tool finishing its own workspace mutation needs this same lock.
+		var finish func() error
+		if err == nil && x["agentDisabled"] == true {
+			finish = s.agentService(p, r.RequestID).StopWorkspace(ctx, target)
+		}
+		s.mutation.Unlock()
+		if finish != nil {
+			err = finish()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -245,6 +259,10 @@ func (s *Server) workspaceOperation(ctx context.Context, p authz.Principal, r co
 func (s *Server) mutateWorkspace(ctx context.Context, id string, change func(*contracts.Workspace) error) (contracts.Workspace, error) {
 	s.mutation.Lock()
 	defer s.mutation.Unlock()
+	return s.mutateWorkspaceLocked(ctx, id, change)
+}
+
+func (s *Server) mutateWorkspaceLocked(ctx context.Context, id string, change func(*contracts.Workspace) error) (contracts.Workspace, error) {
 	var w contracts.Workspace
 	revision, err := s.Store.GetInWorkspace(ctx, "workspace", id, id, &w)
 	if err != nil {
@@ -320,6 +338,13 @@ func (s *Server) applyWorkspaceUpdate(ctx context.Context, p authz.Principal, w 
 			return errors.New("FAILURE_REPLAY_WINDOW_INVALID")
 		}
 		w.FailureReplay = value
+	}
+	if raw, exists := x["agentDisabled"]; exists {
+		value, ok := raw.(bool)
+		if !ok {
+			return errors.New("INVALID_METHOD_PARAMETERS")
+		}
+		w.AgentDisabled = value
 	}
 	if isLabWorkspace(*w) {
 		state, err := s.loadLabWorkspaceState(ctx, p, w.WorkspaceID)

@@ -31,10 +31,22 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 		}
 		return (&agentloop.Service{Store: s.Store}).HistoryForApps(ctx, apps, r.Params)
 	}
+	// dispatch resolves an omitted workspace from the stored session first.
+	if r.WorkspaceID == "" || !s.workspaceViewAllowed(ctx, p, r.WorkspaceID) {
+		return nil, errors.New("AGENT_SESSION_NOT_FOUND")
+	}
 	if r.Method == "agent.evidence" {
 		return s.agentEvidence(ctx, r)
 	}
-	service := &agentloop.Service{
+	service := s.agentService(p, r.RequestID)
+	if boolean(r.Params, "background") && backgroundAgentTurn(r.Method) {
+		return s.startAgentTurn(ctx, service, r)
+	}
+	return dispatchAgent(ctx, service, r)
+}
+
+func (s *Server) agentService(p authz.Principal, requestID string) *agentloop.Service {
+	return &agentloop.Service{
 		ReviewPlugin: s.reviewPluginAction,
 		WebCall:      s.agentWeb,
 		WebPort: func(ctx context.Context, workspace, deviceID, app string) (int, error) {
@@ -45,7 +57,7 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 			return s.Orchestrator.AgentWebPort(ctx, workspace, app)
 		},
 		ReleaseWeb: func(ctx context.Context, workspace, owner, deviceID string) error {
-			if s.Orchestrator.WebViews == nil {
+			if s.Orchestrator == nil || s.Orchestrator.WebViews == nil {
 				return nil
 			}
 			return s.Orchestrator.WebViews.CloseDeviceOwner(ctx, workspace, owner, deviceID)
@@ -55,6 +67,7 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 		ValidateApplication: s.validateAgentApplication,
 		ResolveDataScope:    s.resolveAgentDataScope,
 		Store:               s.Store,
+		Workspace:           s.storedWorkspace,
 		Evidence:            s.Evidence,
 		DescribeScreen:      s.Model.DescribeScreen,
 		Call: func(callCtx context.Context, ws, method string, params map[string]any) (any, error) {
@@ -119,15 +132,11 @@ func (s *Server) agentOperation(ctx context.Context, p authz.Principal, r contra
 			// session therefore cannot fall back to global Lab selection or
 			// creation through lab.install; labOperation enforces that the
 			// bound workspace is a managed Lab.
-			return s.dispatch(callCtx, p, contracts.APIRequest{Method: method, WorkspaceID: ws, RequestID: r.RequestID, Params: params})
+			return s.dispatch(callCtx, p, contracts.APIRequest{Method: method, WorkspaceID: ws, RequestID: requestID, Params: params})
 		},
 		Generate: s.Model.GenerateActionJSON,
 		Decide:   s.Model.DecideActionJSON,
 	}
-	if boolean(r.Params, "background") && backgroundAgentTurn(r.Method) {
-		return s.startAgentTurn(ctx, service, r)
-	}
-	return dispatchAgent(ctx, service, r)
 }
 
 // A stored object is visible here only through the session that recorded it.
@@ -233,7 +242,7 @@ func (s *Server) startAgentTurn(ctx context.Context, service *agentloop.Service,
 				value = backgroundSession(session)
 			}
 			ready <- response{value: value, err: err}
-		} else if err != nil && !errors.Is(err, context.Canceled) {
+		} else if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, agentloop.ErrAgentDisabled) {
 			slog.Warn("background agent turn failed", "method", r.Method, "workspace", r.WorkspaceID, "type", "agent")
 		}
 	}()

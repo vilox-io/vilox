@@ -61,9 +61,6 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 	if err != nil {
 		return Session{}, err
 	}
-	if err := s.validateApplication(ctx, workspace, target); err != nil {
-		return Session{}, err
-	}
 	budget := defaultBudget(intParam(params["stepBudget"]))
 	now := store.Now()
 	session := Session{
@@ -80,6 +77,9 @@ func (s *Service) Create(ctx context.Context, workspace string, params map[strin
 		return Session{}, err
 	}
 	defer finish()
+	if err := s.validateApplication(ctx, workspace, target); err != nil {
+		return Session{}, err
+	}
 	s.appendMessage(&session, MessageUser, strings.TrimSpace(text), nil)
 	session.Status = StatusPlanning
 	if err := s.put(ctx, &session, "agent.session.created", map[string]any{"title": session.Title, "target": session.Target}); err != nil {
@@ -168,6 +168,18 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 	var turnCtx context.Context
 	var finish func()
 	for {
+		var err error
+		turnCtx, finish, err = s.beginTurn(ctx, workspace, id)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errSessionActive) {
+			return Session{}, err
+		}
+		// Steering uses the existing writer instead of starting a new turn.
+		if err := s.RequireAgentEnabled(ctx, workspace); err != nil {
+			return Session{}, err
+		}
 		accepted, err := s.Activities.steer(ctx, workspace, id, text, queued)
 		if err != nil {
 			return Session{}, err
@@ -175,14 +187,6 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 		if accepted {
 			return s.Get(context.WithoutCancel(ctx), workspace, params)
 		}
-		turnCtx, finish, err = s.beginTurn(ctx, workspace, id)
-		if errors.Is(err, errSessionActive) {
-			continue
-		}
-		if err != nil {
-			return Session{}, err
-		}
-		break
 	}
 	defer finish()
 	session, _, err := s.get(turnCtx, workspace, id)
@@ -201,12 +205,13 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 	if terminal(session.Status) {
 		session.Turn++
 	}
+	// Once the old binding has closed, the abandonment must be durable
+	// even if a concurrent cancellation interrupts this turn.
+	saveCtx := turnCtx
 	if webApprovalRetained(session.Pending) {
-		// A new instruction abandons the pending Web action. Its approval can
-		// never dispatch after this point, so the retained debugger binding
-		// loses its purpose and closes with the abandonment.
+		saveCtx = context.WithoutCancel(turnCtx)
 		if err := s.releaseWebBinding(turnCtx, &session); err != nil {
-			_ = s.put(turnCtx, &session, "agent.session.failed", map[string]any{"error": session.Error})
+			_ = s.put(saveCtx, &session, "agent.session.failed", map[string]any{"error": session.Error})
 			return Session{}, err
 		}
 	}
@@ -217,7 +222,7 @@ func (s *Service) Message(ctx context.Context, workspace string, params map[stri
 	session.Step = 0
 	session.Screen = nil
 	s.appendMessage(&session, MessageUser, strings.TrimSpace(text), nil)
-	if err = s.put(turnCtx, &session, "agent.session.message", map[string]any{"role": MessageUser}); err != nil {
+	if err = s.put(saveCtx, &session, "agent.session.message", map[string]any{"role": MessageUser}); err != nil {
 		return Session{}, err
 	}
 	return s.step(turnCtx, workspace, session.ID)
@@ -294,11 +299,14 @@ func (s *Service) Cancel(ctx context.Context, workspace string, params map[strin
 		return Session{}, err
 	}
 	defer finish()
-	session, revision, err := s.get(ctx, workspace, id)
+	return s.cancelStored(ctx, workspace, id)
+}
+
+func (s *Service) cancelStored(ctx context.Context, workspace, id string) (Session, error) {
+	session, _, err := s.get(ctx, workspace, id)
 	if err != nil {
 		return Session{}, err
 	}
-	session.Revision = revision
 	if terminal(session.Status) {
 		return session, nil
 	}
@@ -393,9 +401,20 @@ func (s *Service) step(ctx context.Context, workspace, id string) (Session, erro
 		instructions += "\n" + webToolPrompt
 	}
 	instructions += "\n" + capabilityPrompt(capability, len(session.LocalInputFields) > 0)
-	output, err := respond(s.recordCalls(ctx, &session, session.Step+1, ""), workspace, session.ID, instructions, loopPrompt(session, capability, modelInfo), session.actionSchema())
-	if ctx.Err() != nil {
-		return Session{}, ctx.Err()
+	prompt, schema := loopPrompt(session, capability, modelInfo), session.actionSchema()
+	var output []byte
+	gateErr := s.RequireAgentEnabled(ctx, workspace)
+	if gateErr == nil {
+		output, err = respond(s.recordCalls(ctx, &session, session.Step+1, ""), workspace, session.ID, instructions, prompt, schema)
+		gateErr = s.RequireAgentEnabled(ctx, workspace)
+	}
+	if gateErr != nil {
+		if errors.Is(gateErr, ErrAgentDisabled) {
+			if saveErr := s.cancelSession(context.WithoutCancel(ctx), &session); saveErr != nil {
+				return session, saveErr
+			}
+		}
+		return Session{}, gateErr
 	}
 	// A new instruction invalidates a pending model decision. No input
 	// from that decision has been sent to the device yet.
@@ -1101,11 +1120,11 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 	}
 	// A cancellation between the start record and dispatch proves that no
 	// input was sent. Record this before handing the writer to Cancel.
-	if cancelled := ctx.Err(); cancelled != nil {
+	if cancelled := context.Cause(ctx); cancelled != nil {
 		err = cancelled
-		if settlementGated {
-			call.Outcome = OutcomeRejectedBeforeEffect
-		}
+	}
+	if err != nil && settlementGated {
+		call.Outcome = OutcomeRejectedBeforeEffect
 	}
 	dispatchParams := params
 	if method == "device.act" {
@@ -1157,6 +1176,11 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 		if call.Outcome == "" {
 			call.Outcome = actionOutcome(facts)
 		}
+		// A cancelled dispatch with no receipt may already have affected the
+		// device. Definite pre-dispatch rejections have an explicit outcome.
+		if call.Outcome == "" && err != nil && (ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			call.Outcome = OutcomeUnknown
+		}
 		if call.Outcome == OutcomeUnknown {
 			if settlementGated {
 				session.OutcomeBlocked = true
@@ -1187,7 +1211,7 @@ func (s *Service) executeToolWithReadback(ctx context.Context, session Session, 
 			call.Result = encode(map[string]any{"localTextCheck": "unavailable", "localInputCallId": check.InputID})
 		}
 		s.updateCall(&session, call)
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, ErrAgentDisabled) {
 			if saveErr := s.cancelSession(context.WithoutCancel(ctx), &session); saveErr != nil {
 				return session, saveErr
 			}
@@ -1386,7 +1410,7 @@ func (s *Service) readbackAfterUnconfirmedTextMutation(ctx context.Context, sess
 		call.EndedAt = store.Now()
 		session.Calls = append(session.Calls, call)
 	}()
-	value, err := s.Call(ctx, session.WorkspaceID, call.Method, request)
+	value, err := s.dispatch(ctx, session.WorkspaceID, call.Method, request)
 	if err != nil {
 		call.Error = err.Error()
 		return

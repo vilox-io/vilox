@@ -64,7 +64,7 @@ type ReviewSpan struct {
 
 // Review binds the executed assertion to its selected original evidence.
 func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config, refs []ReviewReference, goal string, span *ReviewSpan) (map[string]any, error) {
-	if !supports(c.Protocol, GenerateCapability) {
+	if !supports(c.Protocol, VisionCapability) {
 		return nil, errors.New("MODEL_GENERATION_PROTOCOL_REQUIRED")
 	}
 	if len(refs) == 0 {
@@ -379,123 +379,43 @@ func (g *Gateway) call(ctx context.Context, workspace, owner string, c Config, f
 	if workspace == "" || c.WorkspaceID != workspace {
 		return nil, errors.New("MODEL_CONFIG_WORKSPACE_MISMATCH")
 	}
+	adapter, _, _, err := validateConnection(c)
+	if err != nil {
+		return nil, err
+	}
 	var credentialErr error
 	credential, credentialErr = g.resolveCredential(ctx, workspace, c)
 	if credentialErr != nil {
 		return nil, credentialErr
 	}
-	body := map[string]any{"model": c.Model}
-	if c.Protocol == "openai-responses" {
-		body = openAIResponsesBody(c.Model, system, prompt, images, format)
-		if c.ReasoningEffort != "" {
-			body["reasoning"] = map[string]any{"effort": c.ReasoningEffort}
-		}
-	} else if c.Protocol == "anthropic-messages" {
-		maxTokens, err := g.anthropicMaxTokens(ctx, workspace, c, credential)
-		if err != nil {
-			return nil, err
-		}
-		body["max_tokens"] = maxTokens
-		body["system"] = system + nativeEncodingSuffix(format)
-		parts := []any{map[string]any{"type": "text", "text": prompt}}
-		for _, image := range images {
-			parts = append(parts, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": imageMediaType(image), "data": image}})
-		}
-		body["messages"] = []any{map[string]any{"role": "user", "content": parts}}
-		if c.ReasoningEffort != "" {
-			body["thinking"] = map[string]any{"type": "adaptive"}
-			body["output_config"] = map[string]any{"effort": c.ReasoningEffort}
-		}
-	} else {
-		parts := []any{map[string]any{"type": "text", "text": prompt}}
-		for _, image := range images {
-			parts = append(parts, map[string]any{"type": "image_url", "image_url": map[string]any{"url": imageDataURL(image)}})
-		}
-		body["messages"] = []any{map[string]any{"role": "system", "content": system + nativeEncodingSuffix(format)}, map[string]any{"role": "user", "content": parts}}
-		// Chat Completions keeps its existing response_format wire contract;
-		// Responses json_schema syntax is not applied to this protocol.
-		body["response_format"] = map[string]any{"type": "json_object"}
-		if c.ReasoningEffort != "" {
-			body["reasoning_effort"] = c.ReasoningEffort
-		}
+	body, e := adapter.buildRequest(providerRequest{
+		ctx: ctx, gateway: g, workspace: workspace, config: c, credential: credential,
+		format: format, system: system, prompt: prompt, images: images,
+	})
+	if e != nil {
+		return nil, e
 	}
 	data, e := g.postJSON(ctx, workspace, c, credential, body, 1<<20)
 	if e != nil {
 		return nil, e
 	}
-	var result struct {
-		Model      string `json:"model"`
-		StopReason string `json:"stop_reason"`
-		Content    []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
-		Choices []struct {
-			FinishReason string `json:"finish_reason"`
-			Message      struct {
-				Content string  `json:"content"`
-				Refusal *string `json:"refusal"`
-			} `json:"message"`
-		} `json:"choices"`
-		Usage json.RawMessage `json:"usage"`
-		openAIResponse
+	response, e := adapter.decodeResponse(data)
+	if response.model != "" {
+		recordModel = response.model
 	}
-	if e = json.Unmarshal(data, &result); e != nil {
-		return nil, errors.New("MODEL_RESPONSE_INVALID")
+	usage = response.usage
+	if e != nil {
+		return nil, e
 	}
-	if result.Model != "" {
-		recordModel = result.Model
-	}
-	if c.Protocol == "openai-responses" {
-		usage = openAIResponsesTokenUsage(result.Usage)
-	} else if c.Protocol == "anthropic-messages" {
-		usage = anthropicTokenUsage(result.Usage)
-	} else {
-		usage = parseTokenUsage(result.Usage, "prompt_tokens", "completion_tokens")
-	}
-	text := ""
-	if c.Protocol == "openai-responses" {
-		text, e = result.openAIResponse.text()
-		if e != nil {
-			return nil, e
-		}
-	} else if c.Protocol == "anthropic-messages" {
-		// Valid JSON alone does not prove completion. A provider can return
-		// parseable text while stopping for a limit or a pending tool request.
-		if result.StopReason == "refusal" {
-			return nil, errors.New("MODEL_RESPONSE_REFUSED")
-		}
-		if result.StopReason != "end_turn" {
-			return nil, errors.New("MODEL_RESPONSE_INCOMPLETE")
-		}
-		for _, b := range result.Content {
-			if b.Type == "text" {
-				text += b.Text
-			}
-		}
-	} else {
-		if len(result.Choices) != 1 {
-			return nil, errors.New("MODEL_RESPONSE_INVALID")
-		}
-		choice := result.Choices[0]
-		if choice.FinishReason == "content_filter" || choice.Message.Refusal != nil {
-			return nil, errors.New("MODEL_RESPONSE_REFUSED")
-		}
-		if choice.FinishReason != "stop" {
-			return nil, errors.New("MODEL_RESPONSE_INCOMPLETE")
-		}
-		text = result.Choices[0].Message.Content
-	}
-	text = strings.TrimSpace(text)
+	text := strings.TrimSpace(response.text)
 	if text == "" {
 		return nil, errors.New("MODEL_RESPONSE_EMPTY")
 	}
-	if c.Protocol == "openai-responses" && format.kind == "json_schema" && format.schema != nil {
-		decoded, decodeErr := decodeActionWire([]byte(text), format)
-		if decodeErr != nil {
-			return nil, decodeErr
+	if adapter.adaptOutput != nil {
+		text, e = adapter.adaptOutput(text, format)
+		if e != nil {
+			return nil, e
 		}
-		text = string(decoded)
 	}
 	out = []byte(text)
 	if format.decode != nil {

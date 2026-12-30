@@ -124,6 +124,9 @@ func (s *Service) webOperation(ctx context.Context, session *Session, method str
 		if session.WebPort != 0 {
 			args["debugPort"] = session.WebPort
 		}
+		if err := s.RequireAgentEnabled(ctx, session.WorkspaceID); err != nil {
+			return map[string]any{"outcome": OutcomeRejectedBeforeEffect}, err
+		}
 		return s.WebCall(ctx, session.WorkspaceID, session.WebOwner, device, app, operation, args)
 	}
 	if isWebInput(method) {
@@ -134,7 +137,7 @@ func (s *Service) webOperation(ctx context.Context, session *Session, method str
 		wire := map[string]any{"contextId": frame.Binding.ContextID, "selector": params["selector"]}
 		raw, err := invoke("web.inspect", wire)
 		if err != nil {
-			return nil, err
+			return map[string]any{"outcome": OutcomeRejectedBeforeEffect}, err
 		}
 		capture, ok := raw.(contracts.WebInspection)
 		if ok && s.Evidence != nil {
@@ -154,7 +157,7 @@ func (s *Service) webOperation(ctx context.Context, session *Session, method str
 		}
 		reply, err := invoke(method, wire)
 		if err != nil {
-			return nil, err
+			return reply, err
 		}
 		result := map[string]any{"ok": true, "documentId": frame.Binding.DocumentID}
 		if outcome := actionOutcome(reply); outcome != "" {
@@ -312,6 +315,9 @@ func (s *Service) beginWeb(ctx context.Context, session *Session) error {
 	}
 	if !session.webToolsAllowed() {
 		return errors.New("AGENT_WEBVIEW_NOT_BOUNDARY")
+	}
+	if err := s.RequireAgentEnabled(ctx, session.WorkspaceID); err != nil {
+		return err
 	}
 	port, err := s.WebPort(ctx, session.WorkspaceID, session.Target.DeviceID, stringValue(session.Target.App))
 	if err != nil {

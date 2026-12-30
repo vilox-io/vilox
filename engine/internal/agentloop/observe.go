@@ -99,6 +99,9 @@ func (s *Service) describeObservation(ctx context.Context, session Session, resu
 		if ref.Kind != "screenshot" {
 			continue
 		}
+		if err := s.RequireAgentEnabled(ctx, session.WorkspaceID); err != nil {
+			return err
+		}
 		raw, err := s.DescribeScreen(ctx, session.WorkspaceID, session.ID, ref.Ref, question)
 		if err != nil {
 			return err
@@ -172,6 +175,18 @@ func liveObservationRequired(ctx context.Context) bool {
 	return required
 }
 
+// Check at the actual call boundary. A previous observation, approval or
+// tool.started write may have completed after the workspace was disabled.
+func (s *Service) dispatch(ctx context.Context, workspace, method string, params map[string]any) (any, error) {
+	if err := s.RequireAgentEnabled(ctx, workspace); err != nil {
+		if method == "device.act" {
+			return map[string]any{"outcome": OutcomeRejectedBeforeEffect}, err
+		}
+		return nil, err
+	}
+	return s.Call(ctx, workspace, method, params)
+}
+
 func (s *Service) callTool(ctx context.Context, session Session, method string, params map[string]any) (any, error) {
 	wait := method == "device.observe" && params["waitForChange"] == true && session.Screen != nil
 	var afterAction bool
@@ -216,7 +231,7 @@ func (s *Service) callTool(ctx context.Context, session Session, method string, 
 		return nil, err
 	}
 	for {
-		result, err := s.Call(ctx, session.WorkspaceID, method, params)
+		result, err := s.dispatch(ctx, session.WorkspaceID, method, params)
 		if err != nil && method == "device.act" {
 			return result, err
 		}
