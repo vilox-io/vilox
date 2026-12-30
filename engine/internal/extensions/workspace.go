@@ -766,19 +766,14 @@ func (m Manager) selectedInstalled(pluginID, version string) (Installed, bool, e
 	if pluginID == "" || version == "" {
 		return Installed{}, false, nil
 	}
-	values, err := m.Versions(pluginID)
+	plugin, err := m.VerifiedVersion(pluginID, version)
 	if err != nil {
 		if err.Error() == "PLUGIN_NOT_INSTALLED" {
 			return Installed{}, false, nil
 		}
 		return Installed{}, false, err
 	}
-	for _, installed := range values {
-		if installed.Version == version {
-			return installed, true, nil
-		}
-	}
-	return Installed{}, false, nil
+	return plugin, true, nil
 }
 
 // A cached package saves installation work. Only the current workspace

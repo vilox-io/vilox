@@ -185,7 +185,7 @@ func (walker *caseDependencyWalker) bindRequirement(requirement casepkg.Dependen
 		if err != nil {
 			return err
 		}
-		if err := walker.addPlugin(plugin); err != nil {
+		if err := walker.addPlugin(plugin, true); err != nil {
 			return err
 		}
 		return walker.requirePluginActions(plugin, requirement.Actions)
@@ -250,7 +250,7 @@ func (walker *caseDependencyWalker) loadCaseManifest(caseID string) (casepkg.Man
 	return manifest, nil
 }
 
-func (walker *caseDependencyWalker) addPlugin(entry extensions.WorkspaceEntry) error {
+func (walker *caseDependencyWalker) addPlugin(entry extensions.WorkspaceEntry, explicit bool) error {
 	if entry.Entry.Kind != "plugin" || entry.Entry.SourceID == "" || entry.Entry.EntryID == "" || entry.Entry.Revision == "" {
 		return errors.New("RUN_BINDING_DEPENDENCY_INVALID")
 	}
@@ -271,18 +271,23 @@ func (walker *caseDependencyWalker) addPlugin(entry extensions.WorkspaceEntry) e
 		}
 		return nil
 	}
-	runtime := walker.manager.Executor()
-	runtime.ExpectedPackageDigest = entry.Entry.PackageDigest
-	installed, err := runtime.VerifiedVersion(pluginID, entry.Entry.Version)
-	if err != nil {
-		return fmt.Errorf("%w: %s@%s", err, pluginID, entry.Entry.Version)
-	}
 	ref := entry.Entry
-	ref.PackageDigest = installed.PackageDigest
-	if ref.DisplayName == "" {
-		ref.DisplayName = installed.Name
+	// Package dependencies are traversed first. Loose scripts can call
+	// any enabled action, so freeze the remaining immutable identities
+	// without opening unrelated packages. Usage always verifies the bytes.
+	if explicit || ref.PackageDigest == "" {
+		runtime := walker.manager.Executor()
+		runtime.ExpectedPackageDigest = ref.PackageDigest
+		installed, err := runtime.VerifiedVersion(pluginID, ref.Version)
+		if err != nil {
+			return fmt.Errorf("%w: %s@%s", err, pluginID, ref.Version)
+		}
+		ref.PackageDigest = installed.PackageDigest
+		if ref.DisplayName == "" {
+			ref.DisplayName = installed.Name
+		}
+		walker.installed[pluginID] = installed
 	}
-	walker.installed[pluginID] = installed
 	walker.plugins = append(walker.plugins, ref)
 	walker.pluginEntries[key] = entry
 	walker.pluginKeys[pluginID] = key
@@ -435,7 +440,7 @@ func (walker *caseDependencyWalker) mergeResource(binding contracts.ResourceBind
 func (walker *caseDependencyWalker) addLocalCaseWorkspace() error {
 	for _, entry := range walker.selection.Entries {
 		if entry.Entry.Kind == "plugin" && entry.Enabled && !entry.CapabilityOnly {
-			if err := walker.addPlugin(entry); err != nil {
+			if err := walker.addPlugin(entry, false); err != nil {
 				return err
 			}
 		}

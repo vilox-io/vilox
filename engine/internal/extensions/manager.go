@@ -113,10 +113,6 @@ func (m Manager) save(values map[string]registration) error {
 	return os.Rename(f.Name(), filepath.Join(m.directory(), "installed.json"))
 }
 
-func (m Manager) installed(id string, r registration) (Installed, error) {
-	return m.installedVersion(id, r, r.Version)
-}
-
 func (m Manager) installedVersion(id string, r registration, selected string) (Installed, error) {
 	v, ok := r.Versions[selected]
 	if !identifier.MatchString(id) || !version.MatchString(selected) || !ok || v.Kind != "cli" {
@@ -146,7 +142,8 @@ func (m Manager) installedVersion(id string, r registration, selected string) (I
 // A failed package contributes only its registered identity and diagnosis.
 // In particular, callers cannot discover actions or settings from its files.
 func (m Manager) listedVersion(values map[string]registration, id, selected string) Installed {
-	p, err := m.Executor().verifiedVersion(values, id, selected)
+	verifier := Executor{Root: m.Root, Kind: m.Kind}
+	p, err := verifier.verifiedVersion(values, id, selected)
 	if err == nil {
 		return p
 	}
@@ -351,20 +348,16 @@ func (m Manager) install(ctx context.Context, source string, reserved []string, 
 }
 
 func (m Manager) Enable(id string, enabled bool) (Installed, error) {
-	lock, err := m.lock()
+	values, lock, err := m.lockedRegistry()
 	if err != nil {
 		return Installed{}, err
 	}
 	defer unlock(lock)
-	values, err := m.registry()
-	if err != nil {
-		return Installed{}, err
-	}
 	r, ok := values[id]
 	if !ok {
 		return Installed{}, errors.New("PLUGIN_NOT_INSTALLED")
 	}
-	p, err := m.installed(id, r)
+	p, err := m.installedVersion(id, r, r.Version)
 	if err != nil {
 		return Installed{}, err
 	}
