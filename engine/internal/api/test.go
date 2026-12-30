@@ -143,10 +143,19 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			}
 			app = decoded
 		}
+		var failureReplay *contracts.FailureReplayConfig
+		if value, exists := x["failureReplay"]; exists && value != nil {
+			decoded, err := decodeParams[contracts.FailureReplayConfig](value)
+			if err != nil {
+				return nil, err
+			}
+			failureReplay = &decoded
+		}
 		request := orchestrator.RunRequest{
 			Cases: stringsParam(x, "cases"), Devices: stringsParam(x, "deviceIds"), Kind: str(x, "kind"),
 			AppID: str(x, "appId"), Repeat: repeat, Order: str(x, "order"), Seed: seed, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
 			RequireDevicesIdle: boolean(x, "requireDevicesIdle"), ReferenceDeviceID: str(x, "referenceDeviceId"),
+			FailureReplay: failureReplay,
 		}
 		if value, exists := x["cells"]; exists {
 			decoded, err := decodeRunCells(value)

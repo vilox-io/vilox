@@ -8624,6 +8624,24 @@
       ],
       "additionalProperties": false
     },
+    "FailureReplayConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Experimental: rolling H.264 failure replay MP4 retained for failed attempts on H.264-capable devices. JPEG-only devices are skipped.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "When true, buffer H.264 frames during runs and write replay.mp4 for failed attempts."
+        },
+        "windowSeconds": {
+          "type": "integer",
+          "minimum": 3,
+          "maximum": 60,
+          "default": 12,
+          "description": "Rolling H.264 buffer duration in seconds (default 12)."
+        }
+      }
+    },
     "FailureTriage": {
       "type": "object",
       "properties": {
@@ -18662,6 +18680,9 @@
         },
         "snapshot": {
           "$ref": "#/$defs/RunSnapshot"
+        },
+        "failureReplay": {
+          "$ref": "#/$defs/FailureReplayConfig"
         }
       },
       "required": [
@@ -21255,6 +21276,10 @@
     "Workspace": {
       "type": "object",
       "properties": {
+        "failureReplay": {
+          "$ref": "#/$defs/FailureReplayConfig",
+          "description": "Experimental workspace default for H.264 failure replay."
+        },
         "automationScopes": {
           "description": "Current review fingerprints by application. Status is absent until the operator declares a local test scope.",
           "type": "array",
@@ -21580,6 +21605,10 @@
               "targets"
             ],
             "additionalProperties": false
+          },
+          "failureReplay": {
+            "$ref": "#/$defs/FailureReplayConfig",
+            "description": "Experimental workspace default for H.264 failure replay."
           }
         },
         "required": [],
@@ -22725,6 +22754,10 @@
             "type": "string",
             "minLength": 1,
             "description": "Authoring only: create missing local case reference images from this selected device after an independent semantic check. Never replace a file."
+          },
+          "failureReplay": {
+            "$ref": "#/$defs/FailureReplayConfig",
+            "description": "Experimental per-run override for H.264 failure replay. Omit to inherit the workspace default."
           }
         },
         "required": [
@@ -22835,6 +22868,10 @@
             "type": "string",
             "minLength": 1,
             "description": "Authoring only: create missing local case reference images from this selected device after an independent semantic check. Never replace a file."
+          },
+          "failureReplay": {
+            "$ref": "#/$defs/FailureReplayConfig",
+            "description": "Experimental per-run override for H.264 failure replay. Omit to inherit the workspace default."
           }
         },
         "required": [

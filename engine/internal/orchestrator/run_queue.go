@@ -100,6 +100,7 @@ type queuedCell struct {
 	applicable    bool
 	ensureCapture func(context.Context) (string, error)
 	batchLogs     BatchLogSession
+	batchReplay   BatchReplaySession
 }
 
 // batchCapture owns the capture lifecycle of one device batch. Its zero value
@@ -508,6 +509,16 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			state.run.MarkDeviceLogFailures(logs.Close())
 		}()
 	}
+	var replay BatchReplaySession
+	if cfg := state.run.Plan().FailureReplay; cfg != nil && cfg.Enabled && o.StartBatchReplay != nil {
+		session, replayErr := o.StartBatchReplay(ctx, deviceID, int(cfg.WindowSeconds))
+		if replayErr != nil {
+			slog.Warn("start failure replay buffer", "runId", state.run.ID(), "deviceId", deviceID, "error", replayErr)
+		} else if session != nil {
+			replay = session
+			defer replay.Close()
+		}
+	}
 	// The batch loop is the cell-dispatch boundary: once the run is cancelled
 	// no further cell may start executing, and every undispatched cell settles
 	// before teardown. A host storage failure blocks pending work.
@@ -519,6 +530,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			return
 		}
 		item.batchLogs = logs
+		item.batchReplay = replay
 		o.executeQueuedCell(ctx, item, cleanupApps)
 	}
 }
@@ -768,7 +780,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell, 
 			err = o.ExecuteCell(ctx, CellJob{
 				Run: run, Cell: cell, Definition: item.definition, Test: item.test,
 				CaseAppID: item.caseItem.AppID, CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
-				EnsureCapture: item.ensureCapture, Capture: item.capture, BatchLogs: item.batchLogs,
+				EnsureCapture: item.ensureCapture, Capture: item.capture, BatchLogs: item.batchLogs, BatchReplay: item.batchReplay,
 				cleanupApps: cleanupApps,
 			})
 		}

@@ -249,7 +249,8 @@ func scanRunUsageRoot(root *os.Root, runID string) (contracts.RunStorageUsage, e
 		case inRunSection(relative, "attachments"):
 			usage.Attachments += size
 		case strings.HasPrefix(name, "step-") && (strings.HasSuffix(name, ".jpg") || strings.HasSuffix(name, ".png")),
-			strings.HasPrefix(name, "reference-") && strings.HasSuffix(name, ".png"):
+			strings.HasPrefix(name, "reference-") && strings.HasSuffix(name, ".png"),
+			name == "replay.mp4" || name == "replay.json":
 			usage.Screenshots += size
 		case strings.HasPrefix(name, "tree-") && strings.HasSuffix(name, ".json"):
 			usage.Trees += size

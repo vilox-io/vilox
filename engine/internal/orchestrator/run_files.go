@@ -55,6 +55,7 @@ type RunRequest struct {
 	RerunOf            string
 	Environment        map[string]any
 	Mode               string
+	FailureReplay      *contracts.FailureReplayConfig
 }
 
 type deviceAdmissionData struct {
@@ -499,9 +500,11 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if len(environment) == 0 {
 		environment = nil
 	}
+	failureReplay := resolveFailureReplay(request.FailureReplay, &w.FailureReplay)
 	plan := rundir.Plan{
-		Snapshot: o.runSnapshot(devices),
-		Kind:     kind, Order: order, Repeat: repeat, RerunOf: request.RerunOf,
+		Snapshot:      o.runSnapshot(devices),
+		FailureReplay: failureReplay,
+		Kind:          kind, Order: order, Repeat: repeat, RerunOf: request.RerunOf,
 		Cases: cases, Devices: append([]string{}, request.Devices...),
 		Cells:       append([]rundir.CellRef{}, request.Cells...),
 		App:         app,
@@ -1209,6 +1212,7 @@ func (o *Orchestrator) RerunFileRun(
 	request := RunRequest{
 		Cases: paths, Devices: devices, Cells: selected, Kind: plan.Kind, Repeat: plan.Repeat,
 		Order: plan.Order, Seed: plan.Seed, RerunOf: runID, Mode: mode,
+		FailureReplay: plan.FailureReplay,
 	}
 	if mode == "reproduce" {
 		request.App = RunApp{
@@ -1755,4 +1759,19 @@ func writeZip(target string, files map[string][]byte, runDir string, results []r
 		return err
 	}
 	return os.Link(name, target)
+}
+
+func resolveFailureReplay(override, workspaceDefault *contracts.FailureReplayConfig) *contracts.FailureReplayConfig {
+	selected := workspaceDefault
+	if override != nil {
+		selected = override
+	}
+	if selected == nil || !selected.Enabled {
+		return nil
+	}
+	window := authority.NormalizeFailureReplayWindowSeconds(int(selected.WindowSeconds))
+	return &contracts.FailureReplayConfig{
+		Enabled:       true,
+		WindowSeconds: int64(window),
+	}
 }

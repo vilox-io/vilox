@@ -256,6 +256,13 @@ func runEngine(ctx context.Context, cancel context.CancelFunc, c config) (result
 	orch.StartBatchLogs = func(ctx context.Context, deviceID string, writeError func(error)) orchestrator.BatchLogSession {
 		return logs.StartBatch(ctx, deviceID, writeError)
 	}
+	orch.StartBatchReplay = func(ctx context.Context, deviceID string, windowSeconds int) (orchestrator.BatchReplaySession, error) {
+		rec, err := media.StartBatchReplay(ctx, deviceID, windowSeconds)
+		if err != nil || rec == nil {
+			return nil, err
+		}
+		return rec, nil
+	}
 	studioFinished := startup.begin("studio.open")
 	studio, e := openStudio(c, inheritedStudio, media.ServeVideo,
 		func(ctx context.Context, deviceID, bundleID string, signing providers.HarmonySigningConfig) error {

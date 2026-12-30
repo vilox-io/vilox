@@ -43,19 +43,20 @@ const (
 
 // Plan is the immutable part of run.json.
 type Plan struct {
-	Snapshot    *contracts.RunSnapshot `json:"snapshot,omitempty"`
-	Kind        string                 `json:"kind"`
-	Order       string                 `json:"order,omitempty"`
-	Seed        *int64                 `json:"seed,omitempty"`
-	Repeat      int                    `json:"repeat,omitempty"`
-	RerunOf     string                 `json:"rerunOf,omitempty"`
-	Cases       []Case                 `json:"cases"`
-	Devices     []string               `json:"devices"`
-	Cells       []CellRef              `json:"cells,omitempty"`
-	App         App                    `json:"app,omitempty"`
-	Environment map[string]any         `json:"environment,omitempty"`
-	Scene       map[string]any         `json:"scene,omitempty"`
-	Commits     map[string]Commit      `json:"commits,omitempty"`
+	Snapshot      *contracts.RunSnapshot         `json:"snapshot,omitempty"`
+	FailureReplay *contracts.FailureReplayConfig `json:"failureReplay,omitempty"`
+	Kind          string                         `json:"kind"`
+	Order         string                         `json:"order,omitempty"`
+	Seed          *int64                         `json:"seed,omitempty"`
+	Repeat        int                            `json:"repeat,omitempty"`
+	RerunOf       string                         `json:"rerunOf,omitempty"`
+	Cases         []Case                         `json:"cases"`
+	Devices       []string                       `json:"devices"`
+	Cells         []CellRef                      `json:"cells,omitempty"`
+	App           App                            `json:"app,omitempty"`
+	Environment   map[string]any                 `json:"environment,omitempty"`
+	Scene         map[string]any                 `json:"scene,omitempty"`
+	Commits       map[string]Commit              `json:"commits,omitempty"`
 }
 
 type Case struct {

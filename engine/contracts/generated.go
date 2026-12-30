@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "fa34daf5d2fc9a95c69873638887485e9cb22bf1ac38294e167d3bbc053c216c"
+const SchemaHash = "0195e7213541196d29dcaa6357eb964694a6ea5976c22da2efac58808f984dec"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1373,6 +1373,10 @@ type FailureFacts struct {
 	AuthorFailure  *TraceAuthorFailure `json:"authorFailure,omitempty,omitzero"`
 	PrecedingInput *TraceInput         `json:"precedingInput,omitempty,omitzero"`
 }
+type FailureReplayConfig struct {
+	Enabled       bool  `json:"enabled,omitempty,omitzero"`
+	WindowSeconds int64 `json:"windowSeconds,omitempty,omitzero"`
+}
 type FailureTriage struct {
 	Summary    string                `json:"summary"`
 	FailedStep int64                 `json:"failedStep"`
@@ -2397,19 +2401,20 @@ type RunImpact struct {
 	Project   string       `json:"project,omitempty,omitzero"`
 }
 type RunPlan struct {
-	Kind        string               `json:"kind"`
-	Order       string               `json:"order,omitempty,omitzero"`
-	Seed        *int64               `json:"seed,omitempty,omitzero"`
-	Repeat      int64                `json:"repeat,omitempty,omitzero"`
-	RerunOf     string               `json:"rerunOf,omitempty,omitzero"`
-	Cases       []RunCase            `json:"cases"`
-	Devices     []string             `json:"devices"`
-	Cells       []RunCellRef         `json:"cells,omitempty,omitzero"`
-	App         RunApp               `json:"app,omitempty,omitzero"`
-	Environment map[string]any       `json:"environment,omitempty,omitzero"`
-	Scene       map[string]any       `json:"scene,omitempty,omitzero"`
-	Commits     map[string]RunCommit `json:"commits,omitempty,omitzero"`
-	Snapshot    RunSnapshot          `json:"snapshot,omitempty,omitzero"`
+	Kind          string               `json:"kind"`
+	Order         string               `json:"order,omitempty,omitzero"`
+	Seed          *int64               `json:"seed,omitempty,omitzero"`
+	Repeat        int64                `json:"repeat,omitempty,omitzero"`
+	RerunOf       string               `json:"rerunOf,omitempty,omitzero"`
+	Cases         []RunCase            `json:"cases"`
+	Devices       []string             `json:"devices"`
+	Cells         []RunCellRef         `json:"cells,omitempty,omitzero"`
+	App           RunApp               `json:"app,omitempty,omitzero"`
+	Environment   map[string]any       `json:"environment,omitempty,omitzero"`
+	Scene         map[string]any       `json:"scene,omitempty,omitzero"`
+	Commits       map[string]RunCommit `json:"commits,omitempty,omitzero"`
+	Snapshot      RunSnapshot          `json:"snapshot,omitempty,omitzero"`
+	FailureReplay FailureReplayConfig  `json:"failureReplay,omitempty,omitzero"`
 }
 type RunPreflight struct {
 	Cells  int64               `json:"cells"`
@@ -2771,6 +2776,7 @@ type WebSelectorStep = device.WebSelectorStep
 type WebTarget = device.WebTarget
 type WirelessCandidate = device.WirelessCandidate
 type Workspace struct {
+	FailureReplay               FailureReplayConfig         `json:"failureReplay,omitempty,omitzero"`
 	AutomationScopes            []AutomationScope           `json:"automationScopes,omitempty,omitzero"`
 	Applications                []Application               `json:"applications,omitempty,omitzero"`
 	AppID                       string                      `json:"appId,omitempty,omitzero"`

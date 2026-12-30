@@ -92,7 +92,7 @@ export function RunLauncher({
   onClose,
   onStarted,
 }: RunLauncherProps) {
-  const { devices, online, navigate, workspace } = useStudio();
+  const { devices, online, navigate, workspace, workspaces } = useStudio();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -105,6 +105,8 @@ export function RunLauncher({
   const [order, setOrder] = useState<"sequential" | "random">("sequential");
   const [seed, setSeed] = useState("");
   const [scene, setScene] = useState("");
+  const [replayMode, setReplayMode] = useState<"inherit" | "on" | "off">("inherit");
+  const [replayWindow, setReplayWindow] = useState("12");
   const [referenceChoice, setReferenceChoice] = useState<{ workspace: string; deviceId: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const [preflight, setPreflight] = useState<RunPreflight | null>(null);
@@ -250,11 +252,20 @@ export function RunLauncher({
   const seedText = seed.trim();
   const seedValue = /^\d+$/.test(seedText) ? Number.parseInt(seedText, 10) : undefined;
   const seedInvalid = order === "random" && seedText !== "" && (!Number.isSafeInteger(seedValue) || (seedValue ?? -1) < 0);
+  const replayWindowValue = Number.parseInt(replayWindow.trim(), 10);
+  const replayWindowInvalid = replayMode === "on"
+    && (!Number.isSafeInteger(replayWindowValue) || replayWindowValue < 3 || replayWindowValue > 60);
+  const selectedWorkspaceInfo = workspaces.find(item => item.workspaceId === (selectedWorkspaceId || workspace));
+  const workspaceReplayDefault = selectedWorkspaceInfo?.failureReplay?.enabled
+    ? `已开启 · ${selectedWorkspaceInfo.failureReplay.windowSeconds ?? 12}s`
+    : "已关闭";
   const unavailable = !online
     ? "引擎未连接"
     : seedInvalid
       ? "随机种子要是非负整数"
-      : !selectedCaseItems.length
+      : replayWindowInvalid
+        ? "失败回溯窗口需在 3–60 秒之间"
+        : !selectedCaseItems.length
         ? "先选用例"
         : !sameRunScope
           ? "所选用例无法确定所属应用，请刷新后重试"
@@ -279,7 +290,7 @@ export function RunLauncher({
     setChecking(false);
     setPreflight(null);
     setPreflightError("");
-  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat, scene, authoringDeviceId]);
+  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat, scene, authoringDeviceId, replayMode, replayWindow]);
 
   function pruneDevicesForCases(items: CaseSummary[]) {
     if (!items.length) return;
@@ -356,12 +367,18 @@ export function RunLauncher({
 
   function runParams() {
     const count = Number.parseInt(repeat, 10);
+    const failureReplay = replayMode === "inherit"
+      ? undefined
+      : replayMode === "on"
+        ? { enabled: true, windowSeconds: replayWindowValue }
+        : { enabled: false };
     return {
       cases: selectedCaseItems.map(caseRunSelector),
       ...(scene.trim() ? { scene: scene.trim() } : {}),
       deviceIds: selectedDeviceItems.map(device => device.deviceId),
       ...(Number.isSafeInteger(count) && count > 1 ? { repeat: count } : {}),
       ...(authoringDeviceId ? { referenceDeviceId: authoringDeviceId } : {}),
+      ...(failureReplay ? { failureReplay } : {}),
     };
   }
 
@@ -640,6 +657,28 @@ export function RunLauncher({
                 ))}
               </Select>
             </Field>
+            <Field label="失败视频回溯（实验性）" hint="仅对支持 H.264 画面流的设备生效，JPEG 设备不处理。">
+              <Select
+                aria-label="失败视频回溯"
+                value={replayMode}
+                onChange={event => setReplayMode(event.target.value as "inherit" | "on" | "off")}
+              >
+                <option value="inherit">跟随工作区默认（{workspaceReplayDefault}）</option>
+                <option value="on">本次开启</option>
+                <option value="off">本次关闭</option>
+              </Select>
+            </Field>
+            {replayMode === "on" && (
+              <Field label="回溯窗口（秒）" hint="默认 12 秒，范围 3–60 秒。">
+                <Input
+                  type="number"
+                  min={3}
+                  max={60}
+                  value={replayWindow}
+                  onChange={event => setReplayWindow(event.target.value)}
+                />
+              </Field>
+            )}
           </div>
         </details>
 

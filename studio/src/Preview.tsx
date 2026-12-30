@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type PointerEvent } from "react";
 import { Monitor, RotateCw } from "lucide-react";
 import { canvasPoint } from "./geometry";
 import { openDeviceScreen } from "./features/device/contracts";
+import { canvasToPngBlob } from "./screenshot-actions";
 import { Skeleton, StatusDot, type StatusTone } from "./ui";
 import "./styles/inspector.css";
 
@@ -131,12 +132,14 @@ export function Preview({
   onStatus,
   onGeometry,
   onAction,
+  captureRef,
 }: {
   workspace: string;
   deviceId: string;
   onStatus?: (status: string, tone: StatusTone) => void;
   onGeometry: (size: PreviewSize | undefined) => void;
   onAction?: (action: Record<string, unknown>) => void;
+  captureRef?: MutableRefObject<(() => Promise<Blob | null>) | undefined>;
 }) {
   const [status, setStatus] = useState("正在连接画面...");
   const [resolution, setResolution] = useState("");
@@ -152,6 +155,18 @@ export function Preview({
   useEffect(() => {
     onStatus?.(status, tone);
   }, [status, tone, onStatus]);
+
+  useEffect(() => {
+    if (!captureRef) return;
+    captureRef.current = async () => {
+      const canvas = canvasRef.current;
+      if (!canvas || !canvas.width || !canvas.height) return null;
+      return await canvasToPngBlob(canvas);
+    };
+    return () => {
+      captureRef.current = undefined;
+    };
+  }, [captureRef]);
 
   const input = useRef<InputSize | undefined>(undefined);
   const gesture = useRef<{

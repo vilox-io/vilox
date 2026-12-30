@@ -12,7 +12,9 @@ import {
   ArrowLeft,
   Bot,
   Cable,
+  Camera,
   CirclePlay,
+  Copy,
   CornerDownLeft,
   Ellipsis,
   FolderOpen,
@@ -70,6 +72,12 @@ import { captureCALabel, connectionLabel, deviceKindLabel, deviceStatus, platfor
 import { captureCA } from "./mock/rpc";
 import { WirelessConnection } from "./WirelessConnection";
 import { Preview, type PreviewSize } from "../Preview";
+import {
+  copyImageBlobToClipboard,
+  downloadBlob,
+  imageSrcToPngBlob,
+  screenshotFilename,
+} from "../screenshot-actions";
 import {
   Badge,
   Banner,
@@ -278,7 +286,9 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const [frameRevision, setFrameRevision] = useState(0);
   const [frameBusy, setFrameBusy] = useState(false);
   const [frameError, setFrameError] = useState("");
+  const [captureBusy, setCaptureBusy] = useState(false);
   const [preview, setPreview] = useState<PreviewSize>();
+  const previewCaptureRef = useRef<(() => Promise<Blob | null>) | undefined>(undefined);
   const [inspection, setInspection] = useState<InspectionSnapshot>();
   const [inspectionBusy, setInspectionBusy] = useState(false);
   const [inspectionError, setInspectionError] = useState("");
@@ -697,6 +707,43 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     setInspectMode(true);
     setPanel("inspect");
     setSidePanelOpen(true);
+  }
+
+  async function captureCurrentFrame(): Promise<Blob> {
+    if (inspecting && inspection?.image) {
+      return await imageSrcToPngBlob(inspection.image);
+    }
+    const blob = await previewCaptureRef.current?.();
+    if (!blob) throw new Error("当前没有可截取的画面。");
+    return blob;
+  }
+
+  async function saveScreenshot() {
+    if (!selected || captureBusy) return;
+    setCaptureBusy(true);
+    try {
+      const blob = await captureCurrentFrame();
+      downloadBlob(blob, screenshotFilename(deviceLabel(selected)));
+      toast("截图已保存", "ok");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "截图保存失败。", "err");
+    } finally {
+      setCaptureBusy(false);
+    }
+  }
+
+  async function copyScreenshot() {
+    if (!selected || captureBusy) return;
+    setCaptureBusy(true);
+    try {
+      const blob = await captureCurrentFrame();
+      await copyImageBlobToClipboard(blob);
+      toast("已复制截图到剪贴板", "ok");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : "复制截图失败。", "err");
+    } finally {
+      setCaptureBusy(false);
+    }
   }
 
   async function submitText(event: FormEvent) {
@@ -1181,6 +1228,28 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                 </Button>
                 <Button
                   size="sm"
+                  variant="ghost"
+                  icon={<Camera size={15} strokeWidth={1.75} />}
+                  disabled={!selected || captureBusy || (inspecting ? !inspection?.image : !(preview?.width && preview?.height))}
+                  disabledReason={!selected ? "先选择设备" : (inspecting ? !inspection?.image : !(preview?.width && preview?.height)) ? "等待画面就绪" : undefined}
+                  title="保存当前画面为 PNG 截图"
+                  onClick={() => void saveScreenshot()}
+                >
+                  截图
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Copy size={15} strokeWidth={1.75} />}
+                  disabled={!selected || captureBusy || (inspecting ? !inspection?.image : !(preview?.width && preview?.height))}
+                  disabledReason={!selected ? "先选择设备" : (inspecting ? !inspection?.image : !(preview?.width && preview?.height)) ? "等待画面就绪" : undefined}
+                  title="复制当前画面到剪贴板"
+                  onClick={() => void copyScreenshot()}
+                >
+                  复制
+                </Button>
+                <Button
+                  size="sm"
                   variant={inspecting ? "secondary" : "ghost"}
                   icon={<ScanSearch size={15} strokeWidth={1.75} />}
                   aria-pressed={inspecting}
@@ -1320,6 +1389,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                         deviceId={selected.deviceId}
                         onGeometry={setPreview}
                         onAction={canAct && !inspecting ? act : undefined}
+                        captureRef={previewCaptureRef}
                       />
                     )}
                     {frameBusy && <span className="device-frame-busy">正在操作...</span>}
