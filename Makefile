@@ -19,9 +19,7 @@ engine:
 	cd engine && if [ "$$(go env GOOS)" = darwin ]; then \
         go build -trimpath -o ../dist/vilox-ios-webinspector ./cmd/vilox-ios-webinspector && \
         device=$$(go list -m -f '{{.Dir}}' github.com/vilox-io/vilox-device) && \
-        if [ -f "$$device/cmd/vilox-ios-preview/main.go" ]; then \
-            go build -trimpath -ldflags "-extldflags '\"-Wl,-sectcreate,__TEXT,__info_plist,$$device/cmd/vilox-ios-preview/Info.plist\"'" -o ../dist/vilox-ios-preview github.com/vilox-io/vilox-device/cmd/vilox-ios-preview; \
-        fi; \
+        go build -trimpath -ldflags "-extldflags '\"-Wl,-sectcreate,__TEXT,__info_plist,$$device/cmd/vilox-ios-preview/Info.plist\"'" -o ../dist/vilox-ios-preview github.com/vilox-io/vilox-device/cmd/vilox-ios-preview; \
     fi
 worker:
 	cd worker && npm ci && npm run build

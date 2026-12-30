@@ -35,7 +35,7 @@ REQUIRED = ('bin/vilox-engine', 'bin/vilox', 'node/bin/node', 'worker/dist/runne
             'native/vilox-device.apk',
             'web/index.html', 'native/scrcpy-server', 'compliance/NOTICE.txt', 'compliance/sbom.json')
 if sys.platform == 'darwin':
-    REQUIRED += ('bin/vilox-ios-webinspector', 'native/ios-simulator/vilox-simulator.xctestrun',
+    REQUIRED += ('bin/vilox-ios-webinspector', 'bin/vilox-ios-preview', 'native/ios-simulator/vilox-simulator.xctestrun',
                  'native/harmony/entry-default-unsigned.hap', 'native/harmony/entry-ohosTest-unsigned.hap')
 
 
@@ -148,7 +148,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     source, _ = device
     harmony_template = integrate(work, host, runtime, without_ios_physical, device)
     (runtime / 'bin').mkdir(parents=True)
-    for name, package in runtime_commands(source).items():
+    for name, package in runtime_commands().items():
         command = ['go', 'build', '-trimpath']
         if name == 'vilox':
             command += ['-ldflags', '-X main.buildVersion=' + version]

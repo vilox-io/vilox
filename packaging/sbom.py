@@ -33,9 +33,9 @@ def read_json(path):
     return decode_json(path.read_bytes())
 
 
-def go_modules(host, source):
+def go_modules(host):
     raw = subprocess.check_output(
-        ['go', 'list', '-deps', '-json', *runtime_commands(source).values()],
+        ['go', 'list', '-deps', '-json', *runtime_commands().values()],
         cwd=host, env=dict(os.environ, GOWORK='off'), text=True)
     decoder, offset, modules = json.JSONDecoder(), 0, {}
     while offset < len(raw):
@@ -94,7 +94,7 @@ def go_components(output, root, source):
         license_file = goroot.parent / 'LICENSE'
     yield observe(output, 'Go standard library and runtime', go['GOVERSION'], 'compiler-runtime',
                   [license_file], 'BSD-3-Clause')
-    for name, module in sorted(go_modules(host, source).items()):
+    for name, module in sorted(go_modules(host).items()):
         folder = Path(module['Dir'])
         if name == SDK:
             owned = local_go_module(module, host, root, CACHE)

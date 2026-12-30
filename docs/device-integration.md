@@ -33,8 +33,8 @@ Installing a newer standalone MCP moves its executable link. Vilox adopts the te
 
 Device owns both the iOS capture provider and its isolated helper under
 `cmd/vilox-ios-preview`. Build both from the same Device revision. The
-packager includes the helper on macOS when the selected module supplies it,
+macOS packager builds the helper from the pinned Device module,
 embeds its camera permission description, and verifies its module identity
 during release signing. Engine uses the provider's video capability to select
-H.264. Device 0.1.5 and simulators use the screenshot stream. To exercise
+H.264 for eligible USB devices. Simulators use the screenshot stream. To exercise
 unreleased Device changes locally use the Go workspace described above.

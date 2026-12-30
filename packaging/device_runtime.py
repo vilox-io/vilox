@@ -22,13 +22,12 @@ MODULE = 'github.com/vilox-io/vilox-device'
 SDK = 'github.com/vilox-io/vilox'
 
 
-def runtime_commands(source):
+def runtime_commands():
     """Use the same command graph for build, software inventory and signing."""
     commands = {name: './cmd/' + name for name in ('vilox-engine', 'vilox')}
     if sys.platform == 'darwin':
         commands['vilox-ios-webinspector'] = './cmd/vilox-ios-webinspector'
-        if (source / 'cmd/vilox-ios-preview/main.go').is_file():
-            commands['vilox-ios-preview'] = MODULE + '/cmd/vilox-ios-preview'
+        commands['vilox-ios-preview'] = MODULE + '/cmd/vilox-ios-preview'
     return commands
 
 
@@ -165,19 +164,20 @@ def verify_release_inputs(runtime, report):
     source, info = select_device(release=True)
     listed = {(entry['name'], entry['version'], entry.get('moduleSum'))
               for entry in report['components'] if entry['kind'] == 'go-module'}
-    for name, package in runtime_commands(source).items():
+    for name, package in runtime_commands().items():
         binary = runtime / 'bin' / name
         build = json.loads(subprocess.check_output(['go', 'version', '-m', '-json', binary]))
+        dependencies = build.get('Deps', [])
         if package.startswith(MODULE + '/'):
             if build['Path'] != package:
                 raise SystemExit('Unexpected Device command: ' + name)
             device = build['Main']
         else:
-            device = next((dep for dep in build['Deps'] if dep['Path'] == MODULE), None)
-        if (not device or device.get('Replace') or device['Version'] != info['Version']
+            device = next((dep for dep in dependencies if dep['Path'] == MODULE), None)
+        if (not device or device['Path'] != MODULE or device.get('Replace') or device['Version'] != info['Version']
                 or not info.get('Sum') or device['Sum'] != info['Sum']):
             raise SystemExit('Compiled Device dependency differs from engine/go.mod: ' + name)
-        for dep in build['Deps']:
+        for dep in dependencies:
             if dep['Path'] == SDK:
                 if (dep.get('Replace') or {}).get('Path') != '..':
                     raise SystemExit('Compiled SDK must come from the product root')
