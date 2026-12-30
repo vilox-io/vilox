@@ -696,7 +696,7 @@ export default function CapturePage({
   }
 
   function askVilox(flow: CaptureFlowSummary) {
-    if (!workspace || !flow.flowId) return;
+    if (workspaceInfo?.agentDisabled || !workspace || !flow.flowId) return;
     const payload = askViloxPayload(
       workspace,
       flow,
@@ -1159,14 +1159,16 @@ export default function CapturePage({
                         查看来源运行
                       </button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      icon={<MessageCircleQuestion size={16} strokeWidth={1.75} />}
-                      onClick={() => askVilox(selectedFlow)}
-                    >
-                      问 Vilox
-                    </Button>
+                    {!workspaceInfo?.agentDisabled && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        icon={<MessageCircleQuestion size={16} strokeWidth={1.75} />}
+                        onClick={() => askVilox(selectedFlow)}
+                      >
+                        问 Vilox
+                      </Button>
+                    )}
                     <PluginActions
                       placement="network.flow"
                       context={{

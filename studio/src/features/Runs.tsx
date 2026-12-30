@@ -1182,7 +1182,8 @@ function RunDetail({
   onOpenDevice: (deviceId: string) => void;
   open?: boolean;
 }) {
-  const { online, navigate } = useStudio();
+  const { online, navigate, workspaces } = useStudio();
+  const agentDisabled = workspaces.find(item => item.workspaceId === workspace)?.agentDisabled;
   const [tab, setTab] = useState<DetailTab>("steps");
   const [bindingsOpen, setBindingsOpen] = useState(false);
   const [selectedStepIndex, setSelectedStepIndex] = useState(-1);
@@ -1253,7 +1254,7 @@ function RunDetail({
     setTab("flows");
   }
   function askVilox() {
-    if (!selectedStep) return;
+    if (agentDisabled || !selectedStep) return;
     const payload = {
       text: askViloxPrompt(workspace, appName, run.runId, cell, selectedStep),
       returnHash: routeHash("runs", {
@@ -1310,16 +1311,18 @@ function RunDetail({
               >
                 导出此格
               </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={<MessageCircleQuestion size={16} strokeWidth={1.75} />}
-                disabled={!selectedStep}
-                disabledReason={!selectedStep ? "先选择一个步骤" : undefined}
-                onClick={askVilox}
-              >
-                问 Vilox
-              </Button>
+              {!agentDisabled && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<MessageCircleQuestion size={16} strokeWidth={1.75} />}
+                  disabled={!selectedStep}
+                  disabledReason={!selectedStep ? "先选择一个步骤" : undefined}
+                  onClick={askVilox}
+                >
+                  问 Vilox
+                </Button>
+              )}
               <PluginActions
                 placement={pluginPlacement}
                 context={{
