@@ -144,7 +144,7 @@ const match = await ctx.ui.locateImage(template, { screenshot: image });
 
 `frame` 包含 `observationId`、`evidenceId`、`width` 和 `height`。复制后的 Buffer、编辑过的字节、控件裁图和原生尺寸不符的图像会收到 `SCREENSHOT_FRAME_REQUIRED`。使用原始 Buffer 保留帧关联。
 
-识别结果包含文字、置信度和原始截图坐标。直接读取一次结果，可在本地执行多条查询。定位器每次操作都会重新识别，传入原始截图时复用该帧。点击要求唯一、高于或等于置信度阈值的目标及有效的观察 ID。默认阈值为 0.8。
+识别结果包含文字、置信度和原始截图坐标。直接读取一次结果，可在本地执行多条查询。默认每次操作重新截图。显式传入同一张完整的设备截图时，同一用例尝试中连续查询相同区域和相同 `matchRange` 设置会共享一次识别。只保留最近一组结果，调用方修改返回值不会影响后续查询。点击始终携带原始观察 ID，由执行器检查该帧是否仍可操作。点击要求唯一、高于或等于置信度阈值的目标及有效的观察 ID。默认阈值为 0.8。
 
 ```ts
 const screenshot = await ctx.ui.screenshot();

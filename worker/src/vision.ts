@@ -72,16 +72,41 @@ export async function locate(ctx: TestContext, template: Uint8Array, options: Im
     evidenceId: frame.evidenceId, observationId: frame.observationId };
 }
 
+// A test context belongs to one frozen attempt. Keep only its last explicit
+// device frame, and share the pending request across simultaneous queries.
+type Frame = Awaited<ReturnType<typeof capture>>;
+const lastRecognition = new WeakMap<TestContext, { key: string; result: Promise<OCRResult> }>();
+
 export async function recognize(ctx: TestContext, options: OCROptions = {}): Promise<OCRResult> {
-  const frame = await capture(ctx, options.screenshot);
+  const { screenshot, matchRange = false } = options;
+  const region = options.region && { ...options.region };
+  const frame = await capture(ctx, screenshot);
+  if (!screenshot || !frame.observationId || !frame.evidenceId) return inferText(frame, matchRange, region);
+
+  const key = JSON.stringify([frame.observationId, frame.evidenceId, matchRange,
+    region && [region.x, region.y, region.width, region.height]]);
+  let entry = lastRecognition.get(ctx);
+  if (entry?.key !== key) {
+    entry = { key, result: inferText(frame, matchRange, region) };
+    lastRecognition.set(ctx, entry);
+  }
+  try {
+    return structuredClone(await entry.result);
+  } catch (error) {
+    if (lastRecognition.get(ctx) === entry) lastRecognition.delete(ctx);
+    throw error;
+  }
+}
+
+async function inferText(frame: Frame, matchRange: boolean, region?: TemplateRegion): Promise<OCRResult> {
   const { items } = await op<{ items: OCRItem[] }>("capability.call", {
-    id: "vision.ocr", version: 1, matchRange: options.matchRange ?? false,
-    input: { ...frame.input, ...(options.region && { region: options.region }) },
+    id: "vision.ocr", version: 1, matchRange,
+    input: { ...frame.input, ...(region && { region }) },
   });
   if (!Array.isArray(items)) throw new Error("OCR_RESULT_INVALID");
   for (const item of items) {
     if (typeof item.text !== "string" || !item.text || !Number.isFinite(item.confidence)
-        || item.confidence < 0 || item.confidence > 1 || !inside(item.bounds, frame.size, options.region)) {
+        || item.confidence < 0 || item.confidence > 1 || !inside(item.bounds, frame.size, region)) {
       throw new Error("OCR_RESULT_INVALID");
     }
     if (item.words) {
