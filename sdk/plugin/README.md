@@ -297,3 +297,20 @@ digests. The self-check reads an empty object and returns `{"ok":true}`
 before activation. Catalog archives use an exact SHA-256 and an optional
 HTTPS URL. Prestage offline ZIPs under `plugins/.artifacts/<sha256>.zip`
 in the Engine state directory. The same content is reusable across workspaces.
+
+### Model identity and distribution
+
+Use `--models <dir>` to include weights and configuration in the ZIP, or
+add `--split-models` to emit a model ZIP reusable across host builds.
+`--model-url <https-url>` enables separate distribution. For offline
+installation, stage the model archive at the same content-addressed cache
+location as host archives using its ZIP SHA-256. The Engine expands it into
+the pending version's `models/` directory before self-check. A new model
+requires a new plugin version. Installed versions retain their own files.
+
+For `modelDigest`, sort the full `models/...` paths in UTF-8 byte order.
+For each path, append the path and its lowercase hex SHA-256 as UTF-8
+strings, each prefixed by its byte count as an unsigned big-endian 64-bit
+integer. Hash the resulting stream with SHA-256. Both packaging modes use
+the same identity. Extra files, absent weights, mismatched contents or
+changes to the staged package during self-check abort installation.

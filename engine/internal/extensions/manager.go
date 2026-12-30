@@ -224,15 +224,15 @@ func (m Manager) install(ctx context.Context, source string, reserved []string, 
 	if len(p.Artifacts) > 0 {
 		return Installed{}, errors.New("PLUGIN_ARTIFACT_NOT_PREPARED")
 	}
-	if p.Isolation != nil {
-		if err = m.checkIsolation(ctx, Installed{Manifest: p, Directory: temp}); err != nil {
-			return Installed{}, err
-		}
-	}
 	if err = ctx.Err(); err != nil {
 		return Installed{}, err
 	}
-	packageDigest, err := packageHash(temp)
+	var packageDigest string
+	if p.Isolation != nil {
+		packageDigest, err = m.checkIsolation(ctx, Installed{Manifest: p, Directory: temp})
+	} else {
+		packageDigest, err = packageHash(temp)
+	}
 	if err != nil {
 		return Installed{}, err
 	}

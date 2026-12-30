@@ -18354,6 +18354,11 @@
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
      }
+    },
+    "modelArchive": {
+     "$ref": "#/$defs/PluginArtifact",
+     "x-preserve-presence": true,
+     "description": "Optional host-independent ZIP extracted into models/ during staging."
     }
    },
    "required": [
