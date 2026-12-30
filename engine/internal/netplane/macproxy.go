@@ -324,14 +324,21 @@ func RestoreMacSystemProxy(ctx context.Context, stateDir string) error {
 	return err
 }
 
-func (snapshot *macProxySnapshot) restoreSlot(ctx context.Context, kind string, original macProxySetting) (uncertain bool, err error) {
+func (snapshot *macProxySnapshot) restoreSlot(ctx context.Context, kind string, original macProxySetting, owned bool) (uncertain bool, err error) {
 	pending := slices.Contains(snapshot.Uncertain, kind)
 	current, err := readMacProxySetting(ctx, snapshot.Service, kind)
 	if err != nil {
 		return pending, err
 	}
+	// networksetup enables the endpoint while restoring it. If disabling
+	// failed, only the owner of that partial restore can finish the state
+	// change. Do not rewrite an endpoint or adopt another host's snapshot.
 	if pending && !original.Enabled && current.Enabled && current.Server == original.Server && current.Port == original.Port {
-		return true, nil
+		if !owned {
+			return true, nil
+		}
+		_, err := runMacCommand(ctx, "/usr/sbin/networksetup", "-set"+kind+"state", snapshot.Service, "off")
+		return err != nil, err
 	}
 	if !current.Enabled || current.Server != "127.0.0.1" || current.Port != snapshot.Port {
 		return false, nil
@@ -350,6 +357,7 @@ func restoreMacSystemProxy(ctx context.Context, stateDir string) (released bool,
 	macProxyOwned.Lock()
 	snapshot := macProxyOwned.snapshot
 	macProxyOwned.Unlock()
+	owned := snapshot != nil
 	if snapshot == nil {
 		raw, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -376,7 +384,7 @@ func restoreMacSystemProxy(ctx context.Context, stateDir string) (released bool,
 		{"securewebproxy", snapshot.Secure},
 		{"socksfirewallproxy", snapshot.Socks},
 	} {
-		pending, slotErr := snapshot.restoreSlot(ctx, slot.kind, slot.original)
+		pending, slotErr := snapshot.restoreSlot(ctx, slot.kind, slot.original, owned)
 		if pending {
 			uncertain = append(uncertain, slot.kind)
 		}

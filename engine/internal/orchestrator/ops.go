@@ -553,7 +553,7 @@ func (o *Orchestrator) inputOperation(ctx context.Context, c *cellRun, operation
 		case "tap", "longPress", "doubleTap", "pinch":
 			command.TargetGuard = contracts.NativeTargetGuard{Kind: "snapshot"}
 		case "type":
-			command.TargetGuard = contracts.NativeTargetGuard{Kind: "selector", Fields: []string{}}
+			command.TargetGuard = contracts.NativeTargetGuard{Kind: "selector", Fields: []string{"id", "class", "package"}}
 		}
 	}
 	return c.executeCommand(stepCtx, command, target)
