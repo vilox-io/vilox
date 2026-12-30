@@ -29,25 +29,36 @@ export function RunBindingsDrawer({
     <Drawer open={open} onClose={onClose} title="当时使用的协议与资源" width={560}>
       <div className="market-run-bindings">
         <p className="market-run-bindings-lead">
-          运行 <code>{runId}</code> 使用的插件、资源与用例修订快照。
+          运行 <code>{runId}</code> 使用的插件、能力提供者、资源与用例修订快照。
         </p>
         {bindings ? (
           <>
             <section>
-              <h3><Boxes size={16} strokeWidth={1.75} />插件</h3>
-              {!bindings.plugins.length && !bindings.providers?.length && <p className="market-muted">这次运行没有记录插件绑定。</p>}
+              <h3><Boxes size={16} strokeWidth={1.75} />插件与提供者</h3>
+              {!bindings.plugins.length && !bindings.providers?.length && <p className="market-muted">这次运行没有记录插件或提供者绑定。</p>}
               <ul className="market-binding-list">
-                {bindings.providers?.map(provider => (
-                  <li key={provider.id}>
-                    <span>
-                      <strong>{provider.id} v{provider.version} · {provider.pluginId ?? "未选择"}</strong>
-                      <small>{provider.problem ?? [provider.action, provider.entry?.version].join(" · ")}</small>
-                      {provider.modelDigest && <small title={provider.modelDigest}>模型 {displayRevision(provider.modelDigest)}</small>}
-                      {provider.parameters && <small>{JSON.stringify(provider.parameters)}</small>}
-                    </span>
-                    {provider.entry?.packageDigest && <code title={provider.entry.packageDigest}>{displayRevision(provider.entry.packageDigest)}</code>}
-                  </li>
-                ))}
+                {bindings.providers?.map(provider => {
+                  const details = [
+                    provider.action && `动作 ${provider.action}`,
+                    provider.entry?.version && `插件版本 ${provider.entry.version}`,
+                  ].filter(Boolean).join(" · ");
+                  const revision = provider.entry?.packageDigest ?? provider.entry?.revision;
+                  return (
+                    <li key={provider.id}>
+                      <span>
+                        <strong>
+                          {provider.id} v{provider.version} · {provider.pluginId ?? "未选择"}
+                          {provider.matchRange ? " · 词框" : ""}
+                        </strong>
+                        {details && <small>{details}</small>}
+                        {provider.problem && <small>{provider.problem}</small>}
+                        {provider.modelDigest && <small title={provider.modelDigest}>模型 {displayRevision(provider.modelDigest)}</small>}
+                        {provider.parameters && <small>参数 {JSON.stringify(provider.parameters)}</small>}
+                      </span>
+                      {revision && <code title={revision}>{displayRevision(revision)}</code>}
+                    </li>
+                  );
+                })}
                 {bindings.plugins.map(plugin => (
                   <li key={plugin.sourceId + plugin.entryId}>
                     <span>

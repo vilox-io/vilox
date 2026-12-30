@@ -16,6 +16,7 @@ import { RunManagement } from "../RunManagement";
 import { ApplicationDialog, type ApplicationDialogMode } from "./ApplicationDialog";
 import { WorkspaceApplicationSummary } from "./ApplicationSummary";
 import { ApplicationTransfer } from "./ApplicationTransfer";
+import { WorkspaceAgent } from "./WorkspaceAgent";
 import { WorkspaceCaptureHosts } from "./WorkspaceCaptureHosts";
 import { WorkspaceFailureReplay } from "./WorkspaceFailureReplay";
 import { WorkspaceApplicationList } from "./WorkspaceApplicationList";
@@ -566,6 +567,11 @@ export function WorkspaceManagementPanel() {
 
       {workspaceInfo && (
         <Fragment key={workspaceInfo.workspaceId}>
+          <WorkspaceAgent
+            workspace={workspaceInfo}
+            online={online}
+            refreshWorkspaces={refreshWorkspaces}
+          />
           <WorkspaceApplicationList
             workspace={workspaceInfo}
             online={online}

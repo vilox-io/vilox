@@ -1001,6 +1001,7 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string, inc
 		if err != nil {
 			return nil, err
 		}
+		deviceComparisonSegments(deviceStats, comparisons, record.Repeat)
 		details["comparisons"] = comparisons
 	}
 	if fromDisk && !rundir.Terminal(record.Status) {

@@ -325,7 +325,7 @@ function deviceDisplayLabel(device: { deviceId?: string; name?: string; platform
 
 export function useHomeSessions(): HomeSessionsController {
   const studio = useStudio();
-  const { online, workspace, devices, subscribeEngineEvents } = studio;
+  const { online, workspace, devices, subscribeEngineEvents, agentDisabled } = studio;
   const [state, setState] = useState(() => createSessionState(studio));
   const {
     adapter,
@@ -640,6 +640,7 @@ export function useHomeSessions(): HomeSessionsController {
   }
 
   async function renameSession(id: string, rawTitle: string, workspaceId?: string) {
+    if (agentDisabled) return false;
     const title = rawTitle.trim();
     if (!title) {
       update({ sessionError: "会话名称不能为空" });
@@ -677,6 +678,7 @@ export function useHomeSessions(): HomeSessionsController {
   }
 
   async function archiveSession(id: string, archived: boolean, workspaceId?: string) {
+    if (agentDisabled) return false;
     const owner = resolveSessionOwner(id, workspaceId);
     if (!owner) {
       update({ sessionError: "无法确定会话所属应用，请从列表重新选择" });
@@ -799,6 +801,7 @@ export function useHomeSessions(): HomeSessionsController {
     }),
     refreshList,
     startNew: () => {
+      if (agentDisabled) return;
       forgetRememberedSession(workspace);
       updateWith(previous => {
         const patch: Partial<GlobalSessionState> = {

@@ -37,6 +37,7 @@ export interface StudioController {
   workspaces: WorkspaceView[];
   workspace: string;
   workspaceInfo?: WorkspaceView;
+  agentDisabled: boolean;
   chooseWorkspace: (workspaceId: string) => void;
   createWorkspace: (input: { name?: string; root?: string }) => Promise<WorkspaceView | undefined>;
   installLab: (platforms: Platform[], workspaceId?: string) => Promise<LabInstallResult | undefined>;
@@ -62,6 +63,8 @@ export interface StudioController {
 export const StudioContext = createContext<StudioController | null>(null);
 
 const WORKSPACE_PREFERENCE_KEY = "vilox.workspace";
+// Pages that read the workspace run list: Home, Cases, and AskVilox's run deep link.
+const RUN_DATA_PAGES: ReadonlySet<Page> = new Set(["overview", "cases", "runs"]);
 
 function messageOf(reason: unknown) {
   if (reason instanceof StudioError) return reason.message;
@@ -184,6 +187,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         ?? workspaces[0])?.workspaceId
       || "";
   const workspaceInfo = workspaces.find(item => item.workspaceId === workspace);
+  // Workspace-scoped switch: absent means enabled (default on).
+  const agentDisabled = workspaceInfo?.agentDisabled === true;
+  const runsInScope = RUN_DATA_PAGES.has(page);
   useEffect(() => {
     if (!workspace) {
       if (online && !workspaces.length) {
@@ -226,6 +232,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   } | undefined>(undefined);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
   const eventCursor = useRef<string | undefined>(undefined);
+  const runsInScopeRef = useRef(runsInScope);
+  runsInScopeRef.current = runsInScope;
 
   const loadWorkspaces = useCallback(async () => {
     const request = ++workspaceRequest.current;
@@ -313,14 +321,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const promise = (async () => {
       try {
         const rows = await call("run.list", sourceWorkspace, {}) as RunSummary[];
-        if (request === runRequest.current) {
+        if (request === runRequest.current && sourceWorkspace === workspaceRef.current) {
           setAllRuns(rows.map(row => ({
             ...row, workspaceId: sourceWorkspace, appName: row.appName || "",
           })));
           return rows;
         }
       } catch (reason) {
-        if (request === runRequest.current) {
+        if (request === runRequest.current && sourceWorkspace === workspaceRef.current) {
           setError(messageOf(reason));
           return undefined;
         }
@@ -329,7 +337,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (latest
         && latest.request > request
         && latest.request === runRequest.current
-        && latest.workspace === sourceWorkspace) {
+        && latest.workspace === sourceWorkspace
+        && latest.workspace === workspaceRef.current) {
         return await latest.promise;
       }
       return undefined;
@@ -352,8 +361,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [online, loadDevices]);
 
   useEffect(() => {
+    if (!online || !runsInScope || !workspace) {
+      runRequest.current++;
+      setAllRuns(current => current.length ? [] : current);
+      return;
+    }
     void refreshRuns();
-  }, [refreshRuns, workspace, workspaces]);
+  }, [online, refreshRuns, runsInScope, workspace, workspaces]);
 
   useEffect(() => {
     if (!online) return;
@@ -369,7 +383,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (!event.workspaceId || event.workspaceId === workspaceRef.current) {
         for (const listener of eventListeners.current) listener(event);
         if (!kind || kind.includes("device") || kind.includes("app")) pending.device = true;
-        if (!kind || (kind.includes("run") && !runUpdatedCell(event))) pending.runWorkspace = workspaceRef.current;
+        if ((!kind || (kind.includes("run") && !runUpdatedCell(event))) && runsInScopeRef.current) {
+          pending.runWorkspace = workspaceRef.current;
+        }
       } else if (!workspaceChange) {
         return;
       }
@@ -387,7 +403,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         const reloadWorkspaces = pendingWorkspace;
         pendingWorkspace = false;
         if (device) void loadDevices();
-        if (runWorkspace && runWorkspace === workspaceRef.current) void refreshRuns();
+        if (runWorkspace && runWorkspace === workspaceRef.current && runsInScopeRef.current) {
+          void refreshRuns();
+        }
         if (reloadWorkspaces) void loadWorkspaces();
       }, 200);
     };
@@ -402,6 +420,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       await loadWorkspaces();
       if (disposed) return;
       void loadDevices();
+      if (runsInScopeRef.current) void refreshRuns();
       if (gap) {
         for (const listener of eventListeners.current) listener(gap);
       }
@@ -533,6 +552,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       workspaces,
       workspace,
       workspaceInfo,
+      agentDisabled,
       chooseWorkspace,
       createWorkspace,
       installLab,

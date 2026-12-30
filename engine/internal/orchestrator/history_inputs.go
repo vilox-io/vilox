@@ -187,3 +187,34 @@ func (h *traceHistory) compareAttempts(run *rundir.Run, cell rundir.CellResult, 
 	out.Stable = cell.Status == rundir.StatusPassed && !record.EvidenceIncomplete && !slices.ContainsFunc(record.CleanupErrors, func(e contracts.RunCleanupError) bool { return e.DeviceID == "" || e.DeviceID == cell.DeviceID })
 	return ""
 }
+
+// A wall-clock delta is meaningful only when the entire device batch used
+// the same timing basis and the same workload. Keep cell comparisons
+// visible even if a different cell prevents comparing the batch as a whole.
+func deviceComparisonSegments(stats []contracts.DeviceRunStats, comparisons []contracts.RunCellComparison, repeat int) {
+	byDevice := make(map[string][]string)
+	gaps := make(map[string]string)
+	for _, c := range comparisons {
+		if c.Reason != "" {
+			gaps[c.DeviceID] = c.Reason
+		}
+		if !c.Stable && gaps[c.DeviceID] == "" {
+			gaps[c.DeviceID] = "含未稳定通过的用例"
+		}
+		byDevice[c.DeviceID] = append(byDevice[c.DeviceID], c.CaseID+"\x00"+c.Segment)
+	}
+	for i := range stats {
+		d := &stats[i]
+		cells := byDevice[d.DeviceID]
+		switch {
+		case gaps[d.DeviceID] != "":
+			d.ComparisonReason = gaps[d.DeviceID]
+		case len(cells) == 0 || d.BatchDurationMs == 0 && d.DurationMs == 0:
+			d.ComparisonReason = "缺少计时数据"
+		default:
+			slices.Sort(cells)
+			raw, _ := json.Marshal([]any{max(repeat, 1), d.BatchDurationMs != 0, cells})
+			d.ComparisonSegment = digest.Hash(raw)
+		}
+	}
+}

@@ -1324,6 +1324,7 @@ function DemonstrationPicker({
 function ConfirmEntry({
   entry,
   disabled,
+  readOnly,
   demonstration,
   demonstrating,
   demoDisabledReason,
@@ -1334,6 +1335,7 @@ function ConfirmEntry({
 }: {
   entry: HomeConfirmEntry;
   disabled: boolean;
+  readOnly?: boolean;
   demonstration?: HomeDemonstration;
   demonstrating: boolean;
   demoDisabledReason?: string;
@@ -1397,6 +1399,8 @@ function ConfirmEntry({
               <LoaderCircle className="home-tool-spinner" size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>正在执行示范并读回界面…</span>
             </p>
+          ) : readOnly ? (
+            <p className="home-confirm-hint">当前工作区已关闭首页 Agent，仅可查看历史记录。</p>
           ) : activeDemonstration && (
             <DemonstrationPicker
               entryId={entry.id}
@@ -1407,7 +1411,7 @@ function ConfirmEntry({
                 onDemonstrate(entry.id, observationId, nodeRef, action)}
             />
           )}
-          {isQuestion && !hasReplyHint && !demonstrating && !localInputSubmitting && (
+          {isQuestion && !hasReplyHint && !readOnly && !demonstrating && !localInputSubmitting && (
             <p className="home-confirm-hint">
               <CornerDownLeft size={13} strokeWidth={1.75} aria-hidden="true" />
               <span>在下方输入框回复即可继续当前会话。</span>
@@ -1415,7 +1419,7 @@ function ConfirmEntry({
           )}
         </>
       )}
-      {!resolved && !isQuestion && !demonstrating && !localInputSubmitting && (
+      {!resolved && !isQuestion && !readOnly && !demonstrating && !localInputSubmitting && (
         <div className="home-confirm-actions">
           {entry.options.map(option => (
             <Button
@@ -1438,6 +1442,7 @@ function ConfirmEntry({
 export function ConversationEntry({
   entry,
   confirming,
+  readOnly,
   demonstration,
   demonstrating,
   demoDisabledReason,
@@ -1449,6 +1454,7 @@ export function ConversationEntry({
 }: {
   entry: HomeConversationEntry;
   confirming: boolean;
+  readOnly?: boolean;
   demonstration?: HomeDemonstration;
   demonstrating: boolean;
   demoDisabledReason?: string;
@@ -1474,6 +1480,7 @@ export function ConversationEntry({
     <ConfirmEntry
       entry={entry}
       disabled={confirming}
+      readOnly={readOnly}
       demonstration={demonstration}
       demonstrating={demonstrating}
       demoDisabledReason={demoDisabledReason}

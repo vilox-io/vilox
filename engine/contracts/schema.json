@@ -7611,6 +7611,14 @@
             "finishing"
           ],
           "description": "Current batch phase. Present only while the batch is active."
+        },
+        "comparisonSegment": {
+          "type": "string",
+          "description": "Opaque comparison key for completed batches with the same time basis, repetitions, test selection and verified effective inputs."
+        },
+        "comparisonReason": {
+          "type": "string",
+          "description": "Reason why the archived device timing cannot be used for comparison."
         }
       },
       "additionalProperties": false,

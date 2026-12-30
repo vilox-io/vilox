@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { call } from "./bridge";
+import { call, type EngineEvent } from "./bridge";
+import { useStudio } from "./StudioContext";
 import type {
   MethodParams,
   RunInput,
@@ -351,6 +352,12 @@ export async function importRun(workspace: string, file: string) {
   return value;
 }
 
+export function runInputsChanged(event: EngineEvent, workspace: string) {
+  if (event.workspaceId && event.workspaceId !== workspace) return false;
+  return event.kind === "workspace.extensions.updated" || event.kind === "workspace.updated"
+    || event.kind === "workspace.removed" || event.kind === "engine.events.gap";
+}
+
 // The Engine returns a complete, ordered selection for each trust choice.
 // A fresh intent or recheck must not inherit either the report or its consent.
 export function useRunSubmission(
@@ -363,7 +370,21 @@ export function useRunSubmission(
   const [inspection, setInspection] = useState<{ report: RunPreflight; includeCA: boolean } | "stale">();
   const [phase, setPhase] = useState<"checking" | "starting">();
   const [error, setError] = useState("");
-  const current = useRef<object | null>(null);
+  const current = useRef<{ submitted?: boolean } | null>(null);
+  const { subscribeEngineEvents } = useStudio();
+  useLayoutEffect(() => {
+    if (!key) return;
+    return subscribeEngineEvents(event => {
+      if (!runInputsChanged(event, workspace) || current.current?.submitted) return;
+      if (current.current) {
+        current.current = null;
+        setPhase(undefined);
+        setInspection("stale");
+      } else {
+        setInspection(previous => previous && "stale");
+      }
+    });
+  }, [key, subscribeEngineEvents, workspace]);
 
   useLayoutEffect(() => {
     setInspection(previous => previous && key ? "stale" : undefined);
@@ -390,7 +411,7 @@ export function useRunSubmission(
     const params = build?.value.trim()
       ? { ...input, app: { ...input.app, [build.by]: build.value.trim() } }
       : input;
-    const request = {};
+    const request = { submitted: false };
     current.current = request;
     setError("");
     try {
@@ -419,6 +440,7 @@ export function useRunSubmission(
           cells: confirmation.cells.filter(cell => chosen.has(cellKey(cell.caseId, cell.deviceId))),
         };
       }
+      request.submitted = true;
       setPhase("starting");
       const result = action === "qualify"
         ? await call("case.qualify", workspace, {

@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "6da23c5babdc575a35ef3ba6f6b48fce2c8441fb14c3bd4b567134f011684252"
+const SchemaHash = "03ee2208b8244f1f182b070d264ae536770f6dd1cf414b7003087879fc4c9289"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1225,27 +1225,29 @@ type DeviceObservation struct {
 type DevicePresence = device.DevicePresence
 type DeviceProxy = device.DeviceProxy
 type DeviceRunStats struct {
-	AiTiming        *ReviewTiming    `json:"aiTiming,omitempty,omitzero"`
-	AutomationStats *AutomationStats `json:"automationStats,omitempty,omitzero"`
-	DeviceID        string           `json:"deviceId"`
-	Total           int64            `json:"total"`
-	Finished        int64            `json:"finished"`
-	Passed          int64            `json:"passed"`
-	Failed          int64            `json:"failed"`
-	Unverified      int64            `json:"unverified"`
-	Running         int64            `json:"running"`
-	Queued          int64            `json:"queued"`
-	Unstable        int64            `json:"unstable"`
-	Blocked         int64            `json:"blocked"`
-	Interrupted     int64            `json:"interrupted"`
-	Skipped         int64            `json:"skipped"`
-	Cancelled       int64            `json:"cancelled"`
-	StartedAt       string           `json:"startedAt,omitempty,omitzero"`
-	FinishedAt      string           `json:"finishedAt,omitempty,omitzero"`
-	DurationMs      int64            `json:"durationMs,omitempty,omitzero"`
-	BatchStartedAt  string           `json:"batchStartedAt,omitempty,omitzero"`
-	BatchDurationMs int64            `json:"batchDurationMs,omitempty,omitzero"`
-	BatchPhase      string           `json:"batchPhase,omitempty,omitzero"`
+	AiTiming          *ReviewTiming    `json:"aiTiming,omitempty,omitzero"`
+	AutomationStats   *AutomationStats `json:"automationStats,omitempty,omitzero"`
+	DeviceID          string           `json:"deviceId"`
+	Total             int64            `json:"total"`
+	Finished          int64            `json:"finished"`
+	Passed            int64            `json:"passed"`
+	Failed            int64            `json:"failed"`
+	Unverified        int64            `json:"unverified"`
+	Running           int64            `json:"running"`
+	Queued            int64            `json:"queued"`
+	Unstable          int64            `json:"unstable"`
+	Blocked           int64            `json:"blocked"`
+	Interrupted       int64            `json:"interrupted"`
+	Skipped           int64            `json:"skipped"`
+	Cancelled         int64            `json:"cancelled"`
+	StartedAt         string           `json:"startedAt,omitempty,omitzero"`
+	FinishedAt        string           `json:"finishedAt,omitempty,omitzero"`
+	DurationMs        int64            `json:"durationMs,omitempty,omitzero"`
+	BatchStartedAt    string           `json:"batchStartedAt,omitempty,omitzero"`
+	BatchDurationMs   int64            `json:"batchDurationMs,omitempty,omitzero"`
+	BatchPhase        string           `json:"batchPhase,omitempty,omitzero"`
+	ComparisonSegment string           `json:"comparisonSegment,omitempty,omitzero"`
+	ComparisonReason  string           `json:"comparisonReason,omitempty,omitzero"`
 }
 type DeviceSummary struct {
 	DeviceID       string      `json:"deviceId"`
