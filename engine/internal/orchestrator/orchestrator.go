@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/vilox-io/vilox-device/providers"
 	"github.com/vilox-io/vilox/engine/contracts"
@@ -19,31 +20,32 @@ import (
 )
 
 type Orchestrator struct {
-	Store          *store.Store
-	Authority      *authority.Authority
-	Evidence       *evidence.Store
-	Net            *netplane.Netplane
-	Workers        *workersup.Supervisor
-	Model          *model.Gateway
-	Providers      map[string]providers.Provider
-	Endpoints      *deviceendpoint.Manager
-	Protocol       *protocolsource.Manager
-	WebViews       *webview.Manager
-	RuntimeVersion string
-	RuntimeBuildID string
-	StartBatchLogs func(ctx context.Context, deviceID string, writeError func(error)) BatchLogSession
-	runMu          sync.Mutex
-	closing        bool
-	handover       bool
-	runAdmissions  map[string]int
-	stepTraces     sync.Map
-	appCommits     sync.Map
-	fileRuns       sync.Map
-	queueMu        sync.Mutex
-	deviceQueues   map[string]*deviceQueue
-	queueStop      chan struct{}
-	queueOnce      sync.Once
-	queueWG        sync.WaitGroup
+	Store            *store.Store
+	Authority        *authority.Authority
+	Evidence         *evidence.Store
+	Net              *netplane.Netplane
+	Workers          *workersup.Supervisor
+	Model            *model.Gateway
+	Providers        map[string]providers.Provider
+	Endpoints        *deviceendpoint.Manager
+	Protocol         *protocolsource.Manager
+	WebViews         *webview.Manager
+	RuntimeVersion   string
+	RuntimeBuildID   string
+	StartBatchLogs   func(ctx context.Context, deviceID string, writeError func(error)) BatchLogSession
+	StartBatchReplay func(ctx context.Context, deviceID string, windowSeconds int) (BatchReplaySession, error)
+	runMu            sync.Mutex
+	closing          bool
+	handover         bool
+	runAdmissions    map[string]int
+	stepTraces       sync.Map
+	appCommits       sync.Map
+	fileRuns         sync.Map
+	queueMu          sync.Mutex
+	deviceQueues     map[string]*deviceQueue
+	queueStop        chan struct{}
+	queueOnce        sync.Once
+	queueWG          sync.WaitGroup
 
 	observationMu sync.Mutex
 	observations  map[string]authority.RunObservation
@@ -60,6 +62,14 @@ type BatchLogSession interface {
 	BeginAttempt(path string) error
 	FinishAttempt(path string) error
 	Close() map[string]bool
+}
+
+// BatchReplaySession is the orchestrator-owned boundary of one device batch's
+// experimental H.264 failure replay ring buffer. JPEG-only devices have a nil
+// session and are skipped.
+type BatchReplaySession interface {
+	SaveFailure(since time.Time, mp4Path, metaPath string) (bool, error)
+	Close()
 }
 
 // SetModel wires the single Engine model gateway after construction. Keeping

@@ -17,6 +17,7 @@ import { ApplicationDialog, type ApplicationDialogMode } from "./ApplicationDial
 import { WorkspaceApplicationSummary } from "./ApplicationSummary";
 import { ApplicationTransfer } from "./ApplicationTransfer";
 import { WorkspaceCaptureHosts } from "./WorkspaceCaptureHosts";
+import { WorkspaceFailureReplay } from "./WorkspaceFailureReplay";
 import { WorkspaceApplicationList } from "./WorkspaceApplicationList";
 import {
   byteText,
@@ -579,6 +580,11 @@ export function WorkspaceManagementPanel() {
             workspaceId={workspaceInfo.workspaceId}
             workspaceName={workspaceInfo.name}
             online={online}
+          />
+          <WorkspaceFailureReplay
+            workspace={workspaceInfo}
+            online={online}
+            refreshWorkspaces={refreshWorkspaces}
           />
         </Fragment>
       )}

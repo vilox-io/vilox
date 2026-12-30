@@ -304,6 +304,23 @@ func (s *Server) applyWorkspaceUpdate(ctx context.Context, p authz.Principal, w 
 		w.NetworkEnvironment = &value
 		w.NetworkEnvironmentSelection = contracts.NetworkEnvironmentSelection{}
 	}
+	if raw := x["failureReplay"]; raw != nil {
+		value, err := decodeParams[contracts.FailureReplayConfig](raw)
+		if err != nil {
+			return err
+		}
+		if value.WindowSeconds == 0 {
+			if w.FailureReplay.WindowSeconds > 0 {
+				value.WindowSeconds = w.FailureReplay.WindowSeconds
+			} else {
+				value.WindowSeconds = 12
+			}
+		}
+		if value.WindowSeconds < 3 || value.WindowSeconds > 60 {
+			return errors.New("FAILURE_REPLAY_WINDOW_INVALID")
+		}
+		w.FailureReplay = value
+	}
 	if isLabWorkspace(*w) {
 		state, err := s.loadLabWorkspaceState(ctx, p, w.WorkspaceID)
 		if err != nil {

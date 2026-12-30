@@ -87,6 +87,7 @@ import { RunTrace, useEngineFile } from "./RunTrace";
 import { CodeView } from "./cases/CodeView";
 import { RunBindingsDrawer } from "./cases/RunBindingsDrawer";
 import { RunAttachments } from "./RunAttachments";
+import { RunReplayView } from "./RunReplayView";
 import { ReportAppReceipts } from "./ReportAppReceipts";
 import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
 import { RunManagement } from "./RunManagement";
@@ -100,7 +101,7 @@ import type { CaptureFlowSummary } from "./mock/rpc";
 import { type RunAppOption, appOptionLabel, runAppOptions, runMatchesApp, workspaceAppOptions } from "./run-applications";
 import "../styles/runs.css";
 
-type DetailTab = "steps" | "screenshot" | "tree" | "logs" | "flows";
+type DetailTab = "steps" | "screenshot" | "replay" | "tree" | "logs" | "flows";
 
 type RunGroup = {
   root: ApplicationRun;
@@ -1425,6 +1426,7 @@ function RunDetail({
             items={[
               { id: "steps", label: "步骤", count: !stepsError && steps.length ? steps.length : undefined },
               { id: "screenshot", label: "截图" },
+              { id: "replay", label: "回溯" },
               { id: "tree", label: "界面树" },
               { id: "logs", label: "日志" },
               { id: "flows", label: "流量", count: flowsError ? undefined : flows.length },
@@ -1488,6 +1490,15 @@ function RunDetail({
           )}
           {tab === "screenshot" && (
             <ScreenshotView workspace={workspace} runId={run.runId} cell={cell} step={selectedStep} />
+          )}
+          {tab === "replay" && (
+            <RunReplayView
+              key={cellDirectory(run.runId, cell) + cell.status}
+              workspace={workspace}
+              runId={run.runId}
+              cell={cell}
+              selectedStep={selectedStep}
+            />
           )}
           {tab === "tree" && (
             <TreeView workspace={workspace} runId={run.runId} cell={cell} step={selectedStep} />

@@ -35,6 +35,7 @@ type CellJob struct {
 	Provider      providers.Provider
 	EnsureCapture func(context.Context) (string, error)
 	BatchLogs     BatchLogSession
+	BatchReplay   BatchReplaySession
 	cleanupApps   map[string]providers.Provider
 }
 
@@ -135,6 +136,7 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		// The batch release clears this device's run evidence.
 		o.Authority.DescribeDeviceRun(c.device.DeviceID, c.runID, "", "")
 	}()
+	attemptStartedAt := time.Now()
 	logPath := filepath.Join(job.Cell.Dir(), "device.log")
 	if job.BatchLogs != nil {
 		if err := job.BatchLogs.BeginAttempt(logPath); err != nil {
@@ -168,6 +170,14 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 			}
 		}
 		finalStatus, finalReason, failedStep := c.stepVerdict(status, reason)
+		if finalStatus == rundir.StatusFailed && job.BatchReplay != nil {
+			mp4Path := filepath.Join(job.Cell.Dir(), "replay.mp4")
+			metaPath := filepath.Join(job.Cell.Dir(), "replay.json")
+			if _, replayErr := job.BatchReplay.SaveFailure(attemptStartedAt, mp4Path, metaPath); replayErr != nil {
+				job.Cell.MarkEvidenceIncomplete()
+				slog.Warn("write failure replay video", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", replayErr)
+			}
+		}
 		if err := job.Cell.Finish(finalStatus, finalReason, failedStep); err != nil {
 			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		} else {

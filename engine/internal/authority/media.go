@@ -112,8 +112,29 @@ type screenSource struct {
 
 	// Media.mu protects membership, the current H.264 configuration and
 	// all queue writes. A socket only reads its own queue.
-	watchers map[*screenWatcher]struct{}
-	config   []byte
+	watchers     map[*screenWatcher]struct{}
+	replays      map[*ReplayRecorder]struct{}
+	config       []byte
+	configWidth  int
+	configHeight int
+	configSPS    []byte
+	configPPS    []byte
+}
+
+func (s *screenSource) hasConsumers() bool {
+	return len(s.watchers) > 0 || len(s.replays) > 0
+}
+
+func (m *Media) usesH264(device contracts.Device) bool {
+	if device.Platform == "android" {
+		return true
+	}
+	if videoCapable, ok := m.Authority.providers[device.Platform].(interface {
+		SupportsVideo(contracts.Device) bool
+	}); ok {
+		return videoCapable.SupportsVideo(device)
+	}
+	return false
 }
 
 type screenWatcher struct {
@@ -224,7 +245,7 @@ func (m *Media) attach(ctx context.Context, device contracts.Device, fps, maxSid
 	source := m.sources[device.DeviceID]
 	// A reconnect can race the last detach. Wait for that producer to
 	// release its native stream before opening the same device again.
-	for source != nil && len(source.watchers) == 0 {
+	for source != nil && !source.hasConsumers() {
 		m.mu.Unlock()
 		select {
 		case <-source.finished:
@@ -242,8 +263,10 @@ func (m *Media) attach(ctx context.Context, device contracts.Device, fps, maxSid
 	if source == nil {
 		producerCtx, cancel := context.WithCancel(context.Background())
 		source = &screenSource{
-			cancel: cancel, finished: make(chan struct{}),
+			cancel:   cancel,
+			finished: make(chan struct{}),
 			watchers: make(map[*screenWatcher]struct{}),
+			replays:  make(map[*ReplayRecorder]struct{}),
 		}
 		m.sources[device.DeviceID] = source
 		go m.produce(producerCtx, device, fps, maxSide, source)
@@ -265,7 +288,63 @@ func (m *Media) detach(watcher *screenWatcher) {
 	defer m.mu.Unlock()
 	source := watcher.source
 	delete(source.watchers, watcher)
-	if len(source.watchers) == 0 {
+	if !source.hasConsumers() {
+		source.cancel()
+	}
+}
+
+func (m *Media) attachReplay(ctx context.Context, device contracts.Device, windowSeconds int) (*ReplayRecorder, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	source := m.sources[device.DeviceID]
+	for source != nil && !source.hasConsumers() {
+		m.mu.Unlock()
+		select {
+		case <-source.finished:
+		case <-ctx.Done():
+		}
+		m.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		source = m.sources[device.DeviceID]
+	}
+	if m.sources == nil {
+		return nil, errors.New("DEVICE_PREVIEW_CLOSED")
+	}
+	if source == nil {
+		producerCtx, cancel := context.WithCancel(context.Background())
+		source = &screenSource{
+			cancel:   cancel,
+			finished: make(chan struct{}),
+			watchers: make(map[*screenWatcher]struct{}),
+			replays:  make(map[*ReplayRecorder]struct{}),
+		}
+		m.sources[device.DeviceID] = source
+		go m.produce(producerCtx, device, 0, 0, source)
+	}
+	rec := &ReplayRecorder{
+		media:         m,
+		source:        source,
+		windowSeconds: windowSeconds,
+		window:        time.Duration(windowSeconds) * time.Second,
+	}
+	if len(source.configSPS) >= 4 && len(source.configPPS) > 0 && source.configWidth > 0 && source.configHeight > 0 {
+		rec.onConfig(source.configWidth, source.configHeight, source.configSPS, source.configPPS)
+	}
+	source.replays[rec] = struct{}{}
+	return rec, nil
+}
+
+func (m *Media) detachReplay(rec *ReplayRecorder) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	source := rec.source
+	if source == nil {
+		return
+	}
+	delete(source.replays, rec)
+	if !source.hasConsumers() {
 		source.cancel()
 	}
 }
@@ -299,12 +378,42 @@ func (m *Media) publish(source *screenSource, header screenHeader, data []byte) 
 	copy(payload[4:], head)
 	copy(payload[4+len(head):], data)
 
+	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if header.Session {
 		source.config = nil
+		source.configWidth = 0
+		source.configHeight = 0
+		source.configSPS = nil
+		source.configPPS = nil
+		for rec := range source.replays {
+			rec.onSessionReset()
+		}
 	} else if header.Config {
 		source.config = payload
+		if header.Codec == "h264" {
+			sps, pps := extractRawParameterSets(data)
+			if header.Width > 0 && header.Height > 0 {
+				source.configWidth = header.Width
+				source.configHeight = header.Height
+			}
+			if sps != nil {
+				source.configSPS = sps
+			}
+			if pps != nil {
+				source.configPPS = pps
+			}
+			if len(source.configSPS) >= 4 && len(source.configPPS) > 0 && source.configWidth > 0 && source.configHeight > 0 {
+				for rec := range source.replays {
+					rec.onConfig(source.configWidth, source.configHeight, source.configSPS, source.configPPS)
+				}
+			}
+		}
+	} else if header.Codec == "h264" {
+		for rec := range source.replays {
+			rec.onFrame(header, data, now)
+		}
 	}
 	for watcher := range source.watchers {
 		if header.Codec == "jpeg" || header.Config || header.Session {
