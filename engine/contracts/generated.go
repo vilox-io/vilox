@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "462207a6bea0ce8f3763d231966bbaf42959255e6d4ae89c7705d06025d74d59"
+const SchemaHash = "124ef2ab1ee9a08e2e15c7ffd7fe09624874d85e88d70fb28046902b3be3622d"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2802,6 +2802,25 @@ type Verdict struct {
 	ExitCode int64    `json:"exitCode"`
 	Reasons  []string `json:"reasons"`
 	Flags    []string `json:"flags"`
+}
+type VisionMatch struct {
+	Score  float64        `json:"score"`
+	Scale  float64        `json:"scale"`
+	Center map[string]any `json:"center"`
+	Bounds map[string]any `json:"bounds"`
+}
+type VisionOCRItem struct {
+	Text       string           `json:"text"`
+	Confidence float64          `json:"confidence"`
+	Bounds     []float64        `json:"bounds"`
+	Words      []map[string]any `json:"words,omitempty,omitzero"`
+	Polygon    [][]float64      `json:"polygon,omitempty,omitzero"`
+}
+type VisionOCRResult struct {
+	Items []VisionOCRItem `json:"items"`
+}
+type VisionTemplateResult struct {
+	Matches []VisionMatch `json:"matches"`
 }
 type VisualFinding struct {
 	Name   string `json:"name"`

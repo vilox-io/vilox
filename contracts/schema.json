@@ -18221,7 +18221,7 @@
     },
     "packageDigest": {
      "type": "string",
-     "minLength": 1
+     "pattern": "^[a-f0-9]{64}$"
     },
     "modelDigest": {
      "type": "string",
@@ -18376,6 +18376,161 @@
    },
    "required": [
     "sha256"
+   ],
+   "additionalProperties": false
+  },
+  "VisionMatch": {
+   "type": "object",
+   "properties": {
+    "score": {
+     "type": "number",
+     "minimum": -1,
+     "maximum": 1
+    },
+    "scale": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "center": {
+     "type": "object",
+     "properties": {
+      "x": {
+       "type": "number"
+      },
+      "y": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "x",
+      "y"
+     ],
+     "additionalProperties": false
+    },
+    "bounds": {
+     "type": "object",
+     "properties": {
+      "x": {
+       "type": "number"
+      },
+      "y": {
+       "type": "number"
+      },
+      "width": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "height": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      }
+     },
+     "required": [
+      "x",
+      "y",
+      "width",
+      "height"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "score",
+    "scale",
+    "center",
+    "bounds"
+   ],
+   "additionalProperties": false
+  },
+  "VisionTemplateResult": {
+   "type": "object",
+   "properties": {
+    "matches": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/VisionMatch"
+     }
+    }
+   },
+   "required": [
+    "matches"
+   ],
+   "additionalProperties": false
+  },
+  "VisionOCRItem": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "minLength": 1
+    },
+    "confidence": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "bounds": {
+     "type": "array",
+     "items": {
+      "type": "number"
+     },
+     "minItems": 4,
+     "maxItems": 4
+    },
+    "words": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string",
+        "minLength": 1
+       },
+       "bounds": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4
+       }
+      },
+      "required": [
+       "text",
+       "bounds"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "polygon": {
+     "type": "array",
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      }
+     }
+    }
+   },
+   "required": [
+    "text",
+    "confidence",
+    "bounds"
+   ],
+   "additionalProperties": false
+  },
+  "VisionOCRResult": {
+   "type": "object",
+   "properties": {
+    "items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/VisionOCRItem"
+     }
+    }
+   },
+   "required": [
+    "items"
    ],
    "additionalProperties": false
   }

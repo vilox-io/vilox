@@ -874,6 +874,23 @@ function ResultMatrix({
   );
 }
 
+function CapabilityBoxes({ step }: { step: RunStep }) {
+  const fact = step.facts?.capability;
+  if (!fact?.width || !fact.height) return null;
+  const boxes = fact.matches?.map(({ bounds, score }) => ({
+    bounds: [bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height],
+    confidence: score,
+  })) ?? fact.boxes ?? [];
+  return boxes.map(({ bounds: [x, y, right, bottom], confidence }, index) => (
+    <span className="s4-vision-box" key={index} style={{
+      left: x / fact.width * 100 + "%", top: y / fact.height * 100 + "%",
+      width: (right - x) / fact.width * 100 + "%", height: (bottom - y) / fact.height * 100 + "%",
+    }}>
+      <span>{(confidence * 100).toFixed(1)}%</span>
+    </span>
+  ));
+}
+
 function ScreenshotView({
   workspace,
   runId,
@@ -898,8 +915,13 @@ function ScreenshotView({
   if (!file.url) return <Skeleton lines={6} />;
   return (
     <figure className="s4-screenshot">
-      <img src={file.url} alt={`步骤 ${step.index} 截图`} />
-      <figcaption>步骤 {step.index} · {step.action}</figcaption>
+      <div className="s4-vision-frame">
+        <img src={file.url} alt={`步骤 ${step.index} 截图`} />
+        <CapabilityBoxes step={step} />
+      </div>
+      <figcaption>步骤 {step.index} · {step.facts?.capability?.id ?? step.action}
+        {step.facts?.capability && <> · {step.facts.capability.matches?.length ?? step.facts.capability.boxes?.length ?? 0} 个结果</>}
+      </figcaption>
     </figure>
   );
 }

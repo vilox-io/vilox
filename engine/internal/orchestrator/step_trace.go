@@ -22,6 +22,7 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
+	CapabilityPixels  []byte
 	CapabilityFacts   map[string]any
 	ReferencePixels   []byte
 	Network           *contracts.NetworkTrace
@@ -143,6 +144,15 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		}
 		finished = time.Now()
 		step.EvidenceTiming.DurationMs = finished.Sub(started).Milliseconds() - operationMs
+	}
+	if len(outcome.CapabilityPixels) > 0 && status != rundir.StatusCancelled {
+		path, err := c.cell.File(fmt.Sprintf("step-%03d.png", index), outcome.CapabilityPixels)
+		if err != nil {
+			return err
+		}
+		step.Screenshot = path
+		step.EvidenceTiming = &rundir.StepEvidenceTiming{Source: "operation", DurationMs: time.Since(finished).Milliseconds()}
+		finished = time.Now()
 	}
 	if outcome.CapabilityFacts != nil {
 		if step.Facts == nil {

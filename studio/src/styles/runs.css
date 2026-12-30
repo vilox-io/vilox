@@ -1419,6 +1419,23 @@
   background: var(--surface-2);
 }
 
+.s4-vision-frame {
+  position: relative;
+}
+.s4-vision-box {
+  position: absolute;
+  outline: 2px solid #007e69;
+  pointer-events: none;
+}
+.s4-vision-box > span {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  color: white;
+  background: #006452;
+  font-size: var(--fs-sm);
+  padding-inline: var(--s1);
+}
 .s4-screenshot figcaption{
   color: var(--text-muted);
   font-size: var(--fs-sm);

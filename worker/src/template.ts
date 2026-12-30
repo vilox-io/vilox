@@ -26,12 +26,7 @@ export interface TemplateMatchOptions {
   maxMatches?: number;
 }
 
-export interface TemplateMatch {
-  score: number;
-  scale: number;
-  center: TemplateMatchPoint;
-  bounds: TemplateMatchBounds;
-}
+export type TemplateMatch = import("./generated/protocol.js").VisionMatch;
 
 export interface TemplateMatchResult {
   best: TemplateMatch | null;

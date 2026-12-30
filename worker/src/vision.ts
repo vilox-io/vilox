@@ -38,7 +38,7 @@ async function capture(ctx: TestContext, screenshot?: Uint8Array) {
   const frame = evidence && deviceFrame(evidence, size);
   return {
     size, observationId: frame?.observationId, evidenceId: evidence?.evidenceId,
-    input: { screenshot: bytes.toString("base64"), ...(evidence && { evidenceId: evidence.evidenceId }),
+    input: { ...(evidence ? { evidenceId: evidence.evidenceId } : { screenshot: bytes.toString("base64") }),
       ...(frame && { observationId: frame.observationId }) },
   };
 }

@@ -48,6 +48,16 @@ export interface RunAssertion {
 }
 
 export interface RunStep {
+  facts?: {
+    capability?: {
+      id: string;
+      width: number;
+      height: number;
+      observationId?: string;
+      boxes?: Array<{ bounds: number[]; confidence: number }>;
+      matches?: import("./generated/protocol").VisionMatch[];
+    };
+  };
   network?: NetworkTrace;
   nativeTiming?: NativeActTiming;
   nativeDiagnostics?: NativeActResult["diagnostics"];

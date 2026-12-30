@@ -1,9 +1,12 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image/png"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
@@ -133,7 +136,7 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 	if err := decodeOperationParams(params, &request); err != nil {
 		return stepOutcome{Err: err}
 	}
-	out := stepOutcome{Target: request.ID}
+	out := stepOutcome{Target: request.ID, SkipEvidence: true}
 	out.CapabilityFacts = map[string]any{"id": request.ID, "version": request.Version, "matchRange": request.MatchRange}
 	for _, key := range []string{"observationId", "evidenceId", "region", "options"} {
 		if v, ok := request.Input[key]; ok {
@@ -151,6 +154,19 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 		out.Err = errors.New("CAPABILITY_NOT_DECLARED")
 		return out
 	}
+	pixels, err := o.capabilityFrame(ctx, c, request.Input)
+	if err != nil {
+		out.Err = err
+		return out
+	}
+	size, err := png.DecodeConfig(bytes.NewReader(pixels))
+	if err != nil {
+		out.Err = errors.New("CAPABILITY_SCREENSHOT_INVALID")
+		return out
+	}
+	out.CapabilityPixels = pixels
+	out.CapabilityFacts["width"] = size.Width
+	out.CapabilityFacts["height"] = size.Height
 	bindings, err := rundir.ReadBindings(c.workspace.Root, c.runID)
 	if err != nil {
 		out.Err = err
@@ -170,12 +186,27 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 		return out
 	}
 	input := copyActionInput(request.Input)
+	if _, ok := input["screenshot"]; !ok {
+		input["screenshot"] = base64.StdEncoding.EncodeToString(pixels)
+	}
 	input["parameters"] = p.Parameters
 	input["matchRange"] = request.MatchRange
 	out.CapabilityFacts["pluginId"] = p.PluginID
 	out.CapabilityFacts["packageDigest"] = p.Entry.PackageDigest
 	out.CapabilityFacts["modelDigest"] = p.ModelDigest
 	out.Value, out.Err = o.InvokePluginAction(ctx, manager, plugin, action, input, c.device, c.appID, &bindings, contracts.RunApp{})
+	if out.Err != nil {
+		return out
+	}
+	schema := "VisionTemplateResult"
+	if request.ID == "vision.ocr" {
+		schema = "VisionOCRResult"
+	}
+	if err := contracts.Validate(schema, out.Value); err != nil {
+		out.Value = nil
+		out.Err = errors.New("CAPABILITY_RESULT_INVALID")
+		return out
+	}
 	if result, ok := out.Value.(map[string]any); ok {
 		if matches, ok := result["matches"].([]any); ok {
 			out.CapabilityFacts["matches"] = matches
@@ -191,4 +222,26 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 		}
 	}
 	return out
+}
+
+func (o *Orchestrator) capabilityFrame(ctx context.Context, c *cellRun, input map[string]any) ([]byte, error) {
+	ref := getString(input, "evidenceId")
+	observation := getString(input, "observationId")
+	if ref == "" {
+		if observation != "" {
+			return nil, errors.New("CAPABILITY_OBSERVATION_MISMATCH")
+		}
+		return base64.StdEncoding.DecodeString(getString(input, "screenshot"))
+	}
+	if _, hasBytes := input["screenshot"]; hasBytes || !c.hasEvidence(ref) {
+		return nil, errors.New("CAPABILITY_EVIDENCE_OUT_OF_SCOPE")
+	}
+	if observation != "" {
+		stored, err := c.storedObservation(observation)
+		if err != nil || stored.ScreenshotRef != ref {
+			return nil, errors.New("CAPABILITY_OBSERVATION_MISMATCH")
+		}
+	}
+	data, _, err := o.Evidence.ReadOwned(ctx, ref, c.workspaceID)
+	return data, err
 }
