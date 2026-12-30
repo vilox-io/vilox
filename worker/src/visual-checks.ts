@@ -383,14 +383,30 @@ export function scanVisualChecks(source: AuthoredSource, runtime: string): Visua
     if (ts.isFunctionDeclaration(node) && node.name && node.body && (ts.isBlock(node.parent) || ts.isSourceFile(node.parent))) {
       edits.push({ at: node.end, text: ";" + marker(node) + "(" + node.name.text + ");" });
     }
-    // Object methods can reach test() by destructuring in a forEach. Observe
-    // the completed literal, preserving method identity, names and 'super'.
     if (isFunctionLike(node) || ts.isMethodDeclaration(node)) {
       const decl = node.parent;
       const property = ts.isMethodDeclaration(node) ? node : ts.isPropertyAssignment(decl) ? decl : undefined;
-      const key = property && propertyName(property.name);
-      if (property && key && ts.isObjectLiteralExpression(property.parent)) {
-        wrap(property.parent, marker(node, key));
+      const key = property && (ts.isComputedPropertyName(property.name)
+        ? literalString(property.name.expression, checker) : propertyName(property.name));
+      const prototypeSetter = key === "__proto__" && ts.isPropertyAssignment(decl) && !ts.isComputedPropertyName(decl.name);
+      if (property && key && !prototypeSetter && ts.isObjectLiteralExpression(property.parent)) {
+        const owner = property.parent;
+        const canReplace = owner.properties.some(next => next.pos >= property.end &&
+          (ts.isSpreadAssignment(next) || ts.isComputedPropertyName(next.name) || propertyName(next.name) === key));
+        if (!canReplace) {
+          wrap(owner, marker(node, key));
+        } else if (ts.isMethodDeclaration(node) && usesSuper(node)) {
+          // Keep the method's home object. Only record a reference to its
+          // final member, without claiming the definition of an override.
+          wrap(owner, marker(owner, key));
+        } else {
+          // Observe this definition before later properties can overwrite it.
+          // A single-member literal keeps the function's inferred name.
+          edits.push({ at: property.getStart(tree), text: "...(" + marker(node, key) + " ?? (fn => fn))({" });
+          ts.forEachChild(node, visit);
+          edits.push({ at: property.end, text: "})" });
+          return;
+        }
       } else if (ts.isVariableDeclaration(decl) && ts.isIdentifier(decl.name) && ts.isVariableStatement(decl.parent.parent)
           && (ts.isBlock(decl.parent.parent.parent) || ts.isSourceFile(decl.parent.parent.parent))) {
         // Preserve inferred names and close nested arrows before the marker.
@@ -402,6 +418,10 @@ export function scanVisualChecks(source: AuthoredSource, runtime: string): Visua
       }
     }
     ts.forEachChild(node, visit);
+  }
+
+  function usesSuper(node: ts.Node): boolean {
+    return node.kind === ts.SyntaxKind.SuperKeyword || !!ts.forEachChild(node, usesSuper);
   }
 
   function wrap(expression: ts.Expression, hook = marker(expression)) {
@@ -538,7 +558,9 @@ function platformSites(
       const scope: Scope = { params: new Map(), values: new Map() };
       callbacks.set(callback, unknownValue);
       callback.site.bindings.forEach((decl, i) => scope.params.set(decl, captured(callback.args[i])));
-      const fn = value(callback.site.expression, scope);
+      const { expression, property } = callback.site;
+      const source = value(expression, scope);
+      const fn = property && ts.isObjectLiteralExpression(expression) ? member(source, property) : source;
       callbacks.set(callback, fn);
       return fn;
     }
