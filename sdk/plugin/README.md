@@ -270,3 +270,30 @@ The Engine builds source plugins offline with `CGO_ENABLED=0`,
 `GOFLAGS=-mod=vendor`, `GOWORK=off`, `GOPROXY=off`, and
 `GOTOOLCHAIN=local`. Commit `go.mod`, `go.sum`, and the generated `vendor/`
 tree, including `vendor/modules.txt`, with the plugin source.
+
+## Resident commands and vision providers
+
+Set `stdio: true` on an individual command to support the Engine's managed
+`--stdio-v1` transport. `Commands.Main` handles this argument automatically.
+The original one-shot command remains available. Each UTF-8 JSON line carries
+`{"id":1,"input":{}}` and receives `{"id":1,"result":{}}`. Diagnostics go to
+stderr. The host serializes each session and bounds the pool to two processes.
+Cancellation, a broken response or a deadline ends the session. The next call
+can start a fresh process. Idle sessions expire after two minutes.
+
+A read action may declare `provides: {"id":"vision.template","version":1}`
+or an OCR offer with `id` set to `vision.ocr` and a SHA-256 `modelDigest`.
+Declare `matchRange` only when word boxes are available. Use provider
+parameters for frozen configuration. Vision actions receive a base64 PNG
+in `screenshot`, optional frame identifiers, `parameters` and `matchRange`.
+Template operations also include `template` and `options`. OCR accepts a
+pixel `region`. Results conform to VisionTemplateResult or VisionOCRResult
+in the generated protocol. Report bounds in full screenshot pixels.
+
+The offline Python packager takes an adapter, a relocatable runtime and
+locked dependency files. It emits a host ZIP and a small catalog manifest.
+An isolated package declares a host, self-check command and optional file
+digests. The self-check reads an empty object and returns `{"ok":true}`
+before activation. Catalog archives use an exact SHA-256 and an optional
+HTTPS URL. Prestage offline ZIPs under `plugins/.artifacts/<sha256>.zip`
+in the Engine state directory. The same content is reusable across workspaces.

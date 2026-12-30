@@ -58,7 +58,8 @@ export async function call<M extends MethodName>(
 }
 
 export async function callWithCursor<M extends MethodName>(
-  args: [method: M, ...args: unknown[]] & MethodCall<M>
+  args: [method: M, ...args: unknown[]] & MethodCall<M>,
+  signal?: AbortSignal,
 ): Promise<{ result: MethodResult<M>; asOf?: string }> {
   const [method, workspaceId = "", params = {}, requestId = Date.now() + ":" + crypto.randomUUID()] = args;
   const request = { method, workspaceId, requestId, params };
@@ -66,6 +67,7 @@ export async function callWithCursor<M extends MethodName>(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(request),
+    signal,
   });
   const response = (await result.json()) as APIResponse;
   if (response.error?.code) {

@@ -1,4 +1,4 @@
-import { StudioError, call, subscribe, type EngineEvent } from "../../bridge";
+import { StudioError, call, callWithCursor, subscribe, type EngineEvent } from "../../bridge";
 import type {
   CatalogEntryRef,
   CatalogPlan,
@@ -198,6 +198,7 @@ export async function applyMarketPlan(
   entryId: string,
   plan: CatalogPlan,
   action: MarketAction,
+  signal?: AbortSignal,
 ) {
   if (action === "remove") {
     return call("catalog.apply", workspaceId, { plan });
@@ -213,7 +214,7 @@ export async function applyMarketPlan(
     () => toast("目录操作进度连接中断", "err"),
   );
   try {
-    return await call("catalog.apply", workspaceId, { plan });
+    return (await callWithCursor<"catalog.apply">(["catalog.apply", workspaceId, { plan }], signal)).result;
   } finally {
     dispose();
   }

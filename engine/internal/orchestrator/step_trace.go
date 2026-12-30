@@ -22,6 +22,7 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
+	CapabilityBlocked bool
 	CapabilityPixels  []byte
 	CapabilityFacts   map[string]any
 	ReferencePixels   []byte
@@ -55,6 +56,7 @@ type stepOutcome struct {
 }
 
 type attemptFailure struct {
+	blocked    bool
 	code       string
 	explained  bool
 	unverified bool
@@ -187,7 +189,8 @@ func (c *cellRun) recordFailure(index int, outcome stepOutcome) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.failures[index] = attemptFailure{
-		code: operationFailure(outcome.Err),
+		blocked: outcome.CapabilityBlocked,
+		code:    operationFailure(outcome.Err),
 	}
 }
 
@@ -254,7 +257,11 @@ func (c *cellRun) stepVerdict(status, reason string) (string, string, int) {
 		}
 	}
 	if failedStep != 0 {
-		return rundir.StatusFailed, c.failures[failedStep].code, failedStep
+		failure := c.failures[failedStep]
+		if failure.blocked {
+			return rundir.StatusBlocked, failure.code, failedStep
+		}
+		return rundir.StatusFailed, failure.code, failedStep
 	}
 	if (status == rundir.StatusPassed || status == rundir.StatusUnverified) && unverifiedStep != 0 {
 		return rundir.StatusUnverified, c.failures[unverifiedStep].code, 0

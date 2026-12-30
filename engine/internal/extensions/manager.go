@@ -241,6 +241,9 @@ func (m Manager) install(ctx context.Context, source string, reserved []string, 
 		return Installed{}, err
 	}
 	defer unlock(lock)
+	if err = ctx.Err(); err != nil {
+		return Installed{}, err
+	}
 	values, err := m.registry()
 	if err != nil {
 		return Installed{}, err

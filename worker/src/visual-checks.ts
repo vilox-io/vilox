@@ -29,6 +29,11 @@ export interface VisualCheckScan {
   file: VisualSite[];
 }
 
+function exits(statement: ts.Statement): boolean {
+  if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) return true;
+  return ts.isBlock(statement) && statement.statements.some(exits);
+}
+
 function sites(): VisualSites {
   return { checks: [], calls: [] };
 }
@@ -239,6 +244,15 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
       if (!platform || platform === key) collectBody(node.initializer.body, result, key, dynamic);
       return;
     }
+    if (ts.isBlock(node)) {
+      let guarded = dynamic;
+      for (const statement of node.statements) {
+        collectBody(statement, result, platform, guarded);
+        if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) break;
+        if (ts.isIfStatement(statement) && exits(statement.thenStatement)) guarded = true;
+      }
+      return;
+    }
     // A conditional check can require a reference that never gets used.
     // Preserve its identity, but do not block the whole test as missing it.
     if (ts.isIfStatement(node) || ts.isConditionalExpression(node)) {
@@ -247,12 +261,15 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
       const no = ts.isIfStatement(node) ? node.elseStatement : node.whenFalse;
       collectBody(guard, result, platform, dynamic);
       if (ts.isBinaryExpression(guard) && ts.isPropertyAccessExpression(guard.left)
-          && guard.left.name.text === "platform" && guard.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+          && guard.left.name.text === "platform"
+          && (guard.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+            || guard.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
           && ts.isStringLiteral(guard.right) && isPlatform(guard.right.text)) {
-        const target = guard.right.text;
-        if (!platform || platform === target) collectBody(yes, result, target, dynamic);
-        if (no) for (const other of PLATFORM_KEYS) {
-          if (other !== target && (!platform || other === platform)) collectBody(no, result, other, dynamic);
+        for (const target of PLATFORM_KEYS) {
+          if (platform && platform !== target) continue;
+          const matches = (target === guard.right.text) === (guard.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken);
+          const branch = matches ? yes : no;
+          if (branch) collectBody(branch, result, target, dynamic);
         }
       } else {
         collectBody(yes, result, platform, true);

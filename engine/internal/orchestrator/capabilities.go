@@ -174,6 +174,7 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 	}
 	need := contracts.CapabilityRequirement{ID: request.ID, Version: request.Version, MatchRange: request.MatchRange}
 	if problem := providerProblem(bindings.Providers, need); problem != "" {
+		out.CapabilityBlocked = true
 		out.Err = errors.New(problem)
 		return out
 	}
@@ -182,6 +183,7 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 	manager := extensions.Manager{WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli", ExpectedPackageDigest: p.Entry.PackageDigest}
 	plugin, action, err := manager.VerifyProvider(p)
 	if err != nil {
+		out.CapabilityBlocked = true
 		out.Err = err
 		return out
 	}

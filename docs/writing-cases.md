@@ -126,7 +126,15 @@ await locator.waitFor({ state: 'visible', timeoutMs: 5000 });
 
 规则：不写 `sleep`。所有等待都落在 UI 状态、网络状态或后端状态上。
 
-本机识图需要把识别结果映射回原设备帧时，可以从同一个全屏 PNG 获取观察 ID 和原生像素大小。读取帧信息和传入该截图做模板匹配都复用本次截图。
+### 本地视觉能力
+
+在工作区的插件详情中为 `vision.template` 和 `vision.ocr` 分别选择提供者。普通 UI 查询无需安装视觉插件。CLI 通过 `plugin providers` 查看当前选择，使用 `plugin select --id vision.template --plugin-id vilox-opencv` 指定实现，省略 `--plugin-id` 可清除选择。MCP 对应 `vilox_plugin` 的 `providers` 和 `select` 操作。
+
+用例收集会扫描直接调用、可解析的共享函数和平台分支。计算属性、外部包回调等动态调用可在测试选项中显式声明 `capabilities: [{ id: "vision.ocr", version: 1, platform: "android", dynamic: true }]`。缺失必需能力只阻断适用的用例和平台。动态依赖在进入分支时校验。行内子串需要提供者声明 `matchRange`。
+
+项目可在 `projects[]` 中提供 `providers: [{ id: "vision.ocr", pluginId: "vilox-paddleocr", parameters: { language: "ch" } }]`。显式工作区选择优先于推荐。加入 `packageDigest` 或 `modelDigest` 启用固定策略，工作区选择冲突会阻断依赖单元。摘要取自运行绑定，参数只存放可公开归档的配置。运行期间和复现时使用冻结版本及参数，提供者错误会直接报告。
+
+从同一个全屏 PNG 获取观察 ID 和原生像素大小，再将该截图传入模板匹配。
 
 ```ts
 const image = await ctx.ui.screenshot();
@@ -135,6 +143,18 @@ const match = await ctx.ui.locateImage(template, { screenshot: image });
 ```
 
 `frame` 包含 `observationId`、`evidenceId`、`width` 和 `height`。复制后的 Buffer、编辑过的字节、控件裁图和原生尺寸不符的图像会收到 `SCREENSHOT_FRAME_REQUIRED`。使用原始 Buffer 保留帧关联。
+
+识别结果包含文字、置信度和原始截图坐标。直接读取一次结果，可在本地执行多条查询。定位器每次操作都会重新识别，传入原始截图时复用该帧。点击要求唯一、高于或等于置信度阈值的目标及有效的观察 ID。默认阈值为 0.8。
+
+```ts
+const screenshot = await ctx.ui.screenshot();
+const result = await ctx.vision.ocr({ screenshot });
+const title = result.items.find(item => item.text === "确认订单");
+await expect(title !== undefined, "title").toEqual(true);
+await ctx.ui.getByImageText("提交", { screenshot, minConfidence: 0.9 }).click();
+```
+
+`exact: false` 匹配包含目标文字的整行。`matchRange: true` 只允许使用识别器给出的词边界定位子串。若缺少词框、目标重复或帧已失效，点击失败。
 
 ## 断言 `expect`
 

@@ -368,6 +368,11 @@ var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // effect and guard, reference declared commands, and parse as JSON schemas;
 // requires fields are well-formed.
 func validateActionsContract(m Manifest) error {
+	for _, action := range m.Actions {
+		if action.Provides != nil && (len(m.Settings) > 0 || m.Requires != nil && (len(m.Requires.Env) > 0 || len(m.Requires.Settings) > 0)) {
+			return errors.New("PLUGIN_CAPABILITY_MUTABLE_SETTINGS")
+		}
+	}
 	if err := validateOffers(m.Actions); err != nil {
 		return err
 	}

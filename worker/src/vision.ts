@@ -120,7 +120,7 @@ function rangeBounds(item: OCRItem, text: string): Bounds[] {
 export class ImageTextLocator {
   private readonly ctx: TestContext;
   private readonly text: string;
-  private readonly options: ImageTextOptions;
+  private readonly options: ImageTextOptions & { minConfidence: number };
   constructor(ctx: TestContext, text: string, options: ImageTextOptions = {}) {
     const threshold = options.minConfidence ?? 0.8;
     if (!text.trim() || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new Error("OCR_QUERY_INVALID");
@@ -132,7 +132,7 @@ export class ImageTextLocator {
   private async resolve() {
     const { items, observationId } = await this.ctx.vision.ocr(this.options);
     const { exact, matchRange, minConfidence } = this.options;
-    const matches = items.filter(item => item.confidence >= minConfidence!
+    const matches = items.filter(item => item.confidence >= minConfidence
       && (matchRange || exact === false ? item.text.includes(this.text) : item.text === this.text));
     const boxes = matches.flatMap(item => matchRange ? rangeBounds(item, this.text) : [item.bounds]);
     return { boxes, observationId };

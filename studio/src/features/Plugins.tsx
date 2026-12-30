@@ -82,6 +82,7 @@ export function PluginCenter() {
 
   const loadSeq = useRef(0);
   const planSeq = useRef(0);
+  const applyingPlan = useRef<AbortController | null>(null);
   const uninstallSeq = useRef(0);
   const toggleSeq = useRef(0);
 
@@ -245,7 +246,10 @@ export function PluginCenter() {
   }
 
   function closePlan() {
-    if (planDraft?.applying) return;
+    if (planDraft?.applying) {
+      if (planDraft.action !== "remove") applyingPlan.current?.abort();
+      return;
+    }
     planSeq.current++;
     setPlanDraft(null);
   }
@@ -265,17 +269,24 @@ export function PluginCenter() {
     setPlanDraft((current) =>
       current ? { ...current, applying: true, error: "" } : current
     );
+    const controller = new AbortController();
+    applyingPlan.current = controller;
     try {
-      await applyMarketPlan(targetWorkspace, pkg.id, plan, action);
+      await applyMarketPlan(targetWorkspace, pkg.id, plan, action, controller.signal);
     } catch (reason) {
-      if (seq === planSeq.current) {
-        setPlanDraft((current) =>
-          current
-            ? { ...current, applying: false, error: messageOf(reason) }
-            : current
-        );
+      if (seq !== planSeq.current) return;
+      if (controller.signal.aborted) {
+        planSeq.current++;
+        setPlanDraft(null);
+        await load();
+      } else {
+        setPlanDraft(current => current
+          ? { ...current, applying: false, error: messageOf(reason) }
+          : current);
       }
       return;
+    } finally {
+      if (applyingPlan.current === controller) applyingPlan.current = null;
     }
     if (
       seq !== planSeq.current
