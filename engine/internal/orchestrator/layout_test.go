@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	layoutpkg "github.com/vilox-io/vilox/engine/internal/layout"
 )
 
 func layoutTestObservation(density float64, logicalW, logicalH int) contracts.Observation {
@@ -37,14 +38,14 @@ func layoutTestObservation(density float64, logicalW, logicalH int) contracts.Ob
 	}
 }
 
-func runLayoutRules(t *testing.T, obs contracts.Observation, params map[string]any) layoutEvaluation {
+func runLayoutRules(t *testing.T, obs contracts.Observation, params map[string]any) layoutpkg.Evaluation {
 	t.Helper()
 	params["obligationId"] = "layout-test"
-	req, err := decodeLayoutRequest(params)
+	req, err := layoutpkg.DecodeRequest(params)
 	if err != nil {
 		t.Fatalf("decodeLayoutRequest failed: %v", err)
 	}
-	return evaluateLayoutRules(obs, req)
+	return layoutpkg.EvaluateRules(obs, req)
 }
 
 func TestLayoutRulesDeviceIndependentAcrossDensities(t *testing.T) {
@@ -118,7 +119,7 @@ func TestLayoutSnapshotCompareAndIgnore(t *testing.T) {
 		"compareText":     true,
 	}
 	encoded, _ := json.Marshal(request["snapshot"])
-	eval := evaluateLayoutSnapshot(obs, mustDecodeLayoutRequest(t, params), encoded)
+	eval := layoutpkg.EvaluateSnapshot(obs, mustDecodeLayoutRequest(t, params), encoded)
 	if eval.Err != nil {
 		for _, diff := range eval.Facts.Differences {
 			t.Logf("diff: %+v", diff)
@@ -127,9 +128,9 @@ func TestLayoutSnapshotCompareAndIgnore(t *testing.T) {
 	}
 }
 
-func mustDecodeLayoutRequest(t *testing.T, params map[string]any) layoutRequest {
+func mustDecodeLayoutRequest(t *testing.T, params map[string]any) layoutpkg.Request {
 	t.Helper()
-	req, err := decodeLayoutRequest(params)
+	req, err := layoutpkg.DecodeRequest(params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestLayoutSnapshotRatioIsViewportNormalized(t *testing.T) {
 			"obligationId": "ratio", "snapshot": snapshot, "coordinateSpace": "ratio",
 			"compareText": false, "tolerance": 0.000001,
 		}
-		eval := evaluateLayoutSnapshot(layoutTestObservation(density, 360, 800), mustDecodeLayoutRequest(t, params), encoded)
+		eval := layoutpkg.EvaluateSnapshot(layoutTestObservation(density, 360, 800), mustDecodeLayoutRequest(t, params), encoded)
 		if eval.Err != nil {
 			for _, diff := range eval.Facts.Differences {
 				t.Logf("diff: %+v", diff)

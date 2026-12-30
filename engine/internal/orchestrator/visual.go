@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	uiselect "github.com/vilox-io/vilox/engine/internal/selector"
 )
 
 type visualTarget struct {
@@ -21,6 +22,10 @@ type visualTarget struct {
 	Enclosing        json.RawMessage   `json:"enclosing,omitempty"`
 	Expand           []float64         `json:"expand,omitempty"`
 	ExpandRelativeTo string            `json:"expandRelativeTo,omitempty"`
+}
+
+func visualFinite(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 func (t *visualTarget) validate(prefix string) error {
@@ -33,7 +38,7 @@ func (t *visualTarget) validate(prefix string) error {
 		return errors.New(prefix + "_EXPAND_INVALID")
 	}
 	for _, margin := range t.Expand {
-		if !layoutFinite(margin) || margin < 0 || margin > 1 {
+		if !visualFinite(margin) || margin < 0 || margin > 1 {
 			return errors.New(prefix + "_EXPAND_INVALID")
 		}
 	}
@@ -55,7 +60,7 @@ func visualNodes(observation contracts.Observation, raw json.RawMessage, visible
 	if visibleOnly {
 		selector = map[string]any{"kind": "and", "locators": []any{selector, map[string]any{"visible": true}}}
 	}
-	nodes, err := resolveCapturedSelector(observation, selector)
+	nodes, err := uiselect.ResolveComplete(observation, selector)
 	if err != nil {
 		return nil, fmt.Errorf("VISUAL_TARGET_UNRESOLVED: %w", err)
 	}

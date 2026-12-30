@@ -1225,7 +1225,7 @@ func (o *Orchestrator) artifactScreenshot(ctx context.Context, c *cellRun, param
 			"bounds":        []int{frame.Min.X, frame.Min.Y, frame.Max.X, frame.Max.Y},
 		}}
 	}
-	nodes, err := resolveCapturedSelector(observation, selector)
+	nodes, err := uiselect.ResolveComplete(observation, selector)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}

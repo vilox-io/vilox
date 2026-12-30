@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -1053,7 +1052,7 @@ func scanRunAttachments(run *rundir.Run, rows []rundir.CellResult) (map[string][
 		if err != nil {
 			return nil, err
 		}
-		steps, err := readSteps(filepath.Join(cellDir, "steps.jsonl"))
+		steps, err := rundir.ReadAttemptSteps(run, cell)
 		if err != nil {
 			return nil, err
 		}
@@ -1443,32 +1442,6 @@ func splitCellID(cellID string) (string, string) {
 		return "", ""
 	}
 	return cellID[:index], cellID[index+1:]
-}
-
-func readSteps(file string) ([]rundir.Step, error) {
-	raw, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return []rundir.Step{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return decodeSteps(raw)
-}
-
-func decodeSteps(raw []byte) ([]rundir.Step, error) {
-	steps := []rundir.Step{}
-	for _, line := range bytes.Split(raw, []byte("\n")) {
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
-		var step rundir.Step
-		if err := json.Unmarshal(line, &step); err != nil {
-			return nil, err
-		}
-		steps = append(steps, step)
-	}
-	return steps, nil
 }
 
 // ExportFileRun writes a separate reproduction bundle for each export.

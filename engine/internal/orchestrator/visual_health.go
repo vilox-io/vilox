@@ -78,13 +78,13 @@ func getVisualHealthOptions(params map[string]any) (visualHealthSettings, error)
 		return settings, errors.New("VISUAL_HEALTH_OPTIONS_INVALID")
 	}
 	if parsed.MinStdDev != nil {
-		if !layoutFinite(*parsed.MinStdDev) || *parsed.MinStdDev < 0 || *parsed.MinStdDev > 128 {
+		if !visualFinite(*parsed.MinStdDev) || *parsed.MinStdDev < 0 || *parsed.MinStdDev > 128 {
 			return settings, errors.New("VISUAL_HEALTH_STDDEV_INVALID")
 		}
 		settings.MinStdDev = *parsed.MinStdDev
 	}
 	if parsed.MaxDominantRatio != nil {
-		if !layoutFinite(*parsed.MaxDominantRatio) || *parsed.MaxDominantRatio < 0 || *parsed.MaxDominantRatio > 1 {
+		if !visualFinite(*parsed.MaxDominantRatio) || *parsed.MaxDominantRatio < 0 || *parsed.MaxDominantRatio > 1 {
 			return settings, errors.New("VISUAL_HEALTH_DOMINANT_RATIO_INVALID")
 		}
 		settings.MaxDominantRatio = *parsed.MaxDominantRatio
@@ -96,14 +96,14 @@ func getVisualHealthOptions(params map[string]any) (visualHealthSettings, error)
 		settings.MinUniqueColors = *parsed.MinUniqueColors
 	}
 	if parsed.MinContrast != nil {
-		if !layoutFinite(*parsed.MinContrast) || *parsed.MinContrast < 0 || *parsed.MinContrast > 255 {
+		if !visualFinite(*parsed.MinContrast) || *parsed.MinContrast < 0 || *parsed.MinContrast > 255 {
 			return settings, errors.New("VISUAL_HEALTH_CONTRAST_INVALID")
 		}
 		settings.MinContrast = *parsed.MinContrast
 	}
 	for _, region := range parsed.IgnoreRegions {
 		for _, value := range []float64{region.X1, region.Y1, region.X2, region.Y2} {
-			if !layoutFinite(value) || value < 0 || value > 1 {
+			if !visualFinite(value) || value < 0 || value > 1 {
 				return settings, errors.New("VISUAL_HEALTH_IGNORE_REGION_INVALID")
 			}
 		}

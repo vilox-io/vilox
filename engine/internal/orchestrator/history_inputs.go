@@ -153,7 +153,7 @@ func (h *traceHistory) compareAttempts(run *rundir.Run, cell rundir.CellResult, 
 			return "尝试记录不完整或应用不一致"
 		}
 		seen[row.Attempt] = true
-		steps, err := readAttemptSteps(run, row)
+		steps, err := rundir.ReadAttemptSteps(run, row)
 		if err != nil || !continuousTrace(steps) {
 			return "步骤或证据不完整"
 		}

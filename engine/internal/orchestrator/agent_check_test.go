@@ -499,7 +499,7 @@ func TestAgentCheckReturnsTypedGroundedResults(t *testing.T) {
 					strings.Join(carried.EvidenceRefs, "\x00") != strings.Join(check.EvidenceRefs, "\x00") {
 					t.Fatalf("carried failed CheckResult = %#v, want %#v", carried, check)
 				}
-				steps, err := readSteps(filepath.Join(fixture.c.cell.Dir(), "steps.jsonl"))
+				steps, err := rundir.ReadAttemptSteps(fixture.run, rundir.CellResult{CaseID: fixture.c.cell.CaseID(), DeviceID: fixture.c.cell.DeviceID(), Attempt: 1})
 				if err != nil {
 					t.Fatalf("read failed steps: %v", err)
 				}
@@ -654,7 +654,7 @@ func assertProtectedStepRecordedWithoutGap(t *testing.T, fixture *agentCheckFixt
 	if fixture.run.Record().EvidenceIncomplete {
 		t.Fatal("protected refusal marked the run evidence incomplete")
 	}
-	steps, err := readSteps(filepath.Join(fixture.c.cell.Dir(), "steps.jsonl"))
+	steps, err := rundir.ReadAttemptSteps(fixture.run, rundir.CellResult{CaseID: fixture.c.cell.CaseID(), DeviceID: fixture.c.cell.DeviceID(), Attempt: 1})
 	if err != nil {
 		t.Fatalf("read protected steps: %v", err)
 	}

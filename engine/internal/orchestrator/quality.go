@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"context"
-	"sort"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/runanalysis"
@@ -52,100 +51,33 @@ func (o *Orchestrator) RunQuality(ctx context.Context, workspace string, limit i
 		return result, err
 	}
 	result.Versions = runanalysis.SummarizeVersions(samples)
-	result.Assets, err = qualityAssets(ctx, w.Root, files, runs)
-	return result, err
-}
-
-type assetKey struct {
-	appID, path string
-}
-
-// Compare each path only with its most recent execution in the selected
-// window. A later run of an unrelated case cannot change the asset's verdict.
-func qualityAssets(ctx context.Context, root string, files []CaseSummary, runs []*rundir.Run) ([]contracts.QualityAsset, error) {
-	assets := map[assetKey]contracts.QualityAsset{}
-	// A loose file can register tests for different applications. Its listing
-	// default is a launch choice, not evidence that the file belongs to it.
-	current := make(map[string]CaseSummary, len(files))
-	covered := make(map[string]bool)
+	inventory := make([]runanalysis.AssetSource, 0, len(files))
 	for _, file := range files {
-		current[file.Path] = file
-		if !file.declaredApp {
-			continue
+		entry := runanalysis.AssetSource{Path: file.Path, AppID: file.AppID, Declared: file.declaredApp, Verified: file.Verified, Qualifications: map[string]bool{}}
+		for id, mark := range file.qualifications {
+			entry.Qualifications[id] = mark.verified
 		}
-		key := assetKey{file.AppID, file.Path}
-		assets[key] = contracts.QualityAsset{AppID: key.appID, Path: key.path, State: "unseen", Verified: file.Verified}
+		inventory = append(inventory, entry)
 	}
-	for _, run := range runs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		record := run.Record()
-		keys := map[string]assetKey{}
-		counts := map[assetKey]int64{}
-		for _, item := range record.Cases {
-			key := assetKey{item.AppID, item.Path}
-			if assets[key].RunID != "" {
-				continue
-			}
-			keys[item.CaseID] = key
-			counts[key]++
-		}
-		if len(keys) == 0 {
-			continue
-		}
-		rows := map[assetKey][]rundir.CellResult{}
-		for _, cell := range rundir.Matrix(record, run.Results()) {
-			if key, ok := keys[cell.CaseID]; ok {
-				rows[key] = append(rows[key], cell)
+	// Only the newest execution of a file for this app needs a comparison
+	// with today's workspace. Older entries contribute to versions only.
+	seen := map[[2]string]bool{}
+	for i, sample := range samples {
+		needed := false
+		for _, item := range sample.Record.Cases {
+			key := [2]string{item.AppID, item.Path}
+			if !seen[key] {
+				needed = true
+				seen[key] = true
 			}
 		}
-		inputs, err := inspectRunInputs(ctx, root, run)
-		if err != nil {
-			return nil, err
-		}
-		for key, count := range counts {
-			file, exists := current[key.path]
-			covered[key.path] = true
-			asset := contracts.QualityAsset{
-				AppID: key.appID, Path: key.path, RunID: record.RunID,
-				Cases: count, Status: rundir.MatrixStatus(rows[key]),
-				Verified: file.qualifications[key.appID].verified && (!file.declaredApp || file.AppID == key.appID),
+		if needed {
+			samples[i].Inputs, err = inspectRunInputs(ctx, w.Root, runs[i])
+			if err != nil {
+				return result, err
 			}
-			input := inputs[key.path]
-			switch {
-			case key.path == "":
-				asset.State = "unknown"
-			case !exists:
-				asset.State = "removed"
-			case key.appID == "":
-				asset.State = "unknown"
-			case file.declaredApp && file.AppID != key.appID:
-				asset.State = "changed"
-			case input.Source == "changed" || input.Dependencies == "changed":
-				asset.State = "changed"
-			case input.Source == "unchanged" && input.Dependencies == "unchanged":
-				asset.State = "current"
-			default:
-				asset.State = "unknown"
-			}
-			assets[key] = asset
 		}
 	}
-	out := make([]contracts.QualityAsset, 0, len(assets))
-	for _, file := range files {
-		if !file.declaredApp && !covered[file.Path] {
-			out = append(out, contracts.QualityAsset{Path: file.Path, State: "unknown", Verified: file.Verified})
-		}
-	}
-	for _, item := range assets {
-		out = append(out, item)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].AppID != out[j].AppID {
-			return out[i].AppID < out[j].AppID
-		}
-		return out[i].Path < out[j].Path
-	})
-	return out, nil
+	result.Assets = runanalysis.Assets(inventory, samples)
+	return result, nil
 }

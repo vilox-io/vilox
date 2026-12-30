@@ -1,4 +1,4 @@
-package orchestrator
+package flowmatch
 
 import (
 	"slices"
@@ -10,13 +10,13 @@ import (
 
 // Candidates carry only the first excluding dimension per flow — never the
 // declared or captured values — so the trace stays free of traffic content.
-const networkTraceCandidateLimit = 12
+const candidateLimit = 12
 
-// networkTraceConditions lists the authored match dimensions that actually
+// traceConditions lists the authored match dimensions that actually
 // participated in the scan, in declaration order. Only dimension names are
 // allowed; no values and no field names inside a dimension ever reach the
 // trace.
-func networkTraceConditions(match map[string]any) []string {
+func traceConditions(match map[string]any) []string {
 	conditions := []string{}
 	for _, dimension := range []string{"host", "hosts", "method", "path", "pathRegex", "query", "headers", "body"} {
 		if match[dimension] != nil {
@@ -26,10 +26,10 @@ func networkTraceConditions(match map[string]any) []string {
 	return conditions
 }
 
-// networkTracer records each real matching decision the scan or observation
+// Tracer records each real matching decision the scan or observation
 // already made. It performs no reads, decodes, or retries of its own; callers
 // report the dimension the existing matcher branch identified.
-type networkTracer struct {
+type Tracer struct {
 	conditions []string
 	examined   int64
 	matched    int64
@@ -38,11 +38,13 @@ type networkTracer struct {
 	candidates []contracts.NetworkTraceCandidate
 }
 
-func newNetworkTracer(match map[string]any) *networkTracer {
-	return &networkTracer{conditions: networkTraceConditions(match), candidates: []contracts.NetworkTraceCandidate{}}
+func NewTracer(match map[string]any) *Tracer {
+	return &Tracer{conditions: traceConditions(match), candidates: []contracts.NetworkTraceCandidate{}}
 }
 
-func (t *networkTracer) decide(flow netplane.FlowSummary, outcome, dimension string) {
+// Decide records the matching branch the scan or observation took. It is the
+// same decisions are available to live observers and archived diagnosis.
+func (t *Tracer) Decide(flow netplane.FlowSummary, outcome, dimension string) {
 	if t == nil {
 		return
 	}
@@ -60,29 +62,35 @@ func (t *networkTracer) decide(flow netplane.FlowSummary, outcome, dimension str
 	// all same-rank entries keeps scan order inside each rank, and the
 	// truncation drops the worst-ranked newest entry when the cap is full.
 	candidate := contracts.NetworkTraceCandidate{FlowID: flow.FlowID, Outcome: outcome, Dimension: dimension, Error: flow.Error}
-	t.retain(candidate)
+	t.candidates = Retain(t.candidates, candidate)
 }
 
-func (t *networkTracer) retain(candidate contracts.NetworkTraceCandidate) {
-	at := sort.Search(len(t.candidates), func(i int) bool {
-		return networkCandidateRank(t.candidates[i]) > networkCandidateRank(candidate)
+// Retain preserves the same ordered evidence budget for live scans and merged observation windows.
+func Retain(candidates []contracts.NetworkTraceCandidate, candidate contracts.NetworkTraceCandidate) []contracts.NetworkTraceCandidate {
+	at := sort.Search(len(candidates), func(i int) bool {
+		return candidateRank(candidates[i]) > candidateRank(candidate)
 	})
-	if at == networkTraceCandidateLimit {
-		return
+	if at == candidateLimit {
+		return candidates
 	}
-	t.candidates = slices.Insert(t.candidates, at, candidate)
-	if len(t.candidates) > networkTraceCandidateLimit {
-		t.candidates = t.candidates[:networkTraceCandidateLimit]
+	candidates = slices.Insert(candidates, at, candidate)
+	if len(candidates) > candidateLimit {
+		candidates = candidates[:candidateLimit]
 	}
+	return candidates
 }
 
-// finalize reports the candidates retained by decide: matched first, then
+func (t *Tracer) Certain() bool {
+	return t.uncertain == 0
+}
+
+// Finalize reports the candidates retained by decide: matched first, then
 // uncertain, then near rejections, then far rejections, scan order inside
 // each rank.
 // Pass through -1 to derive the bound from the highest examined seq (clamped
 // to afterSeq for an empty window); a real recorded bound is reported
 // verbatim even when it is 0.
-func (t *networkTracer) finalize(after, through int64, complete bool, startedAt, stoppedAt string) *contracts.NetworkTrace {
+func (t *Tracer) Finalize(after, through int64, complete bool, startedAt, stoppedAt string) *contracts.NetworkTrace {
 	if through < 0 {
 		through = t.throughSeq
 		if through < after {
@@ -103,10 +111,10 @@ func (t *networkTracer) finalize(after, through int64, complete bool, startedAt,
 	}
 }
 
-// networkCandidateRank keeps matched flows first, then uncertain evidence,
+// candidateRank keeps matched flows first, then uncertain evidence,
 // then near rejections where only a detail dimension (query, headers or body)
 // excluded the flow, then rejections on head dimensions or capture faults.
-func networkCandidateRank(candidate contracts.NetworkTraceCandidate) int {
+func candidateRank(candidate contracts.NetworkTraceCandidate) int {
 	switch candidate.Outcome {
 	case "matched":
 		return 0

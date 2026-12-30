@@ -6,16 +6,17 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
-// versionKey isolates a cell by run ID when the archive cannot name the app,
-// platform or the tested build. Identity never falls back to package names or
-// file paths: an unknown dimension stays empty and only its own run is grouped.
 // VersionSample separates archive reads from the pure matrix aggregation.
 type VersionSample struct {
+	Inputs    map[string]contracts.InputComparison
 	Record    rundir.Record
 	Cells     []rundir.CellResult
 	Providers map[rundir.CellRef][]ProviderInput
 }
 
+// versionKey isolates a cell by run ID when the archive cannot name the app,
+// platform or the tested build. Identity never falls back to package names or
+// file paths: an unknown dimension stays empty and only its own run is grouped.
 type versionKey struct {
 	providers  string
 	unverified bool

@@ -38,7 +38,7 @@ func versionSamples(ctx context.Context, runs []*rundir.Run) ([]runanalysis.Vers
 			rows := byCell[ref]
 			verified := len(rows) > 0
 			for i, row := range rows {
-				trace, err := readAttemptSteps(run, row)
+				trace, err := rundir.ReadAttemptSteps(run, row)
 				if err != nil || !continuousTrace(trace) {
 					verified = false
 					break

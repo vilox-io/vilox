@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/flowmatch"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
@@ -71,14 +72,14 @@ func TestScanNetworkFlowsKeepsTruncatedDetailCandidate(t *testing.T) {
 		"host": "api.example.com",
 		"body": map[string]any{"fields": map[string]any{"/event": "collect"}},
 	}
-	scan := scanNetworkFlows(context.Background(), []netplane.FlowSummary{summary}, match, networkDetailLookup(map[string]netplane.Flow{
+	scan := flowmatch.ScanNetworkFlows(context.Background(), []netplane.FlowSummary{summary}, match, networkDetailLookup(map[string]netplane.Flow{
 		summary.FlowID: networkTestDetail(summary, `{"event":"collect"`),
 	}))
-	if len(scan.verified) != 0 {
-		t.Fatalf("truncated body evidence counted as verified: %#v", scan.verified)
+	if len(scan.Verified) != 0 {
+		t.Fatalf("truncated body evidence counted as verified: %#v", scan.Verified)
 	}
-	if len(scan.unverifiable) != 1 || scan.unverifiable[0].FlowID != summary.FlowID {
-		t.Fatalf("truncated body evidence disappeared instead of remaining unverifiable: %#v", scan.unverifiable)
+	if len(scan.Unverifiable) != 1 || scan.Unverifiable[0].FlowID != summary.FlowID {
+		t.Fatalf("truncated body evidence disappeared instead of remaining unverifiable: %#v", scan.Unverifiable)
 	}
 }
 
@@ -88,11 +89,11 @@ func TestScanNetworkFlowsDetailLossIsWindowIncomplete(t *testing.T) {
 		"host":    "api.example.com",
 		"headers": map[string]any{"X-Test": "yes"},
 	}
-	scan := scanNetworkFlows(context.Background(), []netplane.FlowSummary{summary}, match, networkDetailLookup(nil))
-	if len(scan.verified) != 0 || len(scan.unverifiable) != 1 {
+	scan := flowmatch.ScanNetworkFlows(context.Background(), []netplane.FlowSummary{summary}, match, networkDetailLookup(nil))
+	if len(scan.Verified) != 0 || len(scan.Unverifiable) != 1 {
 		t.Fatalf("detail loss must leave an unverifiable candidate, scan=%#v", scan)
 	}
-	if !scan.windowIncomplete {
+	if !scan.WindowIncomplete {
 		t.Fatal("detail loss after summary publication is capture-window evidence loss")
 	}
 }
@@ -104,10 +105,10 @@ func TestScanNetworkFlowsDefiniteQueryNegativeStaysAbsentEvidence(t *testing.T) 
 		"host":  "api.example.com",
 		"query": map[string]any{"sent": "2"},
 	}
-	scan := scanNetworkFlows(context.Background(), []netplane.FlowSummary{summary}, match, networkDetailLookup(map[string]netplane.Flow{
+	scan := flowmatch.ScanNetworkFlows(context.Background(), []netplane.FlowSummary{summary}, match, networkDetailLookup(map[string]netplane.Flow{
 		summary.FlowID: networkTestDetail(summary, ""),
 	}))
-	if len(scan.verified) != 0 || len(scan.unverifiable) != 0 {
+	if len(scan.Verified) != 0 || len(scan.Unverifiable) != 0 {
 		t.Fatalf("definite query mismatch must remain evidence of absence, scan=%#v", scan)
 	}
 }
@@ -119,7 +120,7 @@ func TestNetworkRecordingOutcomeAbsenceWithFilteredTruncatedFlowIsUnverified(t *
 		"host": "api.example.com",
 		"body": map[string]any{"fields": map[string]any{"/event": "collect"}},
 	}
-	scan := scanNetworkFlows(context.Background(), []netplane.FlowSummary{summary}, match, networkDetailLookup(map[string]netplane.Flow{
+	scan := flowmatch.ScanNetworkFlows(context.Background(), []netplane.FlowSummary{summary}, match, networkDetailLookup(map[string]netplane.Flow{
 		summary.FlowID: networkTestDetail(summary, `{"event":"collect"`),
 	}))
 	assertion := &rundir.Assertion{ID: "absence", Kind: "network"}
@@ -148,8 +149,8 @@ func TestNetworkPositiveOutcomeCompleteMatchPassesDespiteExtraTruncatedCandidate
 		complete.FlowID:  networkTestDetail(complete, `{"event":"collect"}`),
 		truncated.FlowID: networkTestDetail(truncated, `{"event":"collect"`),
 	}
-	scan := scanNetworkFlows(context.Background(), []netplane.FlowSummary{complete, truncated}, match, networkDetailLookup(details))
-	if len(scan.verified) != 1 || len(scan.unverifiable) != 1 {
+	scan := flowmatch.ScanNetworkFlows(context.Background(), []netplane.FlowSummary{complete, truncated}, match, networkDetailLookup(details))
+	if len(scan.Verified) != 1 || len(scan.Unverifiable) != 1 {
 		t.Fatalf("expected one verified and one unverifiable match, scan=%#v", scan)
 	}
 	assertion := &rundir.Assertion{ID: "positive", Kind: "network"}
@@ -167,7 +168,7 @@ func TestNetworkPositiveOutcomeTruncatedCandidateBelowThresholdIsUnverified(t *t
 	truncated := networkTestFlow("flow-truncated", 10)
 	truncated.Truncated = true
 	match := map[string]any{"host": "api.example.com"}
-	scan := scanNetworkFlows(context.Background(), []netplane.FlowSummary{truncated}, match, nil)
+	scan := flowmatch.ScanNetworkFlows(context.Background(), []netplane.FlowSummary{truncated}, match, nil)
 	assertion := &rundir.Assertion{ID: "positive", Kind: "network"}
 	outcome := networkPositiveOutcome(assertion, map[string]any{}, scan, 1)
 	if outcome.Err != nil {
@@ -181,7 +182,7 @@ func TestNetworkPositiveOutcomeTruncatedCandidateBelowThresholdIsUnverified(t *t
 func TestNetworkRecordingOutcomeExactCountUsesVerifiedMatches(t *testing.T) {
 	complete := networkTestFlow("flow-complete", 9)
 	match := map[string]any{"host": "api.example.com"}
-	scan := scanNetworkFlows(context.Background(), []netplane.FlowSummary{complete}, match, nil)
+	scan := flowmatch.ScanNetworkFlows(context.Background(), []netplane.FlowSummary{complete}, match, nil)
 	assertion := &rundir.Assertion{ID: "exact", Kind: "network"}
 	outcome := networkRecordingOutcome(assertion, map[string]any{}, scan, 1)
 	if outcome.Err != nil || outcome.Unverified != "" {
@@ -190,7 +191,7 @@ func TestNetworkRecordingOutcomeExactCountUsesVerifiedMatches(t *testing.T) {
 
 	truncated := networkTestFlow("flow-truncated", 10)
 	truncated.Truncated = true
-	scan = scanNetworkFlows(context.Background(), []netplane.FlowSummary{truncated}, match, nil)
+	scan = flowmatch.ScanNetworkFlows(context.Background(), []netplane.FlowSummary{truncated}, match, nil)
 	outcome = networkRecordingOutcome(assertion, map[string]any{}, scan, 0)
 	if outcome.Err != nil {
 		t.Fatalf("truncated exact-count candidate must not be a false absence failure: %v", outcome.Err)
