@@ -54,6 +54,12 @@ function declaredProjects(config: Record<string,unknown>): AuthorProject[] | und
     validateProject ??= ajv.compile({$ref:schema.$id+"#/$defs/AuthorProject"});
     if (!validateProject(project) || !object(project) || !text(project.name) || names.has(project.name)) invalid();
     names.add(project.name);
+    const ids = new Set<string>();
+    const providers = project.providers as AuthorProject["providers"];
+    for (const provider of providers ?? []) {
+      if (ids.has(provider.id)) invalid();
+      ids.add(provider.id);
+    }
     if (Array.isArray(project.deviceIds) && project.deviceIds.some(id => !text(id))) invalid();
     if (object(project.use) && Object.hasOwn(project.use,"app") && !text(project.use.app)) invalid();
     JSON.stringify(project,(key,item) => {

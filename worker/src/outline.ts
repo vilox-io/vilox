@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, resolve, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript";
 
@@ -367,7 +367,7 @@ function registeredTests(sourceFile: ts.SourceFile, checker: ts.TypeChecker): ts
   return found;
 }
 
-function parseSource(fileName: string, source: string) {
+function caseProgram(files: string[], override?: {fileName: string; source: string}) {
   const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2023,
     module: ts.ModuleKind.ESNext,
@@ -381,9 +381,12 @@ function parseSource(fileName: string, source: string) {
   const host = ts.createCompilerHost(options, true);
   // Type-check the same snapshot as the AST, including edits not yet on disk.
   const read = host.readFile;
-  host.readFile = name => resolve(name) === fileName ? source : read(name);
+  if (override) host.readFile = name => resolve(name) === override.fileName ? override.source : read(name);
   const nodeTypes = fileURLToPath(import.meta.resolve("@types/node/index.d.ts"));
-  const program = ts.createProgram([fileName, nodeTypes], options, host);
+  return ts.createProgram([...files, nodeTypes], options, host);
+}
+
+function diagnostics(program: ts.Program, fileName: string) {
   const sourceFile = program.getSourceFile(fileName);
   if (!sourceFile) throw new Error("CASE_SOURCE_UNAVAILABLE");
   const values = [
@@ -396,7 +399,12 @@ function parseSource(fileName: string, source: string) {
       : 1;
     return { line, message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n") };
   });
-  return { sourceFile, errors, checker: program.getTypeChecker() };
+  return { sourceFile, errors };
+}
+
+function parseSource(fileName: string, source: string) {
+  const program = caseProgram([fileName], {fileName, source});
+  return { ...diagnostics(program, fileName), checker: program.getTypeChecker() };
 }
 
 export function outlineSource(source: string, fileName = "case.vilox.ts"): OutlineDocument {
@@ -486,7 +494,41 @@ export function outlineFile(file: string): OutlineDocument {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const file = process.argv[2];
-  if (file === "lab-config") {
+  if (file === "--check-entries") {
+    const input: {root: string; files: string[]} = JSON.parse(readFileSync(0, "utf8"));
+    const root = realpathSync(input.root);
+    const files = input.files.map(file => {
+      const full = realpathSync(resolve(root, file));
+      const rel = relative(root, full);
+      if (rel === ".." || rel.startsWith(".." + sep)) throw new Error("Source escapes author workspace");
+      return full;
+    });
+    const program = caseProgram(files);
+    const checker = program.getTypeChecker();
+    const examined = new Map<string, ReturnType<typeof diagnostics>["errors"][number] | null>();
+    const issues = files.map(file => {
+      const sources = new Set([program.getSourceFile(file)!]);
+      for (const source of sources) {
+        if (!examined.has(source.fileName)) {
+          examined.set(source.fileName, diagnostics(program, source.fileName).errors[0] ?? null);
+        }
+        const error = examined.get(source.fileName);
+        if (error) {
+          if (source.fileName === file) return error;
+          return { line: 1, message: `${relative(root, source.fileName)}:${error.line} · ${error.message}` };
+        }
+        for (const statement of source.statements) {
+          if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+          const spec = statement.moduleSpecifier;
+          if (!spec || !ts.isStringLiteralLike(spec) || !spec.text.startsWith(".")) continue;
+          const imported = checker.getSymbolAtLocation(spec)?.declarations?.find(ts.isSourceFile);
+          if (imported && !imported.isDeclarationFile && !imported.fileName.endsWith(".json")) sources.add(imported);
+        }
+      }
+      return null;
+    });
+    console.log(JSON.stringify(issues));
+  } else if (file === "lab-config") {
     const { runLabConfigCommand } = await import("./lab-config.js");
     runLabConfigCommand();
   } else if (!file) {

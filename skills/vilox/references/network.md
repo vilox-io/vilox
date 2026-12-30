@@ -47,10 +47,8 @@ root、不安装:
   证书管理查询不向普通执行器开放),为 `unknown`。
 
 设备按批次准备代理。用例通过 `requires` 声明 `network`、设置 Mock 范围或网络覆盖时，整个批次都会准备代理。需要抓启动请求时提前声明。
-用到抓包的格在开始前若目标是 `needs_setup`,该格直接
-失败为 `CA_NOT_INSTALLED`,并在原因里给出 `vilox capture ca --device-id <id>`;
-`unknown` 不拦。Studio 设备页显示同一状态,未安装时提供"安装证书"按钮,效果
-等同 `capture.ca`。
+全为显式 HTTP URL 的目标无需设备信任抓包 CA。HTTPS、裸域名、通配域名和主机端口规则可能解密 TLS，运行前检查证书，执行时开启的 Mock 和回放也遵循这一规则。`needs_setup` 时相关格报告 `CA_NOT_INSTALLED`。安装由操作员在 Studio 设备页或通过 `capture.ca` 显式完成。
+设备证书信任状态 `unknown` 时允许普通运行。仅执行就绪项时默认排除这些格。操作员可在当前预检选择一并运行仅证书信任状态未知的格。
 
 `device.list` 中每台的 `proxy.address`、`proxy.hint`、`proxy.mode`
 (`automatic/mac_system/manual`)给出应填地址和提示。

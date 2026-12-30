@@ -26,29 +26,41 @@ func (o *Orchestrator) DiagnoseFileRun(ctx context.Context, workspace, runID str
 // can occur in different files. Keep ungrounded failures local to their case.
 type diagnosisKey struct {
 	app, status, category, code, action, assertion       string
+	platform, packageID                                  string
 	target, matcher, expected, actual                    string
+	reference                                            string
 	negated                                              bool
 	step                                                 int64
 	caseID, gaps, effect, previousAction, previousEffect string
-	author                                               contracts.TraceAuthorFailure
-	difference                                           contracts.TraceDifference
-	conditions, relation, observationGap                 string
-	matched, uncertain                                   int64
+
+	author                               contracts.TraceAuthorFailure
+	difference                           contracts.TraceDifference
+	conditions, relation, observationGap string
+	matched, uncertain                   int64
 }
 
-func observedKey(app string, cell rundir.CellResult, detail inspectedAttempt) diagnosisKey {
+func observedKey(app string, device contracts.RunDeviceSnapshot, cell rundir.CellResult, detail inspectedAttempt) diagnosisKey {
 	facts := detail.Facts
 	network := facts.Network
 	if facts.Observations.Count > 0 {
 		network = facts.Observations.Network
+		if facts.Observations.AggregationGap != "" && facts.Observations.DetailNetwork != nil {
+			// The merged total is unusable once the window cannot be summed;
+			// group by the cited sample step instead of a zero trace.
+			network = *facts.Observations.DetailNetwork
+		}
 	}
 	key := diagnosisKey{
 		app: app, status: cell.Status, category: facts.Category, code: facts.Code,
-		action: facts.Action, assertion: facts.AssertionKind, step: facts.Step,
+		platform: device.Platform,
+		action:   facts.Action, assertion: facts.AssertionKind, step: facts.Step,
 		effect: facts.NativeEffect, gaps: strings.Join(facts.Gaps, "\x00"), difference: detail.Comparison,
 		conditions: strings.Join(network.Conditions, "\x00"),
 		matched:    network.Matched, uncertain: network.Uncertain,
 		relation: facts.Observations.Relation, observationGap: facts.Observations.AggregationGap,
+	}
+	if cell.App != nil {
+		key.packageID = cell.App.PackageID
 	}
 	if facts.PrecedingInput != nil {
 		key.previousAction = facts.PrecedingInput.Action
@@ -59,12 +71,18 @@ func observedKey(app string, cell rundir.CellResult, detail inspectedAttempt) di
 		if check := step.Assertion; check != nil {
 			key.matcher, key.negated = check.Matcher, check.Negated
 			key.expected, key.actual = check.Expected, check.Actual
+			if key.target == "" {
+				key.target = check.ID
+			}
+		}
+		if review := step.Review; review != nil {
+			key.reference = review.ReferenceKey
 		}
 	}
 	if facts.AuthorFailure != nil {
 		key.author = *facts.AuthorFailure
 	}
-	hasTarget := key.target != "" || key.expected != "" || key.conditions != ""
+	hasTarget := key.target != "" || key.expected != "" || key.conditions != "" || key.reference != ""
 	hasCauseCode := key.author.MessageCode != "" || key.author.CauseCode != ""
 	if (!hasTarget && !hasCauseCode) || cell.EvidenceIncomplete || facts.Code == "" || app == "" {
 		key.caseID = cell.CaseID
@@ -88,7 +106,7 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 	if record.Snapshot != nil {
 		result.Devices = append(result.Devices, record.Snapshot.Devices...)
 	}
-	history := newTraceHistory(root)
+	history := newTraceHistory(run)
 	indices := map[diagnosisKey]int{}
 	for _, cell := range rundir.Matrix(record, run.Results()) {
 		if !rundir.NeedsRerun(cell.Status) {
@@ -100,7 +118,8 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 		cell.App = history.frozenCellApp(run, cell)
 		detail := history.diagnoseCell(run, cell)
 		facts := detail.Facts
-		key := observedKey(history.appID(run, cell.CaseID), cell, detail)
+		device, _ := snapshotDevice(record.Plan, cell.DeviceID)
+		key := observedKey(history.appID(run, cell.CaseID), device, cell, detail)
 		index, exists := indices[key]
 		if !exists {
 			index = len(result.Groups)

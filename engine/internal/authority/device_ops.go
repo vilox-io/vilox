@@ -103,14 +103,6 @@ func (a *Authority) recoverDeadRunner(ctx context.Context, device contracts.Devi
 	return fmt.Errorf("%w: runner rebuilt, input not executed (cause %v)", providers.ErrRunnerRecoveredInputSkipped, err)
 }
 
-func (a *Authority) ObserveDevice(ctx context.Context, id string, tree bool) (Observation, error) {
-	projection := contracts.ObservePixels
-	if tree {
-		projection = contracts.ObserveCombined
-	}
-	return a.ObserveProjection(ctx, id, projection, nil)
-}
-
 // A live frame handler may answer a system dialog. Hold Operate from the
 // first lookup through the answer. Run evidence is always read-only.
 type LiveFrameAction func(contracts.Device, providers.Provider, providers.RawObservation)
@@ -121,7 +113,7 @@ func (a *Authority) ObserveProjection(ctx context.Context, id string, projection
 	// frame the run is about to replace. The run's validated evidence is the
 	// honest answer instead, and it needs no hold of its own.
 	if a.occupancy.WriteOwner(id).Run != "" {
-		return a.runEvidence(id)
+		return a.runEvidence(id, projection)
 	}
 	native, device, err := a.nativeObserve(ctx, id, projection, action)
 	if err == nil {
@@ -131,7 +123,7 @@ func (a *Authority) ObserveProjection(ctx context.Context, id string, projection
 	// acquisition inside nativeObserve. Its evidence is still the right answer;
 	// any other holder is DEVICE_BUSY.
 	if errors.Is(err, occupy.ErrBusy) && a.occupancy.WriteOwner(id).Run != "" {
-		return a.runEvidence(id)
+		return a.runEvidence(id, projection)
 	}
 	// Death evidence is the same as the input paths: the transport fingerprint
 	// covers a refused listener, and the binding-level refusal counts once the
@@ -188,8 +180,7 @@ func (a *Authority) nativeObserve(ctx context.Context, id string, projection con
 	return native, device, err
 }
 
-func liveObservation(native providers.RawObservation, platform string) Observation {
-	screenshot := native.Screenshot
+func observationJPEG(screenshot []byte) []byte {
 	if len(screenshot) != 0 {
 		if image, decodeErr := png.Decode(bytes.NewReader(screenshot)); decodeErr == nil {
 			var encoded bytes.Buffer
@@ -198,8 +189,12 @@ func liveObservation(native providers.RawObservation, platform string) Observati
 			}
 		}
 	}
+	return screenshot
+}
+
+func liveObservation(native providers.RawObservation, platform string) Observation {
 	return Observation{
-		Platform: platform, Screenshot: screenshot, Tree: native.Tree, AppID: native.AppContext,
+		Platform: platform, Screenshot: observationJPEG(native.Screenshot), Tree: native.Tree, AppID: native.AppContext,
 		TreeComplete: native.TreeComplete, Viewport: native.Viewport,
 		Source: "live", Stale: false, CapturedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}
@@ -208,7 +203,7 @@ func liveObservation(native providers.RawObservation, platform string) Observati
 // runEvidence returns the latest validated execution frame for a device that a
 // run currently occupies. A frame may carry only pixels or only a tree; both
 // are usable evidence. Only a missing frame is DEVICE_OBSERVATION_EXECUTING.
-func (a *Authority) runEvidence(deviceID string) (Observation, error) {
+func (a *Authority) runEvidence(deviceID string, projection contracts.ObservationProjection) (Observation, error) {
 	frame, ok := a.runObservation(deviceID)
 	if !ok || (len(frame.Screenshot) == 0 && frame.Tree == nil) {
 		return Observation{}, errors.New("DEVICE_OBSERVATION_EXECUTING: device is executing a run and no observation evidence is available yet")
@@ -217,14 +212,12 @@ func (a *Authority) runEvidence(deviceID string) (Observation, error) {
 	if capturedAt == "" {
 		capturedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	screenshot := frame.Screenshot
-	if len(screenshot) != 0 {
-		if image, decodeErr := png.Decode(bytes.NewReader(screenshot)); decodeErr == nil {
-			var encoded bytes.Buffer
-			if encodeErr := jpeg.Encode(&encoded, image, &jpeg.Options{Quality: 82}); encodeErr == nil {
-				screenshot = encoded.Bytes()
-			}
-		}
+	var screenshot []byte
+	if contracts.ObservationHasPixels(projection) {
+		screenshot = observationJPEG(frame.Screenshot)
+	}
+	if !contracts.ObservationHasTree(projection) {
+		frame.Tree, frame.TreeComplete, frame.Viewport = nil, nil, nil
 	}
 	return Observation{
 		Screenshot: screenshot, Tree: frame.Tree, AppID: frame.AppID,

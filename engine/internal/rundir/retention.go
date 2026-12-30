@@ -51,12 +51,11 @@ type WorkspaceRef struct {
 	Root        string
 }
 
-type retainedRun struct {
+type retentionGroup struct {
 	workspace WorkspaceRef
-	id        string
+	ids       []string
 	finished  time.Time
 	bytes     int64
-	pinned    bool
 }
 
 type runPinState struct {
@@ -65,7 +64,9 @@ type runPinState struct {
 
 var runManageLocks sync.Map
 
-func lockRunManagement(workspaceRoot string) func() {
+// LockRunManagement serializes retention with pin changes, final reviews
+// and the interval between reading a parent and publishing its rerun.
+func LockRunManagement(workspaceRoot string) func() {
 	key := workspaceRoot
 	if resolved, err := filepath.EvalSymlinks(workspaceRoot); err == nil {
 		key = resolved
@@ -161,7 +162,7 @@ func PinRuns(workspaceRoot string, ids []string, pinned bool) ([]string, error) 
 	if len(ids) == 0 {
 		return nil, errors.New("RUN_IDS_REQUIRED")
 	}
-	unlock := lockRunManagement(workspaceRoot)
+	unlock := LockRunManagement(workspaceRoot)
 	defer unlock()
 	unique := map[string]bool{}
 	for _, id := range ids {
@@ -214,19 +215,23 @@ func inRunSection(relative, section string) bool {
 		strings.Contains(relative, "/"+section+"/")
 }
 
-// ScanRunUsage walks one run directory once and assigns every regular file to
-// one byte category. The names mirror the evidence Vilox itself writes:
-// screenshots are step images and their visual references, trees are tree-*.json projections, flows
-// include both the summary stream and decoded detail files, logs are *.log,
-// and files below attachments/ are author attachments. Older archives place
-// cell files directly below <case>/<device>; newer attempts place the same
-// names below attempts/NNN, so classification is based on file and section
-// names rather than one exact depth.
-func scanRunUsageRoot(root *os.Root, runID string) (contracts.RunStorageUsage, error) {
+// scanRunUsageIn walks one run directory below an open runs root and assigns
+// every regular file to one byte category. The names mirror the evidence
+// Vilox itself writes: screenshots are step images and their visual
+// references, trees are tree-*.json projections, flows include both the
+// summary stream and decoded detail files, logs are *.log, and files below
+// attachments/ are author attachments. Older archives place cell files
+// directly below <case>/<device>; newer attempts place the same names below
+// attempts/NNN, so classification is based on file and section names rather
+// than one exact depth.
+func scanRunUsageIn(ctx context.Context, runs *os.Root, runID string) (contracts.RunStorageUsage, error) {
 	usage := contracts.RunStorageUsage{RunID: runID}
-	err := fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(runs.FS(), runID, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if entry.IsDir() {
 			return nil
@@ -243,7 +248,7 @@ func scanRunUsageRoot(root *os.Root, runID string) (contracts.RunStorageUsage, e
 		}
 		size := info.Size()
 		usage.Bytes += size
-		relative := filepath.ToSlash(path)
+		relative := strings.TrimPrefix(filepath.ToSlash(path), runID+"/")
 		name := filepath.Base(relative)
 		switch {
 		case inRunSection(relative, "attachments"):
@@ -269,21 +274,9 @@ func scanRunUsageRoot(root *os.Root, runID string) (contracts.RunStorageUsage, e
 	return usage, err
 }
 
-func scanRunUsageIn(runs *os.Root, runID string) (contracts.RunStorageUsage, error) {
-	root, err := runs.OpenRoot(runID)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return contracts.RunStorageUsage{RunID: runID}, nil
-		}
-		return contracts.RunStorageUsage{}, err
-	}
-	defer root.Close()
-	return scanRunUsageRoot(root, runID)
-}
-
 // ReferenceUsage only measures a run with the same devices, cases and repeat
 // count. A one-cell run on another device can have a very different footprint.
-func ReferenceUsage(workspaceRoot string, cells []CellRef, repeat int64) (contracts.RunStorageUsage, error) {
+func ReferenceUsage(ctx context.Context, workspaceRoot string, cells []CellRef, repeat int64) (contracts.RunStorageUsage, error) {
 	var empty contracts.RunStorageUsage
 	if len(cells) == 0 || repeat < 1 {
 		return empty, nil
@@ -308,7 +301,13 @@ func ReferenceUsage(workspaceRoot string, cells []CellRef, repeat int64) (contra
 		if !dirs[i].IsDir() {
 			continue
 		}
+		if err := ctx.Err(); err != nil {
+			return empty, err
+		}
 		id := dirs[i].Name()
+		if validRunID(id) != nil {
+			continue
+		}
 		record, err := readManagedRunRecord(runs, id)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -342,7 +341,7 @@ func ReferenceUsage(workspaceRoot string, cells []CellRef, repeat int64) (contra
 		if !completeReference(result.Cells, want, repeat) {
 			continue
 		}
-		return scanRunUsageIn(runs, id)
+		return scanRunUsageIn(ctx, runs, id)
 	}
 	return empty, nil
 }
@@ -392,8 +391,8 @@ func recordCellSet(record Record, want map[CellRef]bool) bool {
 // RunManagementSnapshot reads pins and usage under one management lock, so a
 // concurrent pin, delete or retention pass cannot appear between the two
 // halves of the answer.
-func RunManagementSnapshot(workspaceRoot string) (map[string]bool, []contracts.RunStorageUsage, error) {
-	unlock := lockRunManagement(workspaceRoot)
+func RunManagementSnapshot(ctx context.Context, workspaceRoot string) (map[string]bool, []contracts.RunStorageUsage, error) {
+	unlock := LockRunManagement(workspaceRoot)
 	defer unlock()
 	root, err := openRunsRoot(workspaceRoot)
 	if errors.Is(err, os.ErrNotExist) {
@@ -416,7 +415,10 @@ func RunManagementSnapshot(workspaceRoot string) (map[string]bool, []contracts.R
 		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || validRunID(entry.Name()) != nil {
 			continue
 		}
-		row, err := scanRunUsageIn(root, entry.Name())
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		row, err := scanRunUsageIn(ctx, root, entry.Name())
 		if err != nil {
 			return nil, nil, err
 		}
@@ -493,48 +495,135 @@ func validateRunDeletionTarget(root *os.Root, id string, pins map[string]bool) e
 }
 
 func removeRunDirectory(root *os.Root, id string) error {
-	return root.RemoveAll(id)
+	// Retention can only select a terminal archive with its run.json. Keep
+	// that record until all payloads are gone so a failed unlink is retryable.
+	archive, err := root.OpenRoot(id)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+	entries, err := fs.ReadDir(archive.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == "run.json" {
+			continue
+		}
+		if err := archive.RemoveAll(entry.Name()); err != nil {
+			return err
+		}
+	}
+	if err := archive.Remove("run.json"); err != nil {
+		return err
+	}
+	return root.Remove(id)
 }
 
-// DeleteRuns validates the complete requested set before deleting anything.
-// Only then does it remove terminal, unpinned directories below the real
-// workspace runs root.
-func DeleteRuns(workspaceRoot string, ids []string) ([]string, error) {
-	if len(ids) == 0 {
-		return nil, errors.New("RUN_IDS_REQUIRED")
+// archiveFamilies reads only run headers. Holding the workspace management
+// lock makes creation of a rerun and selection of its family mutually exclusive.
+func archiveFamilies(ctx context.Context, workspaceRoot string, root *os.Root, entries []fs.DirEntry) ([][]Summary, error) {
+	summaries := make([]Summary, 0, len(entries))
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !entry.IsDir() || validRunID(entry.Name()) != nil {
+			continue
+		}
+		record, err := readManagedRunRecord(root, entry.Name())
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if record.RerunOf != "" && validRunID(record.RerunOf) != nil {
+			return nil, errors.New("RUN_RERUN_LINEAGE_INVALID")
+		}
+		summaries = append(summaries, Summary{
+			RunID: record.RunID, RerunOf: record.RerunOf,
+			Status: record.Status, FinishedAt: record.FinishedAt,
+		})
 	}
-	unlock := lockRunManagement(workspaceRoot)
+	return newRerunHistory(workspaceRoot, summaries).families(summaries)
+}
+
+// Validate the full selection before removing any files. If a parent cannot
+// be removed, its successful continuations must remain visible to that parent.
+func manageDeletion(ctx context.Context, workspaceRoot string, ids []string, apply bool, report *RetentionReport) ([]string, error) {
+	unlock := LockRunManagement(workspaceRoot)
 	defer unlock()
-	unique := make([]string, 0, len(ids))
-	seen := map[string]bool{}
-	for _, id := range ids {
-		if validRunID(id) != nil {
-			return nil, errors.New("RUN_ID_INVALID")
-		}
-		if !seen[id] {
-			seen[id] = true
-			unique = append(unique, id)
-		}
-	}
 	root, err := openRunsRoot(workspaceRoot)
 	if err != nil {
 		return nil, err
 	}
+	defer root.Close()
 	pins, err := readRunPins(root)
 	if err != nil {
-		root.Close()
 		return nil, err
 	}
-	defer root.Close()
-	for _, id := range unique {
+	selected := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if selected[id] {
+			continue
+		}
+		if err := validRunID(id); err != nil {
+			return nil, err
+		}
 		if err := validateRunDeletionTarget(root, id, pins); err != nil {
 			return nil, err
 		}
+		selected[id] = true
 	}
-	removed := []string{}
-	for _, id := range unique {
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return nil, err
+	}
+	families, err := archiveFamilies(ctx, workspaceRoot, root, entries)
+	if err != nil {
+		return nil, err
+	}
+	var missing, ordered []string
+	for _, family := range families {
+		if !slices.ContainsFunc(family, func(row Summary) bool { return selected[row.RunID] }) {
+			continue
+		}
+		for _, run := range family {
+			if !selected[run.RunID] {
+				missing = append(missing, run.RunID)
+			}
+			ordered = append(ordered, run.RunID)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, errors.New("RUN_RELATED_ARCHIVES_REQUIRED: " + strings.Join(missing, ", "))
+	}
+	if len(ordered) != len(selected) {
+		return nil, os.ErrNotExist
+	}
+	if !apply {
+		return nil, nil
+	}
+	removed := make([]string, 0, len(ordered))
+	for _, id := range ordered {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		var size int64
+		if report != nil {
+			usage, err := scanRunUsageIn(ctx, root, id)
+			if err != nil {
+				return removed, err
+			}
+			size = usage.Bytes
+		}
 		if err := removeRunDirectory(root, id); err != nil {
 			return removed, err
+		}
+		if report != nil {
+			report.RemovedRuns++
+			report.FreedBytes += size
 		}
 		removed = append(removed, id)
 	}
@@ -542,19 +631,12 @@ func DeleteRuns(workspaceRoot string, ids []string) ([]string, error) {
 	return removed, nil
 }
 
-func parseRetentionTime(value string) (time.Time, bool) {
-	if value == "" {
-		return time.Time{}, false
+// DeleteRuns never expands the user's selection implicitly.
+func DeleteRuns(workspaceRoot string, ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, errors.New("RUN_IDS_REQUIRED")
 	}
-	parsed, err := time.Parse(time.RFC3339Nano, value)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return parsed, true
-}
-
-func validRetentionTime(value time.Time, now time.Time) bool {
-	return !value.IsZero() && !value.After(now)
+	return manageDeletion(context.Background(), workspaceRoot, ids, true, nil)
 }
 
 func (settings RetentionSettings) Validate() error {
@@ -567,37 +649,11 @@ func (settings RetentionSettings) Validate() error {
 	return nil
 }
 
-func readTerminalRun(workspace WorkspaceRef, runs *os.Root, id string, now time.Time, size int64, pinned bool) (retainedRun, bool, error) {
-	if validRunID(id) != nil {
-		return retainedRun{}, false, nil
-	}
-	raw, err := runs.ReadFile(filepath.Join(id, "run.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return retainedRun{}, false, nil
-	}
-	if err != nil {
-		return retainedRun{}, false, err
-	}
-	var record Record
-	if err = json.Unmarshal(raw, &record); err != nil {
-		return retainedRun{}, false, err
-	}
-	if !Terminal(record.Status) {
-		return retainedRun{}, false, nil
-	}
-	if info, statErr := runs.Lstat(id); statErr == nil && !info.IsDir() {
-		return retainedRun{}, false, nil
-	}
-	finished, parsed := parseRetentionTime(record.FinishedAt)
-	if !parsed || !validRetentionTime(finished, now) {
-		return retainedRun{workspace: workspace, id: id, finished: time.Time{}, bytes: size, pinned: pinned}, true, nil
-	}
-	return retainedRun{workspace: workspace, id: id, finished: finished, bytes: size, pinned: pinned}, true, nil
-}
-
-func scanWorkspaceRuns(workspace WorkspaceRef, now time.Time) (RetentionWorkspaceUsage, []retainedRun, error) {
+// Count all directories, including active runs and non-archive data. Recompute
+// sizes after cleanup because independent reviews can extend a terminal run.
+func scanWorkspaceRuns(ctx context.Context, workspace WorkspaceRef, now time.Time, plan bool) (RetentionWorkspaceUsage, []retentionGroup, error) {
 	usage := RetentionWorkspaceUsage{WorkspaceID: workspace.WorkspaceID, Name: workspace.Name, Root: workspace.Root}
-	unlock := lockRunManagement(workspace.Root)
+	unlock := LockRunManagement(workspace.Root)
 	defer unlock()
 	root, err := openRunsRoot(workspace.Root)
 	if errors.Is(err, os.ErrNotExist) {
@@ -607,37 +663,66 @@ func scanWorkspaceRuns(workspace WorkspaceRef, now time.Time) (RetentionWorkspac
 		return usage, nil, err
 	}
 	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return usage, nil, err
+	}
+	sizes := make(map[string]int64, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		runUsage, err := scanRunUsageIn(ctx, root, entry.Name())
+		if err != nil {
+			return usage, nil, err
+		}
+		usage.Runs++
+		usage.Bytes += runUsage.Bytes
+		sizes[entry.Name()] = runUsage.Bytes
+	}
+	if !plan {
+		return usage, nil, nil
+	}
 	pins, err := readRunPins(root)
 	if err != nil {
 		return usage, nil, err
 	}
-	entries, err := fs.ReadDir(root.FS(), ".")
-	if errors.Is(err, os.ErrNotExist) {
-		return usage, nil, nil
-	}
+	families, err := archiveFamilies(ctx, workspace.Root, root, entries)
 	if err != nil {
 		return usage, nil, err
 	}
-	runs := []retainedRun{}
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
-			continue
+	var groups []retentionGroup
+families:
+	for _, family := range families {
+		group := retentionGroup{workspace: workspace}
+		dated := true
+		for _, row := range family {
+			if pins[row.RunID] || !Terminal(row.Status) {
+				continue families
+			}
+			active, err := runDirectoryActive(root, row.RunID)
+			if err != nil {
+				return usage, nil, err
+			}
+			if active {
+				continue families
+			}
+			finished := parseRerunTime(row.FinishedAt)
+			if finished.IsZero() || finished.After(now) {
+				dated = false
+			}
+			if finished.After(group.finished) {
+				group.finished = finished
+			}
+			group.ids = append(group.ids, row.RunID)
+			group.bytes += sizes[row.RunID]
 		}
-		usage.Runs++
-		runUsage, err := scanRunUsageIn(root, entry.Name())
-		if err != nil {
-			return usage, nil, err
+		if !dated {
+			group.finished = time.Time{}
 		}
-		usage.Bytes += runUsage.Bytes
-		run, terminal, err := readTerminalRun(workspace, root, entry.Name(), now, runUsage.Bytes, pins[entry.Name()])
-		if err != nil {
-			return usage, nil, err
-		}
-		if terminal {
-			runs = append(runs, run)
-		}
+		groups = append(groups, group)
 	}
-	return usage, runs, nil
+	return usage, groups, nil
 }
 
 // Multiple workspace registrations can share the same runs directory.
@@ -664,40 +749,38 @@ func storageRoots(workspaces []WorkspaceRef) ([]WorkspaceRef, error) {
 	return roots, nil
 }
 
-func processRetentionTarget(ctx context.Context, run retainedRun, apply bool) (err error) {
-	if validRunID(run.id) != nil {
-		return errors.New("STORAGE_DELETE_PATH_INVALID")
-	}
-	unlock := lockRunManagement(run.workspace.Root)
-	defer unlock()
-	root, err := openRunsRoot(run.workspace.Root)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if closeErr := root.Close(); err == nil {
-			err = closeErr
+// retentionTargets applies both limits once to complete families. As before,
+// undated records count against capacity but cannot expire by age.
+func retentionTargets(groups []retentionGroup, total int64, cutoff time.Time, limit int64) map[string][]string {
+	sort.Slice(groups, func(i, j int) bool {
+		a, b := groups[i], groups[j]
+		if a.finished.IsZero() != b.finished.IsZero() {
+			return b.finished.IsZero()
 		}
-	}()
-	pins, err := readRunPins(root)
-	if err != nil {
-		return err
+		if !a.finished.Equal(b.finished) {
+			return a.finished.Before(b.finished)
+		}
+		if a.workspace.WorkspaceID != b.workspace.WorkspaceID {
+			return a.workspace.WorkspaceID < b.workspace.WorkspaceID
+		}
+		return a.ids[0] < b.ids[0]
+	})
+	targets := make(map[string][]string)
+	for _, group := range groups {
+		expired := !group.finished.IsZero() && group.finished.Before(cutoff)
+		if !expired && total <= limit {
+			break
+		}
+		root := group.workspace.Root
+		targets[root] = append(targets[root], group.ids...)
+		total -= group.bytes
 	}
-	if err := validateRunDeletionTarget(root, run.id, pins); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if apply {
-		return removeRunDirectory(root, run.id)
-	}
-	return nil
+	return targets
 }
 
-// EvaluateRetention scans every workspace runs/ tree and, when apply is set, deletes
-// terminal runs whose age or the shared capacity limit makes them eligible.
-// Deletion is strictly confined to direct children of each workspace runs/.
+// EvaluateRetention accounts for shared workspace roots only once. Validate
+// every workspace before starting, then recheck the selected families under
+// the same management lock used to remove them.
 func EvaluateRetention(ctx context.Context, workspaces []WorkspaceRef, settings RetentionSettings, now time.Time, apply bool) (RetentionReport, error) {
 	if err := settings.Validate(); err != nil {
 		return RetentionReport{}, err
@@ -707,118 +790,49 @@ func EvaluateRetention(ctx context.Context, workspaces []WorkspaceRef, settings 
 		return RetentionReport{}, err
 	}
 	report := RetentionReport{EvaluatedAt: now.UTC().Format(time.RFC3339Nano)}
-	candidates := []retainedRun{}
+	var candidates []retentionGroup
 	for _, workspace := range roots {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		usage, runs, err := scanWorkspaceRuns(workspace, now)
+		usage, groups, err := scanWorkspaceRuns(ctx, workspace, now, true)
 		if err != nil {
 			return report, err
 		}
 		report.Usage = append(report.Usage, usage)
 		report.TotalBytes += usage.Bytes
 		report.RunCount += usage.Runs
-		candidates = append(candidates, runs...)
+		candidates = append(candidates, groups...)
 	}
 	cutoff := now.Add(-time.Duration(settings.RetentionDays) * 24 * time.Hour)
-	selected := map[string]retainedRun{}
-	for _, run := range candidates {
-		if run.pinned {
+	targets := retentionTargets(candidates, report.TotalBytes, cutoff, settings.MaxBytes)
+	if !apply || len(targets) == 0 {
+		return report, nil
+	}
+	for _, workspace := range roots {
+		ids := targets[workspace.Root]
+		if len(ids) > 0 {
+			if _, err := manageDeletion(ctx, workspace.Root, ids, false, nil); err != nil {
+				return report, err
+			}
+		}
+	}
+	for i, workspace := range roots {
+		ids := targets[workspace.Root]
+		if len(ids) == 0 {
 			continue
 		}
-		if !run.finished.IsZero() && run.finished.Before(cutoff) {
-			selected[run.workspace.WorkspaceID+"\x00"+run.id] = run
-		}
-	}
-	if report.TotalBytes > settings.MaxBytes {
-		ordered := append([]retainedRun{}, candidates...)
-		sort.Slice(ordered, func(i, j int) bool {
-			if ordered[i].finished.Equal(ordered[j].finished) {
-				return ordered[i].workspace.WorkspaceID+"\x00"+ordered[i].id < ordered[j].workspace.WorkspaceID+"\x00"+ordered[j].id
-			}
-			return ordered[i].finished.Before(ordered[j].finished)
-		})
-		retainedBytes := report.TotalBytes
-		for _, run := range candidates {
-			if run.pinned {
-				continue
-			}
-			if _, exists := selected[run.workspace.WorkspaceID+"\x00"+run.id]; exists {
-				retainedBytes -= run.bytes
-			}
-		}
-		noTimestamp := []retainedRun{}
-		for _, run := range ordered {
-			if run.pinned {
-				continue
-			}
-			if retainedBytes <= settings.MaxBytes {
-				break
-			}
-			key := run.workspace.WorkspaceID + "\x00" + run.id
-			if _, exists := selected[key]; exists {
-				continue
-			}
-			if run.finished.IsZero() {
-				noTimestamp = append(noTimestamp, run)
-				continue
-			}
-			selected[key] = run
-			retainedBytes -= run.bytes
-		}
-		if retainedBytes > settings.MaxBytes {
-			for _, run := range noTimestamp {
-				if retainedBytes <= settings.MaxBytes {
-					break
-				}
-				key := run.workspace.WorkspaceID + "\x00" + run.id
-				if _, exists := selected[key]; exists {
-					continue
-				}
-				selected[key] = run
-				retainedBytes -= run.bytes
-			}
-		}
-	}
-	if apply {
-		if err := ctx.Err(); err != nil {
+		_, err := manageDeletion(ctx, workspace.Root, ids, true, &report)
+		if err != nil {
 			return report, err
 		}
-		keys := make([]string, 0, len(selected))
-		for key := range selected {
-			keys = append(keys, key)
+		usage, _, err := scanWorkspaceRuns(ctx, workspace, now, false)
+		if err != nil {
+			return report, err
 		}
-		sort.Strings(keys)
-		// Validate the whole selection before the first removal. Each workspace
-		// lock is released between targets, so recheck under it before deleting.
-		for _, key := range keys {
-			if err := processRetentionTarget(ctx, selected[key], false); err != nil {
-				return report, err
-			}
-		}
-		for _, key := range keys {
-			run := selected[key]
-			if err := processRetentionTarget(ctx, run, true); err != nil {
-				return report, err
-			}
-			report.RemovedRuns++
-			report.FreedBytes += run.bytes
-		}
-		if report.RemovedRuns != 0 {
-			report.Usage = nil
-			report.TotalBytes = 0
-			report.RunCount = 0
-			for _, workspace := range roots {
-				usage, _, err := scanWorkspaceRuns(workspace, now)
-				if err != nil {
-					return report, err
-				}
-				report.Usage = append(report.Usage, usage)
-				report.TotalBytes += usage.Bytes
-				report.RunCount += usage.Runs
-			}
-		}
+		report.TotalBytes += usage.Bytes - report.Usage[i].Bytes
+		report.RunCount += usage.Runs - report.Usage[i].Runs
+		report.Usage[i] = usage
 	}
 	return report, nil
 }

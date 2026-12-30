@@ -158,7 +158,7 @@ test('launch', {appId: 'b', reset: {android: 'app-data'}}, async context => {
 		if item.AppID != wantID || item.Path != path || item.TestID != test.TestID || test.File == path {
 			t.Fatalf("prefix identity mismatch: case=%+v registration=%+v", item, test)
 		}
-		target, err := resolveRunApp(def, contracts.Device{Platform: "android", Kind: "simulator"}, item.AppID)
+		target, err := definitionWorkspaceSnapshot(def).resolveRunApp(contracts.Device{Platform: "android", Kind: "simulator"}, item.AppID)
 		if err != nil || target != wantPackage {
 			t.Fatalf("prefix target = %q, want %q, error = %v", target, wantPackage, err)
 		}

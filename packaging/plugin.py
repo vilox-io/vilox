@@ -200,6 +200,7 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
         shutil.copy2(worker / name, runtime / 'worker' / name)
     shutil.copy2(harmony_template, runtime / 'web/vilox-harmony.zip')
     inventory(runtime / 'compliance', work, runtime / 'worker', frontend, runtime / 'node', source, runtime)
+    shutil.copytree(plugin / 'skills' / 'vilox', runtime / 'skills' / 'vilox', ignore=IGNORED, symlinks=True)
     files = {p.relative_to(runtime).as_posix(): {'size': p.stat().st_size}
              for p in sorted(runtime.rglob('*')) if p.is_file() and p.name != '.DS_Store'}
     write_json(runtime / 'manifest.json', {'version': version, 'protocolVersion': read_json(ROOT / 'contracts/generated/manifest.json')['protocolVersion'], 'buildId': build_id,
@@ -361,7 +362,20 @@ def verify(plugin, *, staged=False):
         responses = asyncio.run(probe_mcp(command, unrelated))
     if responses[0]['result']['serverInfo']['version'] != manifest['version']:
         raise SystemExit('MCP response does not match installed product version')
-    tools = {item['name'] for item in responses[1]['result']['tools']}
+    discovered = responses[1]['result']['tools']
+    tools = {item['name'] for item in discovered}
+    if staged:
+        for item in discovered:
+            schema = item['inputSchema']
+            variants = schema['oneOf']
+            actions = schema['properties']['action']['enum']
+            if [v['properties']['action']['const'] for v in variants] != actions:
+                raise SystemExit('MCP action list differs from its variants: ' + item['name'])
+            for variant in variants:
+                fields = variant['properties']
+                if ('action' not in variant.get('required', []) or
+                        not {'params', 'workspaceId', 'application'} <= fields.keys()):
+                    raise SystemExit('Incomplete MCP action signature: ' + item['name'])
     catalog = read_json(runtime / 'worker/dist/generated/schema.json')['x-methods']
     expected = {info['mcp'] for info in catalog.values() if info['mcp']}
     if tools != expected:

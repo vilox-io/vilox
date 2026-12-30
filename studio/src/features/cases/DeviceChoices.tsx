@@ -1,12 +1,11 @@
 import { Smartphone } from "lucide-react";
 import { Badge } from "../../ui";
 import { deviceKindLabel, deviceName, deviceStatus, deviceSummaryLine, platformLabel } from "../../device-display";
+import { caseAppliesToDevice } from "../../run-submission";
+import type { CaseDeviceScope } from "../../generated/protocol";
 import type { CasePlatform, DeviceLite } from "./api";
 
-export interface DeviceScope {
-  platforms?: string[];
-  runtimeKinds?: string[];
-}
+export type DeviceScope = CaseDeviceScope;
 
 function normalized(values?: string[]) {
   return [...new Set((values ?? []).map(value => value.trim()).filter(Boolean))];
@@ -32,10 +31,9 @@ export function deviceScopeAllows(
   device: Pick<DeviceLite, "platform" | "kind">,
   scope: DeviceScope,
 ) {
-  const platforms = normalized(scope.platforms);
-  const runtimeKinds = normalized(scope.runtimeKinds);
-  return (!platforms.length || platforms.includes(device.platform))
-    && (!runtimeKinds.length || runtimeKinds.includes(device.kind));
+  return caseAppliesToDevice({
+    platforms: normalized(scope.platforms), runtimeKinds: normalized(scope.runtimeKinds),
+  }, device);
 }
 
 export function deviceScopesAllow(

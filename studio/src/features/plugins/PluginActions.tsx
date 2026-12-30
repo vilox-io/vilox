@@ -109,7 +109,7 @@ export function PluginUIProvider({ children }: { children: ReactNode }) {
       }
     }
     const unsubscribe = subscribeEngineEvents((event) => {
-      if (event.kind !== "plugin.inventory.changed") return;
+      if (event.kind !== "engine.events.gap" && event.kind !== "plugin.inventory.changed") return;
       if (!event.workspaceId || event.workspaceId === workspace) void refresh();
     });
     void refresh();

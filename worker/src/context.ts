@@ -2,7 +2,7 @@ import {errorDiagnostics} from "./author-error.js";
 import {AsyncLocalStorage} from "node:async_hooks";
 import {runtime,type Registration} from "./runtime.js";
 import {op,opInput,opWithSignal,ownOperation,OpError} from "./operation.js";
-import {Locator,captureScreenshot,screenshotEvidence,type ScreenshotEvidence,type TextLocatorOptions,type RoleLocatorOptions} from "./locator.js";
+import {Locator,captureScreenshot,screenshotEvidence,type TextLocatorOptions,type RoleLocatorOptions} from "./locator.js";
 import {textMatch,SelectorError,type Selector} from "./selector.js";
 import {buildLayoutSnapshot,type LayoutSnapshotDocument,type LayoutSnapshotOptions} from "./layout-snapshot.js";
 import {createWebViews,type WebViews} from "./webview.js";
@@ -14,7 +14,8 @@ import type {NativeInputArgs,NativeInputParams,OperationParams} from "./operatio
 import type {AttemptBackendParams,AttemptResolveParams,AttemptResolveResult,NetworkProxyEndpoint,AttemptNetFlowsParams,AttemptNetFieldsParams,NetworkFlowsReadResult,NetworkFieldsReadResult,NativeInput,NativeReadRequest,NativeReadResult,Observation,NetworkRequestMatch,NetworkCapturedRequest,AttemptNetCaptureParams,AttemptNetRecordStartParams} from "./generated/protocol.js";
 import {createNetworkScope,type NetworkMockHandle,type NetworkRecordingHandle,type NetworkRequestExpectation} from "./network.js";
 import {createResourceData,type ResourceData} from "./resource.js";
-import {matchTemplate,type TemplateMatchOptions,type TemplateMatchResult} from "./template.js";
+import { deviceFrame, readPngSize, ImageTextLocator, recognize, locate, type OCRResult, type OCROptions, type ImageTextOptions } from "./vision.js";
+import type {TemplateMatchOptions,TemplateMatchResult} from "./template.js";
 export interface Fixture<T> {
   name: string;
   setup: (
@@ -66,6 +67,8 @@ export interface GroundingResult {
 }
 export interface TestContext {
   readonly deviceId: string;
+  readonly platform: "android" | "ios" | "harmony";
+  vision: { ocr: (options?: OCROptions) => Promise<OCRResult> };
   readonly timeouts: Readonly<{ assertionMs: number; remainingMs: () => number }>;
   web: WebViews;
   agent: Agent;
@@ -91,6 +94,7 @@ export interface TestContext {
     screenshot: () => Promise<Buffer>;
     /** Resolve the device frame of an unmodified full-screen capture, without taking another screenshot. */
     screenshotFrame: (image: Buffer) => ScreenshotFrame;
+    getByImageText: (text: string, options?: ImageTextOptions) => ImageTextLocator;
     locateImage: (
       template: Uint8Array,
       options?: ImageLocateOptions,
@@ -193,6 +197,8 @@ export async function makeContext(
   };
   const context: TestContext = {
     deviceId,
+    platform: r.platform,
+    vision: { ocr: options => ownOperation(() => recognize(context, options)) },
     timeouts: Object.freeze({ assertionMs, remainingMs }),
     agent: undefined as unknown as Agent,
     web: createWebViews(op, input, { run: ownOperation, signal: r.signal, deadline: r.deadline }, assertionMs),
@@ -234,28 +240,8 @@ export async function makeContext(
         if (!frame) throw new SelectorError("SCREENSHOT_FRAME_REQUIRED");
         return frame;
       },
-      locateImage: async (template, options = {}) => {
-        const source = options.screenshot ?? await context.ui.screenshot();
-        const screenshot = Buffer.isBuffer(source) ? source : Buffer.from(source);
-        const matchOptions: TemplateMatchOptions = {
-          ...(options.threshold === undefined ? {} : { threshold: options.threshold }),
-          ...(options.region === undefined ? {} : { region: options.region }),
-          ...(options.scale === undefined ? {} : { scale: options.scale }),
-          ...(options.scales === undefined ? {} : { scales: options.scales }),
-          ...(options.nmsThreshold === undefined ? {} : { nmsThreshold: options.nmsThreshold }),
-          ...(options.maxMatches === undefined ? {} : { maxMatches: options.maxMatches }),
-        };
-        const matched = matchTemplate(screenshot, Buffer.from(template), matchOptions);
-        const frame = screenshotEvidence(source);
-        const size = readPngSize(screenshot);
-        const result: ImageLocateResult = { ...matched, screenshotSize: size };
-        if (frame) {
-          result.evidenceId = frame.evidenceId;
-          const capture = deviceFrame(frame, size);
-          if (capture) result.observationId = capture.observationId;
-        }
-        return result;
-      },
+      getByImageText: (text, options) => new ImageTextLocator(context, text, options),
+      locateImage: (template, options) => ownOperation(() => locate(context, template, options)),
       ground: async (screenshot, request) => {
         const evidence = screenshotEvidence(screenshot);
         if (!evidence) throw new SelectorError("GROUNDING_SCREENSHOT_REQUIRED");
@@ -428,21 +414,4 @@ export async function makeContext(
         throw new OpError("FIXTURE_CLEANUP_UNRESOLVED",{});
     },
   };
-}
-
-function deviceFrame(
-  frame: ScreenshotEvidence,
-  size: { width: number; height: number },
-): ScreenshotFrame | undefined {
-  if (typeof frame.observationId !== "string" || !frame.observationId ||
-      !Array.isArray(frame.physicalSize) || frame.physicalSize.length !== 2 ||
-      frame.physicalSize[0] !== size.width || frame.physicalSize[1] !== size.height ||
-      frame.bounds[0] !== 0 || frame.bounds[1] !== 0 ||
-      frame.bounds[2] !== size.width || frame.bounds[3] !== size.height) return undefined;
-  return { observationId: frame.observationId, evidenceId: frame.evidenceId, ...size };
-}
-
-function readPngSize(bytes: Buffer): { width: number; height: number } {
-  if (bytes.length < 24) throw new Error("PNG_SIGNATURE_INVALID");
-  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }

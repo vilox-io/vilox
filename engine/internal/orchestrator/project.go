@@ -128,8 +128,7 @@ func (snapshot WorkspaceSnapshot) appTargets(appID string) (map[string]string, b
 // application mapping, never from the case manifest itself. Additional logical
 // applications are checked before the primary application. Generic cases keep
 // the workspace default selection.
-func resolveRunApp(def workersup.Definition, device contracts.Device, caseAppID string) (string, error) {
-	snapshot := definitionWorkspaceSnapshot(def)
+func (snapshot WorkspaceSnapshot) resolveRunApp(device contracts.Device, caseAppID string) (string, error) {
 	targets, found := snapshot.appTargets(caseAppID)
 	if !found {
 		return "", errors.New("APP_NOT_AUTHORIZED")

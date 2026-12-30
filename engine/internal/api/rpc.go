@@ -96,12 +96,23 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Vilox-Client") == "web" {
 		ctx = context.WithValue(ctx, webRequestKey{}, true)
 	}
+	// The first Studio snapshot and its event stream can overlap. Read
+	// the cursor before the workspace list so a concurrent update is
+	// observed by at least one of them.
+	var cursor string
+	if request.Method == "workspace.list" {
+		cursor, e = s.Store.Seq(ctx)
+		if e != nil {
+			s.write(w, nil, e, http.StatusInternalServerError)
+			return
+		}
+	}
 	result, e := s.dispatch(ctx, principal, request)
 	if owned, ok := result.(ownedResponse); ok {
 		defer owned.release()
 		result = owned.value
 	}
-	response := s.response(result, e)
+	response := s.response(result, e, cursor)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(response)
 }

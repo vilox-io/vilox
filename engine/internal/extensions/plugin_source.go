@@ -34,6 +34,9 @@ func localPluginFiles(ctx context.Context, root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(manifest.Artifacts) > 0 {
+		return []string{"plugin.json"}, nil
+	}
 	if err := validateGoModule(root); err != nil {
 		return nil, err
 	}

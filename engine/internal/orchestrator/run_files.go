@@ -37,26 +37,9 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
-type RunRequest struct {
-	ReferenceDeviceID  string
-	AppID              string
-	Cases              []string
-	Devices            []string
-	RequireDevicesIdle bool
-	Cells              []rundir.CellRef
-	App                RunApp
-	Commits            map[string]rundir.Commit
-	Kind               string
-	Repeat             int
-	Order              string
-	Seed               *int64
-	Project            string
-	Scene              map[string]any
-	RerunOf            string
-	Environment        map[string]any
-	Mode               string
-	FailureReplay      *contracts.FailureReplayConfig
-}
+// RunRequest is the shared wire input. Parent archives, resolved revisions
+// and effective environment are owned by the Engine and never caller fields.
+type RunRequest contracts.RunInput
 
 type deviceAdmissionData struct {
 	DeviceID   string `json:"deviceId"`
@@ -187,14 +170,6 @@ func (o *Orchestrator) admitIdleDevices(ctx context.Context, ids []string, known
 	return devices, admission, nil
 }
 
-type RunApp struct {
-	Platform string `json:"platform,omitempty"`
-	Source   string `json:"source,omitempty"`
-	Build    string `json:"build,omitempty"`
-	Commit   string `json:"commit,omitempty"`
-	Path     string `json:"path,omitempty"`
-}
-
 // publishRunUpdated notifies event subscribers that a run's on-disk record
 // changed. The run's files stay the source of truth; the event only tells
 // readers to drop their cache. It uses its own context so a terminal event
@@ -232,7 +207,7 @@ func (o *Orchestrator) SetProviders(values []providers.Provider) {
 }
 
 func (request *RunRequest) normalize() error {
-	if len(request.Cases) == 0 || len(request.Devices) == 0 {
+	if len(request.Cases) == 0 || len(request.DeviceIDs) == 0 {
 		return errors.New("RUN_CASES_AND_DEVICES_REQUIRED")
 	}
 	if request.Kind == "" {
@@ -250,7 +225,7 @@ func (request *RunRequest) normalize() error {
 	if request.Repeat < 1 || (request.Kind == "qualify" && request.Repeat != 2) {
 		return errors.New("RUN_REPEAT_INVALID")
 	}
-	if request.ReferenceDeviceID != "" && (!slices.Contains(request.Devices, request.ReferenceDeviceID) || request.Kind != "run" || request.RerunOf != "") {
+	if request.ReferenceDeviceID != "" && (!slices.Contains(request.DeviceIDs, request.ReferenceDeviceID) || request.Kind != "run") {
 		return errors.New("RUN_REFERENCE_DEVICE_INVALID")
 	}
 	if request.Order == "" {
@@ -263,7 +238,7 @@ func (request *RunRequest) normalize() error {
 		return errors.New("RUN_SEED_REQUIRES_RANDOM_ORDER")
 	}
 	seenDevices := map[string]bool{}
-	for _, id := range request.Devices {
+	for _, id := range request.DeviceIDs {
 		if seenDevices[id] {
 			return errors.New("RUN_DEVICE_DUPLICATE")
 		}
@@ -273,6 +248,15 @@ func (request *RunRequest) normalize() error {
 }
 
 func (request RunRequest) selectedCases(collectRoot, workspaceName string, definition workersup.Definition, selections []runCaseSelection, archivedApps map[string]string) ([]rundir.Case, error) {
+	// Qualification labels apply to an entire file. A targeted rerun may
+	// reproduce selected cells, but cannot establish a new file qualification.
+	if request.Kind == "qualify" && archivedApps == nil {
+		for _, selection := range selections {
+			if selection.Test != "" {
+				return nil, errors.New("QUALIFICATION_FULL_FILE_REQUIRED")
+			}
+		}
+	}
 	cases, err := runCasesForManifest(collectRoot, definition.Manifest, selections)
 	if err != nil {
 		return nil, err
@@ -280,8 +264,11 @@ func (request RunRequest) selectedCases(collectRoot, workspaceName string, defin
 	frozen := definitionWorkspaceSnapshot(definition)
 	for index := range cases {
 		item := &cases[index]
-		if item.AppID == "" {
-			item.AppID = archivedApps[item.CaseID]
+		if original := archivedApps[item.CaseID]; original != "" {
+			if item.AppID != "" && item.AppID != original {
+				return nil, errors.New("CASE_APPLICATION_CONFLICT")
+			}
+			item.AppID = original
 		}
 		if request.AppID != "" {
 			if item.AppID != "" && item.AppID != request.AppID {
@@ -300,7 +287,11 @@ func (request RunRequest) selectedCases(collectRoot, workspaceName string, defin
 }
 
 // StartFiles creates runs/<runId>/run.json and starts one queue per device.
-func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request RunRequest) (id string, err error) {
+func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request RunRequest) (string, error) {
+	return o.startFiles(ctx, workspace, request, nil, false)
+}
+
+func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request RunRequest, parent *rundir.Run, reproduce bool) (id string, err error) {
 	defer func() {
 		if cause := hoststorage.Failure(err); cause != nil {
 			err = cause
@@ -309,7 +300,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if err := request.normalize(); err != nil {
 		return "", err
 	}
-	kind, repeat, order := request.Kind, request.Repeat, request.Order
+	kind, repeat, order := request.Kind, int(request.Repeat), request.Order
 	admission, w, err := o.beginWorkspaceAdmission(ctx, workspace)
 	if err != nil {
 		return "", err
@@ -318,32 +309,29 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if err := o.checkRunSpace(w.Root); err != nil {
 		return "", err
 	}
-	mode := request.Mode
-	if mode == "" {
-		mode = "reproduce"
-	}
-	if request.RerunOf == "" && mode != "reproduce" {
-		return "", errors.New("RUN_MODE_REQUIRES_RERUN")
-	}
-	if mode != "reproduce" && mode != "current" {
-		return "", errors.New("RUN_MODE_INVALID")
-	}
-	reproduce := request.RerunOf != "" && mode == "reproduce"
 	collectRoot := w.Root
-	var archivedSnapshot, replayStage string
+	var archivedSnapshot, replayStage, rerunOf string
 	var archivedApps map[string]string
+	var source rundir.Record
 	var imported bool
+	if parent != nil {
+		if parent.Root() != w.Root {
+			return "", errors.New("RUN_WORKSPACE_CHANGED")
+		}
+		source = parent.Record()
+		rerunOf = source.RunID
+		archivedApps = source.CaseAppIDs()
+	}
 	if reproduce {
-		replayRun, err := rundir.Open(w.Root, request.RerunOf)
+		imported, err = parent.ImportedOrigin()
 		if err != nil {
 			return "", err
 		}
-		if !rundir.InputsSnapshotExists(replayRun.Dir()) {
-			return "", errors.New("RUN_REPRODUCE_INPUTS_UNAVAILABLE: RUN_INPUTS_NOT_ARCHIVED")
+		if imported {
+			request.App.Path = ""
 		}
-		archivedApps = make(map[string]string)
-		for _, item := range replayRun.Plan().Cases {
-			archivedApps[item.CaseID] = item.AppID
+		if !rundir.InputsSnapshotExists(parent.Dir()) {
+			return "", errors.New("RUN_REPRODUCE_INPUTS_UNAVAILABLE: RUN_INPUTS_NOT_ARCHIVED")
 		}
 		// Resolve the selection against only verified, listed files. The
 		// source run may still be executing or serving another reproduction.
@@ -352,25 +340,15 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			return "", err
 		}
 		defer os.RemoveAll(replayStage)
-		if err := prepareReplayInputs(ctx, replayRun.Dir(), replayStage); err != nil {
+		if err := prepareReplayInputs(ctx, parent.Dir(), replayStage); err != nil {
 			return "", fmt.Errorf("RUN_REPRODUCE_INPUTS_UNAVAILABLE: %w", err)
 		}
 		collectRoot = rundir.InputsWorkspaceRoot(replayStage)
-		archivedSnapshot = rundir.InputsSnapshotPath(replayRun.Dir())
-		imported = replayRun.Record().SourceRunID != ""
+		archivedSnapshot = rundir.InputsSnapshotPath(parent.Dir())
 	}
 	selections, entries, err := resolveRunCases(collectRoot, request.Cases)
 	if err != nil {
 		return "", err
-	}
-	// Qualification labels apply to an entire file. A targeted rerun may
-	// reproduce selected cells, but cannot establish a new file qualification.
-	if kind == "qualify" && request.RerunOf == "" {
-		for _, selection := range selections {
-			if selection.Test != "" {
-				return "", errors.New("QUALIFICATION_FULL_FILE_REQUIRED")
-			}
-		}
 	}
 	var definition workersup.Definition
 	if archivedSnapshot != "" {
@@ -404,15 +382,12 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if err != nil {
 		return "", err
 	}
-	if err := validateRunCells(request, cases); err != nil {
+	if err := validateRunCells(request, cases, parent != nil); err != nil {
 		return "", err
 	}
 	devices := []contracts.Device{}
-	app := rundir.App{
-		Platform: request.App.Platform, Source: request.App.Source,
-		Build: request.App.Build, Commit: request.App.Commit, Path: request.App.Path,
-	}
-	for _, id := range request.Devices {
+	app := request.App
+	for _, id := range request.DeviceIDs {
 		device, err := o.Authority.LiveDevice(ctx, id)
 		if err != nil {
 			if request.RequireDevicesIdle && errors.Is(err, authority.ErrDeviceNotFound) {
@@ -435,16 +410,16 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			app.Platform = device.Platform
 		}
 	}
-	if imported {
-		if err := validateReplayArtifacts(w.Root, definition, devices); err != nil {
+	if imported && reproduce {
+		if err := validateReplayArtifacts(w.Root, definition, devices, cases, request.Cells); err != nil {
 			return "", err
 		}
 	}
-	commits := request.Commits
+	var commits map[string]rundir.Commit
 	if !reproduce {
 		commits = map[string]rundir.Commit{}
 		if o.Protocol != nil && (app.Build != "" || app.Commit != "") {
-			resolution, resolveErr := o.Protocol.ResolveBuildSources(ctx, resources.BuildInput{Platform: app.Platform, Source: app.Source, Build: app.Build, Commit: app.Commit, Workspace: workspace})
+			resolution, resolveErr := o.Protocol.ResolveBuildSources(ctx, buildInput(workspace, app))
 			if resolveErr != nil {
 				return "", resolveErr
 			}
@@ -456,24 +431,28 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 			}
 		}
 	}
+	tests := map[string]workersup.ManifestTest{}
+	for _, test := range definition.Manifest {
+		tests[test.TestID] = test
+	}
 	var bindings contracts.RunBindings
+	var sceneInput map[string]any
 	if reproduce {
-		replay, err := o.ResolveReplayBindings(ctx, workspace, request.RerunOf)
-		if err != nil {
-			return "", err
-		}
-		if len(replay.Missing) != 0 {
-			return "", errors.New("RUN_REPLAY_BINDINGS_MISSING: " + missingBindingText(replay.Missing))
-		}
-		bindings = replay.Bindings
+		commits = source.Commits
+		sceneInput = source.Scene
+		bindings, err = o.replayBindings(ctx, workspace, parent)
 	} else {
-		bindings, err = o.resolveRunBindings(ctx, workspace, entries, RunApp{
-			Platform: app.Platform, Source: app.Source, Build: app.Build,
-			Commit: app.Commit, Path: app.Path,
-		})
-		if err != nil {
-			return "", err
+		if request.Scene != "" {
+			sceneInput = map[string]any{"name": request.Scene}
 		}
+		bindings, err = o.resolveRunBindings(ctx, workspace, entries, app, capabilityMatrix{
+			definition: definition, tests: tests, cases: cases, devices: devices, selected: selectedCellSet(request.Cells),
+		})
+	}
+	if err != nil {
+		return "", err
+	}
+	if !reproduce {
 		for _, binding := range bindings.Resources {
 			if binding.VersionPolicy == resources.VersionFollowBuild {
 				commits[binding.EntryRef.EntryID] = rundir.Commit{SHA: binding.ResolvedRevision}
@@ -484,9 +463,11 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 		return "", err
 	}
 	environment := map[string]any{}
-	for key, value := range request.Environment {
-		if key != "processEnv" {
-			environment[key] = value
+	if reproduce {
+		for key, value := range source.Environment {
+			if key != "processEnv" {
+				environment[key] = value
+			}
 		}
 	}
 	if len(definition.Env) > 0 {
@@ -502,13 +483,13 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	}
 	failureReplay := resolveFailureReplay(request.FailureReplay, &w.FailureReplay)
 	plan := rundir.Plan{
-		Snapshot:      o.runSnapshot(devices),
+		Snapshot: o.runSnapshot(devices),
+		Kind:     kind, Order: order, Repeat: repeat, RerunOf: rerunOf,
+		Cases: cases, Devices: append([]string{}, request.DeviceIDs...),
 		FailureReplay: failureReplay,
-		Kind:          kind, Order: order, Repeat: repeat, RerunOf: request.RerunOf,
-		Cases: cases, Devices: append([]string{}, request.Devices...),
-		Cells:       append([]rundir.CellRef{}, request.Cells...),
-		App:         app,
-		Environment: environment, Scene: request.Scene, Commits: commits,
+		Cells:         append([]rundir.CellRef{}, request.Cells...),
+		App:           app,
+		Environment:   environment, Scene: sceneInput, Commits: commits,
 	}
 	if request.Seed != nil {
 		plan.Seed = request.Seed
@@ -525,7 +506,7 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	}
 	var deviceAdmission *runDeviceAdmission
 	if request.RequireDevicesIdle {
-		admitted, claims, admitErr := o.admitIdleDevices(ctx, request.Devices, devices)
+		admitted, claims, admitErr := o.admitIdleDevices(ctx, request.DeviceIDs, devices)
 		if admitErr != nil {
 			o.runMu.Unlock()
 			return "", admitErr
@@ -568,19 +549,17 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	if run.Plan().Seed != nil {
 		seed = *run.Plan().Seed
 	}
-	tests := map[string]workersup.ManifestTest{}
-	for _, test := range definition.Manifest {
-		tests[test.TestID] = test
-	}
+
 	// Compile selected inputs once before any device queue starts. Devices
 	// can dequeue far apart, even after the original CA files change.
 	captures := map[string]cellCapture{}
 	batches := map[string][]*queuedCell{}
+	selected := selectedCellSet(run.Plan().Cells)
 	count := 0
 	for _, device := range devices {
 		provider := o.Providers[device.Platform]
 		for _, item := range cases {
-			if !cellSelected(run, item.CaseID, device.DeviceID) {
+			if !selected.includes(item.CaseID, device.DeviceID) {
 				continue
 			}
 			test, collected := tests[item.TestID]
@@ -591,8 +570,9 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 				captures[item.TestID] = capture
 			}
 			batches[device.DeviceID] = append(batches[device.DeviceID], &queuedCell{
-				state: state, caseItem: item, test: test, definition: definition,
-				provider: provider, deviceID: device.DeviceID,
+				state: state, caseItem: item, test: test,
+				capabilityProblem: checkCapabilities(bindings.Providers, test, device.Platform, nil),
+				provider:          provider, deviceID: device.DeviceID,
 				collected: collected, applicable: applicable, capture: capture,
 			})
 			count++
@@ -618,10 +598,15 @@ func (o *Orchestrator) StartFiles(ctx context.Context, workspace string, request
 	}
 	if state.ctx.Err() != nil {
 		o.runMu.Unlock()
-		o.finishUnstartedCells(run, "CANCELLED")
+		o.finishUnstartedCells(run, rundir.ReasonNotDispatched)
 		return run.ID(), state.finish(rundir.StatusCancelled)
 	}
-	o.enqueueCells(batches)
+	if state.pause.Load() {
+		state.parked = batches
+		_ = state.moveBatch(rundir.StatusQueued, rundir.PhasePaused, count)
+	} else {
+		o.enqueueCells(batches)
+	}
 	if deviceAdmission != nil {
 		deviceAdmission.release()
 	}
@@ -700,53 +685,48 @@ func lastCellResult(run *rundir.Run, caseID, deviceID string) rundir.CellResult 
 }
 
 func (o *Orchestrator) finishUnstartedCells(run *rundir.Run, reason string) {
-	finished := map[string]bool{}
-	for _, cell := range run.Results() {
-		finished[cell.CaseID+"\x00"+cell.DeviceID] = true
-	}
-	for _, item := range run.Plan().Cases {
-		for _, device := range run.Plan().Devices {
-			if !cellSelected(run, item.CaseID, device) {
-				continue
-			}
-			if finished[item.CaseID+"\x00"+device] {
-				continue
-			}
-			cell := run.Cell(item.CaseID, device)
-			_ = cell.Finish(rundir.StatusCancelled, reason, 0)
+	record, rows := run.Snapshot()
+	var decisions []rundir.QueueDecision
+	for _, cell := range rundir.Matrix(record, rows) {
+		if cell.Status == rundir.StatusQueued {
+			decisions = append(decisions, rundir.QueueDecision{
+				CellRef: rundir.CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID},
+				Status:  rundir.StatusCancelled, Reason: reason,
+			})
 		}
 	}
-}
-
-func cellSelected(run *rundir.Run, caseID, deviceID string) bool {
-	return cellInSet(run.Plan().Cells, caseID, deviceID)
-}
-
-func cellInSet(cells []rundir.CellRef, caseID, deviceID string) bool {
-	if len(cells) == 0 {
-		return true
+	if err := run.FinishQueued(decisions); err != nil {
+		slog.Error("cancel unstarted run", "runId", run.ID(), "error", err)
 	}
+}
+
+type cellSet map[rundir.CellRef]bool
+
+func selectedCellSet(cells []rundir.CellRef) cellSet {
+	selected := make(cellSet, len(cells))
 	for _, cell := range cells {
-		if cell.CaseID == caseID && cell.DeviceID == deviceID {
-			return true
-		}
+		selected[cell] = true
 	}
-	return false
+	return selected
 }
 
-func validateRunCells(request RunRequest, cases []rundir.Case) error {
+func (selected cellSet) includes(caseID, deviceID string) bool {
+	return len(selected) == 0 || selected[rundir.CellRef{CaseID: caseID, DeviceID: deviceID}]
+}
+
+func validateRunCells(request RunRequest, cases []rundir.Case, rerun bool) error {
 	if len(request.Cells) == 0 {
 		return nil
 	}
-	if request.Kind == "qualify" && request.RerunOf == "" {
+	if request.Kind == "qualify" && !rerun {
 		return errors.New("QUALIFICATION_FULL_FILE_REQUIRED")
 	}
 	caseIDs := make(map[string]bool, len(cases))
 	for _, item := range cases {
 		caseIDs[item.CaseID] = false
 	}
-	deviceIDs := make(map[string]bool, len(request.Devices))
-	for _, id := range request.Devices {
+	deviceIDs := make(map[string]bool, len(request.DeviceIDs))
+	for _, id := range request.DeviceIDs {
 		deviceIDs[id] = false
 	}
 	seen := make(map[rundir.CellRef]bool, len(request.Cells))
@@ -844,50 +824,59 @@ func workspacePath(root, name string) (string, error) {
 	return relative, nil
 }
 
-func manifestTestsForFile(root string, manifest []workersup.ManifestTest, file string) []workersup.ManifestTest {
-	clean := path.Clean(filepath.ToSlash(file))
-	tests := []workersup.ManifestTest{}
+func indexManifest(root string, manifest []workersup.ManifestTest) map[string][]workersup.ManifestTest {
+	files := make(map[string][]workersup.ManifestTest)
 	for _, test := range manifest {
-		candidate := test.File
-		if filepath.IsAbs(candidate) {
-			if relative, err := filepath.Rel(root, candidate); err == nil {
-				candidate = relative
+		name := test.File
+		if filepath.IsAbs(name) {
+			if relative, err := filepath.Rel(root, name); err == nil {
+				name = relative
 			}
 		}
-		if path.Clean(filepath.ToSlash(candidate)) == clean {
-			tests = append(tests, test)
-		}
+		name = path.Clean(filepath.ToSlash(name))
+		files[name] = append(files[name], test)
 	}
-	return tests
+	return files
 }
 
 func runCasesForManifest(root string, manifest []workersup.ManifestTest, selections []runCaseSelection) ([]rundir.Case, error) {
 	cases := []rundir.Case{}
 	seen := map[string]bool{}
+	byFile := indexManifest(root, manifest)
+	packages := map[string]casepkg.Manifest{}
+	type lookup struct {
+		byID    map[string]workersup.ManifestTest
+		byTitle map[string][]workersup.ManifestTest
+	}
+	indexes := map[string]lookup{}
 	for _, selection := range selections {
-		pkg, _, err := caseManifestForEntry(root, selection.Path)
-		if err != nil {
-			return nil, err
+		pkg, found := packages[selection.Path]
+		if !found {
+			var err error
+			pkg, _, err = caseManifestForEntry(root, selection.Path)
+			if err != nil {
+				return nil, err
+			}
+			packages[selection.Path] = pkg
 		}
 		base := rundir.Case{Path: selection.Path, AppID: pkg.App.ID, AppName: pkg.App.Name}
 		if base.AppName == "" {
 			base.AppName = base.AppID
 		}
-		tests := manifestTestsForFile(root, manifest, selection.Path)
+		tests := byFile[selection.Path]
 		if selection.Test != "" {
-			matched := []workersup.ManifestTest{}
-			for _, test := range tests {
-				if test.TestID == selection.Test {
-					matched = []workersup.ManifestTest{test}
-					break
-				}
-			}
-			if len(matched) == 0 {
+			index, ok := indexes[selection.Path]
+			if !ok {
+				index = lookup{byID: map[string]workersup.ManifestTest{}, byTitle: map[string][]workersup.ManifestTest{}}
 				for _, test := range tests {
-					if test.Title == selection.Test {
-						matched = append(matched, test)
-					}
+					index.byID[test.TestID] = test
+					index.byTitle[test.Title] = append(index.byTitle[test.Title], test)
 				}
+				indexes[selection.Path] = index
+			}
+			matched := index.byTitle[selection.Test]
+			if test, ok := index.byID[selection.Test]; ok {
+				matched = []workersup.ManifestTest{test}
 			}
 			if len(matched) == 0 {
 				return nil, errors.New("RUN_CASE_TEST_NOT_FOUND")
@@ -956,7 +945,7 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 		return nil, err
 	}
 	defer root.Close()
-	history := newTraceHistory(w.Root)
+	history := newTraceHistory(run)
 	for i := range cells {
 		cell := &cells[i]
 		cell.App = history.frozenCellApp(run, *cell)
@@ -1007,20 +996,15 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	if summary := rundir.TimingSummary(record, deviceStats, now); summary != nil {
 		details["timingSummary"] = summary
 	}
-	if record.RerunOf == "" && rundir.NeedsRerun(record.Status) {
-		summaries, err := rundir.List(w.Root)
-		if err != nil {
-			return nil, err
-		}
-		for i := range summaries {
-			if summaries[i].RunID == runID {
-				rundir.ApplyRerunResolutions(w.Root, summaries, runID)
-				if resolution := summaries[i].RerunResolution; resolution != nil {
-					details["rerunResolution"] = resolution
-				}
-				break
-			}
-		}
+	resolution, remaining, err := rundir.RerunStatus(w.Root, record, matrix)
+	if err != nil {
+		return nil, err
+	}
+	if resolution != nil {
+		details["rerunResolution"] = resolution
+	}
+	if len(remaining) > 0 {
+		details["remainingCells"] = remaining
 	}
 	return details, nil
 }
@@ -1144,7 +1128,7 @@ func (o *Orchestrator) FileRuns(ctx context.Context, workspace string) ([]rundir
 	if err != nil {
 		return nil, err
 	}
-	rundir.ApplyRerunResolutions(w.Root, runs, "")
+	rundir.ApplyRerunResolutions(w.Root, runs)
 	return runs, nil
 }
 
@@ -1175,27 +1159,65 @@ func (o *Orchestrator) CancelFileRun(ctx context.Context, workspace, runID strin
 	return errors.New("RUN_NOT_OWNED")
 }
 
+// Impact and group verification select the same current workspace inputs.
+// Keep selectors, never a stale local binary path, resolved plugin versions
+// or resource revisions. Those are all resolved when starting the new run.
+func currentRunInput(record rundir.Record, registration *registrationIndex) RunRequest {
+	input := RunRequest{Project: registration.project}
+	input.Scene, _ = record.Scene["name"].(string)
+	if record.App.Build != "" || record.App.Commit != "" || record.App.Source != "" {
+		input.App = record.App
+		input.App.Path = ""
+	}
+	return input
+}
+
 func (o *Orchestrator) RerunFileRun(
 	ctx context.Context, workspace, runID string, cells []RunCellRef,
-	mode string, deviceMap map[string]string, fixedDeviceID string,
+	mode string, deviceMap map[string]string, remainingOnly bool, fixedDeviceID, fixedAppID string,
 ) (string, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return "", err
 	}
+	if remainingOnly {
+		if len(cells) > 0 || len(deviceMap) > 0 || (mode != "" && mode != "reproduce") {
+			return "", errors.New("RUN_REMAINING_CONFLICT: use the original inputs and devices without cells or deviceMap")
+		}
+	}
+	// Keep the parent available through creation of every child. A concurrent
+	// continuation must also see the first child's published run.json.
+	unlock := rundir.LockRunManagement(w.Root)
+	defer unlock()
 	if mode == "" {
 		mode = "reproduce"
+	}
+	if mode != "current" && mode != "reproduce" {
+		return "", errors.New("RUN_MODE_INVALID")
 	}
 	run, err := rundir.Open(w.Root, runID)
 	if err != nil {
 		return "", err
 	}
-	plan := run.Plan()
+	record := run.Record()
+	if !rundir.Terminal(record.Status) {
+		return "", errors.New("RUN_NOT_FINISHED")
+	}
+	plan := record.Plan
+	if remainingOnly {
+		_, cells, err = rundir.RerunStatus(w.Root, record, rundir.Matrix(record, run.Results()))
+		if err != nil {
+			return "", err
+		}
+		if len(cells) == 0 {
+			return "", errors.New("RUN_REMAINING_EMPTY: no undispatched cells remain")
+		}
+	}
 	paths, devices, selected, err := rerunSelection(run, cells)
 	if err != nil {
 		return "", err
 	}
-	if len(paths) == 0 || len(devices) == 0 {
+	if len(selected) == 0 {
 		return "", errors.New("RUN_RERUN_EMPTY")
 	}
 	if err := o.remapRunDevices(ctx, plan, devices, selected, deviceMap); err != nil {
@@ -1209,81 +1231,78 @@ func (o *Orchestrator) RerunFileRun(
 			}
 		}
 	}
-	request := RunRequest{
-		Cases: paths, Devices: devices, Cells: selected, Kind: plan.Kind, Repeat: plan.Repeat,
-		Order: plan.Order, Seed: plan.Seed, RerunOf: runID, Mode: mode,
-		FailureReplay: plan.FailureReplay,
-	}
-	if mode == "reproduce" {
-		request.App = RunApp{
-			Platform: plan.App.Platform, Source: plan.App.Source,
-			Build: plan.App.Build, Commit: plan.App.Commit, Path: plan.App.Path,
+	if fixedAppID != "" {
+		apps := plan.CaseAppIDs()
+		for _, cell := range selected {
+			if apps[cell.CaseID] != fixedAppID {
+				return "", errors.New("AGENT_APP_SWITCH_DENIED")
+			}
 		}
-		request.Commits = plan.Commits
-		request.Scene = plan.Scene
-		request.Environment = plan.Environment
 	}
-	return o.StartFiles(ctx, workspace, request)
+	var input RunRequest
+	if mode == "reproduce" {
+		input.App = plan.App
+	} else {
+		imported, err := run.ImportedOrigin()
+		if err != nil {
+			return "", err
+		}
+		if !imported {
+			before, err := archivedRegistration(run)
+			if err != nil {
+				return "", err
+			}
+			input = currentRunInput(record, before)
+		}
+	}
+	input.FailureReplay = plan.FailureReplay
+	if input.FailureReplay == nil {
+		// An archived run without recording must not inherit a later opt-in.
+		input.FailureReplay = &contracts.FailureReplayConfig{}
+	}
+	input.Cases, input.DeviceIDs, input.Cells = paths, devices, selected
+	input.Kind, input.Repeat, input.Order, input.Seed = plan.Kind, int64(plan.Repeat), plan.Order, plan.Seed
+	return o.startFiles(ctx, workspace, input, run, mode == "reproduce")
 }
 
-type RunCellRef struct {
-	CaseID   string `json:"caseId"`
-	DeviceID string `json:"deviceId"`
-}
+type RunCellRef = rundir.CellRef
 
 func rerunSelection(run *rundir.Run, cells []RunCellRef) ([]string, []string, []rundir.CellRef, error) {
 	plan := run.Plan()
-	byCase := map[string]rundir.Case{}
-	for _, item := range plan.Cases {
-		byCase[item.CaseID] = item
-	}
-	caseSeen, deviceSeen := map[string]bool{}, map[string]bool{}
-	paths, devices := []string{}, []string{}
-	selected := []rundir.CellRef{}
-	if len(cells) > 0 {
-		for _, cell := range cells {
-			if cell.DeviceID == "" {
-				return nil, nil, nil, errors.New("RUN_CELLS_INVALID")
+	if len(cells) == 0 {
+		for _, row := range rundir.Matrix(run.Record(), run.Results()) {
+			if rundir.NeedsRerun(row.Status) {
+				cells = append(cells, RunCellRef{CaseID: row.CaseID, DeviceID: row.DeviceID})
 			}
-			if !plan.HasCell(cell.CaseID, cell.DeviceID) {
-				return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
-			}
-			item := byCase[cell.CaseID]
-			selector := runCaseSelector(item)
-			if !caseSeen[selector] {
-				caseSeen[selector] = true
-				paths = append(paths, selector)
-			}
-			if !deviceSeen[cell.DeviceID] {
-				deviceSeen[cell.DeviceID] = true
-				devices = append(devices, cell.DeviceID)
-			}
-			selected = append(selected, rundir.CellRef{CaseID: item.CaseID, DeviceID: cell.DeviceID})
-		}
-		return paths, devices, selected, nil
-	}
-	last := map[string]string{}
-	for _, result := range rundir.AggregateCells(run.Results()) {
-		last[result.CaseID+"\x00"+result.DeviceID] = result.Status
-	}
-	for _, item := range plan.Cases {
-		for _, device := range plan.Devices {
-			if !rundir.NeedsRerun(last[item.CaseID+"\x00"+device]) {
-				continue
-			}
-			selector := runCaseSelector(item)
-			if !caseSeen[selector] {
-				caseSeen[selector] = true
-				paths = append(paths, selector)
-			}
-			if !deviceSeen[device] {
-				deviceSeen[device] = true
-				devices = append(devices, device)
-			}
-			selected = append(selected, rundir.CellRef{CaseID: item.CaseID, DeviceID: device})
 		}
 	}
-	return paths, devices, selected, nil
+	hasCell := plan.CellMatcher()
+	selected := make([]rundir.CellRef, 0, len(cells))
+	cases, devices := map[string]bool{}, map[string]bool{}
+	for _, cell := range cells {
+		if cell.DeviceID == "" {
+			return nil, nil, nil, errors.New("RUN_CELLS_INVALID")
+		}
+		if !hasCell(cell.CaseID, cell.DeviceID) {
+			return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
+		}
+		cases[cell.CaseID] = true
+		devices[cell.DeviceID] = true
+		selected = append(selected, cell)
+	}
+	// Preserve the original axes even when results finished out of order.
+	var paths, ids []string
+	for _, item := range plan.Cases {
+		if cases[item.CaseID] {
+			paths = append(paths, runCaseSelector(item))
+		}
+	}
+	for _, id := range plan.Devices {
+		if devices[id] {
+			ids = append(ids, id)
+		}
+	}
+	return paths, ids, selected, nil
 }
 
 func runCaseSelector(item rundir.Case) string {

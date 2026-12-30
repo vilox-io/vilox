@@ -64,7 +64,7 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 	// case deadline to reads without interrupting already dispatched input.
 	opCtx := ctx
 	switch operation {
-	case "observe", "artifact.screenshot", "check.ui", "check.visualHealth", "check.layout", "vision.ground", "agent.check", "wait", "native.read":
+	case "capability.call", "observe", "artifact.screenshot", "check.ui", "check.visualHealth", "check.layout", "vision.ground", "agent.check", "wait", "native.read":
 		deadline, _ := c.execution.Deadline()
 		bounded, cancel := context.WithDeadline(ctx, deadline)
 		defer cancel()
@@ -118,11 +118,6 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 	if o.Net != nil {
 		if err := o.Net.CheckIOSSimulatorProxy(ctx, c.device); err != nil {
 			return stepOutcome{Err: err}
-		}
-		if strings.HasPrefix(operation, "net.") {
-			if reason := c.checkCaptureCA(ctx); reason != "" {
-				return stepOutcome{Err: errors.New(reason)}
-			}
 		}
 	}
 	switch operation {
@@ -186,6 +181,8 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 		return o.networkProxy(ctx, c)
 	case "net.decode":
 		return o.networkDecode(ctx, c, params)
+	case "capability.call":
+		return o.capabilityCall(ctx, c, params)
 	case "plugin.call":
 		return o.pluginCall(ctx, c, params)
 	case "resource.read":
@@ -268,7 +265,7 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 				return stepOutcome{Target: target, Err: err}
 			}
 		}
-		output, err := o.InvokePluginAction(ctx, manager, plugin, action, object(params, "input"), c.device, c.appID, &bindings, RunApp{})
+		output, err := o.InvokePluginAction(ctx, manager, plugin, action, object(params, "input"), c.device, c.appID, &bindings, contracts.RunApp{})
 		return stepOutcome{Target: target, Value: output, Err: err}
 	}
 	return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_NOT_FOUND")}
@@ -286,7 +283,7 @@ func copyActionInput(input map[string]any) map[string]any {
 // A case supplies frozen bindings. A direct call resolves the workspace selection.
 func (o *Orchestrator) InvokePluginAction(ctx context.Context, manager extensions.Manager,
 	plugin extensions.Installed, action extensions.Action, supplied map[string]any,
-	device contracts.Device, appID string, frozen *contracts.RunBindings, app RunApp) (output any, err error) {
+	device contracts.Device, appID string, frozen *contracts.RunBindings, app contracts.RunApp) (output any, err error) {
 	if frozen == nil {
 		manager.ExpectedPackageDigest = plugin.PackageDigest
 	}
@@ -321,6 +318,7 @@ func (o *Orchestrator) InvokePluginAction(ctx context.Context, manager extension
 	if err != nil {
 		return nil, err
 	}
+	manager.Processes = &o.pluginProcesses
 	_, output, err = manager.RunCommand(ctx, plugin.ID, plugin.Version, action.Command, payload)
 	if err != nil {
 		return output, err

@@ -25,11 +25,11 @@ func diskCheck(code, label, path string) contracts.RunPreflightCheck {
 	return check
 }
 
-func (o *Orchestrator) storageChecks(workspaceRoot string, cells []rundir.CellRef, repeat int64) []contracts.RunPreflightCheck {
+func (o *Orchestrator) storageChecks(ctx context.Context, workspaceRoot string, cells []rundir.CellRef, repeat int64) []contracts.RunPreflightCheck {
 	archive := diskCheck("RUN_ARCHIVE_SPACE", "运行归档", filepath.Join(workspaceRoot, "runs"))
 	state := diskCheck("ENGINE_STATE_SPACE", "Engine 状态目录", o.Store.Root)
 	if archive.Level == "ok" && len(cells) > 0 {
-		ref, err := rundir.ReferenceUsage(workspaceRoot, cells, repeat)
+		ref, err := rundir.ReferenceUsage(ctx, workspaceRoot, cells, repeat)
 		switch {
 		case err != nil:
 			archive.Level, archive.Message = "unknown", "无法读取历史归档用量，请核对运行目录权限和记录"

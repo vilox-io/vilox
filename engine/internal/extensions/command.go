@@ -33,25 +33,28 @@ func (m Manager) RunDeclared(ctx context.Context, id, version, command string, a
 	if err != nil {
 		return Installed{}, nil, err
 	}
-	declared := false
-	for _, candidate := range p.Commands {
-		if candidate.Name == command {
-			declared = true
+	var declared *Command
+	for i := range p.Commands {
+		if p.Commands[i].Name == command {
+			declared = &p.Commands[i]
 			break
 		}
 	}
-	if !declared {
+	if declared == nil {
 		return p, nil, errors.New("PLUGIN_COMMAND_NOT_DECLARED")
 	}
-	output, err := m.execute(ctx, p, append(strings.Fields(command), args...), input, processCodes{
-		outputTooLarge:  "PLUGIN_COMMAND_OUTPUT_TOO_LARGE",
-		stderrTruncated: "PLUGIN_COMMAND_STDERR_TRUNCATED",
-		cancelled:       "PLUGIN_COMMAND_CANCELLED",
-		deadline:        "PLUGIN_COMMAND_DEADLINE_EXCEEDED",
-		failed:          "PLUGIN_COMMAND_EXECUTION_FAILED",
-	})
+	if declared.Stdio && m.Processes != nil && len(args) == 0 {
+		output, err := m.Processes.call(ctx, m, p, command, input)
+		return p, output, err
+	}
+	output, err := m.execute(ctx, p, append(strings.Fields(command), args...), input, commandCodes)
 	if err != nil {
 		return p, nil, err
 	}
 	return p, output, nil
+}
+
+var commandCodes = processCodes{
+	outputTooLarge: "PLUGIN_COMMAND_OUTPUT_TOO_LARGE", stderrTruncated: "PLUGIN_COMMAND_STDERR_TRUNCATED",
+	cancelled: "PLUGIN_COMMAND_CANCELLED", deadline: "PLUGIN_COMMAND_DEADLINE_EXCEEDED", failed: "PLUGIN_COMMAND_EXECUTION_FAILED",
 }

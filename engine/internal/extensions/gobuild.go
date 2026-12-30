@@ -57,8 +57,18 @@ func (m Manager) PreparePlugin(ctx context.Context, sourceDir, snapshot, catalog
 	if catalogDigest != "" && digest != catalogDigest {
 		return "", errors.New("CATALOG_PACKAGE_DIGEST_MISMATCH")
 	}
-	if catalogDigest != "" && !goSourcePackage(snapshot) {
-		_, err := readInstallManifest(snapshot, contracts.CommandNamespaces())
+	if !goSourcePackage(snapshot) {
+		manifest, err := ReadSourceManifest(snapshot)
+		if err != nil {
+			return "", err
+		}
+		if len(manifest.Artifacts) != 0 {
+			if progress != nil {
+				progress("install", "Preparing verified host artifact")
+			}
+			return m.prepareArtifact(ctx, snapshot, manifest)
+		}
+		_, err = readInstallManifest(snapshot, contracts.CommandNamespaces())
 		return snapshot, err
 	}
 	manifest, err := ReadSourceManifest(snapshot)

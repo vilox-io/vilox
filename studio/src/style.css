@@ -93,11 +93,11 @@ button{
     transform 80ms ease-out;
   text-decoration: none;
 }
-button:hover:not(:disabled){
+button:hover:not(:disabled, .ui-switch){
   border-color: var(--border-strong);
   background: var(--surface-hover);
 }
-button:active:not(:disabled){
+button:active:not(:disabled, .ui-switch){
   background: var(--surface-hover);
 }
 button:disabled{

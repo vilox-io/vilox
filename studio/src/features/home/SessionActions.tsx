@@ -168,6 +168,7 @@ function catalogTab(
   if (
     method === "catalog.sources"
     || method.startsWith("catalog.source.")
+    || method === "catalog.publishStatus"
     || method.startsWith("catalog.caseSource.")
   ) return "sources";
   const result = asRecord(rawResult);

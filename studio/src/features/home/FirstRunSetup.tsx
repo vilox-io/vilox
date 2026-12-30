@@ -184,7 +184,7 @@ export function FirstRunSetup({
         <h2 id="first-run-setup-title">选择要验证的平台</h2>
       )}
       <p className="first-run-summary">
-        所选平台共用一个 Lab 工作区，之后添加时只下载新增平台。
+        下载 Lab 示例后，可在所选平台验证昵称回显。各平台共用同一个工作区，之后只需下载新增平台。
       </p>
 
       <div className="first-run-presets" role="group" aria-label="快捷预设">
@@ -279,9 +279,13 @@ export function FirstRunSetup({
         </div>
       ) : (
         <p className="first-run-selection-note">
-          {selected.length > 0
-            ? `只下载所选平台：${joinPlatformNames(selected)}`
-            : "请至少选择一个平台"}
+          {!online
+            ? "连接引擎后即可下载并安装 Lab。"
+            : error
+              ? "检查下载或安装错误，修复后可继续安装缺少的平台。"
+              : selected.length > 0
+                ? `将下载 ${joinPlatformNames(selected)} 示例。安装后启动对应模拟器即可运行。`
+                : "请至少选择一个平台"}
         </p>
       )}
     </>

@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` 应指向安装器放在 `$VILOX_BIN` 或 `$HOME/.local/bin` 中的受管启动器。
 `vilox version` 显示 `version`（CLI）、`runtime.version` 和 `runtime.buildId`。`vilox web open` 在浏览器中打开 Studio。
-本指南适用于 Vilox 0.6.8。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
+本指南适用于 Vilox 0.6.9。请用 `vilox version` 核对已安装版本，并在 [GitHub Releases](https://github.com/vilox-io/vilox/releases) 查看对应标签下的文档。如需体验开发中的功能，可按[源码构建](../README.zh-CN.md#源码构建)运行主分支。
 
 首次运行的 Lab 示例由 Studio 按所选平台下载官方 [Vilox Lab](https://github.com/vilox-io/vilox-lab) release 资产，并合并安装到受管的 Lab 工作区；Vilox 运行时不预置 Lab App、用例或 Lab 工作区。完整的源码 Lab 及其验收套件仍在独立的 `vilox-lab` 仓库中。
 
@@ -137,10 +137,12 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 运行前检查也可以在 Studio 的「新建运行」中触发。参考用量来自相同用例设备组合和重复数的历史归档，实际用量随截图、日志和请求变化。磁盘写满或超出配额时，Engine 会停止派发该次运行的后续操作，保留已完成的结果。
 
+点击「运行」会先检查用例与设备。全部就绪时直接启动。有阻塞或未知项时，核对报告，点「仅运行就绪项」。涉及跟随构建的资源时，可填入提交 SHA 或构建号重新检查。仅证书信任状态未知的格可单独勾选。点「暂停派发」让当前格收尾，之后可继续。取消或中断后，打开原运行点「继续剩余」补跑仍未派发的格。保存探索草稿后，选择设备并点「调试前检查」。从失败步骤打开源码可返回用例编辑器。
+
 同一文件可以注册多个 `test()`。只传文件路径会运行其中所有已注册测试；要只跑一个测试，请先列出收集结果，再把返回的 `path` 与 `testId` 拼成 `path#testId`。`testId` 由 Worker 分配，报告、定位失败和复跑沿用同一个 `caseId`。
 
 ```sh
-vilox case list --collect
+vilox case list --collect true
 vilox run start --cases '["cases/example.vilox.ts#TEST_ID"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
@@ -164,7 +166,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
 
-triage 返回结构化事实：`facts` 列出失败分类、引用步骤、断言的期望与实际值、网络判定和证据缺口 `gaps`。其中折叠的观察窗口区分断言显式声明的观察（`declared`）与时间上恰好排在失败之前的观察（`preceding`）；相邻出现只表示时序关系，不构成原因。窗口无法聚合时 `aggregationGap` 给出原因，`detailStep` 与 `detailNetwork` 报告单个原始批次的判定，重叠批次不能累加。`authorFailure` 引用归档中同码的作者侧失败，`index` 是阶段内从 0 起的序号，与失败步骤号不同；`messageCode` 只保留开头的严格错误码。`precedingInput` 是前一步输入的执行器回执，只证明输入已下发，不推断命中对象。`--compare-run-id RUN_ID` 指定同工作区中较早的一次运行作对照，返回第一个可验证的差异 `comparison`；省略时自动在最近 20 次运行中寻找可比对的通过记录。网络部分列出各匹配条件的排除维度（host、path、method 等）与候选结果，供判断请求为何不命中。
+triage 返回结构化事实：`facts` 列出失败分类、引用步骤、断言的期望与实际值、网络判定和证据缺口 `gaps`。其中折叠的观察窗口区分断言显式声明的观察（`declared`）与时间上恰好排在失败之前的观察（`preceding`）；相邻出现只表示时序关系，不构成原因。窗口无法聚合时 `aggregationGap` 给出原因，`detailStep` 与 `detailNetwork` 报告单个原始批次的判定，重叠批次不能累加。`authorFailure` 引用归档中同码的作者侧失败，`index` 是阶段内从 0 起的序号，与失败步骤号不同；`messageCode` 只保留开头的严格错误码。`precedingInput` 是前一步输入的执行器回执，只证明输入已下发，不推断命中对象。`--compare-run-id RUN_ID` 指定同工作区中较早的一次运行作对照，返回第一个可验证的差异 `comparison`；省略时仅检查同一应用、用例和设备的最近 20 次已完成运行，再核对通过证据、构建、环境和冻结输入。网络部分列出各匹配条件的排除维度（host、path、method 等）与候选结果，供判断请求为何不命中。
 
 修复源码后可只复跑需要处理的格。默认 `reproduce` 使用原运行归档的源码和绑定，`current` 使用当前工作区中的用例文件与绑定。跨机复跑可用可选 `deviceMap` 将原设备 ID 显式映射为同平台、同设备类型的本机 ID，`cells` 仍按原设备 ID 选择。
 
@@ -177,7 +179,7 @@ vilox run rerun --run-id RUN_ID --cells '[{"caseId":"CASE_ID","deviceId":"DEVICE
 
 ```sh
 vilox run export --run-id RUN_ID
-vilox run import --workspace TARGET_WORKSPACE_ID --file path/to/run.vilox.zip
+vilox --workspace TARGET_WORKSPACE_ID run import --file path/to/run.vilox.zip
 ```
 
 `TARGET_WORKSPACE_ID` 是目标工作区的 `workspaceId`。导入将归档恢复到该工作区的 `runs/<全新本机ID>`，返回本机 `runId` 与来源 `sourceRunId`，再用该 `runId` 复跑，并可在目标工作区的运行历史中看到所属逻辑应用。内联资源随包恢复，Git 引用与插件仅保留精确锁，目标工作区须已有对应内容和插件。导入不安装插件，也不启动复跑或执行设备操作。字段和 MCP 映射见 [CLI 与 MCP](cli-and-mcp.md#运行矩阵与历史)。
@@ -200,7 +202,7 @@ vilox workspace import --path /absolute/path/to/export.vilox-workspace.zip --nam
 
 CLI 的 `workspace` 命令管理的是工作区。`WORKSPACE_ID` 是工作区标识，取自 `workspace create` 或 `workspace list` 的返回。一个工作区可包含主应用（`appId` 与 `apps`）以及 `applications[]` 中的附加应用；每个应用使用逻辑标识并独立保存各平台包名。每个工作区独立保存扩展源、工作区选用的插件与插件设置、资源、用例、会话、模型配置、环境变量与凭据以及运行归档。共享插件账号仍保存在本机账号库并显式绑定到工作区。导出的工作区包（`.vilox-workspace.zip`）包含工作区名称、逻辑应用与平台包名、`vilox.config.ts`、`.vilox.ts` 用例、Mock、这些文件引用的相对依赖，以及工作区捕获范围等配置。它不包含运行归档、扩展源配置、插件选择、资源挂载、模型、环境变量、凭据或签名材料。到新机器后要重新接入扩展源并配置插件选择、资源挂载、环境变量和密钥、模型、签名材料及本地应用包。要搬迁某次运行的证据，请使用前面的 `run export` 导入目标工作区。
 
-Studio 的 **运行** 页显示当前工作区中所有逻辑应用的运行记录。点击设备列头查看进度、阶段用时和慢用例。点击「耗时」可比较设备，点击「趋势」可查看历史波动。运行历史的「管理」支持筛选、收藏和批量删除。收藏可防止自动清理，在取消收藏后才可单独删除该运行。用 CLI 管理某个工作区的运行时，把该工作区的 `workspaceId` 传给 `--workspace`。
+Studio 的 **运行** 页显示当前工作区中所有逻辑应用的运行记录。点击设备列头查看进度、阶段用时和慢用例。点击「耗时」可比较设备，点击「趋势」可查看历史波动。运行历史的「管理」支持筛选、收藏和批量删除。收藏任一轮会保护整组复跑记录。删除时先取消相关收藏，并在预览中选全整组。用 CLI 管理某个工作区的运行时，把该工作区的 `workspaceId` 传给 `--workspace`。
 
 ```sh
 vilox --workspace WORKSPACE_ID run manage --action list
@@ -228,23 +230,11 @@ vilox device groups --action list
 Studio 的 **「扩展」** 页包含 **「插件」**、**「用例包」**、**「资源」**、**「来源」** 四个标签，显示当前工作区的可用条目和安装状态。切换到已配置 Lab 应用的工作区后，打开 **「扩展 → 来源」**，点击 **「接入 Vilox 社区」**。Studio 只添加或复用一个只读 `repository` 源，ID 为 `vilox-community`，仓库为 `https://github.com/vilox-io/vilox-community.git`，跟踪 `main`，并从仓库根目录同时发现 `plugins/`、`cases/` 和 `assets/`。
 
 - 扩展源按工作区独立保存。接入只修改当前工作区的源配置，不创建其他工作区的源，也不会修改当前工作区的默认发布目标。一个 `repository` 源即可同时发现插件、用例包和资源。添加一次后，这些条目出现在当前工作区的对应标签中。切换工作区后，使用的是该工作区自己的源和安装状态。安装插件、安装用例包或挂载资源也只更新当前工作区。
-- 在 **「扩展 → 用例包」** 中浏览当前工作区已配置源中的用例包。用例包按 `case.json` 的 `app.id` 匹配当前工作区的逻辑应用标识。社区包声明 `app.id` 为 `lab`，与 Lab 应用的标准逻辑标识一致。为 Lab 应用使用逻辑标识 `lab`，并将 Android、iOS、HarmonyOS 包名或 Bundle ID 设为 `dev.vilox.lab`；真正安装到设备的包名或 Bundle ID 取自该应用的各平台目标。安装预览会由 Engine 递归展开相对依赖。安装 `lab-dataset-login` 时会自动规划并挂载 `sample-users` 资源，无需单独安装资源或手工绑定。
+- 在 **「扩展 → 用例包」** 中浏览当前工作区已配置源中的用例包。用例包按 `case.json` 的 `app.id` 匹配当前工作区的逻辑应用标识。社区包声明 `app.id` 为 `lab`，与 Lab 应用的标准逻辑标识一致。为 Lab 应用使用逻辑标识 `lab`，并将 Android、iOS、HarmonyOS 包名或 Bundle ID 设为 `dev.vilox.lab`；真正安装到设备的包名或 Bundle ID 取自该应用的各平台目标。安装预览会由 Engine 递归展开相对依赖；安装 `lab-dataset-login` 时会自动规划并挂载 `sample-users` 资源，无需单独安装资源或手工绑定。
 - `json-tools` 在 **「扩展 → 插件 → 插件市场」** 中安装到当前工作区。`sample-users` 也可以在 **「扩展 → 资源」** 中查看，或挂载到当前工作区。
 - 默认发布目标按工作区保存。`catalog.caseSource.get/set`（CLI 为 `vilox catalog case-source get/set`）只读写当前工作区的这个默认目标，可在 **「扩展 → 来源 → 用例发布」** 设置或清除，不决定浏览和安装。发布用例时，可显式选择当前工作区中其他允许发布用例的源。
 
-同样的接入可以通过 CLI 完成。保存前可用相同参数执行 `vilox catalog source preview`，查看提交、条目数和扫描问题。下面的 `--kind repository` 会同时扫描一个仓库或本机路径中的插件、用例和资源。把 `WORKSPACE_ID` 换成目标工作区的 `workspaceId`（可由 `vilox workspace list` 查看）。这条命令只修改该工作区，且不会修改默认发布目标。
-
-```sh
-vilox catalog source add --workspace WORKSPACE_ID \
-  --source-id vilox-community \
-  --kind repository \
-  --repository https://github.com/vilox-io/vilox-community.git \
-  --ref main \
-  --name "Vilox Community"
-vilox catalog sources --workspace WORKSPACE_ID
-```
-
-MCP 使用同一个 `vilox_catalog` 工具。所有 `catalog.*` 动作都需要工作区上下文。有多个可访问工作区时，每次调用在顶层传 `workspaceId`（也可用 `application` 解析所属工作区）。只有一个可访问工作区时 Engine 会自动选中它。选择不会沿用到下一次请求，`source.add` 也一样。所有插件操作都需要工作区。账号保存在本机，账号字段由当前工作区选用的插件版本决定。通过 Studio 或 CLI 管理和绑定账号。浏览、依赖展开、检查更新和安装计划的完整 CLI 与 MCP 对照见[扩展源与安装计划](catalog-sources.md)。
+同样的接入可以通过 CLI 的 `vilox catalog source add` 完成，MCP 使用同一个 `vilox_catalog` 工具。所有 `catalog.*` 动作和插件操作都需要工作区上下文：CLI 用 `--workspace WORKSPACE_ID` 选择，MCP 在每次调用顶层传 `workspaceId`（也可用 `application` 解析所属工作区）；只有一个可访问工作区时 Engine 会自动选中它。账号保存在本机，账号字段由当前工作区选用的插件版本决定，通过 Studio 或 CLI 管理和绑定。接入共享仓库、依赖展开、安装计划、检查更新与发布的完整 CLI 和 MCP 对照见[扩展源与安装计划](catalog-sources.md)。
 
 其他版本请使用对应发布标签中的说明。
 

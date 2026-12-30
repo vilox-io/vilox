@@ -13,7 +13,7 @@ vilox web open
 
 `command -v vilox` should point to the managed launcher installed in `$VILOX_BIN` or `$HOME/.local/bin`.
 `vilox version` prints `version` for the CLI plus `runtime.version` and `runtime.buildId`. `vilox web open` opens Studio in your browser.
-This guide covers Vilox 0.6.8. Check your installed version with `vilox version` and use the
+This guide covers Vilox 0.6.9. Check your installed version with `vilox version` and use the
 matching tag on [GitHub Releases](https://github.com/vilox-io/vilox/releases).
 To try features under development, [build from source](../README.md#build-from-source).
 
@@ -146,13 +146,15 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 
 Studio also offers this check in the run launcher. The disk reference measures the most recent passing archive that ran the same case/device combinations at the same repeat count. Screenshots, logs and captured requests change actual usage. If the host runs out of space or quota, the Engine stops dispatching work for this run and retains completed verdicts.
 
+For a batch, choose **运行前检查** (Preflight) and **仅运行就绪项** (Run ready cells only). Pause dispatch to let active cells finish, then resume with the same inputs. After cancellation or interruption, open the original run and choose **继续剩余** to run only the slots that still have no dispatch. For a saved exploration draft, select a device and choose **调试前检查** to try it once. Open a failed step’s source to return to the case editor.
+
 A file can register multiple `test()` blocks. Passing the file path runs every
 registered test. To select one, list the collected tests and combine their
 returned `path` and `testId` as `path#testId`. The Worker assigns `testId`;
 reports, triage, and reruns use that same `caseId`.
 
 ```sh
-vilox case list --collect
+vilox case list --collect true
 vilox run start --cases '["cases/example.vilox.ts#TEST_ID"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 
@@ -176,7 +178,7 @@ vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'
 vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID' --attempt 2
 ```
 
-Triage returns structured facts: `facts` lists the failure category, cited steps, the assertion's expected and actual values, network decisions, and evidence gaps. The collapsed observation window distinguishes observations a check declared (`declared`) from observations that merely preceded the failure (`preceding`); adjacency shows timing, not causality. When the window's batches cannot be added together, `aggregationGap` says why, while `detailStep` and `detailNetwork` report one original batch, and overlapping batches cannot be summed. `authorFailure` cites the archived author-side failure with the same code, and its `index` counts from 0 within the stage rather than numbering the failed step; `messageCode` keeps only a leading strict error code. `precedingInput` is the executor receipt for the immediately preceding input, proving delivery without inferring which receiver it hit. `--compare-run-id RUN_ID` names an earlier run from the same workspace and `comparison` reports the first verifiable difference; without it, triage looks back at up to 20 recent runs for a comparable passing attempt. The network section lists the exclusion dimension per condition (host, path, method and so on) and each candidate's outcome, which shows why a request did not match.
+Triage returns structured facts: `facts` lists the failure category, cited steps, the assertion's expected and actual values, network decisions, and evidence gaps. The collapsed observation window distinguishes observations a check declared (`declared`) from observations that merely preceded the failure (`preceding`); adjacency shows timing, not causality. When the window's batches cannot be added together, `aggregationGap` says why, while `detailStep` and `detailNetwork` report one original batch, and overlapping batches cannot be summed. `authorFailure` cites the archived author-side failure with the same code, and its `index` counts from 0 within the stage rather than numbering the failed step; `messageCode` keeps only a leading strict error code. `precedingInput` is the executor receipt for the immediately preceding input, proving delivery without inferring which receiver it hit. `--compare-run-id RUN_ID` names an earlier run from the same workspace and `comparison` reports the first verifiable difference; without it, triage checks up to 20 earlier completed runs for the same application, test and device. A passing reference must match the build, environment and frozen inputs. The network section lists the exclusion dimension per condition (host, path, method and so on) and each candidate's outcome, which shows why a request did not match.
 
 After fixing the source, rerun only the cells that need attention. By default, `reproduce` uses the source and bindings archived with the run. `current` uses the current workspace's case files and bindings. For a cross-machine rerun, the optional `deviceMap` explicitly maps the recorded device IDs to local devices of the same platform and device kind. `cells` are selected by the recorded device IDs.
 
@@ -189,7 +191,7 @@ A rerun returns a new `RUN_ID` and keeps the archived run. To carry the source, 
 
 ```sh
 vilox run export --run-id RUN_ID
-vilox run import --workspace TARGET_WORKSPACE_ID --file path/to/run.vilox.zip
+vilox --workspace TARGET_WORKSPACE_ID run import --file path/to/run.vilox.zip
 ```
 
 `TARGET_WORKSPACE_ID` is the target workspace's `workspaceId`. Import restores the archive under that workspace's `runs/<fresh-local-ID>` and returns the local `runId` and the archive's `sourceRunId`. Pass that `runId` to `run.rerun`. The imported record appears in the workspace's run history with its logical application. Inline resources travel with the archive. Git references and plugins retain exact locks only, and the target workspace must already have the locked content and plugin packages available. Import does not install plugins, start a rerun, or perform device operations. For fields and MCP mappings, see [CLI and MCP](cli-and-mcp.md#运行矩阵与历史).
@@ -212,7 +214,7 @@ vilox workspace import --path /absolute/path/to/export.vilox-workspace.zip --nam
 
 CLI `workspace` commands manage workspaces. `WORKSPACE_ID` is the workspace identifier returned by `workspace create` or `workspace list`. A workspace can contain a primary application (`appId` and `apps`) and additional applications in `applications[]`; each uses a logical ID and its own platform package IDs. Each workspace separately stores extension sources, workspace-selected plugins and plugin configuration, resources, cases, sessions, model configuration, environment variables and credentials, and run archives. Shared plugin accounts remain in the machine-level account library and are explicitly bound to a workspace. The exported workspace archive (`.vilox-workspace.zip`) includes the workspace name, logical applications and platform package IDs, `vilox.config.ts`, `.vilox.ts` cases, Mocks, relative dependencies of those files, and portable configuration such as the workspace capture host list. It excludes run archives, extension source configuration, plugin selections, resource mounts, models, environment variables, credentials, and signing material. On a new machine, reconnect extension sources and reconfigure plugin selections, resource mounts, environment variables and secrets, models, signing material, and local app packages. To move evidence for a specific run, use `run export` above and import it into the target workspace.
 
-The Studio **运行** (Runs) view shows runs for all logical applications in the current workspace. Click a device column header to inspect progress, phase durations, and slow cases. Click **耗时** (Durations) to compare devices and **趋势** (Trends) to inspect historical variation. **管理** (Manage) in run history supports filtering, pinning, and bulk deletion. Pinning protects a run from automatic cleanup. Cancel the pin before deleting that run individually. When using CLI run management for a workspace, pass its `workspaceId` with `--workspace`.
+The Studio **运行** (Runs) view shows runs across the workspace’s applications. Click a device column header for progress, phase durations, and slow cases. Use **耗时** (Durations) to compare devices and **趋势** (Trends) to inspect historical variation. **管理** (Manage) supports filtering, pinning, and bulk deletion. Pinning any run protects the entire rerun history. To delete it, unpin all members and explicitly select the original and its reruns. For CLI management pass the workspace’s `workspaceId` with `--workspace`.
 
 ```sh
 vilox --workspace WORKSPACE_ID run manage --action list
@@ -243,21 +245,7 @@ The **扩展** (Extensions) page in Studio has four tabs, **插件** (Plugins), 
 - Install `json-tools` under **扩展 → 插件 → 插件市场** (Extensions → Plugins → Plugin marketplace) for the current workspace. You can also inspect `sample-users` under **扩展 → 资源** (Extensions → Resources) or mount it in the current workspace.
 - Default publishing targets are stored per workspace. `catalog.caseSource.get/set` (CLI: `vilox catalog case-source get/set`) only reads and writes the current workspace's default target. You can set or clear it under **扩展 → 来源 → 用例发布** (Extensions → Sources → Case publishing). It does not control discovery or installation. When publishing a case, you can explicitly choose any other source in the current workspace that allows case publishing.
 
-The same setup is available through the CLI. The `--kind repository` source below scans plugins, cases, and resources in one repository or local path. Replace `WORKSPACE_ID` with the target workspace's `workspaceId` from `vilox workspace list`. The command only modifies that workspace and does not change its default publishing target.
-
-Before saving, use `vilox catalog source preview` with the same arguments as `catalog source add` to inspect the commit, entry counts and scan problems.
-
-```sh
-vilox catalog source add --workspace WORKSPACE_ID \
-  --source-id vilox-community \
-  --kind repository \
-  --repository https://github.com/vilox-io/vilox-community.git \
-  --ref main \
-  --name "Vilox Community"
-vilox catalog sources --workspace WORKSPACE_ID
-```
-
-MCP exposes the same operations through the `vilox_catalog` tool. Every `catalog.*` action requires a workspace context. When multiple workspaces are accessible, pass `workspaceId` at the top level of each call, including `source.add`, or use `application` to resolve the owning workspace. With a sole accessible workspace, the Engine selects it automatically. The selector is never reused by a later call. Every plugin operation requires a workspace. Manage and bind local accounts in Studio or the CLI. The plugin version selected in the workspace defines the account fields. See [Extension sources and install plans](catalog-sources.en.md) for the full CLI and MCP mapping, dependency planning, update checks, and installation workflows.
+The same setup is available through the CLI's `vilox catalog source add`, and MCP uses the same `vilox_catalog` tool. Every `catalog.*` action and plugin operation requires a workspace context: CLI selects it with `--workspace WORKSPACE_ID`, while MCP takes `workspaceId` at the top level of each call (or `application` to resolve the owning workspace); with a sole accessible workspace, the Engine selects it automatically. Accounts are stored on the machine and their fields come from the plugin version selected in the workspace. Manage and bind them in Studio or the CLI. See [Extension sources and install plans](catalog-sources.en.md) for connecting shared repositories, dependency expansion, install plans, update checks, publishing, and the full CLI and MCP mapping.
 
 For other versions, use the documentation from the matching release tag.
 

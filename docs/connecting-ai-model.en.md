@@ -3,7 +3,7 @@
 [简体中文](connecting-ai-model.md)
 
 An AI model connection lets Studio turn an exploration into a repeatable test.
-Model settings belong to the current workspace. This guide describes the 0.6.8
+Model settings belong to the current workspace. This guide describes the 0.6.9
 workflow.
 
 ## Prerequisites
@@ -84,10 +84,10 @@ The probe reports `verified`, `unverified`, or `unavailable` for each
 capability:
 
 - `verified` means the synthetic request for that capability passed.
-- `unverified` means the request returned a response but did not satisfy the
-  required JSON, image input, visual reading, or region-grounding checks.
-- `unavailable` means the connection is not configured or the provider could
-  not be reached.
+- `unverified` means the capability was not proven, including request errors,
+  timeouts, or responses that did not satisfy the required JSON, image input,
+  visual reading, or region-grounding checks.
+- `unavailable` means the connection protocol does not support that role.
 
 The probe records `model.call` usage for inspection. A successful probe proves
 the connection and model behavior for the workspace; it does not run a device

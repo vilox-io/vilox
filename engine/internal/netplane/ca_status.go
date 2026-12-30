@@ -25,10 +25,24 @@ import (
 // devices and HarmonyOS expose no read-only trust-store query. Every unreadable
 // case stays unknown rather than guessing, and this probe never roots a device.
 func (n *Netplane) CAReadiness(ctx context.Context, device contracts.Device) contracts.Readiness {
-	ca, err := HostCA(n.DB)
+	readiness, err := n.CaptureReadiness(ctx, device, true)
 	if err != nil {
 		return caReadiness("unknown", "HOST_CA_UNAVAILABLE: "+err.Error())
 	}
+	return readiness
+}
+
+// CaptureReadiness separates host key failures from unobservable device trust.
+// An HTTP-only proxy still needs the host key to open its endpoint.
+func (n *Netplane) CaptureReadiness(ctx context.Context, device contracts.Device, tls bool) (contracts.Readiness, error) {
+	ca, err := HostCA(n.DB)
+	if err != nil || !tls {
+		return contracts.Readiness{}, err
+	}
+	return n.deviceTrust(ctx, device, ca), nil
+}
+
+func (n *Netplane) deviceTrust(ctx context.Context, device contracts.Device, ca *CA) contracts.Readiness {
 	switch device.Platform {
 	case "android":
 		probe, ok := n.proxyProvider(device.Platform).(interface {

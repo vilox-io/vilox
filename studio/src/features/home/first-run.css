@@ -438,6 +438,15 @@
   font-size: var(--fs-sm);
 }
 
+.first-run-next {
+  margin: var(--s3) 0 0;
+  padding-top: var(--s3);
+  border-top: var(--border-width) solid var(--border);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
 .first-run-target {
   display: flex;
   flex-direction: column;

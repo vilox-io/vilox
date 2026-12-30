@@ -105,7 +105,7 @@ func qualityAssets(ctx context.Context, root string, files []CaseSummary, runs [
 			asset := contracts.QualityAsset{
 				AppID: key.appID, Path: key.path, RunID: record.RunID,
 				Cases: count, Status: rundir.MatrixStatus(rows[key]),
-				Verified: file.Verified && (!file.declaredApp || file.AppID == key.appID),
+				Verified: file.qualifications[key.appID].verified && (!file.declaredApp || file.AppID == key.appID),
 			}
 			input := inputs[key.path]
 			switch {

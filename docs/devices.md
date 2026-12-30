@@ -74,7 +74,7 @@ vilox --workspace WORKSPACE_ID device prepare --device-id DEVICE_ID
 让目标应用保持在前台。等过此前发生超时的时间点，运行以下命令，确认能读取当前截图和界面树。
 
 ```sh
-vilox --workspace WORKSPACE_ID device observe --device-id DEVICE_ID --tree true
+vilox --workspace WORKSPACE_ID device observe --device-id DEVICE_ID --projection combined
 ```
 
 ## 执行器签名：本机加签模型
@@ -134,8 +134,9 @@ vilox --workspace WORKSPACE_ID device prepare \
 ## 手工查看和操作
 
 ```sh
-vilox device observe --device DEVICE_ID --tree true    # 截图 + 界面树
-vilox device screen --device DEVICE_ID                 # 实时画面 MJPEG URL
+vilox device observe --device DEVICE_ID --projection tree      # 仅界面树
+vilox device observe --device DEVICE_ID --projection combined  # 截图与界面树
+vilox device screen --device DEVICE_ID                 # 实时画面 WebSocket URL（模式见 mode）
 vilox device logs --device DEVICE_ID                   # 设备日志 SSE URL
 vilox device act --device DEVICE_ID --action tap --x 320 --y 680
 vilox device act --device DEVICE_ID --action type --text '你好'
@@ -163,4 +164,4 @@ Engine 与独立的 Vilox Device 使用同一把跨进程设备锁。遇到 `DEV
 
 运行占用期间 `device observe` 不再向设备执行器争用界面读取槽。若当前用例已经产生校验观察，返回该证据帧并标记 `source=run-evidence`、`stale=true`、`capturedAt`、`observationId`、`runId`、`casePath`/`caseId`；它只是执行证据快照，不是实时画面。若还没有任何证据帧，返回 `DEVICE_OBSERVATION_EXECUTING`，表示设备正在执行用例、暂时无可展示快照。
 
-证据帧可能只有截图或只有界面树：`tree=true` 时要的界面树缺失不会报错，只返回现有内容（此时 `tree` 缺省）；只有既无截图也无界面树时才返回 `DEVICE_OBSERVATION_EXECUTING`。
+`projection` 可选 `pixels`（默认）、`tree` 或 `combined`。查找选择器时用 `tree`，省去截图传输。证据帧按请求返回实际可用的字段，例如仅有截图时，请求界面树仍会标明 `stale=true` 和运行来源，`tree` 字段缺省。缺失的树无法证明控件不存在。

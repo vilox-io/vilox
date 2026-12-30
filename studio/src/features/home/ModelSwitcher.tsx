@@ -79,7 +79,7 @@ export function ModelSwitcher({
     };
     load();
     const unsubscribe = subscribeEngineEvents(event => {
-      if (event.kind !== "model.settings_changed" || event.workspaceId !== workspace) return;
+      if (event.kind !== "engine.events.gap" && (event.kind !== "model.settings_changed" || event.workspaceId !== workspace)) return;
       load();
     });
     return () => {

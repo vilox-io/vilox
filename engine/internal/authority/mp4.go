@@ -10,7 +10,6 @@ import (
 const (
 	mp4Timescale     = 90000
 	mp4MinFrameDur   = time.Millisecond
-	mp4MaxFrameDur   = 500 * time.Millisecond
 	mp4DefaultDur    = 33333 * time.Microsecond
 	avcNALUnitSPS    = 7
 	avcNALUnitPPS    = 8
@@ -119,21 +118,13 @@ func muxH264MP4(width, height int, sps, pps []byte, samples []mp4H264Sample) ([]
 
 	deltas := make([]uint32, len(samples))
 	var totalTicks uint64
-	lastDelta := durationToTicks(mp4DefaultDur)
+	// Preserve idle gaps so a wall-clock step offset in Studio maps to its frame.
 	for i := range samples {
-		var dur time.Duration
+		duration := mp4DefaultDur
 		if i+1 < len(samples) {
-			dur = samples[i+1].capturedAt.Sub(samples[i].capturedAt)
-			if dur < mp4MinFrameDur {
-				dur = mp4MinFrameDur
-			} else if dur > mp4MaxFrameDur {
-				dur = mp4MaxFrameDur
-			}
-			lastDelta = durationToTicks(dur)
-			deltas[i] = lastDelta
-		} else {
-			deltas[i] = lastDelta
+			duration = max(mp4MinFrameDur, samples[i+1].capturedAt.Sub(samples[i].capturedAt))
 		}
+		deltas[i] = durationToTicks(duration)
 		totalTicks += uint64(deltas[i])
 	}
 

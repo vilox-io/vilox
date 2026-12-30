@@ -17,6 +17,7 @@ import (
 )
 
 type Command struct {
+	Stdio       bool   `json:"stdio,omitempty"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
 }
@@ -70,18 +71,19 @@ type ContextCommands struct {
 // that executes it, and JSON schemas the Engine validates input and output
 // against.
 type Action struct {
-	UI              *contracts.PluginActionUI `json:"ui,omitempty"`
-	DeviceEndpoints []DeviceEndpoint          `json:"deviceEndpoints,omitempty"`
-	ID              string                    `json:"id"`
-	Name            string                    `json:"name"`
-	Description     string                    `json:"description,omitempty"`
-	Effect          string                    `json:"effect"`
-	Guard           string                    `json:"guard,omitempty"`
-	Command         string                    `json:"command"`
-	Input           json.RawMessage           `json:"input,omitempty"`
-	Output          json.RawMessage           `json:"output,omitempty"`
-	ResourceInputs  []ResourceInput           `json:"resourceInputs,omitempty"`
-	CLI             *ActionCLI                `json:"cli,omitempty"`
+	Provides        *contracts.CapabilityOffer `json:"provides,omitempty"`
+	UI              *contracts.PluginActionUI  `json:"ui,omitempty"`
+	DeviceEndpoints []DeviceEndpoint           `json:"deviceEndpoints,omitempty"`
+	ID              string                     `json:"id"`
+	Name            string                     `json:"name"`
+	Description     string                     `json:"description,omitempty"`
+	Effect          string                     `json:"effect"`
+	Guard           string                     `json:"guard,omitempty"`
+	Command         string                     `json:"command"`
+	Input           json.RawMessage            `json:"input,omitempty"`
+	Output          json.RawMessage            `json:"output,omitempty"`
+	ResourceInputs  []ResourceInput            `json:"resourceInputs,omitempty"`
+	CLI             *ActionCLI                 `json:"cli,omitempty"`
 }
 
 type DeviceEndpoint struct {
@@ -148,28 +150,30 @@ type Family struct {
 }
 
 type Manifest struct {
-	SchemaVersion int                `json:"schemaVersion"`
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Version       string             `json:"version"`
-	Kind          string             `json:"kind"`
-	Description   string             `json:"description"`
-	Family        *Family            `json:"family,omitempty"`
-	Command       string             `json:"command,omitempty"`
-	Entrypoint    string             `json:"entrypoint,omitempty"`
-	Runtime       string             `json:"runtime,omitempty"`
-	Commands      []Command          `json:"commands,omitempty"`
-	Decoders      []Decoder          `json:"decoders,omitempty"`
-	Sources       []Source           `json:"sources,omitempty"`
-	ResolveApp    *ResolveApp        `json:"resolveApp,omitempty"`
-	Descriptor    *DescriptorCommand `json:"descriptor,omitempty"`
-	Context       *ContextCommands   `json:"context,omitempty"`
-	Migrations    []Migration        `json:"migrations,omitempty"`
-	Environment   *Environment       `json:"environment,omitempty"`
-	Settings      []Setting          `json:"settings,omitempty"`
-	Actions       []Action           `json:"actions,omitempty"`
-	Requires      *Requirements      `json:"requires,omitempty"`
-	MinProtocol   string             `json:"minProtocol,omitempty"`
+	Artifacts     map[string]contracts.PluginArtifact `json:"artifacts,omitempty"`
+	Isolation     *contracts.PluginIsolation          `json:"isolation,omitempty"`
+	SchemaVersion int                                 `json:"schemaVersion"`
+	ID            string                              `json:"id"`
+	Name          string                              `json:"name"`
+	Version       string                              `json:"version"`
+	Kind          string                              `json:"kind"`
+	Description   string                              `json:"description"`
+	Family        *Family                             `json:"family,omitempty"`
+	Command       string                              `json:"command,omitempty"`
+	Entrypoint    string                              `json:"entrypoint,omitempty"`
+	Runtime       string                              `json:"runtime,omitempty"`
+	Commands      []Command                           `json:"commands,omitempty"`
+	Decoders      []Decoder                           `json:"decoders,omitempty"`
+	Sources       []Source                            `json:"sources,omitempty"`
+	ResolveApp    *ResolveApp                         `json:"resolveApp,omitempty"`
+	Descriptor    *DescriptorCommand                  `json:"descriptor,omitempty"`
+	Context       *ContextCommands                    `json:"context,omitempty"`
+	Migrations    []Migration                         `json:"migrations,omitempty"`
+	Environment   *Environment                        `json:"environment,omitempty"`
+	Settings      []Setting                           `json:"settings,omitempty"`
+	Actions       []Action                            `json:"actions,omitempty"`
+	Requires      *Requirements                       `json:"requires,omitempty"`
+	MinProtocol   string                              `json:"minProtocol,omitempty"`
 }
 
 type Installed struct {
@@ -230,6 +234,9 @@ func readManifest(directory string, verifyFiles bool) (Manifest, error) {
 	case "cli":
 		if !identifier.MatchString(m.Command) || strings.Contains(m.Command, ".") || !RelativePath(m.Entrypoint) || m.Runtime != "" && filepath.Base(m.Runtime) != m.Runtime {
 			return m, errors.New("PLUGIN_CLI_MANIFEST_INVALID")
+		}
+		if m.Isolation != nil && (m.Isolation.Host == "" || !declaredCommand(m.Commands, m.Isolation.SelfCheck) || m.Runtime != "") {
+			return m, errors.New("PLUGIN_ISOLATION_INVALID")
 		}
 		if err = validateCommandNamespaces(m.Commands); err != nil {
 			return m, err
@@ -361,6 +368,14 @@ var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // effect and guard, reference declared commands, and parse as JSON schemas;
 // requires fields are well-formed.
 func validateActionsContract(m Manifest) error {
+	for _, action := range m.Actions {
+		if action.Provides != nil && (len(m.Settings) > 0 || m.Requires != nil && (len(m.Requires.Env) > 0 || len(m.Requires.Settings) > 0)) {
+			return errors.New("PLUGIN_CAPABILITY_MUTABLE_SETTINGS")
+		}
+	}
+	if err := validateOffers(m.Actions); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	for _, action := range m.Actions {
 		if !actionID.MatchString(action.ID) || seen[action.ID] || strings.TrimSpace(action.Name) == "" {

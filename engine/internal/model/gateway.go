@@ -91,8 +91,8 @@ func (g *Gateway) Review(ctx context.Context, workspace, owner string, c Config,
 			suppliedSeen[id] = true
 		}
 		if item.Kind == "screenshot" {
-			if len(b) > 2<<20 {
-				return nil, errors.New("MODEL_IMAGE_TOO_LARGE")
+			if err := checkImageSize(b, MaxReviewImageBytes); err != nil {
+				return nil, err
 			}
 			// A review can depend on small glyphs or exact colors. Send the
 			// selected, sanitized evidence without a second JPEG conversion.

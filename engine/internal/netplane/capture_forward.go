@@ -67,7 +67,7 @@ func (n *Netplane) serveCapture(ep *captureEndpoint, accepted *captureConn, w ht
 		var upstream captureUpstream
 		defer upstream.close()
 		route := n.requestRoute(ep)
-		if !route.matchesHost(host, port) {
+		if !route.matchesHost(host, port, "http") {
 			// A plain-HTTP request for a host outside the capture boundary is
 			// foreign traffic the device only happened to send through this
 			// proxy: it keeps the plain system-proxy route and never sees the
@@ -190,15 +190,37 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 		return
 	}
 	ctx := accepted.ctx
-	if !n.requestRoute(ep).matchesHost(host, port) {
+	// CONNECT only names an authority. A declared HTTP URL and an HTTPS
+	// connection can share that authority. Decide on interception only once
+	// the first byte has established the actual protocol.
+	confirmed := n.requestRoute(ep).matchesHost(host, port, "")
+	scheme := "http"
+	if confirmed {
+		if err := confirm(); err != nil {
+			return
+		}
+		first, err := conn.reader.Peek(1)
+		if err != nil {
+			slog.Warn("Capture tunnel peek failed", "proxyPort", ep.port, "host", host, "error", err)
+			return
+		}
+		if first[0] == 0x16 {
+			scheme = "https"
+		}
+	}
+	if !confirmed || !n.requestRoute(ep).matchesHost(host, port, scheme) {
 		upstream, err := dialTunnel(ctx, target)
 		if err != nil {
-			_ = refuse()
+			if !confirmed {
+				_ = refuse()
+			}
 			return
 		}
 		defer upstream.Close()
-		if err := confirm(); err != nil {
-			return
+		if !confirmed {
+			if err := confirm(); err != nil {
+				return
+			}
 		}
 		// The shared Mac proxy can carry host applications' long-lived
 		// connections. After the system proxy is restored, an established
@@ -210,26 +232,14 @@ func (n *Netplane) tunnelCapture(ep *captureEndpoint, accepted *captureConn, con
 		return
 	}
 	accepted.setIntercepted(true)
-	if err := confirm(); err != nil {
-		return
-	}
-	first, err := conn.reader.Peek(1)
-	if err != nil {
-		slog.Warn("Capture TLS peek failed", "proxyPort", ep.port, "host", host, "stage", "peek", "error", err)
-		return
-	}
 	var upstream captureUpstream
 	defer upstream.close()
-	scheme := "http"
-	if first[0] == 0x16 {
-		scheme = "https"
-	}
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
 		in.URL.Scheme, in.URL.Host = scheme, target
 		// A keep-alive tunnel may span several requests or registrations.
 		// Only a still-admitted host borrows this request's environment.
 		route := n.requestRoute(ep)
-		if !route.matchesHost(host, port) {
+		if !route.matchesHost(host, port, scheme) {
 			n.forwardUncaptured(out, in, scheme, ep, nil, &upstream)
 			return
 		}
@@ -392,10 +402,10 @@ func serveOneConn(ctx context.Context, conn net.Conn, handler http.Handler) {
 	_ = server.Serve(listener)
 }
 
-func (route CaptureRoute) matchesHost(host, port string) bool {
-	return captureHostMatches(host, port, route.hosts) ||
-		captureHostMatches(host, port, route.rules.targets) ||
-		captureHostMatches(host, port, route.sceneRules.targets)
+func (route CaptureRoute) matchesHost(host, port, scheme string) bool {
+	return captureRequestMatches(host, port, scheme, route.hosts) ||
+		captureRequestMatches(host, port, scheme, route.rules.targets) ||
+		captureRequestMatches(host, port, scheme, route.sceneRules.targets)
 }
 
 // Deduplicate only complete authorities. A URL with no explicit port
@@ -403,21 +413,13 @@ func (route CaptureRoute) matchesHost(host, port string) bool {
 func ruleTarget(rule Rule) string {
 	if rule.URL != "" {
 		if parsed, err := url.Parse(rule.URL); err == nil {
-			return strings.ToLower(dialAddress(parsed, parsed.Scheme))
+			return strings.ToLower(parsed.Scheme + "://" + dialAddress(parsed, parsed.Scheme))
 		}
 	}
 	return strings.ToLower(rule.Host)
 }
 
-// captureHostMatches reports whether host:port is inside the interception
-// boundary the patterns declare. Patterns are bare hosts (any port),
-// host:port, wildcard hosts, or URLs; CONNECT-time callers pass no scheme, so
-// URL entries match by their host:port alone. captureRequestMatches is the
-// request-time form and additionally compares each URL entry's scheme.
-func captureHostMatches(host, port string, patterns []string) bool {
-	return captureRequestMatches(host, port, "", patterns)
-}
-
+// An empty scheme is used only before the CONNECT protocol is known.
 func captureRequestMatches(host, port, scheme string, patterns []string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	for _, allowed := range patterns {
@@ -469,7 +471,7 @@ func (route CaptureRoute) matchesRequest(request *http.Request) bool {
 	}
 	for _, target := range route.hosts {
 		if !strings.Contains(target, "://") {
-			if captureHostMatches(host, port, []string{target}) {
+			if captureRequestMatches(host, port, request.URL.Scheme, []string{target}) {
 				return true
 			}
 			continue
@@ -511,7 +513,7 @@ func (route CaptureRoute) matchesRequest(request *http.Request) bool {
 			return true
 		}
 	}
-	for _, set := range []captureRules{route.rules, route.sceneRules} {
+	for _, set := range []CaptureRules{route.rules, route.sceneRules} {
 		if set.err != nil {
 			continue
 		}

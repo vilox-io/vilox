@@ -21,6 +21,8 @@ RULES = (
     (r"network|netplane|capture_proxy|/net[./_]|mocks?|grpc|tls", "network mock mock-login tls"),
     (r"agent_check|/model/|/agent\.ts|review|reference|visual|screenshot", "vision canvas"),
     (r"casepkg|/extensions/|/resources/|bindings|catalog|/plugins?/", "flow"),
+    (r"replay-inputs|casepkg/collect|diagnosis_inputs", "mock mock-login"),
+    (r"run_pause|orchestrator/(preflight|readiness)", "lifecycle isolation"),
     (r"run_queue|run_files|rundir|orchestrator/(run|ops)\.go|lifecycle|handoff|scheduler", "lifecycle isolation"),
     (r"evidence|step_trace|observation|/expect\.ts", "canvas selectors"),
     (r"worker/src/(runner|context|operation)|contracts/schema|engine/go\.mod|device_runtime", "flow selectors canvas network"),

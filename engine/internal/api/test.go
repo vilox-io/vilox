@@ -9,7 +9,6 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/orchestrator"
 	"github.com/vilox-io/vilox/engine/internal/recording"
-	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
 func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contracts.APIRequest) (any, error) {
@@ -53,7 +52,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	case "run.triage":
 		return s.Orchestrator.TriageFileRun(ctx, ws, str(x, "runId"), str(x, "cellId"), attempt, str(x, "compareRunId"))
 	case "case.list":
-		return s.Orchestrator.DiscoverCases(ctx, ws, str(r.Params, "appId"), boolean(r.Params, "collect"))
+		return s.listCases(ctx, []string{ws}, r.Params)
 	case "case.read":
 		return s.Orchestrator.ReadCase(ctx, ws, str(x, "path"))
 	case "case.save":
@@ -99,7 +98,11 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	case "case.check":
 		return s.Orchestrator.CheckCase(ctx, ws, str(x, "path"), str(x, "project"))
 	case "case.qualify":
-		runID, err := s.Orchestrator.QualifyCase(ctx, ws, str(x, "path"), stringsParam(x, "deviceIds"))
+		input, err := decodeParams[contracts.CaseQualification](x)
+		if err != nil {
+			return nil, err
+		}
+		runID, err := s.Orchestrator.QualifyCase(ctx, ws, input)
 		if err != nil {
 			return nil, err
 		}
@@ -116,59 +119,25 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 		return map[string]string{"path": path}, nil
 	case "case.record.start":
 		return s.caseRecordStart(ctx, r)
+	case "case.record.get":
+		id := str(x, "recordingId")
+		state, failure, err := recording.Default.Status(ws, id)
+		if err != nil {
+			return nil, err
+		}
+		result := map[string]any{"recordingId": id, "state": state}
+		if failure != "" {
+			result["error"] = failure
+		}
+		return result, nil
 	case "case.record.stop":
 		return s.caseRecordStop(ctx, r)
 	case "run.preflight", "run.start":
-		repeat := 0
-		if value, exists := x["repeat"]; exists {
-			decoded, err := decodeParams[int](value)
-			if err != nil {
-				return nil, err
-			}
-			repeat = decoded
+		input, err := decodeParams[contracts.RunInput](x)
+		if err != nil {
+			return nil, err
 		}
-		var seed *int64
-		if value, exists := x["seed"]; exists {
-			decoded, err := decodeParams[int64](value)
-			if err != nil {
-				return nil, err
-			}
-			seed = &decoded
-		}
-		var app orchestrator.RunApp
-		if value, exists := x["app"]; exists {
-			decoded, err := decodeParams[orchestrator.RunApp](value)
-			if err != nil {
-				return nil, err
-			}
-			app = decoded
-		}
-		var failureReplay *contracts.FailureReplayConfig
-		if value, exists := x["failureReplay"]; exists && value != nil {
-			decoded, err := decodeParams[contracts.FailureReplayConfig](value)
-			if err != nil {
-				return nil, err
-			}
-			failureReplay = &decoded
-		}
-		request := orchestrator.RunRequest{
-			Cases: stringsParam(x, "cases"), Devices: stringsParam(x, "deviceIds"), Kind: str(x, "kind"),
-			AppID: str(x, "appId"), Repeat: repeat, Order: str(x, "order"), Seed: seed, App: app, Scene: sceneParam(x["scene"]), Project: str(x, "project"),
-			RequireDevicesIdle: boolean(x, "requireDevicesIdle"), ReferenceDeviceID: str(x, "referenceDeviceId"),
-			FailureReplay: failureReplay,
-		}
-		if value, exists := x["cells"]; exists {
-			decoded, err := decodeRunCells(value)
-			if err != nil {
-				return nil, err
-			}
-			if len(decoded) == 0 {
-				return nil, errors.New("RUN_CELLS_EMPTY")
-			}
-			for _, cell := range decoded {
-				request.Cells = append(request.Cells, rundir.CellRef(cell))
-			}
-		}
+		request := orchestrator.RunRequest(input)
 		if r.Method == "run.preflight" {
 			return s.Orchestrator.PreflightFiles(ctx, ws, request)
 		}
@@ -207,6 +176,9 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			if err != nil {
 				return nil, err
 			}
+			if len(decoded) == 0 {
+				return nil, errors.New("RUN_CELLS_EMPTY")
+			}
 			cells = decoded
 		}
 		deviceMap, err := decodeParams[map[string]string](x["deviceMap"])
@@ -214,12 +186,14 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 			return nil, err
 		}
 		runID, err := s.Orchestrator.RerunFileRun(
-			ctx, ws, str(x, "runId"), cells, str(x, "mode"), deviceMap, agentloop.ToolSessionDeviceID(ctx),
+			ctx, ws, str(x, "runId"), cells, str(x, "mode"), deviceMap, boolean(x, "remainingOnly"), agentloop.ToolSessionDeviceID(ctx), agentloop.ToolSessionAppID(ctx),
 		)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"runId": runID}, nil
+	case "run.pause", "run.resume":
+		return nil, s.Orchestrator.SetFileRunPaused(ctx, ws, str(x, "runId"), r.Method == "run.pause", agentloop.ToolSessionDeviceID(ctx))
 	case "run.cancel":
 		return nil, s.Orchestrator.CancelFileRun(ctx, ws, str(x, "runId"))
 	case "attempt.op":
@@ -233,16 +207,6 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	default:
 		return nil, errors.New("UNKNOWN_METHOD")
 	}
-}
-
-func sceneParam(value any) map[string]any {
-	if text, ok := value.(string); ok && text != "" {
-		return map[string]any{"name": text}
-	}
-	if object, ok := value.(map[string]any); ok {
-		return object
-	}
-	return nil
 }
 
 func decodeRunCells(value any) ([]orchestrator.RunCellRef, error) {

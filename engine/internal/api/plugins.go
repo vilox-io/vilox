@@ -24,6 +24,12 @@ func (s *Server) pluginRPC(ctx context.Context, r contracts.APIRequest) (any, er
 	m := s.workspaceExtensions(r.WorkspaceID)
 	x := r.Params
 	switch r.Method {
+	case "plugin.providers":
+		selection, err := m.WorkspaceSelection(ctx, r.WorkspaceID)
+		return append([]contracts.ProviderChoice{}, selection.Providers...), err
+	case "plugin.select":
+		parameters, _ := x["parameters"].(map[string]any)
+		return m.SelectProvider(ctx, r.WorkspaceID, contracts.ProviderChoice{ID: str(x, "id"), PluginID: str(x, "pluginId"), Parameters: parameters})
 	case "plugin.list":
 		return m.ListForScope(ctx, r.WorkspaceID)
 	case "plugin.install":
@@ -109,9 +115,9 @@ func (s *Server) invokeAction(ctx context.Context, m extensions.Manager, workspa
 		}
 		input = decoded
 	}
-	var app orchestrator.RunApp
+	var app contracts.RunApp
 	if params["app"] != nil {
-		decoded, err := decodeParams[orchestrator.RunApp](params["app"])
+		decoded, err := decodeParams[contracts.RunApp](params["app"])
 		if err != nil {
 			return nil, errors.New("PLUGIN_APP_INVALID")
 		}

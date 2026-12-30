@@ -1,9 +1,9 @@
-import { useEffect, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import { basicSetup } from "codemirror";
 import { javascript } from "@codemirror/lang-javascript";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { EditorState } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import { EditorView, keymap, scrollPastEnd } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 
 const typescriptHighlight = HighlightStyle.define([
@@ -16,26 +16,45 @@ const typescriptHighlight = HighlightStyle.define([
   { tag: tags.function(tags.variableName), class: "cm-ts-function" },
 ]);
 
-export function CodeView({
-  value,
-  onChange,
-  onSave,
-  onBlur,
-  ariaLabel,
-  readOnly = false,
-}: {
+export interface CodeViewHandle {
+  revealLine: (line: number) => void;
+}
+
+interface CodeViewProps {
   value: string;
   onChange?: (value: string) => void;
   onSave?: () => void;
   onBlur?: () => void;
   ariaLabel: string;
   readOnly?: boolean;
-}) {
+}
+
+export const CodeView = forwardRef<CodeViewHandle, CodeViewProps>(function CodeView({
+  value,
+  onChange,
+  onSave,
+  onBlur,
+  ariaLabel,
+  readOnly = false,
+}, ref) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const syncing = useRef(false);
   const callbacks = useRef({ onChange, onSave, onBlur });
   callbacks.current = { onChange, onSave, onBlur };
+
+  useImperativeHandle(ref, () => ({
+    revealLine(line: number) {
+      const editor = view.current;
+      if (!editor || !Number.isFinite(line) || line < 1) return;
+      const target = editor.state.doc.line(Math.min(Math.floor(line), editor.state.doc.lines));
+      editor.dispatch({
+        selection: { anchor: target.from },
+        effects: EditorView.scrollIntoView(target.from, { y: "center" }),
+      });
+      editor.focus();
+    },
+  }), []);
 
   useEffect(() => {
     if (!host.current) return;
@@ -46,6 +65,7 @@ export function CodeView({
         javascript({ typescript: true }),
         syntaxHighlighting(typescriptHighlight),
         EditorView.lineWrapping,
+        scrollPastEnd(),
         EditorState.tabSize.of(2),
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
@@ -92,4 +112,4 @@ export function CodeView({
   }, [value]);
 
   return <div className="case-code-editor" ref={host} />;
-}
+});

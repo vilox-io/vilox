@@ -22,12 +22,9 @@ func (o *Orchestrator) runSnapshot(devices []contracts.Device) *contracts.RunSna
 	return snapshot
 }
 
-func cellApp(definition workersup.Definition, device contracts.Device, appID, packageID string) *contracts.RunCellApp {
-	if packageID == "" {
-		return nil
-	}
-	app := &contracts.RunCellApp{AppID: appID, PackageID: packageID}
-	if artifact := declaredArtifactForApp(definition, device, packageID); artifact != "" {
+func cellApp(appID, packageID, artifact string) contracts.RunCellApp {
+	app := contracts.RunCellApp{AppID: appID, PackageID: packageID}
+	if artifact != "" {
 		app.DeclaredArtifact = filepath.Base(artifact)
 	}
 	return app
@@ -61,7 +58,13 @@ func (h *traceHistory) frozenCellApp(run *rundir.Run, cell rundir.CellResult) *c
 		return nil
 	}
 	target := contracts.Device{Platform: device.Platform, Kind: device.Kind}
-	return cellApp(workersup.Definition{Config: reg.config}, target, appID, reg.packageID(appID, target))
+	packageID := reg.packageID(appID, target)
+	if packageID == "" {
+		return nil
+	}
+	artifact := declaredArtifactForApp(workersup.Definition{Config: reg.config}, target, packageID)
+	app := cellApp(appID, packageID, artifact)
+	return &app
 }
 
 // snapshotConnection reports only the connection category the live inventory

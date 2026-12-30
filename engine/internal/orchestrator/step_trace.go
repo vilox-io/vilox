@@ -22,6 +22,9 @@ import (
 // stepOutcome is what one authored operation contributes to steps.jsonl.
 // Value is returned to the worker unchanged; the rest is reporting metadata.
 type stepOutcome struct {
+	CapabilityBlocked bool
+	CapabilityPixels  []byte
+	CapabilityFacts   map[string]any
 	ReferencePixels   []byte
 	Network           *contracts.NetworkTrace
 	NativeTarget      *contracts.NativeActTargetInfo
@@ -53,6 +56,7 @@ type stepOutcome struct {
 }
 
 type attemptFailure struct {
+	blocked    bool
 	code       string
 	explained  bool
 	unverified bool
@@ -143,6 +147,21 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		finished = time.Now()
 		step.EvidenceTiming.DurationMs = finished.Sub(started).Milliseconds() - operationMs
 	}
+	if len(outcome.CapabilityPixels) > 0 && status != rundir.StatusCancelled {
+		path, err := c.cell.File(fmt.Sprintf("step-%03d.png", index), outcome.CapabilityPixels)
+		if err != nil {
+			return err
+		}
+		step.Screenshot = path
+		step.EvidenceTiming = &rundir.StepEvidenceTiming{Source: "operation", DurationMs: time.Since(finished).Milliseconds()}
+		finished = time.Now()
+	}
+	if outcome.CapabilityFacts != nil {
+		if step.Facts == nil {
+			step.Facts = map[string]any{}
+		}
+		step.Facts["capability"] = outcome.CapabilityFacts
+	}
 	step.DurationMs = finished.Sub(started).Milliseconds()
 	step.FinishedAt = finished.UTC().Format(time.RFC3339Nano)
 	if err := c.cell.Step(step); err != nil {
@@ -170,7 +189,8 @@ func (c *cellRun) recordFailure(index int, outcome stepOutcome) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.failures[index] = attemptFailure{
-		code: operationFailure(outcome.Err),
+		blocked: outcome.CapabilityBlocked,
+		code:    operationFailure(outcome.Err),
 	}
 }
 
@@ -237,7 +257,11 @@ func (c *cellRun) stepVerdict(status, reason string) (string, string, int) {
 		}
 	}
 	if failedStep != 0 {
-		return rundir.StatusFailed, c.failures[failedStep].code, failedStep
+		failure := c.failures[failedStep]
+		if failure.blocked {
+			return rundir.StatusBlocked, failure.code, failedStep
+		}
+		return rundir.StatusFailed, failure.code, failedStep
 	}
 	if (status == rundir.StatusPassed || status == rundir.StatusUnverified) && unverifiedStep != 0 {
 		return rundir.StatusUnverified, c.failures[unverifiedStep].code, 0

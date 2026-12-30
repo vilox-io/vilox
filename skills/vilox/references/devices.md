@@ -12,8 +12,8 @@
   CoreDevice 标识。`device.rename` 改显示名。
 - `device.prepare` 准备所选设备;进度事件(type 为 `device.prepare`)从
   `engine.events`(CLI/SSE)读取,返回 `{ok, reason}`。
-- `device.observe` 返回 `{screenshot(base64 JPEG), appId, source, stale, capturedAt}`,
-  `tree=true` 时附带可用的界面树和同次观察的 `physicalSize`。仅在 `treeComplete=true`、
+- `device.observe` 查选择器用 `projection: "tree"`。需要画面用 `pixels`（默认），同时需要两者用 `combined`。
+  `screenshot` 是 Base64 JPEG。树可用时一并查看 `physicalSize` 和 `treeComplete`。仅在 `treeComplete=true`、
   确定命中一个节点且没有未知候选时才能确认唯一。设备未被运行占用时 `source=live`；被 run 占用时不再抢
   设备端 UI 读取槽，返回最近一次已校验执行证据帧并标 `source=run-evidence`、`stale=true`
   及 `observationId/runId/casePath/caseId`。执行中还没有证据帧会返回
@@ -22,8 +22,9 @@
   `tap/scroll/swipe/type/key/longPress/back/home` 之一,用 `selector`(先匹配
   testTag/accessibilityId,再匹配可见文本)或 `x`/`y` 坐标,`type` 用 `text`,
   `scroll` 用容器 `selector` 和手指方向 `direction`，`swipe` 用 `to: "x,y"`。
-- `device.screen` 返回实时画面地址 `{url, expiresAt, mode}`;`mode` 是
-  `h264`(Android,scrcpy) 或 `screenshots`,该地址不是证据。
+- `device.screen` 返回 `{url, expiresAt, mode, evidence}`，使用 WebSocket 查看实时画面。
+  `mode` 在 Android 上为 `h264`（scrcpy），其余平台为 `screenshots`，协议还允许 `mjpeg`。
+  `evidence` 恒为 `false`。需要留证时读取运行步骤中归档的截图。
   WebSocket 先发模式，二进制消息由 4 字节大端 JSON 头长度、UTF-8 头和原始载荷组成。
   `inputWidth/inputHeight` 是同帧输入像素尺寸，缺失或为零时仅可查看。
   H.264 在 `session` 时清空解码状态，在 `config` 后等 `key` 再解码。

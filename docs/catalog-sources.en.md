@@ -70,9 +70,15 @@ valid entry counts and scan problems. Preview refreshes the local Git cache.
 Saving writes the workspace configuration. Check the returned `revision`
 when saving because a tracked branch can move between the two operations.
 
-## Connect the community repository once
+## Connect a shared repository
 
-Connecting to the community is optional. Under **扩展 → 来源** in the current workspace, click **接入 Vilox 社区** (Connect Vilox Community). Studio adds or reuses one read-only `repository` source in that workspace only.
+Joining a team's shared repository follows the same flow as the community repository: add a source that points to the repository, then browse and install its entries in the current workspace.
+
+- Studio: click **添加仓库** (Add repository) under **扩展 → 来源**, enter the repository address and an optional display name; **高级选项** (Advanced options) sets the branch or ref, directory, and publish permission. The equivalent CLI command is `vilox catalog source add`. Before saving, run `vilox catalog source preview` with the same arguments to check the resolved commit, entry counts, and scan problems. MCP uses `source.add` on the same `vilox_catalog` tool.
+- Pulling from a private repository uses the credentials already configured for local Git (SSH keys, credential helpers); Vilox stores no separate read credentials. See [Private repositories and publishing](#private-repositories-and-publishing). A team member only needs `git clone` access to the repository on the machine.
+- Case packages match logical applications in the current workspace by `case.json` `app.id`. Before joining a team's case repository, configure the `appId` and platform package IDs the packages declare under **设置 → 工作区与应用** (Settings → Workspaces & apps). A mismatched package is omitted from the Case packages tab, and reading details or installing it returns `CATALOG_CASE_APP_MISMATCH`.
+
+The official Vilox [community repository](https://github.com/vilox-io/vilox-community) provides the `json-tools` plugin, the `lab-login-unicode`, `lab-overlay-dialog`, and `lab-dataset-login` case packages, and the `sample-users` resource. Under **扩展 → 来源** in the current workspace, click **接入 Vilox 社区** (Connect Vilox Community). Studio adds or reuses one read-only `repository` source in that workspace only.
 
 | Configuration | Value |
 | --- | --- |
@@ -84,9 +90,7 @@ Connecting to the community is optional. Under **扩展 → 来源** in the curr
 
 If the same `sourceId` already points to a different configuration in the current workspace, the connect operation stops and reports the conflict. Connecting adds or reuses the current workspace's source, does not install entries, and does not automatically bind a logical application or change the current workspace's default publishing target.
 
-The community repository provides the `json-tools` plugin, the `lab-login-unicode`, `lab-overlay-dialog`, and `lab-dataset-login` case packages, and the `sample-users` resource.
-
-- Under **扩展 → 用例包** in the current workspace, browse case packages from this and other configured sources that match the workspace's logical applications. The package's `app.id` matches the target logical application. For example, the community packages declare the logical ID `lab` (their platform package IDs are `dev.vilox.lab`), which matches the Lab example workspace's application configuration. The install preview expands all relative dependencies.
+- Under **扩展 → 用例包** in the current workspace, browse case packages from this and other configured sources that match the workspace's logical applications. For example, the community packages declare the logical ID `lab` (their platform package IDs are `dev.vilox.lab`), which matches the Lab example workspace's application configuration. The install preview expands all relative dependencies.
 - `lab-dataset-login` declares a resource dependency on `sample-users`. Installing it produces a plan that includes both the `sample-users` mount and its `sample-users` input binding. You do not need to mount or bind it manually from the Resources tab.
 - Install `json-tools` separately under **扩展 → 插件 → 插件市场** (Extensions → Plugins → Plugin marketplace) in the current workspace.
 - `sample-users` also appears in the current workspace's **扩展 → 资源** (Extensions → Resources) view, where you can mount it into the workspace for that workspace's cases or manual use.
@@ -129,9 +133,11 @@ vilox catalog case-source set --workspace WORKSPACE_ID --source-id team-cases
 vilox catalog case-source set --workspace WORKSPACE_ID --source-id ""
 ```
 
-## Check for updates and upgrades
+## Discover new entries and check for updates
 
-`vilox catalog check --workspace WORKSPACE_ID` refreshes the current workspace's catalog sources and compares installed entry baselines in the workspace with the current catalog. Each entry returns `current`, `update`, `unreadable`, or `removed`, with an explanation in `reason`. The Studio Extensions page shows available entries and installation state for the current workspace.
+Browsing and installation always use the most recently synchronized source snapshot. Studio synchronizes when the Extensions page opens or a source is refreshed. `vilox catalog check --workspace WORKSPACE_ID` fetches the tracked ref, and **new entries** published by other members appear directly in the matching tab and in `catalog list` after synchronization.
+
+`catalog check` also compares installed entry baselines in the workspace with the synchronized catalog. Each installed entry returns `current`, `update`, `unreadable`, or `removed`, with an explanation in `reason`. The Studio Extensions page shows available entries and installation state for the current workspace.
 
 A locally installed package lacks a catalog source revision. The update check reports `unreadable` and explains the missing provenance. When you select the same version from a catalog, the plan compares the built packages. A match allows reuse and records the catalog revision on apply.
 
@@ -232,13 +238,13 @@ Every `vilox_catalog` action requires a workspace context, including `sources`, 
 
 For `list`, `get`, `check`, `plan`, and `apply`, `params` uses the same JSON parameter names and shapes as the corresponding CLI call. For example, `plan` takes `items` and `bindings`, and `apply` takes the complete returned plan object as `params.plan`. Every call still runs in the workspace selected for that call.
 
-## Private repositories and publishing
+## Publish cases, plugins, and resources
 
-- Cloning and fetching use the credentials already configured for local Git, such as SSH keys and credential helpers. Vilox does not store a separate set of read credentials.
-- A source without `publish` is read-only. `gitlab` pushes directly when allowed and `gitlab-mr` always opens a merge request.
-- In Studio's environment variables, edit `GITLAB_TOKEN` and save its value with **允许发布到** (allowed publishing origin), for example `https://git.example.org:8443`. CLI and MCP callers of `env.vars.set` supply `publishOrigin` alongside `value` and `secret` under `values.GITLAB_TOKEN`. Existing values remain stored. Save the pair before using an older credential for publication. Replacing the value without an origin clears its publishing permission.
-- When the workspace has no nonempty value, Engine uses the process environment pair `GITLAB_TOKEN` and `GITLAB_PUBLISH_ORIGIN`. Each credential takes its origin from the same scope. Specify an HTTPS host and optional port, defaulting to 443. Multiple projects can share this origin. Source edits cannot grant a new origin.
-- Sources that allow publishing list their publishable entry kinds in `publishes`. Read-only sources do not expose publishing permissions.
+Publishing needs three things: the source's `publish` set to `gitlab` or `gitlab-mr` with an HTTPS repository URL, `GITLAB_TOKEN` configured as described in [Private repositories and publishing](#private-repositories-and-publishing), and a plan containing a single `publish` action. First publication and updates use the same flow; the Engine decides whether each file is created, updated, or deleted by `entryId` and file path.
+
+- Case packages: publish the workspace's `cases/<entryId>` directory with an empty `entry.sourceId`. The destination defaults to the workspace's default case publishing target; `publishTargetSourceId` selects another source explicitly. Updating an existing package is the same call with the same `entryId` and no revision.
+- Plugins and resources: passing a catalog `sourceId`, `kind`, `entryId`, and current `revision` in `entry` publishes the package snapshot in that source; the destination defaults to the entry's own source, or `publishTargetSourceId` redirects it to another source. To publish local files for the first time or as an update, leave `entry.sourceId` empty, name the destination with `publishTargetSourceId`, and pass an absolute `publishLocalPath` — the plugin source directory for a plugin, or a directory containing `asset.json` (or the file itself) for a resource. The manifest's ID must equal `entry.entryId`.
+- Dependencies do not publish with the entry. Relative dependencies of a case package resolve against the snapshot in the destination repository. After publishing, the new revision is visible to every workspace, and each plans installation from the latest `revision`.
 
 ### Review and submit
 
@@ -254,13 +260,29 @@ Use a single `publish` item with empty `bindings`. Plan local installation, moun
 }
 ```
 
-For a Go plugin, the local build, first publication and catalog installation compile the root command offline. In Git, stage the plugin files including `vendor/`. Vilox reads the working copies of tracked files. Outside Git, Vilox uses the current platform’s Go build inputs including embedded files, the plugin manifest, decoder schemas, module files and the vendor tree. Modules with dependencies require `vendor/modules.txt`. A Vilox SDK dependency must use the same release tag in both module manifests, with no SDK replacement.
+For a Go plugin, the local build, first publication and catalog installation compile the root command offline. In Git, stage the plugin files including `vendor/`. Vilox reads the working copies of tracked files. Outside Git, Vilox uses the current platform's Go build inputs including embedded files, the plugin manifest, decoder schemas, module files and the vendor tree. Modules with dependencies require `vendor/modules.txt`. A Vilox SDK dependency must use the same release tag in both module manifests, with no SDK replacement.
 
 Omitting `publishTargetSourceId` selects the default case destination or the catalog plugin or resource's own source. For a first publication from local files, specify the destination and absolute `publishLocalPath`. Review the project, writer, target and commit branches, direct or MR mode, base commit, per-file last commits and SHA-256 digests of outgoing bytes. Resolve any `authorConfirmations` in the indicated files and manifest before planning again.
 
-Pass the complete returned object as `catalog.apply`'s `plan`, including any local path already recorded in the preview. Engine rechecks the plan and submits those checked bytes. Updates and deletes carry the original `lastCommitId` for GitLab to verify. Creates require an absent path. The returned `plan.publishPreview` identifies the destination. Check `publishResult` for the actual branch, commit and any MR number.
+Pass the complete returned object as `catalog.apply`'s `plan`, including any local path already recorded in the preview. Engine rechecks the plan and submits those checked bytes. Updates and deletes carry the original `lastCommitId` for GitLab to verify. Creates require an absent path. If someone else pushed to the target branch after the preview, or the same `entryId` is being published concurrently, a later plan reports `PUBLISH_PLAN_STALE` or `PUBLISH_COMMIT_CONFLICT`; generate a fresh plan. The returned `plan.publishPreview` identifies the destination. Check `publishResult` for the actual branch, commit and any MR number.
 
 When `publishResult.status` is `partial`, inspect the recorded `branch` and any `commit` in the repository. Review `failedAction` and `error` to identify the unconfirmed step. If the commit succeeded and MR creation failed, continue from that branch. Studio displays the receipt and Engine skips automatic replay.
+
+Publication previews mark matching file digests as `unchanged`. Only changed files enter the commit. Studio disables submission when all files match. The API returns `PUBLISH_NO_CHANGES` for an empty submission. A declared case dependency ships separately and owns its own references.
+
+In **用例 → 视觉检查**, open the reference selected for each platform. In the publish wizard, select a destination and choose **检查所有用例包的参考图变更**. Review added, modified and missing local PNGs for each local package. The comparison checks the logical application and the destination manifest. Select a package to preview the exact file actions.
+
+Run `vilox --workspace WORKSPACE_ID catalog reference-changes --source-id SOURCE_ID` with optional `--entry-id PACKAGE_ID`. The `vilox_catalog` MCP tool supports `referenceChanges` with `sourceId` and optional `entryId`. Inspect `problem` entries and check files listed under `missingLocal` before submitting.
+
+Check the receipt in Studio under the target source, or use `vilox --workspace WORKSPACE_ID catalog publish-status --source-id SOURCE_ID --merge-request 123`. For a commit, replace the last option with `--commit FULL_SHA`. The `vilox_catalog` MCP tool exposes the `publishStatus` action. Results distinguish `draft`, `merged` into the target branch and `closed`.
+
+## Private repositories and publishing
+
+- Cloning and fetching use the credentials already configured for local Git, such as SSH keys and credential helpers. Vilox does not store a separate set of read credentials.
+- A source without `publish` is read-only. `gitlab` pushes directly when allowed and `gitlab-mr` always opens a merge request.
+- In Studio's environment variables, edit `GITLAB_TOKEN` and save its value with **允许发布到** (allowed publishing origin), for example `https://git.example.org:8443`. CLI and MCP callers of `env.vars.set` supply `publishOrigin` alongside `value` and `secret` under `values.GITLAB_TOKEN`. Existing values remain stored. Save the pair before using an older credential for publication. Replacing the value without an origin clears its publishing permission.
+- When the workspace has no nonempty value, Engine uses the process environment pair `GITLAB_TOKEN` and `GITLAB_PUBLISH_ORIGIN`. Each credential takes its origin from the same scope. Specify an HTTPS host and optional port, defaulting to 443. Multiple projects can share this origin. Source edits cannot grant a new origin.
+- Sources that allow publishing list their publishable entry kinds in `publishes`. Read-only sources do not expose publishing permissions.
 
 ## Troubleshooting
 

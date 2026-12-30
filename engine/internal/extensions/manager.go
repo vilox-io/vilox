@@ -20,6 +20,7 @@ import (
 )
 
 type Manager struct {
+	Processes             *ProcessPool
 	WorkspaceID           string
 	ExpectedPackageDigest string
 	Root                  string
@@ -220,7 +221,18 @@ func (m Manager) install(ctx context.Context, source string, reserved []string, 
 	if m.Kind != "" && p.Kind != m.Kind {
 		return Installed{}, errors.New("PLUGIN_KIND_NOT_ALLOWED")
 	}
-	packageDigest, err := packageHash(temp)
+	if len(p.Artifacts) > 0 {
+		return Installed{}, errors.New("PLUGIN_ARTIFACT_NOT_PREPARED")
+	}
+	if err = ctx.Err(); err != nil {
+		return Installed{}, err
+	}
+	var packageDigest string
+	if p.Isolation != nil {
+		packageDigest, err = m.checkIsolation(ctx, Installed{Manifest: p, Directory: temp})
+	} else {
+		packageDigest, err = packageHash(temp)
+	}
 	if err != nil {
 		return Installed{}, err
 	}
@@ -229,6 +241,9 @@ func (m Manager) install(ctx context.Context, source string, reserved []string, 
 		return Installed{}, err
 	}
 	defer unlock(lock)
+	if err = ctx.Err(); err != nil {
+		return Installed{}, err
+	}
 	values, err := m.registry()
 	if err != nil {
 		return Installed{}, err

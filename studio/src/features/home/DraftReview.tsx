@@ -3,7 +3,7 @@ import { CheckCircle2, ShieldCheck, Sparkles } from "lucide-react";
 import { call, StudioError } from "../../bridge";
 import { useStudio } from "../../StudioContext";
 import { Badge, Button, Drawer, Field, Input, Skeleton, toast } from "../../ui";
-import { caseApi, type CaseCheck, type CasePlatform } from "../cases/api";
+import { caseApi, type CaseCheck } from "../cases/api";
 import {
   ExplorationCheckEditor,
   ExplorationDraftPreview,
@@ -16,7 +16,9 @@ import {
   type ExplorationSession,
 } from "../cases/AiTaskDrawer";
 import { explorationDraftUsesVision } from "./exploration-draft";
-import { DeviceChoices } from "../cases/DeviceChoices";
+import { useRunSubmission } from "../../run-submission";
+import { PreflightReport } from "../PreflightReport";
+import { DeviceChoices, deviceScopeChoiceReason, deviceScopesAllow } from "../cases/DeviceChoices";
 import "../cases/cases.css";
 
 function defaultCasePath() {
@@ -42,46 +44,12 @@ function messageOf(cause: unknown, fallback: string) {
   return cause instanceof Error && cause.message.trim() ? cause.message : fallback;
 }
 
-function parseCaseCheck(raw: unknown): CaseCheck {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error("用例检查结果格式无效");
-  }
-  const value = raw as Record<string, unknown>;
-  if (typeof value.ok !== "boolean" || !Array.isArray(value.errors)) {
-    throw new Error("用例检查结果格式无效");
-  }
-  const errors: CaseCheck["errors"] = [];
-  for (const rawError of value.errors) {
-    if (!rawError || typeof rawError !== "object" || Array.isArray(rawError)) continue;
-    const item = rawError as Record<string, unknown>;
-    if (typeof item.message !== "string") continue;
-    errors.push({
-      line: typeof item.line === "number" && Number.isInteger(item.line) && item.line > 0
-        ? item.line
-        : 1,
-      message: item.message,
-    });
-  }
-  return {
-    ok: value.ok,
-    errors,
-    usesVision: typeof value.usesVision === "boolean" ? value.usesVision : undefined,
-  };
-}
-
 async function inspectSavedCase(workspace: string, path: string) {
-  const check = parseCaseCheck(await call("case.check", workspace, { path }));
-  let platforms: CasePlatform[] = [];
-  if (check.ok) {
-    try {
-      const cases = await call("case.list", workspace, {});
-      const entry = Array.isArray(cases) ? cases.find(item => item.path === path) : undefined;
-      platforms = Array.isArray(entry?.platforms) ? entry.platforms as CasePlatform[] : [];
-    } catch {
-      platforms = [];
-    }
+  const result = await caseApi.check(workspace, path);
+  if (typeof result?.ok !== "boolean" || !Array.isArray(result.errors)) {
+    throw new Error("用例检查结果格式无效");
   }
-  return { check, platforms };
+  return result;
 }
 
 export function DraftReview({
@@ -103,19 +71,35 @@ export function DraftReview({
   const [source, setSource] = useState("");
   const [savedPath, setSavedPath] = useState("");
   const [check, setCheck] = useState<CaseCheck>();
-  const [platforms, setPlatforms] = useState<CasePlatform[]>([]);
   const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [qualifying, setQualifying] = useState(false);
   const [launchFixture, setLaunchFixture] = useState("");
   const [proxyOptional, setProxyOptional] = useState(false);
   const [error, setError] = useState("");
   const actionVisit = useRef(0);
   const sessionVisit = useRef(0);
+  const scopes = check?.scopes;
+  const selected = studio.devices.filter(device =>
+    selectedDevices.includes(device.deviceId) && !deviceScopeChoiceReason(device, scopes)
+  );
+  const submission = useRunSubmission(workspace, studio.online && check?.ok && savedPath && selected.length ? {
+    appId: session?.appId, cases: [savedPath],
+    deviceIds: selected.map(device => device.deviceId), requireDevicesIdle: true,
+  } : null, (runId, qualification) => {
+    toast(qualification ? "验证已开始" : "运行已开始", "ok");
+    if (studio.workspace === workspace) void studio.refreshRuns();
+    studio.navigate("runs", { workspaceId: workspace, runId });
+    onClose();
+  });
+  const { preflight, readyCount, submit, starting: qualifying, checking: inspecting } = submission;
   const contextKey = `${workspace}\u0000${sessionId}\u0000${studio.online ? "1" : "0"}`;
   const contextRef = useRef(contextKey);
   contextRef.current = contextKey;
+
+  function clearDeviceSelection() {
+    setSelectedDevices([]);
+  }
 
   function invalidateDraftReview() {
     actionVisit.current++;
@@ -123,11 +107,9 @@ export function DraftReview({
     setSource("");
     setSavedPath("");
     setCheck(undefined);
-    setPlatforms([]);
-    setSelectedDevices([]);
+    clearDeviceSelection();
     setSaving(false);
     setChecking(false);
-    setQualifying(false);
     setError("");
   }
 
@@ -155,11 +137,9 @@ export function DraftReview({
     setSource("");
     setSavedPath("");
     setCheck(undefined);
-    setPlatforms([]);
-    setSelectedDevices([]);
+    clearDeviceSelection();
     setSaving(false);
     setChecking(false);
-    setQualifying(false);
     setLaunchFixture("");
     setProxyOptional(false);
     setError("");
@@ -220,8 +200,7 @@ export function DraftReview({
     setSource(generated.source);
     setSavedPath("");
     setCheck(undefined);
-    setPlatforms([]);
-    setSelectedDevices([]);
+    clearDeviceSelection();
     setError("");
   }
 
@@ -243,8 +222,7 @@ export function DraftReview({
     setSaving(true);
     setError("");
     setCheck(undefined);
-    setPlatforms([]);
-    setSelectedDevices([]);
+    clearDeviceSelection();
     try {
       await caseApi.saveSource(workspace, target, source, {
         createOnly: true,
@@ -257,8 +235,7 @@ export function DraftReview({
       try {
         const inspection = await inspectSavedCase(workspace, target);
         if (context !== contextRef.current || visit !== actionVisit.current) return;
-        setPlatforms(inspection.platforms);
-        setCheck(inspection.check);
+        setCheck(inspection);
       } catch (cause) {
         if (context !== contextRef.current || visit !== actionVisit.current) return;
         setError(`${messageOf(cause, "检查用例失败")}（文件已保存，可重新检查。）`);
@@ -285,13 +262,11 @@ export function DraftReview({
     setChecking(true);
     setError("");
     setCheck(undefined);
-    setPlatforms([]);
-    setSelectedDevices([]);
+    clearDeviceSelection();
     try {
       const inspection = await inspectSavedCase(workspace, target);
       if (context !== contextRef.current || visit !== actionVisit.current) return;
-      setPlatforms(inspection.platforms);
-      setCheck(inspection.check);
+      setCheck(inspection);
     } catch (cause) {
       if (context !== contextRef.current || visit !== actionVisit.current) return;
       setError(`${messageOf(cause, "检查用例失败")}（文件已保存，可重新检查。）`);
@@ -300,35 +275,7 @@ export function DraftReview({
     }
   }
 
-  async function startVerification(vision: boolean) {
-    if (!workspace || !studio.online || !savedPath || !check?.ok || !selectedDevices.length ||
-        saving || checking || qualifying) return;
-    const context = contextRef.current;
-    const visit = ++actionVisit.current;
-    setQualifying(true);
-    setError("");
-    try {
-      const result = vision
-        ? await call("run.start", workspace, {
-          cases: [savedPath], deviceIds: selectedDevices, kind: "run", requireDevicesIdle: true,
-        })
-        : await caseApi.qualify(workspace, savedPath, selectedDevices);
-      if (context !== contextRef.current || visit !== actionVisit.current) return;
-      const runId = typeof result?.runId === "string" ? result.runId.trim() : "";
-      if (!runId) throw new Error("验证运行 ID 无效");
-      toast(vision ? "运行已开始" : "验证已开始", "ok");
-      if (studio.workspace === workspace) void studio.refreshRuns();
-      studio.navigate("runs", { workspaceId: workspace, runId });
-      onClose();
-    } catch (cause) {
-      if (context !== contextRef.current || visit !== actionVisit.current) return;
-      setError(messageOf(cause, vision ? "启动视觉审查失败" : "启动验证失败"));
-    } finally {
-      if (context === contextRef.current && visit === actionVisit.current) setQualifying(false);
-    }
-  }
-
-  const busy = saving || checking || qualifying;
+  const busy = saving || checking || qualifying || inspecting;
   const pathIssue = casePathError(path);
   const preview = explorationDraft.preview;
   const includesVision = check?.usesVision ??
@@ -357,20 +304,24 @@ export function DraftReview({
       : saving || checking
         ? "正在保存或检查"
         : pathIssue || (!source.trim() ? "源码不能为空" : undefined);
-  const qualifyDisabledReason = !studio.online
+  const deviceReason = !studio.online
     ? "引擎未连接"
-    : !selectedDevices.length
+    : !selected.length
       ? "先选择至少一台设备"
       : undefined;
 
   function verificationButton(vision: boolean) {
+    const disabledReason = deviceReason || (vision
+      ? preflight && !readyCount ? "没有就绪格" : undefined
+      : submission.qualificationBlocked || selected.some(device => !deviceScopesAllow(device, scopes, true))
+        ? "验证需要整个文件在所选设备上就绪" : undefined);
     return (
       <Button
         variant={includesVision === undefined ? "secondary" : "primary"}
         icon={<ShieldCheck size={16} strokeWidth={1.75} />}
-        disabled={!studio.online || !selectedDevices.length || busy}
-        disabledReason={qualifyDisabledReason}
-        onClick={() => void startVerification(vision)}
+        disabled={busy}
+        disabledReason={disabledReason}
+        onClick={() => void submit(vision ? "ready" : "qualify")}
       >{qualifying ? "启动中…" : vision ? "运行并审查视觉" : "验证并查看运行"}</Button>
     );
   }
@@ -508,6 +459,10 @@ export function DraftReview({
                     <div className="case-plan-head">
                       <Badge tone="info">已保存为新文件</Badge>
                       <code style={{ overflowWrap: "anywhere" }}>{savedPath}</code>
+                      <Button size="sm" variant="ghost" disabled={busy} onClick={() => {
+                        studio.navigate("cases", { workspaceId: workspace, casesTab: "mine", casePath: savedPath });
+                        onClose();
+                      }}>在编辑器中打开</Button>
                     </div>
                     {checking && <p className="case-muted-line">正在检查已保存用例…</p>}
                     {check?.ok && (
@@ -560,18 +515,37 @@ export function DraftReview({
                         <DeviceChoices
                           devices={studio.devices}
                           selected={selectedDevices}
-                          platforms={platforms}
+                          scopes={scopes}
                           onChange={deviceIds => {
+                            if (busy) return;
                             setSelectedDevices(deviceIds);
                             setError("");
                           }}
                         />
                       )}
+                    <div>
+                      <Button size="sm" variant="secondary" disabled={busy}
+                        disabledReason={deviceReason} onClick={() => void submit("check")}>
+                        {inspecting ? "检查中…" : "调试前检查"}
+                      </Button>
+                      {readyCount > 0 && includesVision !== true && (
+                        <Button size="sm" variant="secondary"
+                          disabled={busy}
+                          disabledReason={deviceReason}
+                          onClick={() => void submit()}>
+                          单次调试（{readyCount} 格）
+                        </Button>
+                      )}
+                      <PreflightReport submission={submission} deviceList={studio.devices} allowDebug />
+                      {readyCount && includesVision !== true ? (
+                        <p className="case-muted-line">单次调试所选 {readyCount} 格。验证资格需要整份用例连续通过两次。</p>
+                      ) : null}
+                    </div>
                   </section>
                 )}
               </>
             )}
-            {error && <p className="case-error-text" role="alert">{error}</p>}
+            {(error || submission.error) && <p className="case-error-text" role="alert">{error || submission.error}</p>}
           </>
         )}
       </div>

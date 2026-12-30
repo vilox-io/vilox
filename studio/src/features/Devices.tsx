@@ -475,9 +475,9 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     setInspectionError("");
     setInspectionErrorCode("");
     try {
-      const observation = await observeDevice(workspace, deviceId, true);
+      const observation = await observeDevice(workspace, deviceId);
       if (!view.active) return;
-      const source = screenshotSource(observation.screenshot);
+      const source = screenshotSource(observation.screenshot ?? "");
       const dimensions = source ? await imageDimensions(source) : { width: 0, height: 0 };
       if (!view.active) return;
       const { width, height } = dimensions;

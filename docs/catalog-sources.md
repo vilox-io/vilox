@@ -66,9 +66,15 @@ Vilox 用统一的 **扩展源** 在当前工作区发现和同步插件、用�
 
 在来源表单选择「预览来源」可查看仓库提交、有效插件、用例包和资源数量，以及扫描问题。命令行使用 `vilox catalog source preview`，参数与 `catalog source add` 一致。预览会更新本地 Git 缓存，工作区配置在保存时才写入。跟踪分支在预览后可能移动，保存时请核对返回的 `revision`。
 
-## 一次接入社区仓库
+## 接入共享仓库
 
-接入社区是可选步骤。在当前工作区的 **扩展 → 来源** 点击「接入 Vilox 社区」。Studio 只在该工作区添加或复用一个只读 `repository` 源。
+接入团队或社区共享仓库的流程相同：添加一个指向该仓库的源，然后在当前工作区浏览、安装其中的条目。
+
+- Studio：在 **扩展 → 来源** 点击「添加仓库」，填写仓库地址和可选显示名；分支或 ref、目录、发布权限在「高级选项」中。CLI 对应 `vilox catalog source add`，保存前可用相同参数执行 `vilox catalog source preview` 核对提交、条目数和扫描问题。MCP 使用同一个 `vilox_catalog` 工具的 `source.add` 动作。
+- 私有仓库的拉取使用本机 Git 凭据（SSH key、credential helper），Vilox 不额外保存读凭据，见[私有仓库与发布权限](#私有仓库与发布权限)。成员只需保证本机能 `git clone` 该仓库。
+- 用例包按 `case.json` 的 `app.id` 匹配当前工作区的逻辑应用。加入已有团队的用例仓库前，先在 **设置 → 工作区与应用** 为当前工作区配置该用例包声明的 `appId` 和平台包名；不匹配时条目不出现在用例包列表，查看详情或安装返回 `CATALOG_CASE_APP_MISMATCH`。
+
+Vilox 官方的[社区仓库](https://github.com/vilox-io/vilox-community)提供 `json-tools` 插件、`lab-login-unicode`、`lab-overlay-dialog`、`lab-dataset-login` 三个用例包，以及 `sample-users` 资源。在当前工作区的 **扩展 → 来源** 点击「接入 Vilox 社区」，Studio 只在该工作区添加或复用一个只读 `repository` 源：
 
 | 配置 | 值 |
 | --- | --- |
@@ -80,9 +86,7 @@ Vilox 用统一的 **扩展源** 在当前工作区发现和同步插件、用�
 
 同一 `sourceId` 在当前工作区内已被指向其他配置时，接入操作会停止并报告冲突。接入只添加或复用当前工作区的源，不会自动安装条目，也不会自动绑定逻辑应用或改动当前工作区的默认发布目标。
 
-社区仓提供 `json-tools` 插件、`lab-login-unicode`、`lab-overlay-dialog`、`lab-dataset-login` 三个用例包，以及 `sample-users` 资源。
-
-- 在当前工作区的 **扩展 → 用例包** 可以浏览这个源和其他已配置源中匹配当前工作区逻辑应用的用例包。清单的 `app.id` 匹配目标逻辑应用。例如社区用例包声明逻辑标识 `lab`（各平台包名 `dev.vilox.lab`），Lab 示例工作区的应用配置与该逻辑标识匹配。安装预览会展开所有相对依赖。
+- 在当前工作区的 **扩展 → 用例包** 可以浏览这个源和其他已配置源中匹配当前工作区逻辑应用的用例包。例如社区用例包声明逻辑标识 `lab`（各平台包名 `dev.vilox.lab`），Lab 示例工作区的应用配置与该逻辑标识匹配。安装预览会展开所有相对依赖。
 - `lab-dataset-login` 声明对 `sample-users` 的资源依赖。安装该用例时，计划自动包含 `sample-users` 的挂载和 `sample-users` 输入绑定，无需在资源页手工挂载或绑定。
 - `json-tools` 在当前工作区的 **扩展 → 插件 → 插件市场** 中单独安装。
 - `sample-users` 也会显示在当前工作区的 **扩展 → 资源** 中，可直接挂载到当前工作区，供该工作区的用例或手工场景使用。
@@ -125,9 +129,11 @@ vilox catalog case-source set --workspace WORKSPACE_ID --source-id team-cases
 vilox catalog case-source set --workspace WORKSPACE_ID --source-id ""
 ```
 
-## 检查更新与升级
+## 发现新条目与检查更新
 
-`vilox catalog check --workspace WORKSPACE_ID` 刷新当前工作区的目录源，并把当前工作区已安装条目的基线与当前目录比较。每个条目返回 `current`、`update`、`unreadable` 或 `removed`，并在 `reason` 中说明原因。Studio 的扩展页显示当前工作区的可用条目和安装状态。
+浏览和安装始终基于最近一次同步的源快照。Studio 在打开扩展页或刷新源时同步一次；CLI 中 `vilox catalog check --workspace WORKSPACE_ID` 会 fetch 跟踪的 ref，其他成员发布的**新条目**在同步后直接出现在对应标签和 `catalog list` 中。
+
+`catalog check` 同时把当前工作区已安装条目的基线与同步后的目录比较。每个已安装条目返回 `current`、`update`、`unreadable` 或 `removed`，并在 `reason` 中说明原因。Studio 的扩展页显示当前工作区的可用条目和安装状态。
 
 本地安装的插件成品缺少目录源码修订，检查结果为 `unreadable`，原因中提示来源待确认。选择同版目录插件时，计划核对两份成品，内容一致才可复用并绑定目录修订。
 
@@ -228,13 +234,13 @@ MCP 的 `source.add` 调用参数如下。
 
 `list`、`get`、`check`、`plan`、`apply` 的 `params` 与对应 CLI 的 JSON 参数一致。例如 `plan` 传 `items` 和 `bindings`，然后把返回计划中的完整对象作为 `params.plan` 传给 `apply`。所有调用仍作用于本次选择的工作区。
 
-## 私有仓库与发布权限
+## 发布用例、插件和资源
 
-- 克隆和拉取使用本机 Git 已配置的凭据，例如 SSH key 和 credential helper。Vilox 不额外保存拉取凭据。
-- 未设置 `publish` 的源为只读。`gitlab` 在权限允许时直接推送，`gitlab-mr` 始终创建合并请求。
-- 在 Studio 的环境变量中编辑 `GITLAB_TOKEN`，同时填写值和「允许发布到」，例如 `https://git.example.org:8443`。CLI 和 MCP 的 `env.vars.set` 把 `publishOrigin` 与 `value`、`secret` 一起放在 `values.GITLAB_TOKEN` 下。旧值保留，首次发布前需重新保存这对设置。覆盖值时省略地址会清除发布授权。
-- 工作区没有非空值时，Engine 使用进程环境中的 `GITLAB_TOKEN` 和 `GITLAB_PUBLISH_ORIGIN`。两项必须来自同一处。地址只包含 HTTPS 主机和可选端口，省略端口等效于 443。同一地址可发布多个项目。变更目录源不会改变允许的地址。
-- 允许发布的源通过 `publishes` 列出可发布的条目类别。只读源不提供发布权限。
+发布需要三步准备：源的 `publish` 设为 `gitlab` 或 `gitlab-mr` 且仓库使用 HTTPS；按[私有仓库与发布权限](#私有仓库与发布权限)配置 `GITLAB_TOKEN`；生成只含一个 `publish` 动作的计划。首发和更新使用同一个流程，Engine 按 `entryId` 和文件路径判断每个文件是新增、更新还是删除。
+
+- 用例包：发布当前工作区 `cases/<entryId>` 目录，`entry.sourceId` 传空。目标默认为当前工作区的默认发布目标，可用 `publishTargetSourceId` 显式选择。更新已有用例包与首发相同，传同一个 `entryId` 即可，无需指定修订。
+- 插件与资源：`entry` 携带源中的 `sourceId`、`kind`、`entryId` 和当前 `revision` 时，发布的是该源快照中的成品，目标默认为条目所在源，也可用 `publishTargetSourceId` 改投其他源。首发或更新本地文件时，`entry.sourceId` 传空并用 `publishLocalPath` 给出绝对路径——插件传插件源目录，资源传含 `asset.json` 的目录或该文件本身；清单中的 `entryId` 必须与 `entry.entryId` 一致，目标由 `publishTargetSourceId` 指定。
+- 依赖不会随发布一起提交。用例包在目标仓库中的相对依赖按源内快照解析；发布后新修订对其他工作区可见，各自按最新 `revision` 生成安装计划。
 
 ### 审阅和提交
 
@@ -254,9 +260,25 @@ Go 插件在本地构建、首发和市场安装时都离线编译根目录的�
 
 省略 `publishTargetSourceId` 时，用例取默认发布目标，目录插件和资源取条目所在源。本机插件或资源首发需指定目标及 `publishLocalPath` 绝对路径。预览列出实际项目、写入者、目标分支、提交分支、直推或 MR、分支基线、文件原提交及待发字节的 SHA-256。若有 `authorConfirmations`，请按文件和行号处理代码与清单后重新预览。
 
-把完整返回值放入 `catalog.apply` 的 `plan` 字段，首发路径已在预览内。Engine 复核后提交同一批内容。更新或删除文件时将原 `lastCommitId` 交给 GitLab 校验，新增文件要求路径仍为空。返回的 `plan.publishPreview` 标识实际目标，`publishResult` 记录已写分支、提交和已创建的 MR 编号。
+把完整返回值放入 `catalog.apply` 的 `plan` 字段，首发路径已在预览内。Engine 复核后提交同一批内容。更新或删除文件时将原 `lastCommitId` 交给 GitLab 校验，新增文件要求路径仍为空。预览后目标分支被他人提交更新，或同一 `entryId` 由多人并发发布时，后续计划会因分支基线变化返回 `PUBLISH_PLAN_STALE` 或 `PUBLISH_COMMIT_CONFLICT`，重新生成计划即可。返回的 `plan.publishPreview` 标识实际目标，`publishResult` 记录已写分支、提交和已创建的 MR 编号。
+
+在「用例」的「视觉检查」中核对实际引用的共享图或平台图。进入发布向导，选好目标源后点击「检查所有用例包的参考图变更」。目录刷新一次，按本地包列出新增、修改、本地缺失和需要核对的问题。切换目标源后重新检查。选中有差异的包再生成发布预览，最终以预览中的文件动作为准。
+
+CLI 使用 `vilox --workspace WORKSPACE_ID catalog reference-changes --source-id SOURCE_ID`，可加 `--entry-id PACKAGE_ID`。MCP 的 `vilox_catalog` 使用 `referenceChanges`，传 `sourceId` 和可选的 `entryId`。`missingLocal` 表示目标清单包含此图，需由作者核实本地文件。源目录中的同名包须与本地包属于同一个逻辑应用。
+
+发布预览按目标仓库文件摘要标记 `unchanged`。这些文件只供核对，实际提交只包含有变化的文件。全部相同时，Studio 禁用提交，CLI 调用返回 `PUBLISH_NO_CHANGES`。已声明的依赖包独立交付，各自维护自己的参考图。
+
+在 Studio 发布向导的目标源下展开「查询发布状态」。可输入合并请求编号或完整提交 SHA，当前标签页会记住上次提交的编号。CLI 使用 `vilox --workspace WORKSPACE_ID catalog publish-status --source-id SOURCE_ID --merge-request 123`，也可以将最后一个选项替换为 `--commit FULL_SHA`。MCP 使用 `vilox_catalog` 的 `publishStatus` 动作。结果中的 `draft` 表示尚未合入目标分支，`merged` 表示已合入，`closed` 表示合并请求已关闭。
 
 收到 `publishResult.status = partial` 时，按 `branch` 与已有的 `commit` 到仓库核对。`failedAction` 表示未确认完成的步骤，`error` 说明原因。若提交已成功、创建 MR 失败，请从现有分支继续处理。Studio 显示回执，Engine 不会自动重发。
+
+## 私有仓库与发布权限
+
+- 克隆和拉取使用本机 Git 已配置的凭据，例如 SSH key 和 credential helper。Vilox 不额外保存拉取凭据。
+- 未设置 `publish` 的源为只读。`gitlab` 在权限允许时直接推送，`gitlab-mr` 始终创建合并请求。
+- 在 Studio 的环境变量中编辑 `GITLAB_TOKEN`，同时填写值和「允许发布到」，例如 `https://git.example.org:8443`。CLI 和 MCP 的 `env.vars.set` 把 `publishOrigin` 与 `value`、`secret` 一起放在 `values.GITLAB_TOKEN` 下。旧值保留，首次发布前需重新保存这对设置。覆盖值时省略地址会清除发布授权。
+- 工作区没有非空值时，Engine 使用进程环境中的 `GITLAB_TOKEN` 和 `GITLAB_PUBLISH_ORIGIN`。两项必须来自同一处。地址只包含 HTTPS 主机和可选端口，省略端口等效于 443。同一地址可发布多个项目。变更目录源不会改变允许的地址。
+- 允许发布的源通过 `publishes` 列出可发布的条目类别。只读源不提供发布权限。
 
 ## 排错
 

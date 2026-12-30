@@ -35,6 +35,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `case.list` | `vilox case list` | `vilox_case` | view | optional | `view` |
 | `case.qualify` | `vilox case qualify` | `vilox_case` | run | required | `run` |
 | `case.read` | `vilox case read` | `vilox_case` | view | required | `view` |
+| `case.record.get` | `vilox case record get` | `vilox_case` | view | required | `view` |
 | `case.record.start` | `vilox case record start` | `vilox_case` | device | required | `control.manual` |
 | `case.record.stop` | `vilox case record stop` | `vilox_case` | run | required | `run` |
 | `case.reference` | `vilox case reference` | `vilox_case` | run | required | `run` |
@@ -46,6 +47,8 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `catalog.get` | `vilox catalog get` | `vilox_catalog` | view | required | `view` |
 | `catalog.list` | `vilox catalog list` | `vilox_catalog` | view | required | `view` |
 | `catalog.plan` | `vilox catalog plan` | `vilox_catalog` | view | required | `view` |
+| `catalog.publishStatus` | `vilox catalog publish-status` | `vilox_catalog` | view | required | `view` |
+| `catalog.referenceChanges` | `vilox catalog reference-changes` | `vilox_catalog` | view | required | `view` |
 | `catalog.source.add` | `vilox catalog source add` | `vilox_catalog` | view | required | `view` |
 | `catalog.source.preview` | `vilox catalog source preview` | `vilox_catalog` | view | required | `view` |
 | `catalog.source.remove` | `vilox catalog source remove` | `vilox_catalog` | view | required | `view` |
@@ -96,7 +99,9 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `plugin.install` | `vilox plugin install` | `vilox_plugin` | view | required | `view` |
 | `plugin.invoke` | `vilox plugin invoke` | `vilox_plugin` | view | required | `view` |
 | `plugin.list` | `vilox plugin list` | `vilox_plugin` | view | required | `view` |
+| `plugin.providers` | `vilox plugin providers` | `vilox_plugin` | view | required | `view` |
 | `plugin.remove` | `vilox plugin remove` | `vilox_plugin` | view | required | `view` |
+| `plugin.select` | `vilox plugin select` | `vilox_plugin` | view | required | `view` |
 | `plugin.settings.get` | `vilox plugin settings get` | `vilox_plugin` | view | required | `view` |
 | `plugin.settings.set` | `vilox plugin settings set` | `vilox_plugin` | view | required | `view` |
 | `run.cancel` | `vilox run cancel` | `vilox_run` | run | optional | `run` |
@@ -107,9 +112,11 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `run.import` | `vilox run import` | `vilox_run` | run | required | `run` |
 | `run.list` | `vilox run list` | `vilox_run` | view | optional | `view` |
 | `run.manage` | `vilox run manage` | `vilox_run` | run | required | `run` |
+| `run.pause` | `vilox run pause` | `vilox_run` | run | optional | `run` |
 | `run.preflight` | `vilox run preflight` | `vilox_run` | view | required | `view` |
 | `run.quality` | `vilox run quality` | `vilox_run` | view | required | `view` |
 | `run.rerun` | `vilox run rerun` | `vilox_run` | run | optional | `run` |
+| `run.resume` | `vilox run resume` | `vilox_run` | run | optional | `run` |
 | `run.review` | `vilox run review` | `vilox_run` | run | required | `run` |
 | `run.reviews` | `vilox run reviews` | `vilox_run` | view | required | `view` |
 | `run.start` | `vilox run start` | `vilox_run` | run | required | `run` |

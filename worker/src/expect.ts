@@ -1,6 +1,7 @@
 import type { NetworkRequestObservation, AttemptCheckBackendParams, CheckResult, LayoutRule as GeneratedLayoutRule, LayoutSnapshotNode as GeneratedLayoutSnapshotNode, VisualTarget as GeneratedVisualTarget } from "./generated/protocol.js";
 import {op,OpError,rejectedStepIndex} from "./operation.js";
 import {runtime} from "./runtime.js";
+import {ImageTextLocator} from "./vision.js";
 import {Locator} from "./locator.js";
 import {WebLocator,webAssertion,type WebLocatorAssertion} from "./webview.js";
 import type {Selector} from "./selector.js";
@@ -34,11 +35,18 @@ export interface UiStateAssertionOptions extends AssertionOptions {}
 export interface UiStateAssertion {
   toEqual: (expected: boolean, options?: UiStateAssertionOptions) => Promise<CheckResult>;
 }
+type ImageTextAssertion = { toBeVisible: () => Promise<CheckResult> };
+export function expect(value: ImageTextLocator, obligationId?: string): ImageTextAssertion;
 export function expect(value: NetworkRequestExpectation, obligationId?: string): NetworkRequestAssertion;
 export function expect(value: WebLocator, obligationId?: string): WebLocatorAssertion;
 export function expect(value: Locator, obligationId?: string): LocatorAssertion;
 export function expect(value: unknown, obligationId?: string): ValueAssertion;
-export function expect(value: unknown, obligationId?: string): ValueAssertion | LocatorAssertion | WebLocatorAssertion | NetworkRequestAssertion {
+export function expect(value: unknown, obligationId?: string): ValueAssertion | LocatorAssertion | WebLocatorAssertion | NetworkRequestAssertion | ImageTextAssertion {
+  if (value instanceof ImageTextLocator) return {
+    toBeVisible: async () => op<CheckResult>("check.value", {
+      obligationId: obligationId ?? "author-image-text", actual: await value.isVisible(), expected: true,
+    }),
+  };
   if (value instanceof NetworkRequestExpectation) return value.assertion(obligationId);
   if (value instanceof WebLocator) return webAssertion(value, obligationId ?? "author-ui");
   const result: ValueAssertion = {

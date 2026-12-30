@@ -5,6 +5,7 @@ import {
   FileClock,
   FileText,
   Folder,
+  Image,
   Play,
   RefreshCw,
   Search,
@@ -35,14 +36,17 @@ import { platformLabel } from "../device-display";
 import { runStatus } from "../studio-state";
 import { AiTaskDrawer, type ExplorationDraft } from "./cases/AiTaskDrawer";
 import { CaseCenter, type CasePlanAction } from "./cases/CaseCenter";
-import { CodeView } from "./cases/CodeView";
+import { CodeView, type CodeViewHandle } from "./cases/CodeView";
 import { RecordingDrawer } from "./cases/RecordingDrawer";
 import { RunDrawer } from "./cases/RunDrawer";
 import { VersionDrawer } from "./cases/VersionDrawer";
+import { VisualChecksPanel, caseMissingPlatforms } from "./cases/VisualChecks";
+import { PublishWizard } from "./publish/PublishWizard";
+import type { Workspace } from "../generated/protocol";
 import { ResizeHandle, usePanelResize } from "../resizable";
 import "./cases/cases.css";
 
-type Modal = "run" | "qualify" | "record" | "ai" | "version" | "check";
+type Modal = "visual" | "run" | "qualify" | "record" | "ai" | "version" | "check" | "publish";
 
 interface ScopedCase extends CaseSummary {
   workspaceId: string;
@@ -245,6 +249,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   const [query, setQuery] = useState("");
   const [appFilter, setAppFilter] = useState(ALL_APPS);
   const [platformFilter, setPlatformFilter] = useState(ALL_PLATFORMS);
+
   const [selected, setSelected] = useState<CaseIdentity | null>(null);
   const [detailRecord, setDetailRecord] = useState<{ workspaceId: string; detail: CaseDetail }>();
   const [source, setSource] = useState("");
@@ -364,6 +369,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     promise: Promise<boolean>;
   } | null>(null);
   const importFile = useRef<HTMLInputElement>(null);
+  const codeEditor = useRef<CodeViewHandle>(null);
 
   // 三栏工作台:用例列表 / 编辑器 / 属性,左右栏宽都可拖拽记忆,左栏拖到
   // 阈值以下吸附成纯图标列。和设备页同一套手势,同一个 resizable。
@@ -470,6 +476,8 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       const haystack = [
         item.path,
         item.title,
+        item.testId,
+        ...(item.visualChecks ?? []).flatMap(check => [check.reference, check.obligationId]),
         item.appId,
         item.appName,
         appLabelByKey.get(appKey),
@@ -488,7 +496,8 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       const appKey = logicalAppKey(item, currentWorkspace);
       const directory = directoryOf(item.path);
       const directories = byApp.get(appKey) ?? new Map<string, ScopedCase[]>();
-      directories.set(directory, [...(directories.get(directory) ?? []), item]);
+      if (!directories.has(directory)) directories.set(directory, []);
+      directories.get(directory)!.push(item);
       byApp.set(appKey, directories);
     }
     return [...byApp.entries()]
@@ -529,32 +538,21 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     listErrorRef.current = "";
     setListError("");
     try {
-      const [collectedResult, filesResult] = await Promise.allSettled([
-        caseApi.list(owner, true),
-        caseApi.list(owner),
-      ]);
-      if (!current()) return null;
       let value: CaseSummary[];
-      if (collectedResult.status === "fulfilled") {
-        const collected = Array.isArray(collectedResult.value) ? collectedResult.value : [];
-        if (filesResult.status === "fulfilled") {
-          const files = Array.isArray(filesResult.value) ? filesResult.value : [];
-          const covered = new Set(collected.map(item => item.path));
-          value = [...collected, ...files.filter(item => !covered.has(item.path))];
-        } else {
-          value = collected;
-        }
-      } else if (filesResult.status === "fulfilled") {
-        // Syntax errors must leave the source files available for editing.
-        value = Array.isArray(filesResult.value) ? filesResult.value : [];
-        const message =
-          "用例收集失败，当前仅显示源文件。"
-          + (collectedResult.reason instanceof Error ? collectedResult.reason.message : "");
+      try {
+        value = await caseApi.list(owner, true);
+      } catch (reason) {
+        if (!current()) return null;
+        // A registration exception can abort the Worker before it returns any
+        // entries. Keep the source editor available without executing it again.
+        value = await caseApi.list(owner);
+        if (!current()) return null;
+        const message = "用例收集失败，当前仅显示源文件。"
+          + (reason instanceof Error ? reason.message : "");
         listErrorRef.current = message;
         setListError(message);
-      } else {
-        throw filesResult.reason;
       }
+      if (!current()) return null;
       const items = scopedCases(value, owner);
       casesRef.current = items;
       setCases(items);
@@ -647,7 +645,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       const exact = workspaceCases.find(item =>
         item.workspaceId === workspace
         && item.path === caseRoutePath
-        && (item.testId ?? "") === caseRouteTestId
+        && (!caseRouteTestId || item.testId === caseRouteTestId)
       );
       if (exact) {
         if (selectedKey === caseKey(exact)) {
@@ -960,6 +958,12 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   const runSummary = studio.allRuns.find(run =>
     run.workspaceId === selectedWorkspace && run.runId === visibleLastRunId
   );
+
+  useEffect(() => {
+    if (!activeRunId || runSummary?.runId !== activeRunId || !runSummary.finishedAt) return;
+    setActiveRunId("");
+    void loadCaseList(true);
+  }, [activeRunId, runSummary?.runId, runSummary?.finishedAt, loadCaseList]);
 
   async function saveCurrent(): Promise<boolean> {
     const target = editor.current;
@@ -1440,7 +1444,8 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     workspace && online && !listLoading && !listError
     && workspaceCases.length > 0 && !platformScopedCases.length && !detail
   );
-  const filtersActive = appFilter !== ALL_APPS || platformFilter !== ALL_PLATFORMS || Boolean(query.trim());
+  const filtersActive = appFilter !== ALL_APPS || platformFilter !== ALL_PLATFORMS
+    || Boolean(query.trim());
   const clearFilters = () => {
     setQuery("");
     setAppFilter(ALL_APPS);
@@ -1457,6 +1462,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     : summary
       ? [{ platforms: summary.platforms ?? [], runtimeKinds: summary.runtimeKinds ?? [] }]
       : [];
+  const hasVisualChecks = selectedFileCases.some(item => item.visualChecks?.length);
   const canRun = Boolean(summary && online && detail && detail.path === selectedPath);
   const canAsk = Boolean(
     !listError
@@ -1497,6 +1503,22 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
     });
   }
 
+  const visualPanel = summary?.visualChecks?.length ? (
+    <VisualChecksPanel
+      key={selectedKey}
+      summary={summary}
+      online={online}
+      workspace={currentWorkspace as Workspace | undefined}
+      hasLatestRun={Boolean(visibleLastRunId)}
+      onLocate={line => {
+        if (modal === "visual") setModal(null);
+        codeEditor.current?.revealLine(line);
+      }}
+      onPublish={() => void openModal("publish")}
+      onOpenLatestRun={() => openRun(visibleLastRunId)}
+    />
+  ) : null;
+
   return (
     <div className="case-page">
       <PageHeader
@@ -1515,8 +1537,8 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
               variant="secondary"
               size="sm"
               icon={<ShieldCheck size={15} strokeWidth={1.75} />}
-              disabled={!canRun}
-              disabledReason={runDisabledReason}
+              disabled={!canRun || hasVisualChecks}
+              disabledReason={runDisabledReason || (hasVisualChecks ? "文件含视觉审查，请使用普通运行" : undefined)}
               onClick={() => void openModal("qualify")}
             >验证</Button>
             <Button
@@ -1539,6 +1561,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                   onSelect: () => void openModal("record"),
                   disabledReason: !online ? "引擎未连接" : !detail ? "先选择一个用例" : !recordingSteps?.length ? "用例没有可补录的线性操作" : undefined,
                 },
+                { label: "用例包发布与图片变更", onSelect: () => void openModal("publish"), disabledReason: !online ? "引擎未连接" : !workspace ? "先选择工作区" : undefined },
                 { label: "导入用例…", onSelect: openImport, disabledReason: !online ? "引擎未连接" : undefined },
                 { label: "导出当前用例", onSelect: exportCurrent, disabledReason: !detail ? "先选择一个用例" : undefined },
               ]}
@@ -1652,6 +1675,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                   <h2 title={directory}>{label}</h2>
                   {items.map(item => {
                     const key = caseKey(item);
+                    const missingPlatforms = caseMissingPlatforms(item);
                     return (
                       <button
                         type="button"
@@ -1667,6 +1691,15 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                             {platformList(item.platforms) || "通用"}
                           </small>
                         </span>
+                        {missingPlatforms.length > 0 && (
+                          <Image
+                            className="case-verified"
+                            size={15}
+                            strokeWidth={2}
+                            color="var(--err)"
+                            aria-label={`缺参考图：${missingPlatforms.map(platformLabel).join(" / ")}`}
+                          />
+                        )}
                         {item.verified && <CheckCircle2 className="case-verified" size={15} strokeWidth={2} aria-label="已验证" />}
                       </button>
                     );
@@ -1746,6 +1779,11 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                     <Badge tone={summary?.verified ? "ok" : "muted"}>{summary?.verified ? "已验证" : "未验证"}</Badge>
                     {platforms.length ? platforms.map(platform => <Badge key={platform} tone="muted">{platformLabel(platform)}</Badge>) : <Badge tone="muted">通用</Badge>}
                     <Badge tone={runStatusValue.tone}>{runStatusValue.label}</Badge>
+                    {visualPanel && (
+                      <button className="case-link case-visual-compact" type="button" onClick={() => void openModal("visual")}>
+                        视觉检查
+                      </button>
+                    )}
                   </div>
                 </div>
                 <span className={"case-save-state" + (saveError ? " is-error" : dirty ? " is-dirty" : "")} role="status">
@@ -1756,6 +1794,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
               {actionError && <p className="case-error-text" role="alert">{actionError}</p>}
               <div className="case-detail-body">
                 <CodeView
+                  ref={codeEditor}
                   key={selectedFileKey}
                   value={source}
                   ariaLabel={`${detail.path} 源码`}
@@ -1814,6 +1853,11 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                   <div className="case-last-run">
                     <div>
                       <Badge tone={runStatusValue.tone}>{runStatusValue.label}</Badge>
+                    {visualPanel && (
+                      <button className="case-link case-visual-compact" type="button" onClick={() => void openModal("visual")}>
+                        视觉检查
+                      </button>
+                    )}
                       <code>{visibleLastRunId}</code>
                     </div>
                     {lastRunTime && <small>{formatTime(lastRunTime)}</small>}
@@ -1823,6 +1867,17 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                   <p className="case-muted-line">还没有运行记录。</p>
                 )}
               </section>
+              {summary?.diagnostic && (
+                <button type="button" className="case-link" onClick={() => codeEditor.current?.revealLine(summary.diagnostic!.line)}>
+                  第 {summary.diagnostic.line} 行 · {summary.diagnostic.message}
+                </button>
+              )}
+              {visualPanel && modal !== "visual" && (
+                <section className="case-property-section">
+                  <h3>视觉检查</h3>
+                  {visualPanel}
+                </section>
+              )}
               <section className="case-property-section">
                 <h3>操作</h3>
                 <div className="case-property-actions">
@@ -1862,7 +1917,10 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
             onStarted={runId => {
               if (editor.current.workspace !== selectedWorkspace) return;
               setActiveRunId(runId);
-              toast(modal === "qualify" ? "验证已开始" : "运行已开始", "ok");
+              toast(
+                modal === "qualify" ? "验证已开始" : "运行已开始",
+                "ok",
+              );
               void loadCaseList(true);
               void refreshRuns();
             }}
@@ -1919,7 +1977,10 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                 <ul className="case-check-errors">
                   {check.errors.map((error, index) => (
                     <li key={index}>
-                      <span>第 {error.line} 行</span>
+                      <button type="button" className="case-link" onClick={() => {
+                        setModal(null);
+                        codeEditor.current?.revealLine(error.line);
+                      }}>第 {error.line} 行</button>
                       <code>{error.message}</code>
                     </li>
                   ))}
@@ -1928,6 +1989,26 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
             </div>
           </Dialog>
         </>
+      )}
+
+      {modal === "visual" && visualPanel && (
+        <Dialog open title="视觉检查" onClose={() => setModal(null)}>{visualPanel}</Dialog>
+      )}
+      {modal === "publish" && workspace && (
+        <PublishWizard
+          key={workspace}
+          initialPackage={summary?.packageId}
+          workspace={workspace}
+          online={online}
+          onClose={() => setModal(null)}
+          onPublished={receipt => {
+            setModal(null);
+            const reference = receipt.mergeRequest
+              ? "MR !" + receipt.mergeRequest
+              : receipt.commit?.slice(0, 10);
+            toast("发布已提交 · " + reference, "ok");
+          }}
+        />
       )}
 
       <Dialog

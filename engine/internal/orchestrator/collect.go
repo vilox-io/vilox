@@ -1,6 +1,7 @@
 package orchestrator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -166,4 +167,40 @@ func (o *Orchestrator) outlineCase(ctx context.Context, file, source string) (Ca
 		return CaseOutline{}, err
 	}
 	return result, nil
+}
+
+// Check a batch in one TypeScript program, using the same SDK bindings as the editor.
+// A broken entry must not prevent unrelated entries from being collected.
+func (o *Orchestrator) checkEntries(ctx context.Context, root string, entries []string) ([]string, map[string]CaseParseError, error) {
+	if o.Workers == nil || o.Workers.Node == "" || o.Workers.Bootstrap == "" {
+		return nil, nil, errors.New("WORKER_UNAVAILABLE")
+	}
+	dir, err := filepath.Abs(filepath.Dir(o.Workers.Bootstrap))
+	if err != nil {
+		return nil, nil, err
+	}
+	raw, err := json.Marshal(map[string]any{"root": root, "files": entries})
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd := exec.CommandContext(ctx, o.Workers.Node, filepath.Join(dir, "outline.js"), "--check-entries")
+	cmd.Stdin = bytes.NewReader(raw)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, nil, err
+	}
+	var issues []*CaseParseError
+	if json.Unmarshal(out, &issues) != nil || len(issues) != len(entries) {
+		return nil, nil, errors.New("CASE_DIAGNOSTICS_INVALID")
+	}
+	valid := make([]string, 0, len(entries))
+	result := map[string]CaseParseError{}
+	for i, issue := range issues {
+		if issue != nil {
+			result[entries[i]] = *issue
+		} else {
+			valid = append(valid, entries[i])
+		}
+	}
+	return valid, result, nil
 }

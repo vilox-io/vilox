@@ -54,6 +54,7 @@ func (o *Orchestrator) StopAdmission() {
 // Close cancels live runs, drains device queues and closes workers.
 func (o *Orchestrator) Close(ctx context.Context) error {
 	o.StopAdmission()
+	o.pluginProcesses.Close()
 	o.closeDeviceQueues()
 	if o.Workers != nil {
 		return o.Workers.Close(ctx)

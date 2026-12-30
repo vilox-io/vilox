@@ -10,6 +10,7 @@ import {
   Link2,
   MessageCircleQuestion,
   MoreHorizontal,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -20,9 +21,10 @@ import {
   X,
 } from "lucide-react";
 import type { RunCleanupError, RunDeviceSnapshot, UINode } from "../generated/protocol";
-import { runUpdatedCell, type RunUpdatedCell } from "../bridge";
+import { call, runUpdatedCell, type RunUpdatedCell } from "../bridge";
 import { routeHash } from "../navigation";
 import { runStatus } from "../studio-state";
+import { groupsOf, runIdentity, runScopeKey, activityTime, type RunGroup } from "./run-history";
 import { useStudio, type ApplicationRun } from "../StudioContext";
 import { uploadEngineFile } from "../engine-upload";
 import { caseApi } from "./cases/api";
@@ -103,11 +105,6 @@ import "../styles/runs.css";
 
 type DetailTab = "steps" | "screenshot" | "replay" | "tree" | "logs" | "flows";
 
-type RunGroup = {
-  root: ApplicationRun;
-  children: ApplicationRun[];
-};
-
 type MatrixRow = {
   caseId: string;
   path?: string;
@@ -126,14 +123,6 @@ type MatrixGroup = {
 };
 
 const EMPTY_CASE_INDEX = new Map<string, CaseSummary>();
-
-function runScopeKey(workspaceId: string, runId: string) {
-  return `${workspaceId}\u0000${runId}`;
-}
-
-function runIdentity(run: Pick<ApplicationRun, "workspaceId" | "runId">) {
-  return runScopeKey(run.workspaceId, run.runId);
-}
 
 function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
   return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
@@ -164,21 +153,16 @@ function relativeWhen(value?: string) {
   return formatWhen(value);
 }
 
-function activityTime(run: RunSummary) {
-  return Date.parse(run.finishedAt ?? run.startedAt ?? run.createdAt ?? "") || 0;
-}
-
 function recoveredRerunLabel(run: RunSummary) {
   const resolution = run.rerunResolution;
-  if (!resolution || !needsRerun(run.status)
-    || resolution.recoveredFailures === 0
+  if (!resolution || resolution.recoveredFailures === 0
     || resolution.recoveredFailures === resolution.originalFailures) return "";
   return `补过 ${resolution.recoveredFailures}/${resolution.originalFailures}`;
 }
 
 function originalFailureLabel(run: RunSummary) {
   const resolution = run.rerunResolution;
-  if (!resolution || !needsRerun(run.status) || !resolution.originalFailures) return "";
+  if (!resolution?.originalFailures) return "";
   return `首跑异常 ${resolution.originalFailures}`;
 }
 
@@ -215,6 +199,9 @@ function resolutionStatusLabel(resolution: NonNullable<RunSummary["rerunResoluti
 function resolutionSummaryLabel(resolution?: RunSummary["rerunResolution"]) {
   if (!resolution) return "";
   const parts = [resolutionStatusLabel(resolution)];
+  if (resolution.originalUndispatched > 0) {
+    parts.push(`未派发格已补跑通过 ${resolution.recoveredUndispatched}/${resolution.originalUndispatched}`);
+  }
   if (resolution.originalFailures > 0) {
     parts.push(`真实失败已验证 ${resolution.recoveredFailures}/${resolution.originalFailures}`);
   }
@@ -289,32 +276,6 @@ function summaryTitle(titles: string[]) {
   if (!titles.length) return "未记录用例";
   if (titles.length <= 2) return titles.join("、");
   return `${titles[0]} 等 ${titles.length} 个用例`;
-}
-
-function groupsOf(runs: ApplicationRun[]) {
-  const byId = new Map(runs.map(run => [runIdentity(run), run]));
-  const groups = new Map<string, RunGroup>();
-  for (const run of runs) {
-    let root = run;
-    const seen = new Set<string>();
-    while (root.rerunOf) {
-      const parentKey = runScopeKey(root.workspaceId, root.rerunOf);
-      if (!byId.has(parentKey) || seen.has(runIdentity(root))) break;
-      seen.add(runIdentity(root));
-      root = byId.get(parentKey)!;
-    }
-    const rootKey = runIdentity(root);
-    const group = groups.get(rootKey) ?? { root, children: [] };
-    if (runIdentity(run) !== rootKey) group.children.push(run);
-    groups.set(rootKey, group);
-  }
-  return [...groups.values()]
-    .map(group => ({
-      ...group,
-      children: group.children.sort((a, b) => activityTime(b) - activityTime(a)),
-    }))
-    .sort((a, b) => Math.max(activityTime(b.root), ...b.children.map(activityTime)) -
-      Math.max(activityTime(a.root), ...a.children.map(activityTime)));
 }
 
 function groupRootId(runKey: string, groups: RunGroup[]) {
@@ -659,7 +620,7 @@ function RunHistory({
                   onClick={() => onSelect(group.root)}
                 >
                   <div className="s4-history-row-top">
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--s1)", minWidth: 0 }}>
+                    <span className="s4-history-statuses">
                       <RunStatusBadge
                         status={resolvedStatus ?? group.root.status}
                         label={resolvedStatus && resolution
@@ -668,6 +629,9 @@ function RunHistory({
                         dot
                       />
                       {originalLabel && <Badge tone="err">{originalLabel}</Badge>}
+                      {resolution && resolution.originalUndispatched > 0 && (
+                        <Badge tone="info">补跑通过 {resolution.recoveredUndispatched}/{resolution.originalUndispatched}</Badge>
+                      )}
                       {originalUnverified && <Badge tone="warn">{originalUnverified}</Badge>}
                       {recoveredLabel && <Badge tone="warn">{recoveredLabel}</Badge>}
                       {recoveredUnverified && <Badge tone="info">{recoveredUnverified}</Badge>}
@@ -688,14 +652,14 @@ function RunHistory({
                     {" · "}
                     {formatDuration(runDuration(group.root))}
                     {runDeviceIds(group.root).length ? ` · ${runDeviceIds(group.root).length} 台设备` : ""}
-                    {children.length ? ` · ${children.length} 次复现` : ""}
+                    {children.length ? ` · ${children.length} 次复跑` : ""}
                   </span>
                 </button>
                 {!!children.length && (
                   <button
                     type="button"
                     className="s4-history-toggle"
-                    aria-label={open ? "收起复现记录" : "展开复现记录"}
+                    aria-label={open ? "收起复跑记录" : "展开复跑记录"}
                     aria-expanded={open}
                     onClick={() => setExpanded(current => {
                       const next = new Set(current);
@@ -720,7 +684,7 @@ function RunHistory({
                     <span className="s4-history-time">{relativeWhen(runStartedAt(child))}</span>
                   </div>
                   <span className="s4-history-title">
-                    <strong>复现 {child.runId.slice(0, 8)}</strong>
+                    <strong>复跑 {child.runId.slice(0, 8)}</strong>
                     {child.evidenceIncomplete && <Badge tone="warn">缺证</Badge>}
                     <CleanupMarker errors={child.cleanupErrors} />
                   </span>
@@ -911,6 +875,23 @@ function ResultMatrix({
   );
 }
 
+function CapabilityBoxes({ step }: { step: RunStep }) {
+  const fact = step.facts?.capability;
+  if (!fact?.width || !fact.height) return null;
+  const boxes = fact.matches?.map(({ bounds, score }) => ({
+    bounds: [bounds.x, bounds.y, bounds.x + bounds.width, bounds.y + bounds.height],
+    confidence: score,
+  })) ?? fact.boxes ?? [];
+  return boxes.map(({ bounds: [x, y, right, bottom], confidence }, index) => (
+    <span className="s4-vision-box" key={index} style={{
+      left: x / fact.width * 100 + "%", top: y / fact.height * 100 + "%",
+      width: (right - x) / fact.width * 100 + "%", height: (bottom - y) / fact.height * 100 + "%",
+    }}>
+      <span>{(confidence * 100).toFixed(1)}%</span>
+    </span>
+  ));
+}
+
 function ScreenshotView({
   workspace,
   runId,
@@ -935,8 +916,13 @@ function ScreenshotView({
   if (!file.url) return <Skeleton lines={6} />;
   return (
     <figure className="s4-screenshot">
-      <img src={file.url} alt={`步骤 ${step.index} 截图`} />
-      <figcaption>步骤 {step.index} · {step.action}</figcaption>
+      <div className="s4-vision-frame">
+        <img src={file.url} alt={`步骤 ${step.index} 截图`} />
+        <CapabilityBoxes step={step} />
+      </div>
+      <figcaption>步骤 {step.index} · {step.facts?.capability?.id ?? step.action}
+        {step.facts?.capability && <> · {step.facts.capability.matches?.length ?? step.facts.capability.boxes?.length ?? 0} 个结果</>}
+      </figcaption>
     </figure>
   );
 }
@@ -1646,10 +1632,12 @@ export default function RunsPage() {
   const [timingDeviceId, setTimingDeviceId] = useState("");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
+  const [pauseBusy, setPauseBusy] = useState(false);
   const [rerunBusy, setRerunBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
-  const [deviceMapOpen, setDeviceMapOpen] = useState(false);
+  const [mappingCells, setMappingCells] = useState<RunCell[]>();
+  const deviceMapOpen = Boolean(mappingCells);
   const [deviceMapMode, setDeviceMapMode] = useState<"current" | "reproduce">("reproduce");
   const [deviceMapDraft, setDeviceMapDraft] = useState<Record<string, string>>({});
   const [impactOpen, setImpactOpen] = useState(false);
@@ -1691,7 +1679,7 @@ export default function RunsPage() {
     setTrendsOpen(false);
     setTimingOpen(false);
     setCancelOpen(false);
-    setDeviceMapOpen(false);
+    setMappingCells(undefined);
     setDeviceMapDraft({});
     setImpactOpen(false);
   }, [workspace]);
@@ -1827,7 +1815,7 @@ export default function RunsPage() {
       // must not keep resetting this timer, and unrelated events carry no run
       // change. The disk record stays the source of truth; the event is only
       // the invalidation notice.
-      if (event.kind !== "run.updated") return;
+      if (event.kind !== "run.updated" && event.kind !== "engine.events.gap") return;
       if (event.workspaceId && selectedWorkspaceIdRef.current
         && event.workspaceId !== selectedWorkspaceIdRef.current) return;
       const cell = runUpdatedCell(event);
@@ -1884,7 +1872,7 @@ export default function RunsPage() {
     appliedRouteCell.current = "";
     setLoadedState(null);
     setDetailErrorState(null);
-    setDeviceMapOpen(false);
+    setMappingCells(undefined);
     setDeviceMapDraft({});
     setSourcePath("");
     setSourceRunId("");
@@ -2068,7 +2056,7 @@ export default function RunsPage() {
     });
   }, [appScopedRuns, query, caseIndex]);
 
-  const selectedResolution = selectedSummary ? selectedSummary.rerunResolution : selectedRun && loaded?.rerunResolution;
+  const selectedResolution = selectedRun ? loaded?.rerunResolution : selectedSummary?.rerunResolution;
   const attempts = selectedResult?.cells.filter(row =>
     row.caseId === selectedCell?.caseId && row.deviceId === selectedCell.deviceId,
   ) ?? [];
@@ -2116,10 +2104,11 @@ export default function RunsPage() {
   }, [loaded?.deviceStats, matrix.cells, notApplicableCount]);
   const failedCells = matrix.cells.filter(cell => needsRerun(cell.status));
   const replayImported = Boolean(selectedRun?.sourceRunId) && failedCells.length === 0;
+  const remainingCount = loaded?.remainingCells?.length ?? 0;
   const rerunCells = replayImported
     ? matrix.cells.filter(cell => cell.status === "passed")
     : failedCells;
-  const rerunDeviceIds = new Set(rerunCells.map(cell => cell.deviceId));
+  const rerunDeviceIds = new Set(mappingCells?.map(cell => cell.deviceId));
   const orderedRerunDeviceIds = (selectedRun?.devices ?? []).filter(
     (id, index, all) => rerunDeviceIds.has(id) && all.indexOf(id) === index,
   );
@@ -2150,7 +2139,7 @@ export default function RunsPage() {
       options: [...optionsById.values()],
     };
   });
-  const unavailableRerunDevices = rerunSourceDeviceIds.flatMap(sourceId => {
+  const unavailableRerunDevices = [...new Set(rerunCells.map(cell => cell.deviceId))].flatMap(sourceId => {
     const local = devices.find(device => device.deviceId === sourceId);
     if (local && deviceStatus(local).selectable) return [];
     const status = local ? deviceStatus(local) : undefined;
@@ -2224,19 +2213,19 @@ export default function RunsPage() {
     void refreshRuns();
   }
 
-  async function handleRerun(mode: "current" | "reproduce", deviceMap?: RunDeviceMap) {
+  async function handleRerun(mode: "current" | "reproduce", cells: RunCell[], deviceMap?: RunDeviceMap) {
     const targetWorkspace = detailWorkspace || workspace;
-    if (!targetWorkspace || !selectedRunId || rerunBusy) return;
+    if (!targetWorkspace || !selectedRunId || !cells.length || rerunBusy) return;
     const mapping = deviceMap && Object.keys(deviceMap).length ? deviceMap : undefined;
     setRerunBusy(true);
     try {
       const result = await rerunRun(targetWorkspace, {
         runId: selectedRunId,
         mode,
-        ...(replayImported ? { cells: rerunCells.map(({ caseId, deviceId }) => ({ caseId, deviceId })) } : {}),
+        cells: cells.map(({ caseId, deviceId }) => ({ caseId, deviceId })),
         ...(mapping ? { deviceMap: mapping } : {}),
       });
-      setDeviceMapOpen(false);
+      setMappingCells(undefined);
       setDeviceMapDraft({});
       focusRun(targetWorkspace, result.runId);
       if (targetWorkspace === workspace) bump();
@@ -2247,7 +2236,7 @@ export default function RunsPage() {
         "ok",
       );
     } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "复现失败", "err");
+      toast(reason instanceof Error ? reason.message : "复跑失败", "err");
     } finally {
       setRerunBusy(false);
     }
@@ -2267,6 +2256,43 @@ export default function RunsPage() {
       toast(reason instanceof Error ? reason.message : "取消失败", "err");
     } finally {
       setCancelBusy(false);
+    }
+  }
+
+  async function handlePauseToggle(paused: boolean) {
+    const targetWorkspace = detailWorkspace || workspace;
+    if (!targetWorkspace || !selectedRunId || pauseBusy) return;
+    setPauseBusy(true);
+    try {
+      if (paused) {
+        await call("run.resume", targetWorkspace, { runId: selectedRunId });
+      } else {
+        await call("run.pause", targetWorkspace, { runId: selectedRunId });
+      }
+      if (targetWorkspace === workspace) bump();
+      else setRefreshKey(value => value + 1);
+      toast(paused ? "已继续派发" : "已请求在格边界暂停派发", "ok");
+    } catch (reason) {
+      toast(reason instanceof Error ? reason.message : (paused ? "继续失败" : "暂停失败"), "err");
+    } finally {
+      setPauseBusy(false);
+    }
+  }
+
+  async function handleResumeRemaining() {
+    const targetWorkspace = detailWorkspace || workspace;
+    if (!targetWorkspace || !selectedRunId || rerunBusy || !remainingCount) return;
+    setRerunBusy(true);
+    try {
+      const result = await rerunRun(targetWorkspace, { runId: selectedRunId, remainingOnly: true });
+      focusRun(targetWorkspace, result.runId);
+      if (targetWorkspace === workspace) bump();
+      toast("已按原输入提交剩余格", "ok");
+    } catch (reason) {
+      setDetailRefreshKey(value => value + 1);
+      toast(reason instanceof Error ? reason.message : "补跑未派发格失败", "err");
+    } finally {
+      setRerunBusy(false);
     }
   }
 
@@ -2322,31 +2348,32 @@ export default function RunsPage() {
     : !selectedRunId
       ? "先选择一次运行"
       : active
-        ? "运行结束后可复现"
+        ? "运行结束后可复跑"
         : !rerunCells.length
           ? "这次运行没有待复跑的结果格"
           : "";
   const newRunReason = !workspace ? "先选择工作区" : !online ? "引擎未连接" : "";
 
-  function openDeviceMap(mode: "current" | "reproduce") {
-    if (rerunReason || rerunBusy) return;
+  function openDeviceMap(mode: "current" | "reproduce", cells = rerunCells) {
+    if (rerunReason || rerunBusy || !cells.length) return;
     setDeviceMapMode(mode);
     setDeviceMapDraft({});
-    setDeviceMapOpen(true);
+    setMappingCells(cells);
   }
 
-  function requestRerun(mode: "current" | "reproduce") {
-    if (rerunReason || rerunBusy) return;
-    if (devicesStatus !== "error" && unavailableRerunDevices.length > 0) {
-      openDeviceMap(mode);
+  function requestRerun(mode: "current" | "reproduce", cells = rerunCells) {
+    if (rerunReason || rerunBusy || !cells.length) return;
+    const local = new Set(devices.filter(device => deviceStatus(device).selectable).map(device => device.deviceId));
+    if (devicesStatus !== "ready" || cells.some(cell => !local.has(cell.deviceId))) {
+      openDeviceMap(mode, cells);
       return;
     }
-    void handleRerun(mode);
+    void handleRerun(mode, cells);
   }
 
   function openDevicesForRerun() {
     const localTarget = rerunSourceDeviceIds.find(id => devices.some(device => device.deviceId === id));
-    setDeviceMapOpen(false);
+    setMappingCells(undefined);
     navigate("devices", {
       workspaceId: detailWorkspace || workspace,
       ...(localTarget ? { deviceId: localTarget } : {}),
@@ -2441,6 +2468,19 @@ export default function RunsPage() {
                 onClick={() => requestRerun("reproduce")}
               >
                 {rerunBusy ? "提交中…" : "按原输入复跑"}
+              </Button>
+            )}
+            {selectedRun && !active && remainingCount > 0 && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Play size={15} strokeWidth={1.75} />}
+                disabled={!online}
+                disabledReason={rerunBusy ? "正在提交" : !online ? "引擎未连接" : undefined}
+                title="只补跑从未派发的格，沿用原输入与原设备"
+                onClick={() => void handleResumeRemaining()}
+              >
+                {rerunBusy ? "提交中…" : `继续剩余 ${remainingCount} 格`}
               </Button>
             )}
             {selectedRun && !active && (
@@ -2590,7 +2630,7 @@ export default function RunsPage() {
                       {selectedRun.order === "random" && selectedRun.seed !== undefined && (
                         <Badge tone="muted">seed {selectedRun.seed}</Badge>
                       )}
-                      {selectedRun.rerunOf && <Badge tone="muted">复现自 {selectedRun.rerunOf.slice(0, 8)}</Badge>}
+                      {selectedRun.rerunOf && <Badge tone="muted">复跑自 {selectedRun.rerunOf.slice(0, 8)}</Badge>}
                     </div>
                     <p>
                       {summaryTitle(runTitles(selectedRun, caseIndex))}
@@ -2661,6 +2701,9 @@ export default function RunsPage() {
                   cells={applicableCells}
                   cancelBusy={cancelBusy}
                   onCancel={loaded?.externalExecution ? undefined : () => setCancelOpen(true)}
+                  pauseBusy={pauseBusy}
+                  onPause={loaded?.externalExecution ? undefined : () => void handlePauseToggle(false)}
+                  onResume={loaded?.externalExecution ? undefined : () => void handlePauseToggle(true)}
                 />
                 <div className="s4-run-summary-line">
                   <span>{counts.passed} 通过</span>
@@ -2670,6 +2713,9 @@ export default function RunsPage() {
                   {counts.blocked > 0 && <span>{counts.blocked} 环境阻塞</span>}
                   {counts.interrupted > 0 && <span>{counts.interrupted} 已中断</span>}
                   {counts.cancelled > 0 && <span>{counts.cancelled} 已取消</span>}
+                  {remainingCount > 0 && (
+                    <span>{remainingCount} 格未派发</span>
+                  )}
                   {cleanupErrors.length > 0 && (
                     <button type="button" className="s4-summary-action" onClick={() => openDeviceTiming(cleanupErrors[0].deviceId)}>
                       {cleanupErrors.length} 项清理异常
@@ -2698,6 +2744,7 @@ export default function RunsPage() {
                   active={isRunActive(selectedRun.status)}
                   cells={applicableCells}
                   devices={deviceList}
+                  rerun={{ request: requestRerun, disabledReason: rerunBusy ? "正在提交" : rerunReason || undefined }}
                   onSelect={cell => openCell(detailWorkspace, selectedRunId, cell)}
                 />
                 <div className="s4-matrix-wrap">
@@ -2862,7 +2909,12 @@ export default function RunsPage() {
               variant="secondary"
               onClick={() => {
                 setSourcePath("");
-                navigate("cases", { workspaceId: detailWorkspace || workspace });
+                navigate("cases", {
+                  workspaceId: detailWorkspace || workspace,
+                  casesTab: "mine",
+                  casePath: sourcePath,
+                  caseTestId: selectedCell?.casePath === sourcePath ? selectedCell.testId : undefined,
+                });
               }}
             >
               在编辑器中打开
@@ -2917,19 +2969,19 @@ export default function RunsPage() {
       <Dialog
         open={deviceMapOpen}
         onClose={() => {
-          if (!rerunBusy) setDeviceMapOpen(false);
+          if (!rerunBusy) setMappingCells(undefined);
         }}
         title="选择复跑设备"
         footer={
           <>
-            <Button variant="ghost" disabled={rerunBusy} onClick={() => setDeviceMapOpen(false)}>取消</Button>
+            <Button variant="ghost" disabled={rerunBusy} onClick={() => setMappingCells(undefined)}>取消</Button>
             <Button
               variant="primary"
               disabled={rerunBusy}
               disabledReason={rerunBusy ? "正在提交" : deviceMapProblem || undefined}
               onClick={() => {
-                if (deviceMapProblem) return;
-                void handleRerun(deviceMapMode, explicitDeviceMap);
+                if (deviceMapProblem || !mappingCells) return;
+                void handleRerun(deviceMapMode, mappingCells, explicitDeviceMap);
               }}
             >
               {rerunBusy
@@ -2946,7 +2998,7 @@ export default function RunsPage() {
           <section className="s4-launcher-section">
             <div className="s4-launcher-heading">
               <h3>复跑方式</h3>
-              <span>{rerunCells.length} 格待复跑</span>
+              <span>{mappingCells?.length} 格待复跑</span>
             </div>
             <SegmentedControl
               ariaLabel="复跑输入来源"
@@ -2959,7 +3011,7 @@ export default function RunsPage() {
             />
             <p className="s4-muted">
               {deviceMapMode === "current"
-                ? "使用当前工作区的用例、Mock 与绑定，沿用待复跑格、重复次数和顺序。"
+                ? "重新读取当前用例和绑定。本机记录沿用原项目、指定的场景和构建条件，导入记录使用本机配置。"
                 : "使用原运行归档的源码、Mock、环境与绑定。"}
             </p>
           </section>
@@ -2977,7 +3029,7 @@ export default function RunsPage() {
               </Button>
             </div>
             <p className="s4-muted">
-              只允许同平台、同类型的本机设备；未改选时沿用原设备，不会自动猜测映射。
+              可改选同平台、同类型的本机设备。原设备在线可用时默认选中。
             </p>
             {devicesStatus === "loading" && !devices.length ? (
               <Skeleton lines={3} />
@@ -3007,7 +3059,6 @@ export default function RunsPage() {
                       <Select
                         aria-label={`${sourceName} 的复跑设备`}
                         disabled={rerunBusy}
-                        style={{ width: "220px", maxWidth: "52%" }}
                         value={hasVisibleTarget ? item.targetId : ""}
                         onChange={event => setDeviceMapDraft(current => ({
                           ...current,

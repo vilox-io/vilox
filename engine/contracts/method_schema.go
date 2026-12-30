@@ -24,7 +24,11 @@ func MethodSchema(name string) map[string]any {
 		definitions := document["$defs"].(map[string]any)
 		methodCatalog.documents = make(map[string][]byte, len(methods))
 		for name, value := range methods {
-			params := value.(map[string]any)["params"]
+			params := value.(map[string]any)["params"].(map[string]any)
+			// Keep shared method inputs transparent to all catalog readers.
+			if ref, ok := params["$ref"].(string); ok {
+				params = definitions[strings.TrimPrefix(ref, "#/$defs/")].(map[string]any)
+			}
 			defs := map[string]any{}
 			collectDefinitions(params, definitions, defs)
 			schema := map[string]any{"type": "object", "properties": map[string]any{"workspaceId": map[string]any{"type": "string"}, "params": params}, "required": []string{"params"}, "additionalProperties": false}

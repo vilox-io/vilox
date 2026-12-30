@@ -115,7 +115,7 @@
    "properties": {
     "screenshot": {
      "type": "string",
-     "description": "Base64 JPEG pixels."
+     "description": "Base64 JPEG pixels when requested and available."
     },
     "tree": {
      "type": "array",
@@ -174,7 +174,6 @@
     }
    },
    "required": [
-    "screenshot",
     "appId",
     "source",
     "stale",
@@ -809,6 +808,12 @@
      "items": {
       "$ref": "#/$defs/CatalogEntryRef"
      }
+    },
+    "providers": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ProviderSnapshot"
+     }
     }
    },
    "required": [
@@ -1421,31 +1426,9 @@
    ],
    "additionalProperties": false
   },
-  "FailureReplayConfig": {
-   "type": "object",
-   "additionalProperties": false,
-   "description": "Experimental: rolling H.264 failure replay MP4 retained for failed attempts on H.264-capable devices. JPEG-only devices are skipped.",
-   "properties": {
-    "enabled": {
-     "type": "boolean",
-     "description": "When true, buffer H.264 frames during runs and write replay.mp4 for failed attempts."
-    },
-    "windowSeconds": {
-     "type": "integer",
-     "minimum": 3,
-     "maximum": 60,
-     "default": 12,
-     "description": "Rolling H.264 buffer duration in seconds (default 12)."
-    }
-   }
-  },
   "Workspace": {
    "type": "object",
    "properties": {
-    "failureReplay": {
-     "$ref": "#/$defs/FailureReplayConfig",
-     "description": "Experimental workspace default for H.264 failure replay."
-    },
     "automationScopes": {
      "description": "Current review fingerprints by application. Status is absent until the operator declares a local test scope.",
      "type": "array",
@@ -1564,6 +1547,10 @@
       "minLength": 1
      },
      "description": "Import receipt only. Select these case packages and their dependencies locally before running them."
+    },
+    "failureReplay": {
+     "$ref": "#/$defs/FailureReplayConfig",
+     "description": "Experimental workspace default for H.264 failure replay."
     }
    },
    "required": [
@@ -2172,7 +2159,9 @@
      "enum": [
       "preparing",
       "running",
-      "finishing"
+      "finishing",
+      "pausing",
+      "paused"
      ],
      "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
     },
@@ -2602,7 +2591,8 @@
      "$ref": "#/$defs/APIError"
     },
     "asOf": {
-     "type": "string"
+     "type": "string",
+     "description": "Cursor for the response. For workspace.list this is the event sequence before reading the workspace snapshot. Use it as after on the first Studio event subscription."
     }
    },
    "required": [],
@@ -3892,6 +3882,9 @@
     },
     {
      "$ref": "#/$defs/AttemptResourceRead"
+    },
+    {
+     "$ref": "#/$defs/AttemptCapability"
     }
    ]
   },
@@ -7147,6 +7140,13 @@
      "items": {
       "$ref": "#/$defs/CaseError"
      }
+    },
+    "scopes": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/CaseDeviceScope"
+     },
+     "description": "Distinct effective device scopes of the registered tests in this file."
     }
    },
    "required": [
@@ -7204,6 +7204,16 @@
     "publishable": {
      "type": "boolean",
      "description": "True when the owning package directory has a valid cases/<id>/case.json manifest."
+    },
+    "diagnostic": {
+     "$ref": "#/$defs/CaseError",
+     "description": "File-level diagnostic when the entry cannot be collected. Select the file for preflight or open it for editing."
+    },
+    "visualChecks": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/CaseVisualCheck"
+     }
     }
    },
    "required": [
@@ -11160,26 +11170,7 @@
      }
     },
     "network": {
-     "type": "object",
-     "properties": {
-      "proxyOptional": {
-       "type": "boolean",
-       "description": "A batch containing only opted-in tests can skip workspace proxy setup. Active capture, scene rules and explicit network requirements take precedence."
-      },
-      "scope": {
-       "type": "string"
-      },
-      "vars": {
-       "type": "object"
-      },
-      "environment": {
-       "$ref": "#/$defs/NetworkEnvironment",
-       "x-preserve-presence": true,
-       "description": "An explicitly supplied object completely replaces the frozen workspace network environment; {} clears it. Omission inherits workspaceSnapshot.networkEnvironment. Null is invalid."
-      }
-     },
-     "required": [],
-     "additionalProperties": false
+     "$ref": "#/$defs/AuthorNetworkOptions"
     },
     "timeoutMs": {
      "type": "integer",
@@ -11189,6 +11180,12 @@
      "type": "integer",
      "minimum": 0,
      "description": "Accepted for forward compatibility. Currently has no effect because the worker does not implement per-test retry."
+    },
+    "capabilities": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/CapabilityRequirement"
+     }
     }
    },
    "required": [
@@ -12553,7 +12550,9 @@
        "enum": [
         "preparing",
         "running",
-        "finishing"
+        "finishing",
+        "pausing",
+        "paused"
        ],
        "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
       },
@@ -12613,6 +12612,13 @@
       "$ref": "#/$defs/DeviceRunStats"
      },
      "description": "Per-device matrix counts and execution wall clock for this run. Omitted for runs archived before device statistics were introduced."
+    },
+    "remainingCells": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunCellRef"
+     },
+     "description": "Terminal slots proven never dispatched and still available after related reruns. Use run.rerun remainingOnly to recheck and submit the exact set. Omitted when empty."
     }
    },
    "required": [
@@ -12623,83 +12629,6 @@
    ],
    "additionalProperties": false,
    "description": "Raw attempts in result.cells and one aggregate per case and device in matrix, with persisted run bindings when readable. Mixed pass and failure is unstable; a failure or unverified attempt takes precedence over a pass."
-  },
-  "RunPlan": {
-   "type": "object",
-   "properties": {
-    "kind": {
-     "type": "string"
-    },
-    "order": {
-     "type": "string",
-     "enum": [
-      "sequential",
-      "random"
-     ],
-     "description": "Per-device case execution order. Absent means sequential."
-    },
-    "seed": {
-     "type": "integer",
-     "minimum": 0,
-     "maximum": 9007199254740991,
-     "x-preserve-presence": true,
-     "description": "Deterministic random-order seed. Present only when order is random."
-    },
-    "repeat": {
-     "type": "integer"
-    },
-    "rerunOf": {
-     "type": "string"
-    },
-    "cases": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/RunCase"
-     }
-    },
-    "devices": {
-     "type": "array",
-     "items": {
-      "type": "string"
-     }
-    },
-    "cells": {
-     "type": "array",
-     "items": {
-      "$ref": "#/$defs/RunCellRef"
-     }
-    },
-    "app": {
-     "$ref": "#/$defs/RunApp"
-    },
-    "environment": {
-     "type": "object",
-     "additionalProperties": true
-    },
-    "scene": {
-     "type": "object",
-     "additionalProperties": true
-    },
-    "commits": {
-     "type": "object",
-     "additionalProperties": {
-      "$ref": "#/$defs/RunCommit"
-     }
-    },
-    "snapshot": {
-     "$ref": "#/$defs/RunSnapshot"
-    },
-    "failureReplay": {
-     "$ref": "#/$defs/FailureReplayConfig"
-    }
-   },
-   "required": [
-    "kind",
-    "cases",
-    "devices"
-   ],
-   "additionalProperties": false,
-   "description": "The immutable plan part of run.json, as written by engine/internal/rundir."
   },
   "StorageSettings": {
    "type": "object",
@@ -12919,6 +12848,10 @@
     },
     "description": {
      "type": "string"
+    },
+    "stdio": {
+     "type": "boolean",
+     "description": "Opt in to sequential request-correlated NDJSON over managed stdio."
     }
    },
    "required": [
@@ -13169,6 +13102,10 @@
     },
     "problem": {
      "type": "string"
+    },
+    "isolation": {
+     "$ref": "#/$defs/PluginIsolation",
+     "x-preserve-presence": true
     }
    },
    "required": [
@@ -13385,6 +13322,10 @@
       "action"
      ],
      "additionalProperties": false
+    },
+    "provides": {
+     "$ref": "#/$defs/CapabilityOffer",
+     "x-preserve-presence": true
     }
    },
    "required": [
@@ -14008,11 +13949,33 @@
      "items": {
       "$ref": "#/$defs/RunPreflightCheck"
      }
+    },
+    "readiness": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunReadiness"
+     }
+    },
+    "ready": {
+     "$ref": "#/$defs/RunPreflightSelection",
+     "description": "Only cells with confirmed prerequisites. Excludes every unknown or blocked cell."
+    },
+    "authoring": {
+     "$ref": "#/$defs/RunPreflightSelection",
+     "description": "Only cells eligible for reference creation on the explicitly selected device."
+    },
+    "includingUnconfirmedCa": {
+     "$ref": "#/$defs/RunPreflightChoices",
+     "x-preserve-presence": true,
+     "description": "Optional complete ordered selections that include cells whose only uncertainty is device CA trust. Use one group instead of the strict group only when explicitly requested."
     }
    },
    "required": [
     "cells",
-    "checks"
+    "checks",
+    "readiness",
+    "ready",
+    "authoring"
    ],
    "additionalProperties": false
   },
@@ -14888,22 +14851,7 @@
        }
       },
       "network": {
-       "type": "object",
-       "properties": {
-        "scope": {
-         "type": "string"
-        },
-        "vars": {
-         "type": "object"
-        },
-        "environment": {
-         "$ref": "#/$defs/NetworkEnvironment",
-         "x-preserve-presence": true,
-         "description": "An explicitly supplied object completely replaces the frozen workspace network environment; {} clears it. Omission inherits workspaceSnapshot.networkEnvironment. Null is invalid."
-        }
-       },
-       "required": [],
-       "additionalProperties": false
+       "$ref": "#/$defs/AuthorNetworkOptions"
       },
       "timeoutMs": {
        "type": "integer",
@@ -14917,6 +14865,12 @@
      },
      "required": [],
      "additionalProperties": false
+    },
+    "providers": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ProjectProvider"
+     }
     }
    },
    "required": [
@@ -15629,7 +15583,9 @@
      "enum": [
       "preparing",
       "running",
-      "finishing"
+      "finishing",
+      "pausing",
+      "paused"
      ],
      "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
     },
@@ -15708,7 +15664,7 @@
     "attempt"
    ],
    "additionalProperties": false,
-   "description": "Effective trusted passing rerun and representative attempt for an initially failing or unverified cell."
+   "description": "Trusted passing rerun of an initially failed, unverified or unfinished slot."
   },
   "RunRerunResolution": {
    "type": "object",
@@ -15716,7 +15672,7 @@
     "originalFailures": {
      "type": "integer",
      "minimum": 0,
-     "description": "Original matrix cells with a real failure-family verdict, excluding unverified cells."
+     "description": "Original failing cells, excluding unverified and never-dispatched slots."
     },
     "recoveredFailures": {
      "type": "integer",
@@ -15741,7 +15697,7 @@
     "remainingUnverified": {
      "type": "integer",
      "minimum": 0,
-     "description": "All cells still unverified in the effective overlaid matrix, including unresolved originals and regressions from other verdicts."
+     "description": "Effective slots without a verdict, including cancelled and never-dispatched slots."
     },
     "recoveredCells": {
      "type": "array",
@@ -15756,6 +15712,16 @@
       "failed",
       "unverified"
      ]
+    },
+    "originalUndispatched": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Original cancelled or interrupted slots that never started an attempt."
+    },
+    "recoveredUndispatched": {
+     "type": "integer",
+     "minimum": 0,
+     "description": "Originally undispatched slots with a trusted passing rerun."
     }
    },
    "required": [
@@ -15765,7 +15731,9 @@
     "recoveredUnverified",
     "unresolvedUnverified",
     "remainingUnverified",
-    "status"
+    "status",
+    "originalUndispatched",
+    "recoveredUndispatched"
    ],
    "additionalProperties": false,
    "description": "Display-only outcome for the original matrix after overlaying completed, matching rerun results. failed wins over unverified, and unverified wins over passed. It leaves the original run status and evidence intact."
@@ -16078,7 +16046,9 @@
      "enum": [
       "preparing",
       "running",
-      "finishing"
+      "finishing",
+      "pausing",
+      "paused"
      ],
      "description": "Current execution phase across device batches. Omitted for terminal runs, runs waiting to start and earlier records."
     },
@@ -17494,7 +17464,8 @@
      "enum": [
       "add",
       "modify",
-      "delete"
+      "delete",
+      "unchanged"
      ]
     },
     "lastCommitId": {
@@ -17520,7 +17491,8 @@
        "change": {
         "enum": [
          "modify",
-         "delete"
+         "delete",
+         "unchanged"
         ]
        }
       }
@@ -17537,7 +17509,8 @@
        "change": {
         "enum": [
          "add",
-         "modify"
+         "modify",
+         "unchanged"
         ]
        }
       }
@@ -17797,6 +17770,806 @@
     "current"
    ],
    "additionalProperties": false
+  },
+  "CaseVisualCheck": {
+   "type": "object",
+   "properties": {
+    "obligationId": {
+     "type": "string"
+    },
+    "reference": {
+     "type": "string"
+    },
+    "platform": {
+     "type": "string"
+    },
+    "platformOnly": {
+     "type": "boolean"
+    },
+    "requireExisting": {
+     "type": "boolean"
+    },
+    "dynamic": {
+     "type": "boolean"
+    },
+    "line": {
+     "type": "integer"
+    },
+    "authorable": {
+     "type": "boolean"
+    },
+    "grounding": {
+     "type": "boolean",
+     "description": "A vision-assisted locator. Requires the vision binding and has no comparison image."
+    },
+    "invalidOn": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Platforms whose selected reference exists but cannot be read as a PNG. Replace explicitly before running."
+    },
+    "images": {
+     "type": "object",
+     "description": "Workspace-relative PNG selected for each applicable platform, after resolving platform overrides and shared images.",
+     "additionalProperties": {
+      "type": "string",
+      "minLength": 1
+     }
+    }
+   },
+   "required": [
+    "obligationId"
+   ],
+   "additionalProperties": false
+  },
+  "RunPreflightSelection": {
+   "type": "object",
+   "properties": {
+    "cases": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "deviceIds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "cells": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunCellRef"
+     }
+    }
+   },
+   "required": [
+    "cases",
+    "deviceIds",
+    "cells"
+   ],
+   "additionalProperties": false
+  },
+  "RunReadiness": {
+   "type": "object",
+   "properties": {
+    "caseId": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    },
+    "deviceId": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string",
+     "enum": [
+      "ready",
+      "blocked",
+      "unknown",
+      "authoring"
+     ]
+    },
+    "reasons": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "caseId",
+    "title",
+    "deviceId",
+    "status",
+    "reasons"
+   ],
+   "additionalProperties": false
+  },
+  "CaseReferenceChanges": {
+   "type": "object",
+   "properties": {
+    "packageId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "added": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "modified": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "missingLocal": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Images present in the source but absent locally. Missing images do not authorize deletion."
+    },
+    "problem": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "packageId",
+    "added",
+    "modified",
+    "missingLocal"
+   ],
+   "additionalProperties": false
+  },
+  "RunInput": {
+   "type": "object",
+   "properties": {
+    "appId": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Logical application for unbound tests. Explicit case application declarations must match."
+    },
+    "cases": {
+     "type": "array",
+     "description": "Workspace-relative case file paths. Append #testName (or the collected testId) to run a single test from that file.",
+     "items": {
+      "type": "string"
+     }
+    },
+    "deviceIds": {
+     "type": "array",
+     "description": "Selected device IDs. By default each case runs once per applicable device.",
+     "items": {
+      "type": "string"
+     }
+    },
+    "requireDevicesIdle": {
+     "type": "boolean",
+     "description": "When true, reject before creating or queueing the run unless every selected device is live, prepared, and idle. Omitted or false keeps normal per-device queueing. Busy, missing, and unprepared devices fail with DEVICE_BUSY, DEVICE_NOT_FOUND, or DEVICE_NOT_PREPARED and structured data identifying the device."
+    },
+    "kind": {
+     "type": "string",
+     "description": "run or qualify; qualify is the model-free double run behind case.qualify.",
+     "enum": [
+      "run",
+      "qualify"
+     ]
+    },
+    "repeat": {
+     "type": "integer",
+     "description": "Repetitions per case per device; qualify uses 2.",
+     "minimum": 1
+    },
+    "order": {
+     "type": "string",
+     "enum": [
+      "sequential",
+      "random"
+     ],
+     "description": "Per-device case execution order; absent means sequential."
+    },
+    "seed": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991,
+     "description": "Random-order seed. Only meaningful when order is random; absent derives one from the run ID.",
+     "x-preserve-presence": true
+    },
+    "project": {
+     "type": "string",
+     "description": "Project selection declared by the case, used to resolve the target app."
+    },
+    "scene": {
+     "type": "string",
+     "description": "Mock scene activated for the run."
+    },
+    "app": {
+     "$ref": "#/$defs/RunApp",
+     "description": "Build selector and optional local installation path for this invocation."
+    },
+    "cells": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunCellRef"
+     },
+     "minItems": 1,
+     "description": "Exact caseId and deviceId pairs. Must cover the selected cases and devices. Omit for the full matrix."
+    },
+    "referenceDeviceId": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Authoring only. Preview or create missing local references on this device. Ordinary runs consume packaged images."
+    },
+    "failureReplay": {
+     "$ref": "#/$defs/FailureReplayConfig",
+     "description": "Experimental per-run override for H.264 failure replay. Omit to inherit the workspace default.",
+     "x-preserve-presence": true
+    }
+   },
+   "required": [
+    "cases",
+    "deviceIds"
+   ],
+   "additionalProperties": false
+  },
+  "RunPreflightChoices": {
+   "type": "object",
+   "properties": {
+    "ready": {
+     "$ref": "#/$defs/RunPreflightSelection"
+    },
+    "authoring": {
+     "$ref": "#/$defs/RunPreflightSelection"
+    }
+   },
+   "required": [
+    "ready",
+    "authoring"
+   ],
+   "additionalProperties": false
+  },
+  "CaseDeviceScope": {
+   "type": "object",
+   "properties": {
+    "platforms": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "runtimeKinds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "additionalProperties": false
+  },
+  "CaseQualification": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "description": "Workspace-relative case file path."
+    },
+    "deviceIds": {
+     "type": "array",
+     "description": "Device IDs to run the qualification on.",
+     "items": {
+      "type": "string"
+     }
+    },
+    "appId": {
+     "type": "string",
+     "minLength": 1,
+     "description": "Logical application for unbound tests. Explicit case application declarations must match."
+    },
+    "app": {
+     "$ref": "#/$defs/RunApp",
+     "description": "Build selector and optional local installation path for this invocation."
+    },
+    "project": {
+     "type": "string",
+     "description": "Project selection declared by the case, used to resolve the target app."
+    },
+    "scene": {
+     "type": "string",
+     "description": "Mock scene activated for the run."
+    },
+    "requireDevicesIdle": {
+     "type": "boolean",
+     "description": "When true, reject before creating or queueing the run unless every selected device is live, prepared, and idle. Omitted or false keeps normal per-device queueing. Busy, missing, and unprepared devices fail with DEVICE_BUSY, DEVICE_NOT_FOUND, or DEVICE_NOT_PREPARED and structured data identifying the device."
+    }
+   },
+   "required": [
+    "path",
+    "deviceIds"
+   ],
+   "additionalProperties": true
+  },
+  "AuthorNetworkOptions": {
+   "type": "object",
+   "properties": {
+    "proxyOptional": {
+     "type": "boolean",
+     "description": "A batch containing only opted-in tests can skip workspace proxy setup. Active capture, scene rules and explicit network requirements take precedence."
+    },
+    "scope": {
+     "type": "string"
+    },
+    "vars": {
+     "type": "object"
+    },
+    "environment": {
+     "$ref": "#/$defs/NetworkEnvironment",
+     "x-preserve-presence": true,
+     "description": "An explicitly supplied object completely replaces the frozen workspace network environment; {} clears it. Omission inherits workspaceSnapshot.networkEnvironment. Null is invalid."
+    },
+    "requiresTls": {
+     "type": "boolean",
+     "description": "Declare that runtime Mock or replay rules will intercept HTTPS. Preflight checks CA trust without installing certificates or adding capture targets."
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  },
+  "CapabilityRequirement": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "enum": [
+      "vision.template",
+      "vision.ocr"
+     ]
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 1
+    },
+    "matchRange": {
+     "type": "boolean"
+    },
+    "platform": {
+     "type": "string",
+     "enum": [
+      "android",
+      "ios",
+      "harmony"
+     ]
+    },
+    "dynamic": {
+     "type": "boolean"
+    },
+    "line": {
+     "type": "integer",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "id",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "CapabilityOffer": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "enum": [
+      "vision.template",
+      "vision.ocr"
+     ]
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 1
+    },
+    "matchRange": {
+     "type": "boolean"
+    },
+    "modelDigest": {
+     "type": "string",
+     "pattern": "^[a-f0-9]{64}$"
+    }
+   },
+   "required": [
+    "id",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "ProviderChoice": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "enum": [
+      "vision.template",
+      "vision.ocr"
+     ]
+    },
+    "pluginId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "parameters": {
+     "type": "object",
+     "additionalProperties": true
+    }
+   },
+   "required": [
+    "id",
+    "pluginId"
+   ],
+   "additionalProperties": false
+  },
+  "ProjectProvider": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "enum": [
+      "vision.template",
+      "vision.ocr"
+     ]
+    },
+    "pluginId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "packageDigest": {
+     "type": "string",
+     "pattern": "^[a-f0-9]{64}$"
+    },
+    "modelDigest": {
+     "type": "string",
+     "pattern": "^[a-f0-9]{64}$"
+    },
+    "parameters": {
+     "type": "object",
+     "additionalProperties": true
+    }
+   },
+   "required": [
+    "id",
+    "pluginId"
+   ],
+   "additionalProperties": false
+  },
+  "ProviderSnapshot": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "enum": [
+      "vision.template",
+      "vision.ocr"
+     ]
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 1
+    },
+    "pluginId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "entry": {
+     "$ref": "#/$defs/CatalogEntryRef"
+    },
+    "action": {
+     "type": "string",
+     "minLength": 1
+    },
+    "modelDigest": {
+     "type": "string",
+     "pattern": "^[a-f0-9]{64}$"
+    },
+    "matchRange": {
+     "type": "boolean"
+    },
+    "parameters": {
+     "type": "object",
+     "additionalProperties": true
+    },
+    "problem": {
+     "type": "string",
+     "minLength": 1
+    }
+   },
+   "required": [
+    "id",
+    "version"
+   ],
+   "additionalProperties": false
+  },
+  "AttemptCapabilityParams": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "enum": [
+      "vision.template",
+      "vision.ocr"
+     ]
+    },
+    "version": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 1
+    },
+    "matchRange": {
+     "type": "boolean"
+    },
+    "input": {
+     "type": "object",
+     "additionalProperties": true
+    }
+   },
+   "required": [
+    "id",
+    "version",
+    "input"
+   ],
+   "additionalProperties": false
+  },
+  "AttemptCapability": {
+   "type": "object",
+   "properties": {
+    "attemptId": {
+     "type": "string",
+     "minLength": 1
+    },
+    "operation": {
+     "const": "capability.call"
+    },
+    "params": {
+     "$ref": "#/$defs/AttemptCapabilityParams"
+    }
+   },
+   "required": [
+    "attemptId",
+    "operation",
+    "params"
+   ],
+   "additionalProperties": false
+  },
+  "PluginIsolation": {
+   "type": "object",
+   "properties": {
+    "host": {
+     "type": "string",
+     "minLength": 1
+    },
+    "selfCheck": {
+     "type": "string",
+     "minLength": 1
+    },
+    "files": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    },
+    "modelArchive": {
+     "$ref": "#/$defs/PluginArtifact",
+     "x-preserve-presence": true,
+     "description": "Optional host-independent ZIP extracted into models/ during staging."
+    },
+    "runtimeArchive": {
+     "$ref": "#/$defs/PluginArtifact",
+     "x-preserve-presence": true,
+     "description": "Optional host runtime ZIP extracted into runtime/ before self-check."
+    }
+   },
+   "required": [
+    "host",
+    "selfCheck"
+   ],
+   "additionalProperties": false
+  },
+  "PluginArtifact": {
+   "type": "object",
+   "properties": {
+    "url": {
+     "type": "string",
+     "minLength": 1
+    },
+    "sha256": {
+     "type": "string",
+     "pattern": "^[a-f0-9]{64}$"
+    }
+   },
+   "required": [
+    "sha256"
+   ],
+   "additionalProperties": false
+  },
+  "VisionMatch": {
+   "type": "object",
+   "properties": {
+    "score": {
+     "type": "number",
+     "minimum": -1,
+     "maximum": 1
+    },
+    "scale": {
+     "type": "number",
+     "exclusiveMinimum": 0
+    },
+    "center": {
+     "type": "object",
+     "properties": {
+      "x": {
+       "type": "number"
+      },
+      "y": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "x",
+      "y"
+     ],
+     "additionalProperties": false
+    },
+    "bounds": {
+     "type": "object",
+     "properties": {
+      "x": {
+       "type": "number"
+      },
+      "y": {
+       "type": "number"
+      },
+      "width": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      },
+      "height": {
+       "type": "number",
+       "exclusiveMinimum": 0
+      }
+     },
+     "required": [
+      "x",
+      "y",
+      "width",
+      "height"
+     ],
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "score",
+    "scale",
+    "center",
+    "bounds"
+   ],
+   "additionalProperties": false
+  },
+  "VisionTemplateResult": {
+   "type": "object",
+   "properties": {
+    "matches": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/VisionMatch"
+     }
+    }
+   },
+   "required": [
+    "matches"
+   ],
+   "additionalProperties": false
+  },
+  "VisionOCRItem": {
+   "type": "object",
+   "properties": {
+    "text": {
+     "type": "string",
+     "minLength": 1
+    },
+    "confidence": {
+     "type": "number",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "bounds": {
+     "type": "array",
+     "items": {
+      "type": "number"
+     },
+     "minItems": 4,
+     "maxItems": 4
+    },
+    "words": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "text": {
+        "type": "string",
+        "minLength": 1
+       },
+       "bounds": {
+        "type": "array",
+        "items": {
+         "type": "number"
+        },
+        "minItems": 4,
+        "maxItems": 4
+       }
+      },
+      "required": [
+       "text",
+       "bounds"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "polygon": {
+     "type": "array",
+     "items": {
+      "type": "array",
+      "items": {
+       "type": "number"
+      }
+     }
+    }
+   },
+   "required": [
+    "text",
+    "confidence",
+    "bounds"
+   ],
+   "additionalProperties": false
+  },
+  "VisionOCRResult": {
+   "type": "object",
+   "properties": {
+    "items": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/VisionOCRItem"
+     }
+    }
+   },
+   "required": [
+    "items"
+   ],
+   "additionalProperties": false
+  },
+  "FailureReplayConfig": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Experimental: rolling H.264 failure replay MP4 retained for failed attempts on H.264-capable devices. JPEG-only devices are skipped.",
+   "properties": {
+    "enabled": {
+     "type": "boolean",
+     "description": "When true, buffer H.264 frames during runs and write replay.mp4 for failed attempts."
+    },
+    "windowSeconds": {
+     "type": "integer",
+     "minimum": 3,
+     "maximum": 60,
+     "default": 12,
+     "description": "Rolling H.264 buffer duration in seconds (default 12)."
+    }
+   }
   }
  },
  "x-methods": {
@@ -18018,7 +18791,8 @@
         "ios",
         "harmony"
        ]
-      }
+      },
+      "minItems": 1
      },
      "version": {
       "type": "string",
@@ -18268,20 +19042,20 @@
       "type": "string",
       "description": "Target device ID."
      },
-     "tree": {
-      "type": "boolean",
-      "description": "Also return the interface tree when true."
+     "projection": {
+      "$ref": "native.schema.json#/$defs/ObservationProjection",
+      "description": "Select tree for selectors, pixels for a screenshot (default), or combined for both."
      }
     },
     "required": [
      "deviceId"
     ],
-    "additionalProperties": true
+    "additionalProperties": false
    },
    "workspace": "required",
    "cli": "device observe",
    "mcp": "vilox_device",
-   "description": "Capture a screenshot and optionally the interface tree. While a run occupies the device this returns the run's latest validated evidence frame instead of contending for the device's single UI read slot, marked source=run-evidence and stale=true; a frame may carry only pixels or only a tree. When the run has not produced any evidence yet it fails with DEVICE_OBSERVATION_EXECUTING. Live reads (source=live, stale=false) are available whenever no run occupies the device.",
+   "description": "Observe the UI tree, pixels or both. A run owns the live read slot. During a run only requested fields available in its latest validated evidence are returned, marked source=run-evidence and stale=true. Missing fields mean unavailable data. Without any evidence the call fails with DEVICE_OBSERVATION_EXECUTING.",
    "mcpPolicy": "device",
    "result": {
     "$ref": "#/$defs/DeviceObservation"
@@ -18655,6 +19429,27 @@
      "collect": {
       "type": "boolean",
       "description": "Collect registered TypeScript tests with their exact platform and runtime constraints."
+     },
+     "path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Exact workspace-relative .vilox.ts file to select before registration and type checking."
+     },
+     "search": {
+      "type": "string",
+      "description": "Case-insensitive text in title, path or test ID. With collect=true also matches a visual obligation or reference key."
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991,
+      "description": "Maximum matching entries to return. Omit to return every match."
+     },
+     "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991,
+      "description": "Skip this many matching entries after sorting all selected workspaces together."
      }
     },
     "required": [],
@@ -18663,7 +19458,7 @@
    "workspace": "optional",
    "cli": "case list",
    "mcp": "vilox_case",
-   "description": "List cases for one application or across all accessible applications.",
+   "description": "Find case files or collect registered tests. Narrow by path or application, then search and page by offset and limit.",
    "mcpPolicy": "view",
    "result": {
     "type": "array",
@@ -18855,30 +19650,12 @@
    "mutates": true,
    "human": false,
    "params": {
-    "type": "object",
-    "properties": {
-     "path": {
-      "type": "string",
-      "description": "Workspace-relative case file path."
-     },
-     "deviceIds": {
-      "type": "array",
-      "description": "Device IDs to run the qualification on.",
-      "items": {
-       "type": "string"
-      }
-     }
-    },
-    "required": [
-     "path",
-     "deviceIds"
-    ],
-    "additionalProperties": true
+    "$ref": "#/$defs/CaseQualification"
    },
    "workspace": "required",
    "cli": "case qualify",
    "mcp": "vilox_case",
-   "description": "Run a case twice without a model to verify it.",
+   "description": "Run an entire deterministic case file twice without a model for the selected application.",
    "mcpPolicy": "run",
    "result": {
     "type": "object",
@@ -18949,6 +19726,53 @@
        "preparing",
        "recording"
       ]
+     }
+    },
+    "required": [
+     "recordingId",
+     "state"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "case.record.get": {
+   "scope": "view",
+   "mutates": false,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "recordingId": {
+      "type": "string",
+      "description": "Recording ID returned by case.record.start."
+     }
+    },
+    "required": [
+     "recordingId"
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "required",
+   "cli": "case record get",
+   "mcp": "vilox_case",
+   "description": "Read the current recording state and prefix failure, without stopping the recorder.",
+   "mcpPolicy": "view",
+   "result": {
+    "type": "object",
+    "properties": {
+     "recordingId": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "preparing",
+       "recording",
+       "failed"
+      ]
+     },
+     "error": {
+      "type": "string"
      }
     },
     "required": [
@@ -19031,89 +19855,12 @@
    "mutates": false,
    "human": false,
    "params": {
-    "type": "object",
-    "properties": {
-     "appId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Logical application for unbound tests. Explicit case application declarations must match."
-     },
-     "cases": {
-      "type": "array",
-      "description": "Workspace-relative case file paths. Append #testName (or the collected testId) to run a single test from that file.",
-      "items": {
-       "type": "string"
-      }
-     },
-     "deviceIds": {
-      "type": "array",
-      "description": "Selected device IDs. By default each case runs once per applicable device.",
-      "items": {
-       "type": "string"
-      }
-     },
-     "repeat": {
-      "type": "integer",
-      "description": "Repetitions per applicable test and device.",
-      "minimum": 1
-     },
-     "project": {
-      "type": "string",
-      "description": "Project selection declared by the case, used to resolve the target app."
-     },
-     "scene": {
-      "type": "string",
-      "description": "Mock scene activated for the run."
-     },
-     "app": {
-      "type": "object",
-      "description": "App under test {platform, source, build, commit, path} for source commit resolution and installation.",
-      "properties": {
-       "platform": {
-        "type": "string"
-       },
-       "source": {
-        "type": "string"
-       },
-       "build": {
-        "type": "string"
-       },
-       "commit": {
-        "type": "string"
-       },
-       "path": {
-        "type": "string"
-       }
-      }
-     },
-     "cells": {
-      "type": "array",
-      "items": {
-       "$ref": "#/$defs/RunCellRef"
-      },
-      "minItems": 1,
-      "description": "Exact caseId and deviceId pairs. Must cover the selected cases and devices. Omit for the full matrix."
-     },
-     "referenceDeviceId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Authoring only: create missing local case reference images from this selected device after an independent semantic check. Never replace a file."
-     },
-     "failureReplay": {
-      "$ref": "#/$defs/FailureReplayConfig",
-      "description": "Experimental per-run override for H.264 failure replay. Omit to inherit the workspace default."
-     }
-    },
-    "required": [
-     "cases",
-     "deviceIds"
-    ],
-    "additionalProperties": false
+    "$ref": "#/$defs/RunInput"
    },
    "workspace": "required",
    "cli": "run preflight",
    "mcp": "vilox_run",
-   "description": "Check the selected tests, live devices, dependencies and host disk space without preparing devices or starting a run. Checks reflect the current state and do not reserve devices.",
+   "description": "Preview the same run input as run.start without starting a run. Choose ready or authoring as appropriate. With explicit consent, use the corresponding complete selection inside includingUnconfirmedCa instead.",
    "mcpPolicy": "view",
    "result": {
     "$ref": "#/$defs/RunPreflight"
@@ -19124,105 +19871,7 @@
    "mutates": true,
    "human": false,
    "params": {
-    "type": "object",
-    "properties": {
-     "appId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Logical application for unbound tests. Explicit case application declarations must match."
-     },
-     "cases": {
-      "type": "array",
-      "description": "Workspace-relative case file paths. Append #testName (or the collected testId) to run a single test from that file.",
-      "items": {
-       "type": "string"
-      }
-     },
-     "deviceIds": {
-      "type": "array",
-      "description": "Selected device IDs. By default each case runs once per applicable device.",
-      "items": {
-       "type": "string"
-      }
-     },
-     "requireDevicesIdle": {
-      "type": "boolean",
-      "description": "When true, reject before creating or queueing the run unless every selected device is live, prepared, and idle. Omitted or false keeps normal per-device queueing. Busy, missing, and unprepared devices fail with DEVICE_BUSY, DEVICE_NOT_FOUND, or DEVICE_NOT_PREPARED and structured data identifying the device."
-     },
-     "kind": {
-      "type": "string",
-      "description": "run or qualify; qualify is the model-free double run behind case.qualify."
-     },
-     "repeat": {
-      "type": "integer",
-      "description": "Repetitions per case per device; qualify uses 2."
-     },
-     "order": {
-      "type": "string",
-      "enum": [
-       "sequential",
-       "random"
-      ],
-      "description": "Per-device case execution order; absent means sequential."
-     },
-     "seed": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 9007199254740991,
-      "description": "Random-order seed. Only meaningful when order is random; absent derives one from the run ID."
-     },
-     "project": {
-      "type": "string",
-      "description": "Project selection declared by the case, used to resolve the target app."
-     },
-     "scene": {
-      "type": "string",
-      "description": "Mock scene activated for the run."
-     },
-     "app": {
-      "type": "object",
-      "description": "App under test {platform, source, build, commit, path} for source commit resolution and installation.",
-      "properties": {
-       "platform": {
-        "type": "string"
-       },
-       "source": {
-        "type": "string"
-       },
-       "build": {
-        "type": "string"
-       },
-       "commit": {
-        "type": "string"
-       },
-       "path": {
-        "type": "string"
-       }
-      }
-     },
-     "cells": {
-      "type": "array",
-      "items": {
-       "$ref": "#/$defs/RunCellRef"
-      },
-      "minItems": 1,
-      "description": "Exact caseId and deviceId pairs. Must cover the selected cases and devices. Omit for the full matrix."
-     },
-     "referenceDeviceId": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Authoring only: create missing local case reference images from this selected device after an independent semantic check. Never replace a file."
-     },
-     "failureReplay": {
-      "$ref": "#/$defs/FailureReplayConfig",
-      "description": "Experimental per-run override for H.264 failure replay. Omit to inherit the workspace default."
-     }
-    },
-    "required": [
-     "cases",
-     "deviceIds"
-    ],
-    "additionalProperties": true
+    "$ref": "#/$defs/RunInput"
    },
    "workspace": "required",
    "cli": "run start",
@@ -19342,27 +19991,19 @@
        "current"
       ],
       "default": "reproduce",
-      "description": "Execution input selection. reproduce reruns the exact input archived with the original run: frozen worker snapshot, case sources, data files, baselines, mocks and the run-bound resource revisions. current ignores archived execution inputs, collects the current workspace source again and resolves bindings from the current workspace; only the case/device selection, repeat count and ordering choice carry over. Omit for reproduce."
+      "description": "reproduce (default) uses frozen sources, rules, data and resource locks. current resolves current workspace sources, plugins, artifacts and resources for the same logical applications. Local runs retain their project, explicit scene and build or commit selection. Imported runs use local defaults. Both modes keep repeat count, order and seed."
      },
      "cells": {
       "type": "array",
-      "description": "Test-level cells to rerun as object entries {caseId, deviceId}, where caseId is the run case path#testId shown in result.json; omitted reruns all failed, unstable, unverified, interrupted and blocked cells.",
+      "description": "Explicit caseId (path#testId) and deviceId pairs. With neither cells nor remainingOnly, rerun failure, unstable, unverified, interrupted and blocked results.",
       "items": {
-       "type": "object",
-       "properties": {
-        "caseId": {
-         "type": "string"
-        },
-        "deviceId": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "caseId",
-        "deviceId"
-       ],
-       "additionalProperties": true
-      }
+       "$ref": "#/$defs/RunCellRef"
+      },
+      "minItems": 1
+     },
+     "remainingOnly": {
+      "type": "boolean",
+      "description": "Recheck the original run and related archives and reproduce only slots still never dispatched. Requires the original devices and frozen inputs. Omit cells, deviceMap and mode. An empty set returns RUN_REMAINING_EMPTY."
      }
     },
     "required": [
@@ -19373,7 +20014,7 @@
    "workspace": "optional",
    "cli": "run rerun",
    "mcp": "vilox_run",
-   "description": "Reproduce selected cells or all failed, unstable, unverified, interrupted and blocked cells.",
+   "description": "Rerun selected or failed cells. Set remainingOnly to continue never-dispatched cells using the original inputs and devices.",
    "mcpPolicy": "run",
    "result": {
     "type": "object",
@@ -19411,7 +20052,7 @@
      "compareRunId": {
       "type": "string",
       "minLength": 1,
-      "description": "Optional earlier run from the same workspace. By default inspect up to 20 recent runs for a comparable passing attempt."
+      "description": "Optional earlier run from the same workspace. The automatic search considers up to 20 earlier completed runs that planned this exact application, test and device. Passing attempts still require matching build, environment and frozen inputs."
      }
     },
     "required": [
@@ -22290,7 +22931,7 @@
    "workspace": "optional",
    "cli": "engine events",
    "mcp": "",
-   "description": "Subscribe to Engine events over SSE. This is a CLI/SSE streaming operation, not a unary RPC method.",
+   "description": "Follow Engine events over SSE. Retains the latest 16384 events with batch trimming. A reconnect outside that window receives engine.events.gap before retained events. Reload the relevant snapshot on a gap.",
    "mcpPolicy": "",
    "result": {
     "type": "array",
@@ -22491,7 +23132,7 @@
    "workspace": "required",
    "cli": "run manage",
    "mcp": "vilox_run",
-   "description": "Inspect run storage, pin runs against cleanup, unpin or remove finished runs.",
+   "description": "Inspect, pin, unpin or delete completed run archives. Pinning protects the whole rerun history. For deletion select every related run ID, including the original and all continuations.",
    "mcpPolicy": "run",
    "result": {
     "type": "object",
@@ -22879,7 +23520,7 @@
      "expectedVersion": {
       "type": "string",
       "pattern": "^([a-f0-9]{64})?$",
-      "description": "Version recorded on the visual step. Empty only creates a missing reference."
+      "description": "Version recorded on the visual step. An empty version creates a missing reference only in a local, author-owned case package."
      }
     },
     "required": [
@@ -22931,6 +23572,199 @@
     "type": "array",
     "items": {
      "$ref": "#/$defs/RunReviewResult"
+    }
+   }
+  },
+  "run.pause": {
+   "scope": "run",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "runId": {
+      "type": "string",
+      "description": "Run ID."
+     }
+    },
+    "required": [
+     "runId"
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "optional",
+   "cli": "run pause",
+   "mcp": "vilox_run",
+   "description": "Stop dispatch at the next case boundary on each device. Running attempts finish and release their devices.",
+   "mcpPolicy": "run",
+   "result": {
+    "type": "null"
+   }
+  },
+  "run.resume": {
+   "scope": "run",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "runId": {
+      "type": "string",
+      "description": "Run ID."
+     }
+    },
+    "required": [
+     "runId"
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "optional",
+   "cli": "run resume",
+   "mcp": "vilox_run",
+   "description": "Continue a paused run from its remaining cells with the frozen inputs and original devices.",
+   "mcpPolicy": "run",
+   "result": {
+    "type": "null"
+   }
+  },
+  "catalog.publishStatus": {
+   "scope": "view",
+   "mutates": false,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "sourceId": {
+      "type": "string",
+      "minLength": 1
+     },
+     "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$|^[0-9a-f]{64}$"
+     },
+     "mergeRequest": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*$"
+     }
+    },
+    "required": [
+     "sourceId"
+    ],
+    "oneOf": [
+     {
+      "required": [
+       "commit"
+      ]
+     },
+     {
+      "required": [
+       "mergeRequest"
+      ]
+     }
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "required",
+   "cli": "catalog publish-status",
+   "mcp": "vilox_catalog",
+   "description": "Read a GitLab publish receipt against a configured workspace source. Supply exactly one commit SHA or merge request IID. This never submits or retries a publication.",
+   "mcpPolicy": "view",
+   "result": {
+    "$ref": "#/$defs/PublishResult"
+   }
+  },
+  "catalog.referenceChanges": {
+   "scope": "view",
+   "mutates": false,
+   "human": false,
+   "workspace": "required",
+   "cli": "catalog reference-changes",
+   "mcp": "vilox_catalog",
+   "mcpPolicy": "view",
+   "description": "Compare local case reference PNGs against one refreshed catalog source. Return differing packages and unreadable entries. The operation only reads content.",
+   "params": {
+    "type": "object",
+    "properties": {
+     "sourceId": {
+      "type": "string",
+      "minLength": 1
+     },
+     "entryId": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
+    "required": [
+     "sourceId"
+    ],
+    "additionalProperties": false
+   },
+   "result": {
+    "type": "array",
+    "items": {
+     "$ref": "#/$defs/CaseReferenceChanges"
+    }
+   }
+  },
+  "plugin.providers": {
+   "scope": "view",
+   "mutates": false,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": true
+   },
+   "workspace": "required",
+   "cli": "plugin providers",
+   "mcp": "vilox_plugin",
+   "description": "List explicit workspace capability selections.",
+   "mcpPolicy": "view",
+   "result": {
+    "type": "array",
+    "items": {
+     "$ref": "#/$defs/ProviderChoice"
+    }
+   }
+  },
+  "plugin.select": {
+   "scope": "view",
+   "mutates": true,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "enum": [
+       "vision.template",
+       "vision.ocr"
+      ]
+     },
+     "pluginId": {
+      "type": "string",
+      "minLength": 1
+     },
+     "parameters": {
+      "type": "object",
+      "additionalProperties": true
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "additionalProperties": true
+   },
+   "workspace": "required",
+   "cli": "plugin select",
+   "mcp": "vilox_plugin",
+   "description": "Select a workspace capability provider. Omit pluginId to clear the selection.",
+   "mcpPolicy": "view",
+   "result": {
+    "type": "array",
+    "items": {
+     "$ref": "#/$defs/ProviderChoice"
     }
    }
   }

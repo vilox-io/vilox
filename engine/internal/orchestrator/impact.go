@@ -6,11 +6,14 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
@@ -34,16 +37,19 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 	if !rundir.Terminal(record.Status) {
 		return out, errors.New("RUN_NOT_FINISHED")
 	}
-	if record.SourceRunID != "" {
+	imported, err := run.ImportedOrigin()
+	if err != nil {
+		return out, err
+	}
+	if imported {
 		return out, errors.New("RUN_IMPACT_REQUIRES_LOCAL_RUN")
 	}
 	before, err := archivedRegistration(run)
 	if err != nil {
 		return out, err
 	}
-	out.Project = before.project
-	out.App = contracts.RunApp(record.App)
-	out.Scene, _ = record.Scene["name"].(string)
+	input := currentRunInput(record, before)
+	out.Project, out.App, out.Scene = input.Project, input.App, input.Scene
 	paths := []string{}
 	entries := map[string]bool{}
 	root, err := os.OpenRoot(w.Root)
@@ -86,7 +92,7 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 			}
 		}
 	}
-	inputs, err := inspectRunInputs(ctx, w.Root, run)
+	inputs, images, err := compareRunInputs(ctx, w.Root, run)
 	if err != nil {
 		return out, err
 	}
@@ -111,12 +117,15 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 	if err != nil {
 		return out, err
 	}
+	after.images = images
 	return planImpact(out, run, current, before, after, inputs), nil
 }
 
 // Worker applies project defaults before emitting the manifest. Compare
 // effective options per test so a local override can stay unchanged.
 type registrationIndex struct {
+	images    map[string]bool
+	assets    map[string]bool
 	project   string
 	config    map[string]any
 	workspace WorkspaceSnapshot
@@ -126,7 +135,15 @@ type registrationIndex struct {
 }
 
 func indexRegistration(def workersup.Definition) (*registrationIndex, error) {
-	index := &registrationIndex{tests: make(map[string]workersup.ManifestTest, len(def.Manifest))}
+	index := &registrationIndex{tests: make(map[string]workersup.ManifestTest, len(def.Manifest)), assets: map[string]bool{}}
+	for _, name := range def.InputRefs {
+		index.assets[path.Clean(name)] = true
+	}
+	for _, input := range def.ReplayInputs {
+		for _, name := range input.Paths {
+			index.assets[path.Clean(name)] = true
+		}
+	}
 	if len(def.Manifest) == 0 {
 		return index, nil
 	}
@@ -246,7 +263,11 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 				if comparable && !before.sameOptions(after, item.CaseID, out.AppID, target) {
 					choice.Reasons = append(choice.Reasons, "options")
 				}
-				markImpact(&choice, row, exists, inputs[item.Path], comparable)
+				input := inputs[item.Path]
+				if deviceKnown {
+					input = after.forTest(input, item, device.Platform)
+				}
+				markImpact(&choice, row, exists, input, comparable)
 			}
 			out.Items = append(out.Items, choice)
 			if choice.Selected {
@@ -255,11 +276,13 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 					out.Cases = append(out.Cases, item.CaseID)
 					chosenCase = true
 				}
-				if !chosenDevices[id] {
-					out.DeviceIDs = append(out.DeviceIDs, id)
-					chosenDevices[id] = true
-				}
+				chosenDevices[id] = true
 			}
+		}
+	}
+	for _, id := range record.Devices {
+		if chosenDevices[id] {
+			out.DeviceIDs = append(out.DeviceIDs, id)
 		}
 	}
 	for _, row := range matrix {
@@ -268,6 +291,60 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 		}
 	}
 	return out
+}
+
+// The archive carries all images in a package. A static check reads just
+// its platform override or the shared file. Direct asset reads and dynamic
+// checks keep the conservative file-level comparison.
+func (index *registrationIndex) forTest(input contracts.InputComparison, item rundir.Case, platform string) contracts.InputComparison {
+	if len(input.ChangedPaths)+len(input.UnknownPaths) == 0 {
+		return input
+	}
+	dir := casepkg.ReferenceDirectory(item.Path)
+	if dir == "" || index.images == nil {
+		return input
+	}
+	used := map[string]bool{}
+	for _, check := range index.tests[item.CaseID].VisualChecks {
+		if check.Platform != "" && check.Platform != platform {
+			continue
+		}
+		if check.Dynamic {
+			return input
+		}
+		if check.Reference == "" {
+			continue
+		}
+		specific, err := casepkg.ReferencePath(item.Path, check.Reference, platform)
+		if err != nil {
+			return input
+		}
+		used[specific] = true
+		if !check.PlatformOnly && !index.images[specific] {
+			shared, _ := casepkg.ReferencePath(item.Path, check.Reference, "")
+			used[shared] = true
+		}
+	}
+	filter := func(paths []string) []string {
+		kept := make([]string, 0, len(paths))
+		for _, name := range paths {
+			if path.Dir(name) != dir || !strings.HasSuffix(name, ".png") || used[name] || index.assets[name] {
+				kept = append(kept, name)
+			}
+		}
+		return kept
+	}
+	input.ChangedPaths = filter(input.ChangedPaths)
+	input.UnknownPaths = filter(input.UnknownPaths)
+	switch {
+	case slices.ContainsFunc(input.ChangedPaths, func(name string) bool { return name != item.Path }):
+		input.Dependencies = "changed"
+	case slices.ContainsFunc(input.UnknownPaths, func(name string) bool { return name != item.Path }):
+		input.Dependencies = "unknown"
+	default:
+		input.Dependencies = "unchanged"
+	}
+	return input
 }
 
 func markImpact(choice *contracts.ImpactItem, row rundir.CellResult, exists bool, inputs contracts.InputComparison, baselineKnown bool) {

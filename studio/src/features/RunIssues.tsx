@@ -3,6 +3,7 @@ import { deviceApplications } from "./run-applications";
 import { ChevronRight, FileCode, ListChecks } from "lucide-react";
 import type {
   DiagnosisGroup,
+  FailureTriageEvidence,
   FailureTriage,
   InputComparison,
   RunCell,
@@ -10,7 +11,9 @@ import type {
   RunDiagnosis,
 } from "../generated/protocol";
 import { call } from "../bridge";
+import { fileName } from "../report-download";
 import { caseFileName, deviceName, formatDuration, needsRerun, runErrorCode } from "../run-submission";
+import { Button } from "../ui";
 import { runStatus } from "../studio-state";
 import "./RunIssues.css";
 
@@ -27,6 +30,7 @@ const groupGapLabel: Record<string, string> = {
   NETWORK_DECISIONS_UNAVAILABLE: "缺少逐条请求的匹配记录",
   OBSERVATION_LINK_UNPROVEN: "断言与观察的关联未证实",
   AUTHOR_FILTER_UNKNOWN: "用例声明的匹配条件未知",
+  DEVICE_LOG_UNAVAILABLE: "缺少设备日志",
 };
 
 const inputStateLabel = {
@@ -101,14 +105,33 @@ function deviceArchiveLine(device: RunDeviceSnapshot, cells: RunCell[]) {
     + ` · 应用 ${applications.join("、") || "未知"}`;
 }
 
-function DiagnosisGroupRow({ group, inputs, devices, onSelect }: {
+function evidenceEntries(evidence: FailureTriageEvidence | undefined) {
+  if (!evidence) return [] as Array<{ label: string; path: string }>;
+  return [
+    { label: "截图", path: evidence.screenshot },
+    { label: "界面树", path: evidence.tree },
+    { label: "设备日志", path: evidence.deviceLog },
+    { label: "日志状态", path: evidence.deviceLogStatus },
+    { label: "流量", path: evidence.flows },
+    { label: "用例异常", path: evidence.authorFailures },
+  ].filter((entry): entry is { label: string; path: string } => Boolean(entry.path));
+}
+
+interface GroupActions {
+  disabledReason?: string;
+  request: (mode: "current" | "reproduce", members: RunCell[]) => void;
+}
+
+function DiagnosisGroupRow({ group, inputs, devices, rerun, onSelect }: {
   group: DiagnosisGroup;
   inputs: RunDiagnosis["inputs"];
   devices: readonly RunDeviceSnapshot[];
+  rerun: GroupActions;
   onSelect: (cell: RunCell) => void;
 }) {
   const lead = group.members[0];
   const comparison = group.comparison;
+  const evidence = evidenceEntries(group.evidence);
   return (
     <div className="s4-issue">
       <div className="s4-issue-body">
@@ -116,19 +139,32 @@ function DiagnosisGroupRow({ group, inputs, devices, onSelect }: {
         <small>
           {(category as Record<string, string>)[group.category] ?? group.category}
           {group.code && ` · ${group.code}`}
-          {group.step > 0 && ` · 步骤 ${group.step}`}
+          {group.step > 0 && ` · 失败步骤 ${group.step}`}
           {group.action && ` · ${group.action}`}
           {group.assertionKind && ` · ${group.assertionKind}`}
           {group.authorFailure && ` · ${authorStage[group.authorFailure.stage]}阶段`}
+          {group.authorFailure?.messageCode && ` · ${group.authorFailure.messageCode}`}
+          {group.authorFailure?.causeCode && ` · 原因码 ${group.authorFailure.causeCode}`}
         </small>
         {groupInputs(group, inputs)}
         {group.gaps.length > 0 && (
           <small>{group.gaps.map(gap => groupGapLabel[gap] ?? `缺少 ${gap}`).join(" · ")}</small>
         )}
+        {evidence.length > 0 && (
+          <small className="s4-issue-meta">
+            证据
+            {evidence.map((entry, index) => (
+              <span key={entry.label} title={entry.path}>
+                {index === 0 ? " " : ""}{entry.label} {fileName(entry.path)}
+              </span>
+            ))}
+            {" · 点成员格查看原步骤"}
+          </small>
+        )}
         {comparison && (
           <small className="s4-fact-history">
             {comparisonStatusLabel[comparison.status]}
-            {comparison.step !== undefined && ` · 步骤 ${comparison.step}`}
+            {comparison.step !== undefined && ` · 首个差异步骤 ${comparison.step}`}
             {comparison.field && ` · ${comparison.field}`}
             {comparison.before !== undefined && comparison.after !== undefined
               && ` · ${comparison.before} → ${comparison.after}`}
@@ -138,6 +174,17 @@ function DiagnosisGroupRow({ group, inputs, devices, onSelect }: {
           </small>
         )}
         {group.nextCheck && <small>{group.nextCheck}</small>}
+        {lead && (
+          <div className="s4-issue-recheck">
+            <Button size="sm" disabledReason={rerun.disabledReason} onClick={() => rerun.request("current", group.members)}>
+              用当前工作区复验本组 {group.members.length} 格
+            </Button>
+            <Button size="sm" variant="ghost" disabledReason={rerun.disabledReason}
+              onClick={() => rerun.request("reproduce", group.members)}>
+              按原输入复现
+            </Button>
+          </div>
+        )}
       </div>
       <div className="s4-issue-devices">
         {group.members.map((cell, index) => (
@@ -151,7 +198,8 @@ function DiagnosisGroupRow({ group, inputs, devices, onSelect }: {
   );
 }
 
-export function RunIssues({ workspace, runId, active, cells, devices, onSelect }: {
+export function RunIssues({ workspace, runId, active, cells, devices, rerun, onSelect }: {
+  rerun: GroupActions;
   workspace: string;
   runId: string;
   active: boolean;
@@ -228,6 +276,7 @@ export function RunIssues({ workspace, runId, active, cells, devices, onSelect }
               group={group}
               inputs={diagnosis?.inputs ?? {}}
               devices={diagnosis?.devices ?? devices}
+              rerun={rerun}
               onSelect={cell => onSelect(cellFor(cell))}
             />
           ))
@@ -253,6 +302,17 @@ const aggregationReason = {
 const authorStage = {
   beforeEach: "前置", body: "正文", afterEach: "收尾", fixture: "fixture", operation: "操作",
 };
+
+// Gaps already explained by a dedicated line or by the network counts block.
+// Anything else still surfaces verbatim in the trailing gap line.
+const factGapShown = new Set([
+  "NETWORK_DECISIONS_UNAVAILABLE",
+  "AUTHOR_FAILURE_UNREADABLE",
+  "FAILED_STEP_UNAVAILABLE",
+  "CAPTURE_INCOMPLETE",
+  "INPUT_EFFECT_UNAVAILABLE",
+  "OBSERVATION_LINK_UNPROVEN",
+]);
 
 function precedingInputEffect(effect?: "applied" | "not_applied" | "unknown") {
   if (effect === "applied") return "输入已发出";
@@ -285,6 +345,7 @@ export function FailureSummary({ workspace, runId, cell, onStep, onFlow, onSourc
   if (error) return <div role="alert" className="s4-inline-error">{error}</div>;
   const facts = triage?.facts;
   if (!facts) return null;
+  const evidence = evidenceEntries(triage?.evidence);
   const observations = facts.observations;
   const source = facts.source && cell.casePath;
   const comparison = triage.comparison;
@@ -294,6 +355,7 @@ export function FailureSummary({ workspace, runId, cell, onStep, onFlow, onSourc
   const differenceStep = comparison?.step;
   const author = facts.authorFailure;
   const input = facts.precedingInput;
+  const restGaps = facts.gaps.filter(gap => !factGapShown.has(gap));
   return (
     <section className="s4-failure-facts" aria-label="失败证据">
       <div className="s4-fact-heading">
@@ -301,11 +363,22 @@ export function FailureSummary({ workspace, runId, cell, onStep, onFlow, onSourc
         {step && <button type="button" onClick={() => onStep(step)}>步骤 {step} · {facts.action}</button>}
         {source && <button type="button" onClick={() => onSource(source)}><FileCode size={13} />运行时源码</button>}
       </div>
+      {evidence.length > 0 && (
+        <div>
+          <small>
+            证据
+            {evidence.map(entry => (
+              <span key={entry.label} title={entry.path}> {entry.label} {fileName(entry.path)}</span>
+            ))}
+          </small>
+        </div>
+      )}
       {author && <div>
         用例异常 · {authorStage[author.stage] ?? author.stage}阶段
         {author.stage !== "body" && author.stage !== "fixture" && ` · 第 ${author.index + 1} 项`}
         {" · "}<code>{author.code}</code>
         {author.messageCode && <>{" · "}<code>{author.messageCode}</code></>}
+        {author.causeCode && <>{" · 原因码 "}<code>{author.causeCode}</code></>}
         {author.diagnosticsTruncated && <small>异常信息过长，已截断。</small>}
       </div>}
       {input && <div>
@@ -343,6 +416,9 @@ export function FailureSummary({ workspace, runId, cell, onStep, onFlow, onSourc
       {!observations?.aggregationGap && facts.gaps.includes("NETWORK_DECISIONS_UNAVAILABLE") && <div>归档缺少逐条请求的匹配记录。</div>}
       {facts.gaps.includes("AUTHOR_FAILURE_UNREADABLE") && <div>用例异常记录无法读取。</div>}
       {facts.gaps.includes("FAILED_STEP_UNAVAILABLE") && <div>归档未定位到失败步骤。</div>}
+      {restGaps.length > 0 && (
+        <div><small>{restGaps.map(gap => groupGapLabel[gap] ?? gap).join(" · ")}</small></div>
+      )}
       {comparison && <div className="s4-fact-history">
         {differenceStep && <button type="button" onClick={() => onStep(differenceStep)}>首个差异</button>}
         {comparison.reason}

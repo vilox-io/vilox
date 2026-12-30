@@ -287,7 +287,7 @@ func (r *Run) TimingSnapshot(stats []contracts.DeviceRunStats) []contracts.Devic
 		if row := rows[id]; row != nil {
 			row.BatchStartedAt = batch.started.UTC().Format(time.RFC3339Nano)
 			row.BatchPhase = batch.phase
-			row.BatchDurationMs = time.Since(batch.started).Round(time.Millisecond).Milliseconds()
+			row.BatchDurationMs += time.Since(batch.started).Round(time.Millisecond).Milliseconds()
 		}
 	}
 	return stages

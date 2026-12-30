@@ -13,12 +13,16 @@ func (o *Orchestrator) checkNetwork(ctx context.Context, c *cellRun, params map[
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
+	start, err := c.flowStart()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	id, rule := getString(params, "obligationId"), getString(params, "rule")
 	assertion := rundirAssertion(id, "network", rule, "")
 	timeout := durationParam(params, 10*time.Second)
 	deadline := time.Now().Add(timeout)
 	for {
-		for _, flow := range o.Net.FlowsSince(c.device.DeviceID, c.flowStart()) {
+		for _, flow := range o.Net.FlowsSince(c.device.DeviceID, start) {
 			if !flow.Mock || rule != "" && flow.RuleID != rule {
 				continue
 			}

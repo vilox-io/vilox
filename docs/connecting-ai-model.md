@@ -2,7 +2,7 @@
 
 [English](connecting-ai-model.en.md)
 
-AI 模型连接用于在 Studio 把一次探索整理成可重复运行的用例。模型设置按工作区保存。本文介绍 0.6.8 的配置流程。
+AI 模型连接用于在 Studio 把一次探索整理成可重复运行的用例。模型设置按工作区保存。本文介绍 0.6.9 的配置流程。
 
 ## 前提
 
@@ -50,8 +50,8 @@ vilox --workspace WORKSPACE_ID model probe --connection-id CONNECTION_ID
 每种能力的结果为 `verified`、`unverified` 或 `unavailable`：
 
 - `verified`：该项能力的合成请求通过。
-- `unverified`：服务有响应，但没有满足结构化 JSON、图像输入、视觉读取或区域定位要求。
-- `unavailable`：连接未配置，或无法访问供应方。
+- `unverified`：请求失败、超时，或服务有响应但没有满足结构化 JSON、图像输入、视觉读取或区域定位要求。
+- `unavailable`：连接的协议不支持该角色。
 
 验证会记录 `model.call` 用量供查看。验证通过只说明当前工作区的连接与模型能力可用，不会执行设备动作。
 

@@ -15,7 +15,7 @@ import (
 
 // SaveReference commits the PNG and its package entry under the same lock and
 // rollback rules as an installation. Creation never replaces an existing image.
-func SaveReference(ctx context.Context, workspace, casePath, key, platform, expectedVersion string, pixels []byte, authoring bool) (string, string, error) {
+func SaveReference(ctx context.Context, workspace, casePath, key, platform, expectedVersion string, pixels []byte) (string, string, error) {
 	target, err := ReferencePath(casePath, key, platform)
 	if err != nil {
 		return "", "", err
@@ -30,7 +30,7 @@ func SaveReference(ctx context.Context, workspace, casePath, key, platform, expe
 	if err := ctx.Err(); err != nil {
 		return "", "", err
 	}
-	if authoring {
+	if expectedVersion == "" {
 		if installed, err := IsInstalled(workspace, packageID); err != nil {
 			return "", "", err
 		} else if installed {

@@ -174,7 +174,8 @@ func (r *ReplayRecorder) onFrame(header screenHeader, annexB []byte, now time.Ti
 			return
 		}
 		current := r.gops[len(r.gops)-1]
-		if current.width != r.width || current.height != r.height {
+		if current.width != r.width || current.height != r.height ||
+			!bytes.Equal(current.sps, r.sps) || !bytes.Equal(current.pps, r.pps) {
 			return
 		}
 		current.samples = append(current.samples, sample)
@@ -188,7 +189,8 @@ func (r *ReplayRecorder) evictLocked(now time.Time) {
 	cutoff := now.Add(-r.window)
 	// A stream without fresh keyframes must also respect the byte budget.
 	for len(r.gops) > 0 {
-		if r.totalSize <= replayMaxBufferBytes && (len(r.gops) == 1 || r.gops[1].samples[0].capturedAt.After(cutoff)) {
+		if r.totalSize <= replayMaxBufferBytes && !r.gops[0].samples[0].capturedAt.Before(cutoff.Add(-r.window)) &&
+			(len(r.gops) == 1 || r.gops[1].samples[0].capturedAt.After(cutoff)) {
 			break
 		}
 		r.totalSize -= r.gops[0].bytes

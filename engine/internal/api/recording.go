@@ -15,14 +15,11 @@ func (s *Server) checkRecordingAttribution(ctx context.Context, workspaceID, fil
 	if file == "" {
 		return nil
 	}
-	cases, err := s.Orchestrator.DiscoverCases(ctx, workspaceID, "", true)
+	cases, err := s.Orchestrator.FindCases(ctx, []string{workspaceID}, orchestrator.CaseQuery{Path: file, Collect: true})
 	if err != nil {
 		return err
 	}
 	for _, item := range cases {
-		if item.Path != file {
-			continue
-		}
 		if item.AppID == appID {
 			return nil
 		}

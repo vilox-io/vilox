@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.9
+
+- Inspect case and device pairs before running. Select ready cells and explicitly include cells whose only uncertainty is device CA trust. Keep image authoring in the case delivery workflow.
+- Pause dispatch at a cell boundary, resume with the same frozen inputs, and continue only cells still untouched after cancellation, interruption and related reruns.
+- Compare failures against up to 20 previous runs of the same application, test and device. Remap devices for a single failure group. Local checks with current inputs reuse the original project, explicit scene and build selector. Preflight identifies missing build information for resources that follow the app build.
+- Use the bundled Vilox Skill from the installed runtime and MCP resources. Request a UI tree with `device observe --projection tree`, pixels with `pixels`, or both with `combined`. Qualification and reruns preserve the chosen logical application.
+- Start live views at the workspace snapshot, bound event retention and signal gaps to subscribers. View prefix state with `case record get`. Send original review frames up to 4 MiB each.
+- Navigate from an example, saved AI draft or failed run to the editor. Check a draft and debug ready cells before qualification.
+- Preview platform-specific and shared references, compare local packages with a catalog source and look up publication receipts. Track reference changes in impact analysis. Keep related reruns together during retention and manual deletion so continuation evidence stays available.
+
 ## 0.6.8
 
 - Use `ctx.agent.check` for semantic checks, case reference images and observations selected within an attempt. Reference comparisons record visible facts and the decision for each requirement.

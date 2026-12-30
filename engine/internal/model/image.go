@@ -2,12 +2,30 @@ package model
 
 import (
 	"bytes"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
 	_ "image/png"
 	"math"
 )
+
+// Reviews send the original frame, including full-resolution device PNGs.
+// Grounding decodes and resamples a separate, bounded input.
+const (
+	MaxReviewImageBytes    = 4 << 20
+	maxGroundingImageBytes = 2 << 20
+)
+
+func checkImageSize(data []byte, limit int) error {
+	if len(data) == 0 {
+		return errors.New("MODEL_IMAGE_SIZE_INVALID")
+	}
+	if len(data) > limit {
+		return errors.New("MODEL_IMAGE_TOO_LARGE")
+	}
+	return nil
+}
 
 // Grounding uses normalized coordinates and benefits from smaller requests.
 const modelImageMaxEdge = 1280

@@ -167,7 +167,7 @@ func newQualificationTestFixture(t *testing.T) *qualificationTestFixture {
 	}
 }
 
-func (f *qualificationTestFixture) marks(t *testing.T, hashes map[string]string) map[string]caseMarks {
+func (f *qualificationTestFixture) marks(t *testing.T, hashes map[string]string) map[string]map[string]caseMarks {
 	t.Helper()
 	marks, err := f.orchestrator.qualificationMarks(context.Background(), f.workspaceID, hashes)
 	if err != nil {
@@ -178,7 +178,7 @@ func (f *qualificationTestFixture) marks(t *testing.T, hashes map[string]string)
 
 func (f *qualificationTestFixture) mark(t *testing.T) (caseMarks, bool) {
 	t.Helper()
-	mark, exists := f.marks(t, map[string]string{f.casePath: f.caseHash})[f.casePath]
+	mark, exists := f.marks(t, map[string]string{f.casePath: f.caseHash})[f.casePath][""]
 	return mark, exists
 }
 
@@ -686,7 +686,7 @@ func TestQualificationMarksPreserveExistingGates(t *testing.T) {
 	t.Run("archived source hash must match", func(t *testing.T) {
 		f := newQualificationTestFixture(t)
 		marks := f.marks(t, map[string]string{f.casePath: "different-hash"})
-		if mark, exists := marks[f.casePath]; exists && mark.verified {
+		if mark, exists := marks[f.casePath][""]; exists && mark.verified {
 			t.Fatalf("hash mismatch verified: %#v", mark)
 		}
 	})
@@ -795,7 +795,7 @@ func TestQualificationMarksRequireExplicitRejectionForFailedStep(t *testing.T) {
 
 func TestQualifyCaseRequiresDevices(t *testing.T) {
 	orchestrator := &Orchestrator{}
-	_, err := orchestrator.QualifyCase(context.Background(), qualificationTestWorkspaceID, qualificationTestCasePath, nil)
+	_, err := orchestrator.QualifyCase(context.Background(), qualificationTestWorkspaceID, contracts.CaseQualification{Path: qualificationTestCasePath})
 	if err == nil || err.Error() != "CASE_QUALIFY_DEVICES_REQUIRED" {
 		t.Fatalf("QualifyCase error = %v, want CASE_QUALIFY_DEVICES_REQUIRED", err)
 	}

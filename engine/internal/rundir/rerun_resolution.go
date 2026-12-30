@@ -25,12 +25,12 @@ const (
 type RerunResolution = contracts.RunRerunResolution
 
 type rerunArchive struct {
-	record      Record
-	cells       []CellResult
-	passes      map[CellRef]map[int]bool
-	runOK       bool
-	resultRead  bool
-	resultValid bool
+	record              Record
+	cells               []CellResult
+	passes              map[CellRef]map[int]bool
+	runOK               bool
+	resultValid         bool
+	stoppedBetweenCells bool
 }
 
 type rerunSlotState struct {
@@ -46,121 +46,173 @@ type rerunResultScope struct {
 	slots   map[CellRef]string
 }
 
-type rerunEdge struct {
-	parent string
-	child  string
+// A rerun is part of the same history only across matching case, application
+// and device slots. A continuation may itself be cancelled, so looking only at
+// the selected run's direct children would miss a later sibling continuation.
+type rerunHistory struct {
+	runsRoot string
+	links    map[string][]string
 }
 
-// ApplyRerunResolutions adds display-only rerun outcomes to the original runs
-// present in summaries. It reads only the archives belonging to each rerun
-// tree and never changes the run's or child's own status.
-func ApplyRerunResolutions(workspaceRoot string, summaries []Summary, onlyRunID string) {
-	if len(summaries) == 0 {
-		return
-	}
-	runsRoot := filepath.Join(workspaceRoot, "runs")
-	children := map[string][]string{}
-	records := map[string]rerunArchive{}
-	record := func(runID string) (rerunArchive, bool) {
-		if value, exists := records[runID]; exists {
-			return value, value.runOK
+func newRerunHistory(workspaceRoot string, summaries []Summary) rerunHistory {
+	h := rerunHistory{runsRoot: filepath.Join(workspaceRoot, "runs"), links: make(map[string][]string)}
+	for _, run := range summaries {
+		if run.RerunOf == "" || validRunID(run.RerunOf) != nil || validRunID(run.RunID) != nil {
+			continue
 		}
-		value := readRerunRecord(runsRoot, runID)
-		records[runID] = value
-		return value, value.runOK
+		h.links[run.RerunOf] = append(h.links[run.RerunOf], run.RunID)
+		h.links[run.RunID] = append(h.links[run.RunID], run.RerunOf)
 	}
-	archive := func(runID string) (rerunArchive, bool) {
-		value, ok := record(runID)
-		if !ok || !Terminal(value.record.Status) {
-			return value, false
-		}
-		if value.resultRead {
-			return value, value.resultValid
-		}
-		value = readRerunResult(runsRoot, value)
-		records[runID] = value
-		return value, value.resultValid
-	}
+	return h
+}
 
+// families returns whole archive lineages, parents first. Resolution filters
+// the slots within a lineage, but deleting even a single bridge archive can
+// disconnect later continuations. An older orphan starts its own family.
+func (h rerunHistory) families(summaries []Summary) ([][]Summary, error) {
+	byID := make(map[string]Summary, len(summaries))
+	for _, row := range summaries {
+		byID[row.RunID] = row
+	}
+	var families [][]Summary
+	total := 0
+	for _, row := range summaries {
+		if _, exists := byID[row.RerunOf]; exists {
+			continue
+		}
+		family := []Summary{row}
+		for i := 0; i < len(family); i++ {
+			parent := family[i]
+			for _, id := range h.links[parent.RunID] {
+				if child, ok := byID[id]; ok && child.RerunOf == parent.RunID {
+					family = append(family, child)
+				}
+			}
+		}
+		total += len(family)
+		families = append(families, family)
+	}
+	if total != len(summaries) {
+		return nil, errors.New("RUN_RERUN_LINEAGE_INVALID")
+	}
+	return families, nil
+}
+
+func (h rerunHistory) related(root rerunArchive) []rerunResultScope {
+	if len(h.links[root.record.RunID]) == 0 {
+		return nil
+	}
+	created := parseRerunTime(root.record.CreatedAt)
+	seen := map[string]bool{root.record.RunID: true}
+	pending := []rerunResultScope{{archive: root, slots: rerunCellSet(root)}}
+	var related []rerunResultScope
+	for len(pending) > 0 {
+		current := pending[0]
+		pending = pending[1:]
+		for _, id := range h.links[current.archive.record.RunID] {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			item := readRerunRecord(h.runsRoot, id)
+			if !item.runOK {
+				// The selected file still describes this edge, but its child cannot
+				// prove which slots it started. Do not suggest these slots for dispatch.
+				related = append(related, rerunResultScope{slots: current.slots})
+				continue
+			}
+			slots := rerunScopeSlots(current.slots, item.record.Plan)
+			if len(slots) == 0 {
+				continue
+			}
+			pending = append(pending, rerunResultScope{archive: item, slots: slots})
+			finished := parseRerunTime(item.record.FinishedAt)
+			if root.record.RerunOf != "" && !finished.IsZero() && finished.Before(created) {
+				// Earlier attempts cannot consume a new, explicitly requested rerun.
+				continue
+			}
+			if Terminal(item.record.Status) {
+				item = readRerunResult(h.runsRoot, item)
+			}
+			related = append(related, rerunResultScope{archive: item, slots: slots})
+		}
+	}
+	return related
+}
+
+func rerunnableRoot(record Record) bool {
+	return record.RerunOf == "" && (NeedsRerun(record.Status) || record.Status == StatusCancelled)
+}
+
+// ApplyRerunResolutions reads only histories with reruns. Original rows and
+// their archived evidence are never changed.
+func ApplyRerunResolutions(workspaceRoot string, summaries []Summary) {
+	history := newRerunHistory(workspaceRoot, summaries)
 	for i := range summaries {
-		parent := summaries[i].RerunOf
-		if parent == "" || validRunID(parent) != nil || validRunID(summaries[i].RunID) != nil {
+		row := &summaries[i]
+		if row.RerunOf != "" || len(history.links[row.RunID]) == 0 {
 			continue
 		}
-		children[parent] = append(children[parent], summaries[i].RunID)
+		root := readRerunRecord(history.runsRoot, row.RunID)
+		if !root.runOK || !rerunnableRoot(root.record) {
+			continue
+		}
+		root = readRerunResult(history.runsRoot, root)
+		if root.resultValid {
+			row.RerunResolution = resolveRerunOutcome(root, history.related(root))
+		}
 	}
+}
 
-	for i := range summaries {
-		if onlyRunID != "" && summaries[i].RunID != onlyRunID {
-			continue
-		}
-		if summaries[i].RerunOf != "" || !NeedsRerun(summaries[i].Status) {
-			continue
-		}
-		if len(children[summaries[i].RunID]) == 0 {
-			continue
-		}
-		root, ok := archive(summaries[i].RunID)
-		if !ok {
-			continue
-		}
-		if !slices.ContainsFunc(root.cells, func(cell CellResult) bool { return NeedsRerun(cell.Status) }) {
-			continue
-		}
+func neverDispatched(cell CellResult) bool {
+	return (cell.Status == StatusCancelled || cell.Status == StatusInterrupted) &&
+		cell.Reason == ReasonNotDispatched && cell.Attempt == 1 && cell.Attempts == 1
+}
 
-		type pendingRerun struct {
-			id     string
-			parent string
-			slots  map[CellRef]string
-		}
-		pending := []pendingRerun{}
-		// Descendants inherit the full original matrix. Restricting the scope to
-		// original failures would let a descendant regression on a cell that
-		// passed initially disappear behind a successful recovery elsewhere.
-		rootSlots := rerunCellSet(root)
-		for _, child := range children[summaries[i].RunID] {
-			pending = append(pending, pendingRerun{
-				id: child, parent: summaries[i].RunID, slots: rootSlots,
-			})
-		}
-		visitedEdges := map[rerunEdge]bool{}
-		relevant := []rerunResultScope{}
-		for len(pending) != 0 {
-			item := pending[0]
-			pending = pending[1:]
-			edge := rerunEdge{parent: item.parent, child: item.id}
-			if visitedEdges[edge] {
-				continue
-			}
-			visitedEdges[edge] = true
-			child, ok := record(item.id)
-			if !ok || child.record.RerunOf != item.parent {
-				continue
-			}
-			childSlots := rerunScopeSlots(item.slots, child.record.Plan)
-			if len(childSlots) == 0 {
-				continue
-			}
-			for _, grandchild := range children[item.id] {
-				pending = append(pending, pendingRerun{
-					id: grandchild, parent: item.id, slots: childSlots,
-				})
-			}
-			finished, ok := archive(item.id)
-			if !ok {
-				continue
-			}
-			relevant = append(relevant, rerunResultScope{
-				archive: finished,
-				slots:   childSlots,
-			})
-		}
-		if len(relevant) == 0 {
-			continue
-		}
-
-		summaries[i].RerunResolution = resolveRerunOutcome(root, relevant)
+// RerunStatus derives display state and the safe continuation selection from
+// the same archives. Live children reserve their whole plan. Missing evidence
+// cannot establish that a device action never ran.
+func RerunStatus(workspaceRoot string, record Record, matrix []CellResult) (*RerunResolution, []CellRef, error) {
+	if !Terminal(record.Status) {
+		return nil, nil, nil
 	}
+	remaining := make([]CellRef, 0)
+	for _, cell := range matrix {
+		if neverDispatched(cell) {
+			remaining = append(remaining, CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID})
+		}
+	}
+	if len(remaining) == 0 && !rerunnableRoot(record) {
+		return nil, nil, nil
+	}
+	summaries, err := List(workspaceRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	root := rerunArchive{record: record, cells: matrix}
+	related := newRerunHistory(workspaceRoot, summaries).related(root)
+	var resolution *RerunResolution
+	if rerunnableRoot(record) {
+		resolution = resolveRerunOutcome(root, related)
+	}
+	if len(remaining) == 0 || len(related) == 0 {
+		return resolution, remaining, nil
+	}
+	consumed := make(map[CellRef]bool)
+	for _, scope := range related {
+		untouched := make(map[CellRef]bool)
+		for _, cell := range scope.archive.cells {
+			if neverDispatched(cell) {
+				untouched[CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}] = true
+			}
+		}
+		for cell := range scope.slots {
+			if !untouched[cell] {
+				consumed[cell] = true
+			}
+		}
+	}
+	return resolution, slices.DeleteFunc(remaining, func(cell CellRef) bool { return consumed[cell] }), nil
 }
 
 func readRerunRecord(runsRoot, runID string) rerunArchive {
@@ -184,7 +236,6 @@ func readRerunRecord(runsRoot, runID string) rerunArchive {
 }
 
 func readRerunResult(runsRoot string, archive rerunArchive) rerunArchive {
-	archive.resultRead = true
 	dir := filepath.Join(runsRoot, archive.record.RunID)
 	raw, err := os.ReadFile(filepath.Join(dir, "result.json"))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -203,9 +254,10 @@ func readRerunResult(runsRoot string, archive rerunArchive) rerunArchive {
 	plan := archive.record.Plan
 	apps := plan.CaseAppIDs()
 	archive.passes = make(map[CellRef]map[int]bool)
+	hasCell := plan.CellMatcher()
 	planned := make([]CellResult, 0, len(result.Cells))
 	for _, row := range result.Cells {
-		if !plan.HasCell(row.CaseID, row.DeviceID) {
+		if !hasCell(row.CaseID, row.DeviceID) {
 			continue
 		}
 		planned = append(planned, row)
@@ -219,12 +271,23 @@ func readRerunResult(runsRoot string, archive rerunArchive) rerunArchive {
 		}
 		archive.passes[cell][row.Attempt] = true
 	}
-	archive.cells = AggregateCells(planned)
+	archive.cells = Matrix(archive.record, planned)
+	if archive.record.Status == StatusCancelled && result.Status == StatusCancelled {
+		// A continuation can complete several slots and then be cancelled
+		// before dispatching the rest. Only that clean boundary is reusable.
+		archive.stoppedBetweenCells = slices.ContainsFunc(archive.cells, neverDispatched) &&
+			!slices.ContainsFunc(archive.cells, func(cell CellResult) bool {
+				return cell.Status != StatusPassed && cell.Status != StatusSkipped && !neverDispatched(cell)
+			})
+	}
 	archive.resultValid = true
 	return archive
 }
 
 func resolveRerunOutcome(root rerunArchive, reruns []rerunResultScope) *RerunResolution {
+	if len(reruns) == 0 {
+		return nil
+	}
 	states := map[CellRef]rerunSlotState{}
 	for _, result := range root.cells {
 		cell := CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}
@@ -236,13 +299,14 @@ func resolveRerunOutcome(root rerunArchive, reruns []rerunResultScope) *RerunRes
 	for _, scope := range reruns {
 		for _, result := range scope.archive.cells {
 			cell := CellRef{CaseID: result.CaseID, DeviceID: result.DeviceID}
-			if _, exists := states[cell]; !exists || scope.slots[cell] == "" ||
+			original, exists := states[cell]
+			if !exists || scope.slots[cell] == "" || result.Attempts == 0 || neverDispatched(result) ||
 				(!NeedsRerun(result.Status) && result.Status != StatusPassed) {
 				continue
 			}
 			attempted = true
 			if result.Status == StatusPassed &&
-				!rerunRecoveryTrusted(scope.archive, cell, result) {
+				!rerunRecoveryTrusted(scope.archive, cell, result, neverDispatched(original.result)) {
 				continue
 			}
 			candidates[cell] = append(candidates[cell], rerunArchiveState(scope.archive, result))
@@ -273,15 +337,17 @@ func resolveRerunOutcome(root rerunArchive, reruns []rerunResultScope) *RerunRes
 	for _, original := range root.cells {
 		cell := CellRef{CaseID: original.CaseID, DeviceID: original.DeviceID}
 		state := states[cell]
-		if state.result.Status == StatusUnverified {
+		if state.result.Status == StatusUnverified || state.result.Status == StatusCancelled || neverDispatched(state.result) {
 			resolution.RemainingUnverified++
 		} else if rerunRealFailure(state.result.Status) {
 			resolution.Status = RerunResolutionFailed
 		}
-		if !NeedsRerun(original.Status) {
+		if !NeedsRerun(original.Status) && !neverDispatched(original) {
 			continue
 		}
-		if original.Status == StatusUnverified {
+		if neverDispatched(original) {
+			resolution.OriginalUndispatched++
+		} else if original.Status == StatusUnverified {
 			resolution.OriginalUnverified++
 			if state.result.Status == StatusUnverified {
 				resolution.UnresolvedUnverified++
@@ -292,7 +358,9 @@ func resolveRerunOutcome(root rerunArchive, reruns []rerunResultScope) *RerunRes
 		if state.result.Status != StatusPassed {
 			continue
 		}
-		if original.Status == StatusUnverified {
+		if neverDispatched(original) {
+			resolution.RecoveredUndispatched++
+		} else if original.Status == StatusUnverified {
 			resolution.RecoveredUnverified++
 		} else {
 			resolution.RecoveredFailures++
@@ -322,12 +390,12 @@ func rerunStatePreferred(candidate, current rerunSlotState) bool {
 	return rerunStateNewer(candidate, current)
 }
 
-func rerunRecoveryTrusted(archive rerunArchive, cell CellRef, result CellResult) bool {
+func rerunRecoveryTrusted(archive rerunArchive, cell CellRef, result CellResult, continuation bool) bool {
 	if result.EvidenceIncomplete || archive.record.ArchiveError != "" {
 		return false
 	}
 	if archive.record.Status == StatusInterrupted ||
-		archive.record.Status == StatusCancelled {
+		archive.record.Status == StatusCancelled && !(continuation && archive.stoppedBetweenCells) {
 		return false
 	}
 	repeat := max(1, archive.record.Repeat)
@@ -380,42 +448,17 @@ func rerunCellSet(root rerunArchive) map[CellRef]string {
 }
 
 func rerunScopeSlots(slots map[CellRef]string, plan Plan) map[CellRef]string {
-	// A current rerun resolves its own app. A different or unknown application
-	// breaks this cell's lineage, including for descendants of that rerun.
+	// A different application breaks the lineage. Matching unnamed slots
+	// still consume a continuation, but cannot prove recovery of an app.
 	apps := plan.CaseAppIDs()
 	selected := map[CellRef]string{}
+	hasCell := plan.CellMatcher()
 	for cell, appID := range slots {
-		if appID != "" && apps[cell.CaseID] == appID && plan.HasCell(cell.CaseID, cell.DeviceID) {
+		if childApp, found := apps[cell.CaseID]; found && childApp == appID && hasCell(cell.CaseID, cell.DeviceID) {
 			selected[cell] = appID
 		}
 	}
 	return selected
-}
-
-// HasCell matches the original pair. Plans without explicit cells span both axes.
-func (plan Plan) HasCell(caseID, deviceID string) bool {
-	if len(plan.Cells) == 0 {
-		caseFound, deviceFound := false, false
-		for _, item := range plan.Cases {
-			if item.CaseID == caseID {
-				caseFound = true
-				break
-			}
-		}
-		for _, item := range plan.Devices {
-			if item == deviceID {
-				deviceFound = true
-				break
-			}
-		}
-		return caseFound && deviceFound
-	}
-	for _, item := range plan.Cells {
-		if item.CaseID == caseID && item.DeviceID == deviceID {
-			return true
-		}
-	}
-	return false
 }
 
 func cellFinishedAt(archive rerunArchive, result CellResult) time.Time {

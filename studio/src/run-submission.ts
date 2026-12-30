@@ -1,12 +1,16 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { call } from "./bridge";
 import type {
+  MethodParams,
+  RunInput,
   Run as GeneratedRun,
   RunAttachment as GeneratedRunAttachment,
   RunCell as GeneratedRunCell,
   RunCommit as GeneratedRunCommit,
   RunDetails as GeneratedRunDetails,
   RunPreflight,
+  CaseEntry,
+  CaseDeviceScope,
   ReproExportResult,
   ReproImportResult,
   RunResult as GeneratedRunResult,
@@ -21,7 +25,7 @@ import type {
 } from "./generated/protocol";
 import { deviceName as deviceDisplayName, deviceSummaryLine } from "./device-display";
 
-export type RunKind = "run" | "qualify";
+type StudioRunInput = Omit<RunInput, "referenceDeviceId">;
 
 export type RunCommit = GeneratedRunCommit & { source?: string; repo?: string };
 export type RunAttachment = GeneratedRunAttachment;
@@ -44,6 +48,16 @@ export interface RunAssertion {
 }
 
 export interface RunStep {
+  facts?: {
+    capability?: {
+      id: string;
+      width: number;
+      height: number;
+      observationId?: string;
+      boxes?: Array<{ bounds: number[]; confidence: number }>;
+      matches?: import("./generated/protocol").VisionMatch[];
+    };
+  };
   network?: NetworkTrace;
   nativeTiming?: NativeActTiming;
   nativeDiagnostics?: NativeActResult["diagnostics"];
@@ -103,43 +117,14 @@ export type RunFlow = Partial<Omit<NetworkFlowSummary, "status">> & {
   path?: string;
 };
 
-export interface CaseSummary {
-  workspaceId?: string;
-  appId?: string;
-  appName?: string;
-  path: string;
-  testId?: string;
-  title: string;
-  platforms: string[];
-  runtimeKinds?: string[];
-  verified: boolean;
-  lastRunId?: string;
-}
+export type CaseSummary = CaseEntry;
 
 export type DeviceLike = DeviceSummary;
 
-export interface RunGet {
-  timingSummary?: GeneratedRunDetails["timingSummary"];
-  externalExecution?: GeneratedRunDetails["externalExecution"];
-  bindings?: GeneratedRunDetails["bindings"];
-  bindingsError?: GeneratedRunDetails["bindingsError"];
-  rerunResolution?: GeneratedRunDetails["rerunResolution"];
-  deviceStats: GeneratedRunDetails["deviceStats"];
-  timings?: GeneratedRunDetails["timings"];
-  matrix: GeneratedRunDetails["matrix"];
-  run: GeneratedRunDetails["run"];
-  result: GeneratedRunDetails["result"] | null;
-}
-
+export type RunGet = GeneratedRunDetails;
 export type RunExport = ReproExportResult;
 export type RunImport = ReproImportResult;
 export type RunDeviceMap = Record<string, string>;
-
-export const rpc = call as unknown as <T>(
-  method: string,
-  workspaceId: string,
-  params?: Record<string, unknown>,
-) => Promise<T>;
 
 export function isRunActive(status?: string) {
   return status === "queued" || status === "running";
@@ -151,7 +136,7 @@ export function needsRerun(status: string) {
 
 export function runNeedsAttention(run: RunSummary) {
   if (isRunActive(run.status) || run.rerunResolution?.status === "passed") return false;
-  return needsRerun(run.status) || Boolean(run.evidenceIncomplete || run.cleanupErrors?.length);
+  return needsRerun(run.rerunResolution?.status ?? run.status) || Boolean(run.evidenceIncomplete || run.cleanupErrors?.length);
 }
 
 export function runPhaseLabel(run: RunPlan | RunSummary | RunResult, result?: RunResult | null) {
@@ -160,6 +145,8 @@ export function runPhaseLabel(run: RunPlan | RunSummary | RunResult, result?: Ru
     case "preparing": return "准备中";
     case "running": return "运行中";
     case "finishing": return "收尾中";
+    case "pausing": return "正在暂停";
+    case "paused": return "已暂停";
   }
 }
 
@@ -225,7 +212,7 @@ export function caseRunSelector(item: Pick<CaseSummary, "path" | "testId">) {
 }
 
 export function caseAppliesToDevice(
-  item: Pick<CaseSummary, "platforms" | "runtimeKinds">,
+  item: CaseDeviceScope,
   device: Pick<DeviceLike, "platform" | "kind">,
 ) {
   const platforms = item.platforms ?? [];
@@ -301,13 +288,13 @@ export function runDuration(run: RunPlan | RunSummary, result?: RunResult | null
 }
 
 export async function listRuns(workspace: string) {
-  const value = await rpc<RunSummary[]>("run.list", workspace, {});
+  const value = await call("run.list", workspace, {});
   if (!Array.isArray(value)) throw new Error("运行列表格式无效");
   return value;
 }
 
 export async function listCases(workspace: string, options?: { collect?: boolean }) {
-  const value = await rpc<CaseSummary[]>("case.list", workspace, {
+  const value = await call("case.list", workspace, {
     ...(options?.collect ? { collect: true } : {}),
   });
   if (!Array.isArray(value)) throw new Error("用例列表格式无效");
@@ -315,79 +302,152 @@ export async function listCases(workspace: string, options?: { collect?: boolean
 }
 
 export async function getRun(workspace: string, runId: string) {
-  const value = await rpc<RunGet>("run.get", workspace, { runId });
+  const value = await call("run.get", workspace, { runId });
   if (!value?.run?.runId) throw new Error("运行详情格式无效");
   return value;
 }
 
-async function startRun(
-  workspace: string,
-  params: { cases: string[]; deviceIds: string[]; kind?: RunKind; repeat?: number; order?: "sequential" | "random"; seed?: number; scene?: string },
-) {
-  const value = await rpc<{ runId: string }>("run.start", workspace, params);
+export async function startRun(workspace: string, params: StudioRunInput) {
+  const value = await call("run.start", workspace, params);
   if (!value?.runId) throw new Error("运行未返回 runId");
   return value;
 }
 
-export async function preflightRun(
-  workspace: string,
-  params: { cases: string[]; deviceIds: string[]; appId?: string; repeat?: number; project?: string; scene?: string },
-) {
-  const value = await rpc<RunPreflight>("run.preflight", workspace, params);
-  if (!value || !Array.isArray(value.checks)) throw new Error("预检查返回格式无效");
+function preflightInput({ order: _order, seed: _seed, ...input }: StudioRunInput) {
+  return input;
+}
+
+async function preflightRun(workspace: string, params: StudioRunInput) {
+  const value = await call("run.preflight", workspace, preflightInput(params));
+  if (!Array.isArray(value?.checks) || !Array.isArray(value?.readiness)
+    || !Array.isArray(value?.ready?.cells)) {
+    throw new Error("预检查返回格式无效");
+  }
   return value;
 }
 
-export async function rerunRun(
-  workspace: string,
-  params: {
-    runId: string;
-    mode?: "current" | "reproduce";
-    cells?: Array<{ caseId: string; deviceId: string }>;
-    deviceMap?: RunDeviceMap;
-  },
-) {
-  const value = await rpc<{ runId: string }>("run.rerun", workspace, params);
+export async function rerunRun(workspace: string, params: MethodParams<"run.rerun">) {
+  const value = await call("run.rerun", workspace, params);
   if (!value?.runId) throw new Error("重跑未返回 runId");
   return value;
 }
 
 export async function cancelRun(workspace: string, runId: string) {
-  return rpc<unknown>("run.cancel", workspace, { runId });
+  return call("run.cancel", workspace, { runId });
 }
 
 export async function exportRun(
   workspace: string,
-  params: { runId: string; cells?: Array<{ caseId: string; deviceId: string }> },
+  params: MethodParams<"run.export">,
 ) {
-  const value = await rpc<RunExport>("run.export", workspace, params);
+  const value = await call("run.export", workspace, params);
   if (!value?.path) throw new Error("导出未返回文件路径");
   return value;
 }
 
 export async function importRun(workspace: string, file: string) {
-  const value = await rpc<RunImport>("run.import", workspace, { file });
+  const value = await call("run.import", workspace, { file });
   if (!value?.runId) throw new Error("导入未返回本机 runId");
   return value;
 }
 
-export function useRunStarter(workspace: string, onStarted?: (runId: string) => void) {
-  const [busy, setBusy] = useState(false);
+// The Engine returns a complete, ordered selection for each trust choice.
+// A fresh intent or recheck must not inherit either the report or its consent.
+export function useRunSubmission(
+  workspace: string,
+  input: StudioRunInput | null,
+  onStarted: (runId: string, qualification: boolean) => void,
+) {
+  const key = input ? JSON.stringify([workspace, preflightInput(input)]) : "";
+  const [build, setBuild] = useState<{ by: "commit" | "build"; value: string }>();
+  const [inspection, setInspection] = useState<{ report: RunPreflight; includeCA: boolean } | "stale">();
+  const [phase, setPhase] = useState<"checking" | "starting">();
   const [error, setError] = useState("");
-  async function start(params: Parameters<typeof startRun>[1]) {
-    if (busy || !workspace) return;
-    setBusy(true);
+  const current = useRef<object | null>(null);
+
+  useLayoutEffect(() => {
+    setInspection(previous => previous && key ? "stale" : undefined);
+    setBuild(undefined);
+    setError("");
+    setPhase(undefined);
+    return () => { current.current = null; };
+  }, [key]);
+
+  const preflight = inspection === "stale" ? undefined : inspection?.report;
+  const checked = inspection !== "stale" && Boolean(inspection?.includeCA);
+  const extra = preflight?.includingUnconfirmedCa
+    ? preflight.includingUnconfirmedCa.ready.cells.length - preflight.ready.cells.length
+    : 0;
+  const selection = checked ? preflight?.includingUnconfirmedCa?.ready : preflight?.ready;
+  const readyCount = selection?.cells.length ?? 0;
+  const unknown = preflight?.readiness.filter(row => row.status === "unknown").length ?? 0;
+  const canDebugOriginal = unknown > extra && !preflight?.readiness.some(row => row.status === "blocked");
+  const busy = Boolean(phase);
+
+  async function submit(action: "check" | "ready" | "qualify" | "original" = "ready") {
+    if (current.current || !workspace || !input?.cases.length || !input.deviceIds.length) return;
+    if (action === "original" && !canDebugOriginal) return;
+    const params = build?.value.trim()
+      ? { ...input, app: { ...input.app, [build.by]: build.value.trim() } }
+      : input;
+    const request = {};
+    current.current = request;
     setError("");
     try {
-      const result = await startRun(workspace, params);
-      onStarted?.(result.runId);
-      return result.runId;
+      let selected = selection;
+      if (!preflight || action === "check") {
+        setInspection(undefined);
+        setPhase("checking");
+        const report = await preflightRun(workspace, params);
+        if (current.current !== request) return;
+        if (!build && report.checks.some(check => check.code === "BUILD_INPUT_UNCONFIRMED")) {
+          setBuild({ by: "commit", value: "" });
+        }
+        setInspection({ report, includeCA: false });
+        selected = report.ready;
+        // One-click starts are safe only if the entire applicable plan is ready.
+        if (action === "check" || selected.cells.length !== report.readiness.length) return;
+      }
+      if (action !== "original" && !selected?.cells.length) return;
+      if (action === "qualify" && preflight && readyCount !== preflight.readiness.length) return;
+      setPhase("starting");
+      const result = action === "qualify"
+        ? await call("case.qualify", workspace, {
+            path: params.cases[0], deviceIds: params.deviceIds, appId: params.appId, app: params.app,
+            project: params.project, scene: params.scene, requireDevicesIdle: params.requireDevicesIdle,
+          })
+        : await startRun(workspace, action === "original" ? params : { ...params, ...selected });
+      if (!result?.runId) throw new Error("运行未返回 runId");
+      if (current.current === request) onStarted(result.runId, action === "qualify");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "运行提交失败");
-      return undefined;
+      if (current.current === request) {
+        setError(reason instanceof Error ? reason.message : "检查或启动运行失败");
+      }
     } finally {
-      setBusy(false);
+      if (current.current === request) {
+        current.current = null;
+        setPhase(undefined);
+      }
     }
   }
-  return { start, busy, error, clearError: () => setError("") };
+
+  return {
+    preflight, readyCount, error, busy, submit, build,
+    changeBuild(by: "commit" | "build", value: string) {
+      setBuild({ by, value });
+      setInspection("stale");
+      setError("");
+    },
+    planChanged: inspection === "stale",
+    checking: phase === "checking",
+    starting: phase === "starting",
+    qualificationBlocked: Boolean(preflight && (!readyCount || readyCount !== preflight.readiness.length)),
+    choice: {
+      extra, checked, disabled: busy,
+      onChange: (includeCA: boolean) => {
+        if (preflight && extra > 0) setInspection({ report: preflight, includeCA });
+      },
+    },
+    debugOriginal: canDebugOriginal ? { unknown, start: () => submit("original") } : undefined,
+  };
 }

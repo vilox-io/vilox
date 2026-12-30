@@ -39,6 +39,8 @@ const (
 	PhasePreparing = "preparing"
 	PhaseRunning   = "running"
 	PhaseFinishing = "finishing"
+	PhasePausing   = "pausing"
+	PhasePaused    = "paused"
 )
 
 // Plan is the immutable part of run.json.
@@ -76,18 +78,34 @@ func (plan Plan) CaseAppIDs() map[string]string {
 	return ids
 }
 
-type CellRef struct {
-	CaseID   string `json:"caseId"`
-	DeviceID string `json:"deviceId"`
+type CellRef = contracts.RunCellRef
+
+// CellMatcher indexes a sparse selection or its two axes once per archive.
+// An implicit matrix does not need allocating its full Cartesian product.
+func (plan Plan) CellMatcher() func(string, string) bool {
+	if len(plan.Cells) > 0 {
+		cells := make(map[CellRef]bool, len(plan.Cells))
+		for _, cell := range plan.Cells {
+			cells[cell] = true
+		}
+		return func(caseID, deviceID string) bool {
+			return cells[CellRef{CaseID: caseID, DeviceID: deviceID}]
+		}
+	}
+	cases := make(map[string]bool, len(plan.Cases))
+	devices := make(map[string]bool, len(plan.Devices))
+	for _, item := range plan.Cases {
+		cases[item.CaseID] = true
+	}
+	for _, device := range plan.Devices {
+		devices[device] = true
+	}
+	return func(caseID, deviceID string) bool {
+		return cases[caseID] && devices[deviceID]
+	}
 }
 
-type App struct {
-	Platform string `json:"platform,omitempty"`
-	Source   string `json:"source,omitempty"`
-	Build    string `json:"build,omitempty"`
-	Commit   string `json:"commit,omitempty"`
-	Path     string `json:"path,omitempty"`
-}
+type App = contracts.RunApp
 
 type Commit struct {
 	SHA      string `json:"sha"`
@@ -247,6 +265,7 @@ type Run struct {
 	timings         []timingFileRow
 	byCell          map[string]*Cell
 	phaseCells      map[string]int
+	pauseRequested  bool
 	batchByDevice   map[string]*deviceBatch
 }
 
@@ -315,8 +334,9 @@ func Restore(dir string, record Record, result Result) (Record, error) {
 		len(record.Cases) == 0 || len(record.Devices) == 0 || len(result.Running) > 0 {
 		return Record{}, errors.New("RUN_IMPORT_RESULT_INVALID")
 	}
+	hasCell := record.CellMatcher()
 	for _, row := range result.Cells {
-		if !Terminal(row.Status) || !record.Plan.HasCell(row.CaseID, row.DeviceID) {
+		if !Terminal(row.Status) || !hasCell(row.CaseID, row.DeviceID) {
 			return Record{}, errors.New("RUN_CELL_INVALID")
 		}
 	}
@@ -378,14 +398,15 @@ func Open(workspaceRoot, runID string) (*Run, error) {
 		if json.Unmarshal(resultRaw, &result) != nil {
 			return nil, errors.New("RUN_RESULT_INVALID")
 		}
+		hasCell := record.CellMatcher()
 		for _, row := range result.Cells {
-			if !record.Plan.HasCell(row.CaseID, row.DeviceID) {
+			if !hasCell(row.CaseID, row.DeviceID) {
 				return nil, errors.New("RUN_CELL_INVALID")
 			}
 		}
 		run.cells = result.Cells
 		for _, row := range result.Running {
-			if row.Status != StatusRunning || !record.Plan.HasCell(row.CaseID, row.DeviceID) {
+			if row.Status != StatusRunning || !hasCell(row.CaseID, row.DeviceID) {
 				return nil, errors.New("RUN_CELL_INVALID")
 			}
 		}
@@ -402,17 +423,17 @@ func Open(workspaceRoot, runID string) (*Run, error) {
 	return run, nil
 }
 
-// List returns runs newest first, read from runs/ only.
-func List(workspaceRoot string) ([]Summary, error) {
+// VisitRecords reads run metadata once without loading attempts or trace files.
+// Each caller retains only the fields required by its own query.
+func VisitRecords(workspaceRoot string, visit func(Record)) error {
 	dir := filepath.Join(workspaceRoot, "runs")
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return []Summary{}, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	out := []Summary{}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -422,12 +443,21 @@ func List(workspaceRoot string) ([]Summary, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		var record Record
 		if err := json.Unmarshal(raw, &record); err != nil {
-			return nil, err
+			return err
 		}
+		visit(record)
+	}
+	return nil
+}
+
+// List returns runs newest first, read from runs/ only.
+func List(workspaceRoot string) ([]Summary, error) {
+	out := []Summary{}
+	err := VisitRecords(workspaceRoot, func(record Record) {
 		cases := make([]string, 0, len(record.Cases))
 		titles := make([]string, 0, len(record.Cases))
 		var appIDs, names []string
@@ -453,6 +483,9 @@ func List(workspaceRoot string) ([]Summary, error) {
 			CleanupErrors: record.CleanupErrors, EvidenceIncomplete: record.EvidenceIncomplete, ArchiveError: record.ArchiveError,
 			Devices: append([]string{}, record.Devices...), Cases: cases, CaseTitles: titles,
 		})
+	})
+	if err != nil {
+		return nil, err
 	}
 	sort.Slice(out, func(i, j int) bool {
 		left, right := out[i].CreatedAt, out[j].CreatedAt
@@ -487,6 +520,36 @@ func (r *Run) ID() string   { return r.id }
 func (r *Run) Dir() string  { return r.dir }
 func (r *Run) Root() string { return r.root }
 func (r *Run) Plan() Plan   { return r.record.Plan }
+
+// ImportedOrigin tracks frozen input ancestry, including local reruns of
+// imported bundles. Only a complete local chain can supply build selectors.
+func (r *Run) ImportedOrigin() (bool, error) {
+	record := r.Record()
+	if record.SourceRunID != "" || record.RerunOf == "" {
+		return record.SourceRunID != "", nil
+	}
+	root, err := openRunsRoot(r.Root())
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	seen := map[string]bool{record.RunID: true}
+	for record.RerunOf != "" {
+		id := record.RerunOf
+		if validRunID(id) != nil || seen[id] {
+			return false, errors.New("RUN_RERUN_LINEAGE_INVALID")
+		}
+		seen[id] = true
+		record, err = readManagedRunRecord(root, id)
+		if err != nil {
+			return false, fmt.Errorf("RUN_RERUN_SOURCE_UNAVAILABLE: %s: %w", id, err)
+		}
+		if record.SourceRunID != "" {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 // Record returns the current run.json view.
 func (r *Run) Record() Record {
@@ -588,12 +651,15 @@ func (r *Run) MoveBatch(from, to string, count int, publish func(Record)) (done 
 	if to != "" {
 		r.phaseCells[to] += count
 	}
-	for _, phase := range [...]string{PhaseRunning, PhasePreparing, PhaseFinishing, StatusQueued} {
+	for _, phase := range [...]string{PhaseRunning, PhasePreparing, PhaseFinishing, StatusQueued, PhasePaused} {
 		if r.phaseCells[phase] == 0 {
 			continue
 		}
 		if phase == StatusQueued {
 			phase = ""
+		}
+		if r.pauseRequested && phase != PhasePaused {
+			phase = PhasePausing
 		}
 		if r.record.Phase == phase {
 			return false, nil
@@ -605,6 +671,37 @@ func (r *Run) MoveBatch(from, to string, count int, publish func(Record)) (done 
 		return false, nil
 	}
 	return true, nil
+}
+
+// Pause between cells. A paused phase is visible only after every device
+// batch has released its resources and parked the remaining cells.
+func (r *Run) SetPaused(pause bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if Terminal(r.record.Status) || r.phaseCells == nil {
+		return errors.New("RUN_NOT_ACTIVE")
+	}
+	if r.pauseRequested == pause {
+		return nil
+	}
+	if !pause && r.record.Phase != PhasePaused {
+		return errors.New("RUN_STILL_PAUSING")
+	}
+	before := r.record
+	phase := PhasePausing
+	if !pause {
+		phase = ""
+	}
+	if err := r.setPhaseLocked(phase); err != nil {
+		r.record = before
+		return err
+	}
+	r.pauseRequested = pause
+	if !pause {
+		r.phaseCells[StatusQueued] += r.phaseCells[PhasePaused]
+		r.phaseCells[PhasePaused] = 0
+	}
+	return nil
 }
 
 func (r *Run) setPhaseLocked(phase string) error {
@@ -625,6 +722,10 @@ func (r *Run) setPhaseLocked(phase string) error {
 func (r *Run) Cell(caseID, deviceID string) *Cell {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.cellLocked(caseID, deviceID)
+}
+
+func (r *Run) cellLocked(caseID, deviceID string) *Cell {
 	key := caseID + "\x00" + deviceID
 	if cell := r.byCell[key]; cell != nil {
 		return cell
@@ -699,9 +800,12 @@ func (r *Run) writeAttemptsLocked() (err error) {
 	result := Result{
 		RunID: r.id, Status: r.record.Status, Phase: r.record.Phase, StartedAt: r.record.StartedAt, FinishedAt: r.record.FinishedAt,
 		CleanupErrors: r.record.CleanupErrors, EvidenceIncomplete: r.record.EvidenceIncomplete,
-		Cells: append([]CellResult{}, r.cells...), Running: r.runningLocked(),
+		Cells: r.cells, Running: r.runningLocked(),
 	}
-	raw, err := json.MarshalIndent(result, "", "  ")
+	if result.Cells == nil {
+		result.Cells = []CellResult{}
+	}
+	raw, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
@@ -866,6 +970,43 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 	defer c.mu.Unlock()
 	c.run.mu.Lock()
 	defer c.run.mu.Unlock()
+	c.finishLocked(status, reason, failedStep)
+	return c.run.writeResult()
+}
+
+// QueueDecision settles a slot that never entered the attempt loop.
+type QueueDecision struct {
+	CellRef
+	Status string
+	Reason string
+}
+
+// FinishQueued publishes all decisions made at one batch boundary in one
+// atomic result update. An active attempt always publishes its own trace.
+func (r *Run) FinishQueued(decisions []QueueDecision) error {
+	if len(decisions) == 0 {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cells := make([]*Cell, len(decisions))
+	for i, d := range decisions {
+		cell := r.cellLocked(d.CaseID, d.DeviceID)
+		if cell.err != nil {
+			return cell.err
+		}
+		if !Terminal(d.Status) || cell.attempt != 0 {
+			return errors.New("RUN_QUEUE_DECISION_INVALID")
+		}
+		cells[i] = cell
+	}
+	for i, d := range decisions {
+		cells[i].finishLocked(d.Status, d.Reason, 0)
+	}
+	return r.writeResult()
+}
+
+func (c *Cell) finishLocked(status, reason string, failedStep int) {
 	started := c.started
 	if started.IsZero() {
 		// A queue decision records its own outcome without creating trace files.
@@ -884,7 +1025,7 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 	c.app = nil
 	c.started = time.Time{}
 	c.executing = false
-	return c.run.writeResult()
+
 }
 
 func validatePlan(plan Plan) error {
@@ -970,10 +1111,14 @@ func Matrix(record Record, rows []CellResult) []CellResult {
 	for _, cell := range AggregateCells(rows) {
 		indexed[CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}] = cell
 	}
+	selected := make(map[CellRef]bool, len(record.Cells))
+	for _, ref := range record.Cells {
+		selected[ref] = true
+	}
 	cells := make([]CellResult, 0, len(indexed))
 	for _, item := range record.Cases {
 		for _, device := range record.Devices {
-			if !record.Plan.HasCell(item.CaseID, device) {
+			if len(selected) > 0 && !selected[CellRef{CaseID: item.CaseID, DeviceID: device}] {
 				continue
 			}
 			cell, found := indexed[CellRef{CaseID: item.CaseID, DeviceID: device}]

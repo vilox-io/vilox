@@ -85,6 +85,28 @@ function updateSession(
   if (changed) publish(next);
 }
 
+// A prefix may have finished while the live stream was unavailable. Read
+// only preparations still owned by this tab. A concurrent stop or completed
+// event wins over the status request.
+export function refreshPreparingRecordings() {
+  for (const { workspaceId, recordingId, state, stopping } of recordings) {
+    if (state !== "preparing" || stopping) continue;
+    void call("case.record.get", workspaceId, { recordingId }).then(result => {
+      updateSession(recordingId, current => current.stopping || current.state !== "preparing"
+        ? current
+        : { ...current, state: result.state, error: result.error });
+    }).catch(cause => {
+      if (cause?.code === "RECORDING_NOT_FOUND") {
+        removeSession(recordingId);
+        return;
+      }
+      updateSession(recordingId, current => current.stopping || current.state !== "preparing"
+        ? current
+        : { ...current, error: cause instanceof Error ? cause.message : "补录状态读取失败" });
+    });
+  }
+}
+
 export function applyCaseRecordingEvent(event: EngineEvent) {
   const data = event.data as { type?: unknown; recordingId?: unknown; state?: unknown; error?: unknown } | undefined;
   if (event.kind !== "case.record" || data?.type !== "case.record") return;

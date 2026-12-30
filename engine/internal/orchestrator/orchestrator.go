@@ -11,6 +11,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/deviceendpoint"
 	"github.com/vilox-io/vilox/engine/internal/evidence"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/protocolsource"
@@ -20,6 +21,7 @@ import (
 )
 
 type Orchestrator struct {
+	pluginProcesses  extensions.ProcessPool
 	Store            *store.Store
 	Authority        *authority.Authority
 	Evidence         *evidence.Store
@@ -33,7 +35,6 @@ type Orchestrator struct {
 	RuntimeVersion   string
 	RuntimeBuildID   string
 	StartBatchLogs   func(ctx context.Context, deviceID string, writeError func(error)) BatchLogSession
-	StartBatchReplay func(ctx context.Context, deviceID string, windowSeconds int) (BatchReplaySession, error)
 	runMu            sync.Mutex
 	closing          bool
 	handover         bool
@@ -46,6 +47,7 @@ type Orchestrator struct {
 	queueStop        chan struct{}
 	queueOnce        sync.Once
 	queueWG          sync.WaitGroup
+	StartBatchReplay func(ctx context.Context, deviceID string, windowSeconds int) (BatchReplaySession, error)
 
 	observationMu sync.Mutex
 	observations  map[string]authority.RunObservation

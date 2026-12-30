@@ -1,12 +1,11 @@
 package orchestrator
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"image/png"
+	"io"
 	"io/fs"
 	"os"
 
@@ -33,15 +32,20 @@ func (c *cellRun) loadReference(review *rundir.Review, platformOnly bool) ([]byt
 			return nil, err
 		}
 		review.ReferencePlatform = platform
-		pixels, err := root.ReadFile(name)
+		file, err := casepkg.OpenReference(root, name)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
+		}
+		if errors.Is(err, fs.ErrInvalid) {
+			return nil, errors.New("CASE_REFERENCE_IMAGE_INVALID")
 		}
 		if err != nil {
 			return nil, err
 		}
-		if _, err := png.DecodeConfig(bytes.NewReader(pixels)); err != nil {
-			return nil, errors.New("CASE_REFERENCE_IMAGE_INVALID")
+		pixels, err := io.ReadAll(file)
+		file.Close()
+		if err != nil {
+			return nil, err
 		}
 		digest := sha256.Sum256(pixels)
 		review.ReferenceVersion = hex.EncodeToString(digest[:])
@@ -73,7 +77,7 @@ func (c *cellRun) createReference(ctx context.Context, review *rundir.Review, id
 	if err != nil {
 		return err
 	}
-	_, review.ReferenceVersion, err = casepkg.SaveReference(ctx, c.workspace.Root, c.casePath, review.ReferenceKey, review.ReferencePlatform, "", pixels, true)
+	_, review.ReferenceVersion, err = casepkg.SaveReference(ctx, c.workspace.Root, c.casePath, review.ReferenceKey, review.ReferencePlatform, "", pixels)
 	if err == nil {
 		review.ReferenceCreated = true
 	}

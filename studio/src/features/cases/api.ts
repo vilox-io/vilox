@@ -229,20 +229,7 @@ export const caseApi = {
     condition: { createOnly: true; draftRequest?: AgentDraftRequest } | { expectedVersion: string },
   ) => call("case.save", workspace, { path, source, ...condition }),
   check: (workspace: string, path: string) =>
-    invoke("case.check", workspace, { path }) as Promise<CaseCheck>,
-  qualify: (workspace: string, path: string, deviceIds: string[]) =>
-    invoke("case.qualify", workspace, { path, deviceIds }) as Promise<{ runId: string }>,
-  runStart: (
-    workspace: string,
-    selector: string,
-    deviceIds: string[],
-    options?: { requireDevicesIdle?: boolean },
-  ) =>
-    invoke("run.start", workspace, {
-      cases: [selector],
-      deviceIds,
-      ...(options?.requireDevicesIdle ? { requireDevicesIdle: true } : {}),
-    }) as Promise<{ runId: string }>,
+    call("case.check", workspace, { path }),
   taskPlan: (workspace: string, params: MethodParams<"task.plan">) =>
     invoke("task.plan", workspace, params) as Promise<TaskPlan>,
   taskGet: (workspace: string, taskId: string) =>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   Download,
+  FileCode,
   FileText,
   FolderPlus,
   LoaderCircle,
@@ -14,7 +15,7 @@ import { useStudio } from "../../StudioContext";
 import { deviceName, deviceStatus, platformLabel } from "../../device-display";
 import { deviceErrorMessage, localizeDeviceReason } from "../../device-state";
 import type { MethodResult } from "../../generated/protocol";
-import { isRunActive, runNeedsAttention } from "../../run-submission";
+import { isRunActive, runNeedsAttention, startRun } from "../../run-submission";
 import {
   relativeTime,
   runStatus,
@@ -23,7 +24,6 @@ import {
   type RunSummary,
 } from "../../studio-state";
 import { Badge, Banner, Button, PageHeader, Select, StatusDot } from "../../ui";
-import { caseApi } from "../cases/api";
 import { prepareDevice } from "../device/contracts";
 import { ExampleReport } from "./ExampleReport";
 import {
@@ -210,6 +210,8 @@ function stageText(phase: Phase) {
   }
 }
 
+const PREPARE_NOTE = "首次运行会自动在此模拟器准备执行器。";
+
 export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }: FirstRunProps) {
   const {
     workspace,
@@ -255,6 +257,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     const busyIds = busyDeviceSet(runs);
     setDeviceChoices(current => reconcileChoices(current, devices, busyIds));
   }, [devices, runs]);
+
 
   const installedPlatforms = installedPlatformsFrom(workspaceInfo?.apps);
   const sourceVersion = workspaceInfo?.exampleVersion?.trim();
@@ -337,6 +340,15 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
       ? simulatorsFor(missingPlatform)[0]
       : readyTargets[0]?.device;
     navigate("devices", target ? { deviceId: target.deviceId } : {});
+  }
+
+  function openExampleCase() {
+    setPreview(false);
+    navigate("cases", {
+      casesTab: "mine",
+      casePath: exampleCase,
+      workspaceId: workspace,
+    });
   }
 
   function primaryLabel() {
@@ -461,7 +473,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
         ];
       });
       if (failures.length > 0) {
-        setActionError(failures.join("；"));
+        setActionError(`${failures.join("；")}。处理后可重新运行。`);
         return;
       }
       setPhase({ kind: "refreshing" });
@@ -494,17 +506,15 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     }
     setPhase({ kind: "starting", count: verified.length });
     try {
-      const run = await caseApi.runStart(
-        sourceWorkspace,
-        exampleCase,
-        verified.map(target => target.device.deviceId),
-        { requireDevicesIdle: true },
-      );
-      if (!run?.runId) throw new Error("引擎未返回运行编号");
+      const run = await startRun(sourceWorkspace, {
+        cases: [exampleCase],
+        deviceIds: verified.map(target => target.device.deviceId),
+        requireDevicesIdle: true,
+      });
       if (stillActive(sourceWorkspace)) openRun(run.runId);
     } catch (reason) {
       if (!stillActive(sourceWorkspace)) return;
-      setActionError(`启动示例失败，${deviceErrorMessage(reason, undefined, messageOf(reason))}`);
+      setActionError(`启动示例失败，${deviceErrorMessage(reason, undefined, messageOf(reason))}。处理后可重新运行。`);
     }
   }
 
@@ -559,7 +569,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
       await prepareAndStart(targets, sourceWorkspace);
     } catch (reason) {
       if (stillActive(sourceWorkspace)) {
-        setActionError(`运行示例失败，${deviceErrorMessage(reason, undefined, messageOf(reason))}`);
+        setActionError(`运行示例失败，${deviceErrorMessage(reason, undefined, messageOf(reason))}。处理后可重新运行。`);
       }
     } finally {
       if (mounted.current) setPhase(undefined);
@@ -709,7 +719,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
                         ))}
                       </Select>
                       {chosen && needsPreparation(chosen) && (
-                        <span className="first-run-device-note">运行前会自动准备执行器。</span>
+                        <span className="first-run-device-note">{PREPARE_NOTE}</span>
                       )}
                     </>
                   ) : chosen && chosenState ? (
@@ -722,7 +732,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
                         <Badge tone={chosenState.tone}>{chosenState.label}</Badge>
                       </div>
                       {needsPreparation(chosen) && (
-                        <span className="first-run-device-note">运行前会自动准备执行器。</span>
+                        <span className="first-run-device-note">{PREPARE_NOTE}</span>
                       )}
                     </>
                   ) : (
@@ -747,7 +757,14 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
               {joinPlatformNames(installStop.installed)} 已安装；{stoppedSimulatorSummary(missingSimulatorPlatforms, devices, busyDeviceIds)}。已停止，未提交运行。请处理设备后点击「重新检测设备」。
             </Banner>
           )}
-          {actionError && <Banner tone="err">{actionError}</Banner>}
+          {actionError && (
+            <Banner
+              tone="err"
+              action={<Button size="sm" onClick={showDevices}>查看设备</Button>}
+            >
+              {actionError}
+            </Banner>
+          )}
 
           <div className="first-run-submit">
             <Button
@@ -777,6 +794,15 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
               onClick={() => setPreview(true)}
             >
               查看示例报告
+            </Button>
+            <Button
+              variant="ghost"
+              icon={<FileCode size={15} />}
+              disabled={!online || working}
+              disabledReason={!online ? "引擎未连接" : working ? "正在处理当前操作" : undefined}
+              onClick={openExampleCase}
+            >
+              查看示例用例
             </Button>
             <Button
               variant="ghost"
@@ -813,11 +839,19 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
                   </div>
                 );
               })}
+              <p className="first-run-next">
+                打开运行详情可查看步骤与截图证据。接入自己的应用后，可在会话里直接描述要验证的目标。
+              </p>
             </section>
           )}
         </section>
       </div>
-      {preview && <ExampleReport onClose={() => setPreview(false)} />}
+      {preview && (
+        <ExampleReport
+          onClose={() => setPreview(false)}
+          onOpenCase={openExampleCase}
+        />
+      )}
     </div>
   );
 }

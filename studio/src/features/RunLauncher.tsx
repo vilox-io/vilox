@@ -2,7 +2,6 @@ import { PreflightReport } from "./PreflightReport";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, ShieldCheck } from "lucide-react";
 import { useStudio } from "../StudioContext";
-import type { RunPreflight } from "../generated/protocol";
 import {
   type CaseSummary,
   type DeviceLike,
@@ -11,8 +10,7 @@ import {
   caseRunSelector,
   deviceName,
   listCases,
-  preflightRun,
-  useRunStarter,
+  useRunSubmission,
 } from "../run-submission";
 import {
   deviceKindLabel,
@@ -107,16 +105,13 @@ export function RunLauncher({
   const [scene, setScene] = useState("");
   const [replayMode, setReplayMode] = useState<"inherit" | "on" | "off">("inherit");
   const [replayWindow, setReplayWindow] = useState("12");
-  const [referenceChoice, setReferenceChoice] = useState<{ workspace: string; deviceId: string } | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [preflight, setPreflight] = useState<RunPreflight | null>(null);
-  const [preflightError, setPreflightError] = useState("");
-  const deviceList = devices as unknown as DeviceLike[];
+  const deviceList = devices;
 
   const caseByKey = useMemo(
     () => new Map(cases.map(item => [caseIdentity(item), item])),
     [cases],
   );
+  const selectedKeys = useMemo(() => new Set(selectedCases), [selectedCases]);
   const selectedCaseItems = useMemo(
     () => selectedCases
       .map(key => caseByKey.get(key))
@@ -127,10 +122,6 @@ export function RunLauncher({
     () => deviceList.filter(device => selectedDevices.includes(device.deviceId)),
     [deviceList, selectedDevices],
   );
-  const authoringDeviceId = referenceChoice?.workspace === workspace
-    && selectedDeviceItems.some(device => device.deviceId === referenceChoice.deviceId)
-    ? referenceChoice.deviceId
-    : "";
   const selectedScopes = useMemo(
     () => new Set(selectedCaseItems.map(item => `${caseOwnerKey(item)}\u0000${caseAppKey(item)}`)),
     [selectedCaseItems],
@@ -139,11 +130,6 @@ export function RunLauncher({
     && selectedCaseItems.every(item => Boolean(caseOwnerKey(item)))
     && selectedScopes.size === 1;
   const selectedWorkspaceId = sameRunScope ? caseOwnerKey(selectedCaseItems[0]) : "";
-  const starter = useRunStarter(selectedWorkspaceId, runId => {
-    onStarted?.(runId);
-    onClose();
-    navigate("runs", { workspaceId: selectedWorkspaceId, runId });
-  });
 
   const appOptions = useMemo(() => {
     const apps = new Map<string, string>();
@@ -163,7 +149,9 @@ export function RunLauncher({
       if (appFilter !== ALL_APPS && caseAppKey(item) !== appFilter) return false;
       if (!caseSupportsPlatform(item, platformFilter)) return false;
       return !needle
-        || `${item.title} ${item.path} ${item.appName ?? ""}`.toLowerCase().includes(needle);
+        || [item.title, item.path, item.appName, item.testId,
+          ...(item.visualChecks ?? []).flatMap(check => [check.reference, check.obligationId]),
+        ].join(" ").toLowerCase().includes(needle);
     });
   }, [appFilter, cases, platformFilter, query]);
 
@@ -206,28 +194,15 @@ export function RunLauncher({
     setQuery("");
     setAppFilter(ALL_APPS);
     setPlatformFilter("");
-    starter.clearError();
     setSelectedCases([]);
     setSelectedDevices([]);
     setRepeat("1");
     setOrder("sequential");
     setSeed("");
     setScene("");
-    setReferenceChoice(null);
-    setChecking(false);
-    setPreflight(null);
-    setPreflightError("");
+    setReplayMode("inherit");
+    setReplayWindow("12");
   }, [open]);
-
-  useEffect(() => {
-    setReferenceChoice(null);
-  }, [workspace]);
-
-  useEffect(() => {
-    setReferenceChoice(current => (
-      current && selectedDeviceItems.some(device => device.deviceId === current.deviceId) ? current : null
-    ));
-  }, [selectedDeviceItems]);
 
   useEffect(() => {
     if (!open) return;
@@ -252,16 +227,18 @@ export function RunLauncher({
   const seedText = seed.trim();
   const seedValue = /^\d+$/.test(seedText) ? Number.parseInt(seedText, 10) : undefined;
   const seedInvalid = order === "random" && seedText !== "" && (!Number.isSafeInteger(seedValue) || (seedValue ?? -1) < 0);
-  const replayWindowValue = Number.parseInt(replayWindow.trim(), 10);
+  const replayWindowValue = Number(replayWindow);
   const replayWindowInvalid = replayMode === "on"
     && (!Number.isSafeInteger(replayWindowValue) || replayWindowValue < 3 || replayWindowValue > 60);
   const selectedWorkspaceInfo = workspaces.find(item => item.workspaceId === (selectedWorkspaceId || workspace));
   const workspaceReplayDefault = selectedWorkspaceInfo?.failureReplay?.enabled
     ? `已开启 · ${selectedWorkspaceInfo.failureReplay.windowSeconds ?? 12}s`
     : "已关闭";
+  const count = Number(repeat);
+  const invalidRepeat = !Number.isSafeInteger(count) || count < 1 || count > 20;
   const unavailable = !online
     ? "引擎未连接"
-    : seedInvalid
+    : invalidRepeat ? "重复次数应为 1 到 20 的整数" : seedInvalid
       ? "随机种子要是非负整数"
       : replayWindowInvalid
         ? "失败回溯窗口需在 3–60 秒之间"
@@ -278,19 +255,6 @@ export function RunLauncher({
                 : !executableCellCount
                   ? "所选用例与设备不适用"
                   : "";
-
-  const resultPanel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (preflight || preflightError) resultPanel.current?.scrollIntoView({ block: "nearest" });
-  }, [preflight, preflightError]);
-
-  const currentCheck = useRef<Promise<RunPreflight> | null>(null);
-  useEffect(() => {
-    currentCheck.current = null;
-    setChecking(false);
-    setPreflight(null);
-    setPreflightError("");
-  }, [open, selectedCases, selectedDevices, selectedWorkspaceId, repeat, scene, authoringDeviceId, replayMode, replayWindow]);
 
   function pruneDevicesForCases(items: CaseSummary[]) {
     if (!items.length) return;
@@ -311,6 +275,23 @@ export function RunLauncher({
       return caseDeviceCompatibilityReason(item, selectedDeviceItems);
     }
     return "";
+  }
+
+  const selectable = filteredCases.filter(item => !caseBlockReason(item));
+
+  function selectionReason(items: CaseSummary[]) {
+    if (!items.length) return "没有符合条件的用例";
+    const first = items[0];
+    if (items.some(item => caseOwnerKey(item) !== caseOwnerKey(first) || caseAppKey(item) !== caseAppKey(first))) {
+      return "筛选结果包含多个应用或工作区，请先选择一条用例确定范围";
+    }
+  }
+
+  function selectVisible(items: CaseSummary[]) {
+    if (selectionReason(items)) return;
+    setAppFilter(caseAppKey(items[0]));
+    setSelectedCases(items.map(caseIdentity));
+    pruneDevicesForCases(items);
   }
 
   function toggleCase(key: string, checked: boolean) {
@@ -334,7 +315,6 @@ export function RunLauncher({
   function toggleDevice(id: string, checked: boolean) {
     if (!checked) {
       setSelectedDevices(current => current.filter(value => value !== id));
-      setReferenceChoice(current => current?.deviceId === id ? null : current);
       return;
     }
     const device = deviceList.find(item => item.deviceId === id);
@@ -365,51 +345,32 @@ export function RunLauncher({
     }));
   }
 
-  function runParams() {
-    const count = Number.parseInt(repeat, 10);
-    const failureReplay = replayMode === "inherit"
-      ? undefined
-      : replayMode === "on"
-        ? { enabled: true, windowSeconds: replayWindowValue }
-        : { enabled: false };
-    return {
-      cases: selectedCaseItems.map(caseRunSelector),
-      ...(scene.trim() ? { scene: scene.trim() } : {}),
-      deviceIds: selectedDeviceItems.map(device => device.deviceId),
-      ...(Number.isSafeInteger(count) && count > 1 ? { repeat: count } : {}),
-      ...(authoringDeviceId ? { referenceDeviceId: authoringDeviceId } : {}),
-      ...(failureReplay ? { failureReplay } : {}),
-    };
-  }
+  const submission = useRunSubmission(selectedWorkspaceId, open && !unavailable ? {
+    kind: "run",
+    cases: selectedCaseItems.map(caseRunSelector),
+    deviceIds: selectedDeviceItems.map(device => device.deviceId),
+    appId: selectedCaseItems[0]?.appId,
+    ...(scene.trim() ? { scene: scene.trim() } : {}),
+    ...(replayMode === "inherit" ? {} : {
+      failureReplay: replayMode === "on" ? { enabled: true, windowSeconds: replayWindowValue } : { enabled: false },
+    }),
+    ...(count > 1 ? { repeat: count } : {}),
+    ...(order === "random" ? { order, seed: seedValue } : {}),
+  } : null, runId => {
+    onStarted?.(runId);
+    onClose();
+    navigate("runs", { workspaceId: selectedWorkspaceId, runId });
+  });
+  const { preflight, checking, starting, busy, choice, readyCount, submit, error } = submission;
+  const resultPanel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (preflight || error) resultPanel.current?.scrollIntoView({ block: "nearest" });
+  }, [preflight, error]);
 
-  function start() {
-    if (unavailable) return;
-    void starter.start({
-      ...runParams(),
-      kind: "run",
-      ...(order === "random" ? { order } : {}),
-      ...(order === "random" && seedValue !== undefined ? { seed: seedValue } : {}),
-    });
-  }
-
-  async function check() {
-    if (unavailable || checking || !selectedWorkspaceId) return;
-    setChecking(true);
-    setPreflight(null);
-    setPreflightError("");
-    const request = preflightRun(selectedWorkspaceId, runParams());
-    currentCheck.current = request;
-    try {
-      const result = await request;
-      if (currentCheck.current === request) setPreflight(result);
-    } catch (reason) {
-      if (currentCheck.current === request) {
-        setPreflightError(reason instanceof Error ? reason.message : "运行前检查失败");
-      }
-    } finally {
-      if (currentCheck.current === request) setChecking(false);
-    }
-  }
+  const readyLabel = choice.checked ? "运行所选项" : "仅运行就绪项";
+  const primaryDisabledReason = unavailable
+    || (checking ? "正在检查" : "")
+    || (preflight && readyCount === 0 ? "没有就绪格" : "");
 
   return (
     <Drawer
@@ -423,19 +384,19 @@ export function RunLauncher({
           <Button
             variant="secondary"
             icon={<ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />}
-            disabled={checking}
+            disabled={busy}
             disabledReason={unavailable || undefined}
-            onClick={check}
+            onClick={() => void submit("check")}
           >
             {checking ? "检查中…" : "运行前检查"}
           </Button>
           <Button
             variant="primary"
-            disabled={starter.busy}
-            disabledReason={unavailable || undefined}
-            onClick={start}
+            disabled={busy}
+            disabledReason={primaryDisabledReason || undefined}
+            onClick={() => void submit()}
           >
-            {starter.busy ? "…" : `开始运行（${executableCellCount} 个可执行格）`}
+            {starting ? "提交中…" : preflight ? `${readyLabel}（${readyCount}）` : `运行全部（${executableCellCount} 格）`}
           </Button>
         </>
       }
@@ -489,7 +450,7 @@ export function RunLauncher({
             fontSize: "var(--fs-sm)",
             fontVariantNumeric: "tabular-nums",
           }}>
-            已选 {selectedCaseItems.length} 条用例 · {selectedDeviceItems.length} 台设备 · {executableCellCount} 个可执行格
+            已选 {selectedCaseItems.length} 条用例 · {selectedDeviceItems.length} 台设备 · {executableCellCount} 格
           </p>
         )}
 
@@ -497,6 +458,10 @@ export function RunLauncher({
           <div className="s4-launcher-heading">
             <h3>用例</h3>
             <span>{selectedCaseItems.length} 已选</span>
+            <Button size="sm" variant="ghost" onClick={() => selectVisible(selectable)}
+              disabledReason={selectionReason(selectable)} title="用当前筛选结果替换已选用例">全选筛选结果</Button>
+            <Button size="sm" variant="ghost" disabled={!selectedCases.length}
+              onClick={() => setSelectedCases([])}>清空</Button>
           </div>
           {loading ? (
             <Skeleton lines={5} />
@@ -506,7 +471,7 @@ export function RunLauncher({
             <div className="s4-pick-list">
               {filteredCases.map(item => {
                 const key = caseIdentity(item);
-                const checked = selectedCases.includes(key);
+                const checked = selectedKeys.has(key);
                 const blockReason = checked ? "" : caseBlockReason(item);
                 const disabled = Boolean(blockReason);
                 const detail = [
@@ -528,6 +493,9 @@ export function RunLauncher({
                     <span className="s4-pick-copy">
                       <strong>{item.title || caseFileName(item.path)}</strong>
                       <small>{detail}</small>
+                      {item.diagnostic && (
+                        <small className="s4-pick-reason">第 {item.diagnostic.line} 行 · {item.diagnostic.message}</small>
+                      )}
                       {blockReason && <small className="s4-pick-reason">{blockReason}</small>}
                     </span>
                     {item.verified && <Badge tone="ok">已验证</Badge>}
@@ -640,23 +608,6 @@ export function RunLauncher({
                 placeholder="当前场景"
               />
             </Field>
-            <Field label="本地创作参考设备">
-              <Select
-                aria-label="本地创作参考设备"
-                value={authoringDeviceId}
-                disabled={!selectedDeviceItems.length}
-                onChange={event => setReferenceChoice(
-                  event.target.value ? { workspace, deviceId: event.target.value } : null
-                )}
-              >
-                <option value="">关闭</option>
-                {selectedDeviceItems.map(device => (
-                  <option key={device.deviceId} value={device.deviceId}>
-                    {deviceName(device.deviceId, deviceList)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
             <Field label="失败视频回溯（实验性）" hint="仅对支持 H.264 画面流的设备生效，JPEG 设备不处理。">
               <Select
                 aria-label="失败视频回溯"
@@ -682,11 +633,8 @@ export function RunLauncher({
           </div>
         </details>
 
-        {preflightError && <div ref={resultPanel} className="s4-inline-error" role="alert">{preflightError}</div>}
-
-        {preflight && <PreflightReport resultPanel={resultPanel} preflight={preflight} deviceList={deviceList} />}
-
-        {starter.error && <p className="s4-inline-error" role="alert">{starter.error}</p>}
+        <PreflightReport submission={submission} deviceList={deviceList} resultPanel={resultPanel} allowDebug />
+        {error && <div ref={resultPanel} className="s4-inline-error" role="alert">{error}</div>}
       </div>
     </Drawer>
   );

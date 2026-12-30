@@ -144,8 +144,9 @@ type branch struct {
 }
 
 type fileState struct {
-	Path         string `json:"file_path"`
-	LastCommitID string `json:"last_commit_id"`
+	ContentSHA256 string `json:"content_sha256"`
+	Path          string `json:"file_path"`
+	LastCommitID  string `json:"last_commit_id"`
 }
 
 type commitRef struct {

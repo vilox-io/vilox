@@ -35,8 +35,19 @@ export function RunBindingsDrawer({
           <>
             <section>
               <h3><Boxes size={16} strokeWidth={1.75} />插件</h3>
-              {!bindings.plugins.length && <p className="market-muted">这次运行没有记录插件绑定。</p>}
+              {!bindings.plugins.length && !bindings.providers?.length && <p className="market-muted">这次运行没有记录插件绑定。</p>}
               <ul className="market-binding-list">
+                {bindings.providers?.map(provider => (
+                  <li key={provider.id}>
+                    <span>
+                      <strong>{provider.id} v{provider.version} · {provider.pluginId ?? "未选择"}</strong>
+                      <small>{provider.problem ?? [provider.action, provider.entry?.version].join(" · ")}</small>
+                      {provider.modelDigest && <small title={provider.modelDigest}>模型 {displayRevision(provider.modelDigest)}</small>}
+                      {provider.parameters && <small>{JSON.stringify(provider.parameters)}</small>}
+                    </span>
+                    {provider.entry?.packageDigest && <code title={provider.entry.packageDigest}>{displayRevision(provider.entry.packageDigest)}</code>}
+                  </li>
+                ))}
                 {bindings.plugins.map(plugin => (
                   <li key={plugin.sourceId + plugin.entryId}>
                     <span>

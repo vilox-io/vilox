@@ -2,6 +2,7 @@ package netplane
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 )
@@ -11,7 +12,7 @@ import (
 type CaptureRoute struct {
 	hosts             []string
 	environment       *networkEnvironment
-	rules, sceneRules captureRules
+	rules, sceneRules CaptureRules
 }
 
 func CompileCaptureRoute(hosts []string, environment *contracts.NetworkEnvironment, rules, scene []Rule) (CaptureRoute, error) {
@@ -20,8 +21,8 @@ func CompileCaptureRoute(hosts []string, environment *contracts.NetworkEnvironme
 	}
 	route := CaptureRoute{
 		hosts:      slices.Clone(hosts),
-		rules:      compileCaptureRules(rules),
-		sceneRules: compileCaptureRules(scene),
+		rules:      CompileCaptureRules(rules),
+		sceneRules: CompileCaptureRules(scene),
 	}
 	if environment != nil {
 		plan, err := compileNetworkEnvironment(*environment)
@@ -38,6 +39,21 @@ func CompileCaptureRoute(hosts []string, environment *contracts.NetworkEnvironme
 		route.environment = plan
 	}
 	return route, nil
+}
+
+// Only an explicitly HTTP-only target rules out a TLS interception. Bare
+// hosts (including host:port) and host-only rules can match either scheme.
+func (route CaptureRoute) RequiresDeviceCA() bool {
+	return slices.ContainsFunc(route.hosts, canInterceptTLS) || route.rules.RequiresDeviceCA() || route.sceneRules.RequiresDeviceCA()
+}
+
+func (rules CaptureRules) RequiresDeviceCA() bool {
+	return slices.ContainsFunc(rules.targets, canInterceptTLS)
+}
+
+func canInterceptTLS(target string) bool {
+	scheme, _, found := strings.Cut(target, "://")
+	return !found || !strings.EqualFold(scheme, "http")
 }
 
 // A borrowed endpoint follows the run until it is returned. In particular,

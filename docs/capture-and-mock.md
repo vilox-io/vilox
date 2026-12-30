@@ -6,8 +6,8 @@ Vilox 的抓包只用系统代理加一张 Vilox CA。没有设备端 VPN，没�
 
 - Engine 在本机为每台设备开一个固定代理端口（Mac 系统代理用 9100，其余设备从 9101 起按设备分配）。端口就是流量来源。除 iOS 模拟器共用 9100 外，端口分配按设备身份持久化在 Engine 状态目录的 `ports.json`。物理设备换工作区或重启 Engine 后仍沿用同一端口。每次为真机开始抓包时，Engine 都会读取 Mac 当前的局域网地址。
 - 工作区按 URL 配置抓包范围，启用的 Mock 规则也会捕获其匹配的请求。其他域名的 HTTPS 连接原样转发给原来的代理（例如 Clash）。同一 HTTPS 域名下的不同路径必须先解密才能区分，未选中的路径不会被记录，但同域连接仍会收到 Vilox CA 签发的证书。
-- 每台设备按批次共享代理。只要一条用例在 `requires` 中声明 `network`、Mock 范围或有效的网络覆盖，整批就会在首条用例启动前准备代理，结束时统一释放。工作区启用的场景规则覆盖整个批次。用例中动态开启的 Mock 只在该次执行的生效区间内替换响应。所有用例都声明 [`proxyOptional`](writing-cases.md) 时，可以跳过仅由工作区默认配置引起的代理准备。
-- 抓包边界是 host:port：CONNECT 隧道层只能看到主机和端口，解密之后的请求层再按 URL 的 scheme、路径和查询参数筛选。裸主机名匹配全部端口，`host:port` 只匹配该端口，URL 条目按 scheme 的默认端口（https 443、http 80）或显式端口收敛。
+- 每台设备按批次共享代理。任一格声明网络断言、Mock 范围或有效网络覆盖时，整批在启动前准备代理，结束时释放。仅因其他格共用代理时，`proxyOptional` 的本地 UI 用例透传流量。已有手动抓包、工作区场景规则和当前用例明确声明的网络需求仍会启用抓包。运行中首次调用动态 Mock 或开始采集时才启用相应路由。
+- CONNECT 建立时先按主机与端口匹配，读到首字节后再按实际协议决定是否解密。只声明 `http://` 的目标即使与 HTTPS 共用端口也会透传 TLS。裸主机匹配全部端口，`host:port` 限定端口，URL 按显式端口或该协议默认端口匹配。解密后再按路径和查询参数筛选。
 - Vilox 不操作 Clash 等其他代理软件，也不要求 Mac 信任 Vilox CA。
 - 端口映射和系统代理由创建它们的抓包会话释放。Engine 异常退出时可能留下代理或映射，按[异常退出后的恢复](#engine-异常退出后的恢复)处理。设备已信任的 Vilox CA 可供后续抓包使用。
 
@@ -48,6 +48,8 @@ Android 写入后还会从设备侧探测 capture 的 CA 端点。设备无法�
 ## CA
 
 一张 Vilox CA 在所有设备间共用。跑用例时 Engine 只检测不自动安装，`device list` 的 `ca` 字段给出状态：`ready` 已信任、`needs_setup` 缺失、`unknown` 该平台无特权路径读不到。Android 模拟器和 iOS 模拟器可以读出 `ready`/`needs_setup`；iOS 真机、HarmonyOS、未 root 的 Android 真机读不到信任库，`unknown` 是正常状态。只有 `needs_setup` 会阻止声明了网络行为的用例；`unknown` 不会替代用户确认，但不会直接拒绝运行。安装是显式操作：
+
+设备信任影响需要解密 TLS 的目标。抓包范围和规则都显式声明 `http://` 时可以直接使用 HTTP 抓包。裸主机、主机加端口、通配域名、HTTPS 目标以及动态启用的 HTTPS Mock 或回放都要核对信任。若测试在运行时才注册 HTTPS Mock 或回放，在用例选项中声明 `network.requiresTls` 可让预检提前核对信任。Studio 默认仅选已就绪格。用户勾选包含仅证书信任未知的格时，使用预检给出的完整选择 `includingUnconfirmedCa.ready`。
 
 ```sh
 vilox capture ca --device-id DEVICE_ID
@@ -107,7 +109,7 @@ vilox mock from-flow --flow-id FLOW_ID
 
 Mock 规则是磁盘文件，位于工作区 `mocks/<host>/<规则名>.mock.json`；场景位于 `mocks/scenes.json`。规则描述匹配条件（method/host/path，可加 queryContains/headerContains）和一组候选响应；场景记录"哪条规则用哪个响应"。当前场景立即作用于所有已抓包设备。
 
-`run start --scene <场景名或 ID>` 为本次运行指定场景，仅本次生效，不改变工作区当前活动场景；省略时使用当前场景。复跑时 `run rerun --mode current` 使用当前工作区活动场景，`--mode reproduce` 使用原运行冻结的场景。
+`run start --scene <场景名或 ID>` 仅为本次运行指定场景，省略时使用活动场景。本机 `run rerun --mode current` 沿用原来的显式选择并加载该场景的当前内容，原运行未指定时取当前活动场景。`--mode reproduce` 使用冻结场景。
 
 ```sh
 vilox mock list                                              # 规则、场景、当前场景

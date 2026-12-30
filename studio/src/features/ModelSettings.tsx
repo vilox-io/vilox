@@ -469,8 +469,8 @@ export function ModelSettings() {
   useEffect(() => {
     if (!online || !workspace) return;
     const unsubscribe = subscribeEngineEvents(event => {
-      if (event.kind !== "model.settings_changed") return;
-      if (event.workspaceId !== workspace || workspaceRef.current !== workspace) return;
+      if (workspaceRef.current !== workspace) return;
+      if (event.kind !== "engine.events.gap" && (event.kind !== "model.settings_changed" || event.workspaceId !== workspace)) return;
       if (busyRef.current) return;
       void read(true, true);
     });

@@ -1,15 +1,16 @@
 package orchestrator
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,19 +26,22 @@ import (
 )
 
 type CaseSummary struct {
-	declaredApp  bool
-	WorkspaceID  string   `json:"workspaceId"`
-	TestID       string   `json:"testId,omitempty"`
-	RuntimeKinds []string `json:"runtimeKinds,omitempty"`
-	AppID        string   `json:"appId,omitempty"`
-	AppName      string   `json:"appName,omitempty"`
-	Path         string   `json:"path"`
-	Title        string   `json:"title"`
-	Platforms    []string `json:"platforms"`
-	Verified     bool     `json:"verified"`
-	LastRunID    string   `json:"lastRunId,omitempty"`
-	PackageID    string   `json:"packageId,omitempty"`
-	Publishable  bool     `json:"publishable,omitempty"`
+	Diagnostic     *CaseParseError             `json:"diagnostic,omitempty"`
+	VisualChecks   []contracts.CaseVisualCheck `json:"visualChecks,omitempty"`
+	declaredApp    bool
+	qualifications map[string]caseMarks
+	WorkspaceID    string   `json:"workspaceId"`
+	TestID         string   `json:"testId,omitempty"`
+	RuntimeKinds   []string `json:"runtimeKinds,omitempty"`
+	AppID          string   `json:"appId,omitempty"`
+	AppName        string   `json:"appName,omitempty"`
+	Path           string   `json:"path"`
+	Title          string   `json:"title"`
+	Platforms      []string `json:"platforms"`
+	Verified       bool     `json:"verified"`
+	LastRunID      string   `json:"lastRunId,omitempty"`
+	PackageID      string   `json:"packageId,omitempty"`
+	Publishable    bool     `json:"publishable,omitempty"`
 }
 
 type CaseView struct {
@@ -51,9 +55,10 @@ type CaseView struct {
 }
 
 type CaseCheck struct {
-	OK         bool             `json:"ok"`
-	Errors     []CaseParseError `json:"errors"`
-	UsesVision *bool            `json:"usesVision,omitempty"`
+	OK         bool                        `json:"ok"`
+	Errors     []CaseParseError            `json:"errors"`
+	UsesVision *bool                       `json:"usesVision,omitempty"`
+	Scopes     []contracts.CaseDeviceScope `json:"scopes,omitempty"`
 }
 
 type caseMarks struct {
@@ -142,7 +147,7 @@ func caseMetadata(source string) (string, []string) {
 	return title, platforms
 }
 
-func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string, caseHashes map[string]string) (map[string]caseMarks, error) {
+func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string, caseHashes map[string]string) (map[string]map[string]caseMarks, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -151,7 +156,7 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 	if err != nil {
 		return nil, err
 	}
-	marks := map[string]caseMarks{}
+	marks := map[string]map[string]caseMarks{}
 	for _, summary := range runs {
 		if summary.Kind != "qualify" {
 			continue
@@ -176,10 +181,9 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 		}
 		matrix := rundir.Matrix(run.Record(), run.Results())
 		matchedFiles := make(map[string]bool)
-		casePaths := make(map[string]string)
-		// A qualification applies only to the archived source bytes it ran.
+		// A file may be qualified against several logical applications.
+		// A successful verification only covers the targets it actually ran.
 		for _, item := range plan.Cases {
-			casePaths[item.CaseID] = item.Path
 			if current, exists := caseHashes[item.Path]; exists && current == inputHashes[item.Path] {
 				matchedFiles[item.Path] = true
 			}
@@ -191,29 +195,31 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 		if complete {
 			complete = qualificationRunComplete(run, summary)
 		}
-		files := make(map[string]bool, len(matchedFiles))
-		for name := range matchedFiles {
-			files[name] = complete
-		}
-		matchedCells := make(map[string]int)
 		for _, cell := range matrix {
-			name := casePaths[cell.CaseID]
-			if _, matched := files[name]; !matched {
-				continue
-			}
-			matchedCells[name]++
 			if cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete ||
 				cell.Attempts != plan.Repeat || cell.PassedAttempts != plan.Repeat {
-				files[name] = false
+				complete = false
+				break
 			}
 		}
-		for name, verified := range files {
-			if _, exists := marks[name]; !exists {
-				marks[name] = caseMarks{verified: verified && matchedCells[name] > 0, lastRunID: summary.RunID}
+		for _, item := range plan.Cases {
+			if !matchedFiles[item.Path] {
+				continue
+			}
+			if marks[item.Path] == nil {
+				marks[item.Path] = map[string]caseMarks{}
+			}
+			if _, exists := marks[item.Path][item.AppID]; !exists {
+				marks[item.Path][item.AppID] = caseMarks{verified: complete && len(matrix) > 0, lastRunID: summary.RunID}
 			}
 		}
 	}
 	return marks, nil
+}
+
+func (item *CaseSummary) applyQualification() {
+	mark := item.qualifications[item.AppID]
+	item.Verified, item.LastRunID = mark.verified, mark.lastRunID
 }
 
 func applicationName(apps []contracts.Application, id, fallback string) string {
@@ -225,13 +231,70 @@ func applicationName(apps []contracts.Application, id, fallback string) string {
 	return fallback
 }
 
-// DiscoverCases can expand files into their actual registered tests.
+type CaseQuery struct {
+	AppID   string `json:"appId"`
+	Path    string `json:"path"`
+	Search  string `json:"search"`
+	Collect bool   `json:"collect"`
+	Offset  int    `json:"offset"`
+	Limit   int    `json:"limit"`
+}
+
+// Pagination belongs after merging the authorized workspaces. Stable sorting
+// preserves the Worker's registration order for tests from the same file.
+func (o *Orchestrator) FindCases(ctx context.Context, workspaces []string, query CaseQuery) ([]CaseSummary, error) {
+	if query.Offset < 0 || query.Limit < 0 {
+		return nil, errors.New("INVALID_CASE_PAGE")
+	}
+	if query.Path != "" && (!fs.ValidPath(query.Path) || strings.Contains(query.Path, `\`) || !strings.HasSuffix(query.Path, ".vilox.ts")) {
+		return nil, errors.New("CASE_PATH_INVALID")
+	}
+	needle := strings.ToLower(strings.TrimSpace(query.Search))
+	rows := []CaseSummary{}
+	for _, workspace := range workspaces {
+		items, err := o.discoverCases(ctx, workspace, query)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			if needle == "" || item.matches(needle) {
+				rows = append(rows, item)
+			}
+		}
+	}
+	if len(workspaces) > 1 {
+		sort.SliceStable(rows, func(i, j int) bool {
+			a, b := rows[i], rows[j]
+			return cmp.Or(cmp.Compare(a.Path, b.Path), cmp.Compare(a.AppName, b.AppName), cmp.Compare(a.WorkspaceID, b.WorkspaceID)) < 0
+		})
+	}
+	rows = rows[min(query.Offset, len(rows)):]
+	if query.Limit > 0 && len(rows) > query.Limit {
+		rows = rows[:query.Limit]
+	}
+	return rows, nil
+}
+
+func (item CaseSummary) matches(needle string) bool {
+	contains := func(text string) bool { return strings.Contains(strings.ToLower(text), needle) }
+	if contains(item.Title) || contains(item.Path) || contains(item.TestID) {
+		return true
+	}
+	for _, check := range item.VisualChecks {
+		if contains(check.ObligationID) || contains(check.Reference) {
+			return true
+		}
+	}
+	return false
+}
+
 // Read-only browsing never evaluates a project's TypeScript.
-func (o *Orchestrator) DiscoverCases(ctx context.Context, workspace, appID string, collect bool) ([]CaseSummary, error) {
-	files, err := o.ListCases(ctx, workspace)
+func (o *Orchestrator) discoverCases(ctx context.Context, workspace string, query CaseQuery) ([]CaseSummary, error) {
+	files, err := o.listCaseFiles(ctx, workspace, query.Path)
 	if err != nil {
 		return nil, err
 	}
+	appID, collect := query.AppID, query.Collect
 	selected := files[:0]
 	for _, file := range files {
 		if appID == "" || file.AppID == appID || (collect && file.PackageID == "") {
@@ -245,21 +308,49 @@ func (o *Orchestrator) DiscoverCases(ctx context.Context, workspace, appID strin
 	if err != nil {
 		return nil, err
 	}
+	_, selectedApp := contracts.ApplicationTargets(w.Applications, w.AppID, w.Apps, appID)
 	paths := make([]string, len(selected))
 	for i, file := range selected {
 		paths[i] = file.Path
 	}
-	definition, err := o.Collect(ctx, workspace, paths, nil, "")
+	// Diagnose syntax before bundling. Loading a group of broken files
+	// could otherwise execute unrelated top-level code twice.
+	valid, issues, err := o.checkEntries(ctx, w.Root, paths)
 	if err != nil {
 		return nil, err
 	}
-	defer o.Workers.ReleaseDefinition(definition)
+	var definition workersup.Definition
+	if len(valid) > 0 {
+		definition, err = o.Collect(ctx, workspace, valid, nil, "")
+		if err != nil {
+			return nil, err
+		}
+		defer o.Workers.ReleaseDefinition(definition)
+	}
 	rows := make([]CaseSummary, 0, len(definition.Manifest))
+	tests := indexManifest(w.Root, definition.Manifest)
 	for _, file := range selected {
-		for _, test := range manifestTestsForFile(w.Root, definition.Manifest, file.Path) {
+		issue, broken := issues[file.Path]
+		if !broken && len(tests[file.Path]) == 0 {
+			issue = CaseParseError{Line: 1, Message: "此文件未注册测试，请检查 test 定义和注册条件"}
+			broken = true
+		}
+		if broken {
+			if appID == "" || file.AppID == appID {
+				file.Diagnostic = &issue
+				rows = append(rows, file)
+			}
+			continue
+		}
+		var inventory *caseVisualInventory
+		for _, test := range tests[file.Path] {
 			row := file
-			if id := test.Options.AppID; id != "" {
-				if row.PackageID != "" && row.AppID != id {
+			id := test.Options.AppID
+			if id == "" && !row.declaredApp && selectedApp {
+				id = appID
+			}
+			if id != "" {
+				if row.declaredApp && row.AppID != id {
 					return nil, errors.New("CASE_APPLICATION_CONFLICT")
 				}
 				row.AppID = id
@@ -268,7 +359,14 @@ func (o *Orchestrator) DiscoverCases(ctx context.Context, workspace, appID strin
 			if appID != "" && row.AppID != appID {
 				continue
 			}
+			row.applyQualification()
 			row.Title, row.TestID = test.Title, test.TestID
+			if len(test.VisualChecks) > 0 {
+				if inventory == nil {
+					inventory = inspectCaseImages(w.Root, file.Path)
+				}
+				row.VisualChecks = inventory.describe(test)
+			}
 			row.Platforms = append([]string{}, test.Options.Platforms...)
 			row.RuntimeKinds = test.Options.RuntimeKinds
 			rows = append(rows, row)
@@ -278,6 +376,10 @@ func (o *Orchestrator) DiscoverCases(ctx context.Context, workspace, appID strin
 }
 
 func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseSummary, error) {
+	return o.listCaseFiles(ctx, workspace, "")
+}
+
+func (o *Orchestrator) listCaseFiles(ctx context.Context, workspace, onlyPath string) ([]CaseSummary, error) {
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -298,13 +400,16 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 			case "node_modules", "runs", ".vilox":
 				return fs.SkipDir
 			}
+			if onlyPath != "" && name != "." && !strings.HasPrefix(onlyPath, name+"/") {
+				return fs.SkipDir
+			}
 			if strings.HasPrefix(entry.Name(), ".") && name != "." {
 				return fs.SkipDir
 			}
 			return nil
 		}
 		relative := filepath.ToSlash(name)
-		if !strings.HasSuffix(relative, ".vilox.ts") {
+		if onlyPath != "" && relative != onlyPath || !strings.HasSuffix(relative, ".vilox.ts") {
 			return nil
 		}
 		body, err := root.ReadFile(filepath.FromSlash(relative))
@@ -333,14 +438,16 @@ func (o *Orchestrator) ListCases(ctx context.Context, workspace string) ([]CaseS
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
+	if len(items) == 0 {
+		return items, nil
+	}
 	marks, err := o.qualificationMarks(ctx, workspace, caseHashes)
 	if err != nil {
 		return nil, err
 	}
 	for index := range items {
-		if mark, exists := marks[items[index].Path]; exists {
-			items[index].Verified, items[index].LastRunID = mark.verified, mark.lastRunID
-		}
+		items[index].qualifications = marks[items[index].Path]
+		items[index].applyQualification()
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Path < items[j].Path })
 	return items, nil
@@ -408,11 +515,24 @@ func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original, proje
 		return CaseCheck{OK: false, Errors: view.outline.Errors}, nil
 	}
 	definition, err := o.Collect(ctx, workspace, []string{view.Path}, nil, project)
-	o.Workers.ReleaseDefinition(definition)
+	defer o.Workers.ReleaseDefinition(definition)
 	if err != nil {
 		return CaseCheck{OK: false, Errors: []CaseParseError{collectCaseError(err)}}, nil
 	}
-	return CaseCheck{OK: true, Errors: []CaseParseError{}, UsesVision: view.outline.UsesVision}, nil
+	check := CaseCheck{OK: true, Errors: []CaseParseError{}, UsesVision: view.outline.UsesVision}
+	for _, test := range definition.Manifest {
+		if len(test.VisualChecks) > 0 {
+			enabled := true
+			check.UsesVision = &enabled
+		}
+		scope := contracts.CaseDeviceScope{Platforms: test.Options.Platforms, RuntimeKinds: test.Options.RuntimeKinds}
+		if !slices.ContainsFunc(check.Scopes, func(old contracts.CaseDeviceScope) bool {
+			return slices.Equal(old.Platforms, scope.Platforms) && slices.Equal(old.RuntimeKinds, scope.RuntimeKinds)
+		}) {
+			check.Scopes = append(check.Scopes, scope)
+		}
+	}
+	return check, nil
 }
 
 var collectLinePattern = regexp.MustCompile(`:(\d+):(\d+):`)
@@ -718,7 +838,7 @@ func recordingPrefixCase(w contracts.Workspace, name, appID string, definition w
 // ExecuteRecordingPrefix replays the selected step and everything before it
 // through the normal TypeScript executor. The temporary run lives below
 // .vilox so a recording gesture never becomes a visible run.
-func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recording.Session, prefix string) error {
+func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recording.Session, prefix string) (resultErr error) {
 	workspace, deviceID, name := session.WorkspaceID, session.DeviceID, session.Path
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
@@ -766,7 +886,9 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	if err != nil {
 		return err
 	}
-	if _, err := resolveRunApp(definition, device, item.AppID); err != nil {
+	targets := planDeviceTargets(definition, device, "")
+	target, err := targets.resolveCellTarget(item.AppID, definition.Manifest[0].Options.Reset[device.Platform])
+	if err != nil {
 		return err
 	}
 	provider := o.Providers[device.Platform]
@@ -776,23 +898,16 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	if err := run.Begin(); err != nil {
 		return err
 	}
-	if o.Net != nil {
-		// Recording owns its capture session like a run batch does: establish
-		// before the cell, release after it. Cells never create capture sessions
-		// themselves anymore.
-		defer func() {
-			if err := o.Net.StopRunDevice(context.WithoutCancel(ctx), deviceID, workspace, run.ID()); err != nil {
-				slog.Error("release recording prefix proxy", "runId", run.ID(), "deviceId", deviceID, "error", err)
-			}
-		}()
-		if _, err := o.Net.EnsureRunDevice(ctx, device, workspace, run.ID()); err != nil {
-			return err
+	batch := newBatchCapture(o, deviceID, workspace, run.ID())
+	defer func() {
+		if err := batch.close(context.WithoutCancel(ctx)); err != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("RECORDING_CAPTURE_CLEANUP_FAILED: %w", err))
 		}
-	}
+	}()
 	cell := run.Cell(item.CaseID, deviceID)
 	if err := o.ExecuteCell(ctx, CellJob{
-		Run: run, Cell: cell, Definition: definition, Test: definition.Manifest[0], Capture: capture,
-		CaseAppID: item.AppID, CasePath: item.Path, WorkspaceID: workspace, Device: device, Provider: provider,
+		Run: run, Cell: cell, Definition: definition, Test: definition.Manifest[0], Capture: capture, EnsureCapture: batch.ensure,
+		Target: target, CasePath: item.Path, WorkspaceID: workspace, Device: device, Provider: provider,
 	}); err != nil {
 		return err
 	}

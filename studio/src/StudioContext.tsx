@@ -9,7 +9,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { call, runUpdatedCell, StudioError, subscribe, type EngineEvent } from "./bridge";
+import { call, callWithCursor, runUpdatedCell, StudioError, subscribe, type EngineEvent } from "./bridge";
+import { refreshPreparingRecordings } from "./recording-client";
 import { friendlyError } from "./features/workspace-management/app-management";
 import type { LabInstallResult } from "./generated/protocol";
 import { createNavigation, routeTarget, type NavigateParams, type Page, type RouteTarget } from "./navigation";
@@ -224,26 +225,31 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     promise: Promise<RunSummary[] | undefined>;
   } | undefined>(undefined);
   const eventListeners = useRef(new Set<(event: EngineEvent) => void>());
-  const eventCursor = useRef("0");
+  const eventCursor = useRef<string | undefined>(undefined);
 
   const loadWorkspaces = useCallback(async () => {
     const request = ++workspaceRequest.current;
-    const values = await call("workspace.list", "", {}) as WorkspaceView[];
+    const { result: values, asOf } = await callWithCursor(["workspace.list", "", {}]);
     if (request === workspaceRequest.current) {
+      // Bootstrap at the first snapshot. Later refreshes and reconnects
+      // must not leap over events that listeners have yet to consume.
+      eventCursor.current ??= asOf;
+      const current = workspaceRef.current;
+      if (current && !listedWorkspace(values, current)) {
+        // Discard object IDs belonging to the removed workspace as well.
+        navigation.syncWorkspace(preferredWorkspace(values) || values[0]?.workspaceId || "");
+      }
       workspacesRef.current = values;
       setWorkspaces(values);
     }
     return values;
-  }, []);
+  }, [navigation]);
 
   const refreshWorkspaces = useCallback(async () => {
     await loadWorkspaces();
   }, [loadWorkspaces]);
 
-  // A dropped event stream only re-checks reachability, so an Engine the user
-  // stopped stays stopped until the user explicitly reconnects.
-  // Start the check after "connecting" commits so even an immediate RPC
-  // result cannot batch away the old stream's cleanup and resubscription.
+  // Initial connection and explicit reconnection share this path.
   useEffect(() => {
     if (connection !== "connecting") return;
     let active = true;
@@ -357,18 +363,19 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const pending = { device: false, runWorkspace: "" };
     let pendingWorkspace = false;
     const refresh = (event: EngineEvent) => {
-      if (event.workspaceId && event.workspaceId !== workspaceRef.current) return;
-      for (const listener of eventListeners.current) listener(event);
       const kind = (event.kind ?? "").toLowerCase();
-      const runCell = runUpdatedCell(event);
+      const workspaceChange = !kind || kind === "workspace.updated" || kind === "workspace.extensions.updated" || kind === "workspace.removed";
+      if (workspaceChange) pendingWorkspace = true;
+      if (!event.workspaceId || event.workspaceId === workspaceRef.current) {
+        for (const listener of eventListeners.current) listener(event);
+        if (!kind || kind.includes("device") || kind.includes("app")) pending.device = true;
+        if (!kind || (kind.includes("run") && !runUpdatedCell(event))) pending.runWorkspace = workspaceRef.current;
+      } else if (!workspaceChange) {
+        return;
+      }
       // Accumulate what needs refreshing across events instead of restarting
       // the timer per event: a dense stream (capture.flow) must not starve the
       // flush, and a later event must not erase an earlier event's scope.
-      if (!kind || kind.includes("device") || kind.includes("app")) pending.device = true;
-      if (!kind || (kind.includes("run") && !runCell)) pending.runWorkspace = workspaceRef.current;
-      if (!kind || kind === "workspace.updated" || kind === "workspace.extensions.updated") {
-        pendingWorkspace = true;
-      }
       if (!pending.device && !pending.runWorkspace && !pendingWorkspace) return;
       if (timer) return;
       timer = window.setTimeout(() => {
@@ -384,20 +391,42 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         if (reloadWorkspaces) void loadWorkspaces();
       }, 200);
     };
-    // A single operator event stream follows all applications across navigation.
-    void subscribe("", (event, lastEventId) => {
+    // A transport error can affect only this stream. Keep the independent
+    // capture lease alive until the workspace request confirms an outage.
+    async function resnapshot(gap?: EngineEvent) {
+      dispose?.();
+      if (gap) {
+        eventCursor.current = undefined;
+        toast("实时事件已超出保留范围，正在重新读取当前状态", "info");
+      }
+      await loadWorkspaces();
       if (disposed) return;
-      refresh(event);
-      // Resume after the last successfully dispatched (or scoped-out) event.
-      if (lastEventId) eventCursor.current = lastEventId;
-    }, () => {
-      if (!disposed) setConnection("connecting");
-    }, eventCursor.current).then(value => {
-      if (disposed) value();
-      else dispose = value;
-    }).catch(() => {
+      void loadDevices();
+      if (gap) {
+        for (const listener of eventListeners.current) listener(gap);
+      }
+      await follow();
+    }
+    function offline() {
       if (!disposed) setConnection("offline");
-    });
+    }
+    async function follow() {
+      refreshPreparingRecordings();
+      const close = await subscribe("", (event, lastEventId) => {
+        if (disposed) return;
+        if (event.kind === "engine.events.gap") {
+          void resnapshot(event).catch(offline);
+          return;
+        }
+        refresh(event);
+        if (lastEventId) eventCursor.current = lastEventId;
+      }, () => {
+        if (!disposed) void resnapshot().catch(offline);
+      }, eventCursor.current);
+      if (disposed) close();
+      else dispose = close;
+    }
+    void follow().catch(offline);
     return () => {
       disposed = true;
       window.clearTimeout(timer);

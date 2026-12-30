@@ -16,6 +16,23 @@ git log --follow -- engine/internal/orchestrator/run_files.go
 GOWORK=off go -C engine list -m -f '{{.Version}} {{.Dir}}' github.com/vilox-io/vilox-device
 ```
 
+## 批量执行维护入口
+
+- `api/app_library.go` 和工作区内查询都走 `orchestrator.FindCases`。精确路径在加载 Worker 前筛选，跨工作区搜索在合并后统一分页。注册失败的编辑器可通过只读文件列表打开源码。
+- `worker/src/visual-checks.ts` 解析源检查点，`runner-collect.ts` 绑定注册测试。`orchestrator/readiness.go` 根据包内 PNG、模型能力和 `model.MaxReviewImageBytes` 生成选择。常规执行用 `ready`，用户明确接受证书信任未知时改用 `includingUnconfirmedCa.ready`。作者通过 CLI 或 MCP 使用同用途的 `authoring` 选择。
+- `contracts/schema.json` 的 `RunInput` 同时定义预检和普通启动。`studio/src/run-submission.ts` 的 `useRunSubmission` 负责新建运行、精准回归、用例和草稿的检查、失效和提交。保留 Engine 提供的用例、设备顺序和准确配对。`case.qualify` 以整文件和指定设备提交两次确定性执行。
+- `run_files.go` 的 `selectedCases` 解析测试与逻辑应用，`scope.go` 的 `resolveCellTarget` 统一解析当前设备的实际应用、安装包和重置方式。`checkRunDependencies` 检查本地依赖，跟随构建的资源缺少明确来源时报告 `BUILD_INPUT_UNCONFIRMED`。插件解析和锁定修订在启动时完成。
+- `orchestrator/run_pause.go` 在设备队列与暂停列表之间移交未派发格，`rundir.MoveBatch` 记录阶段数量。当前格完成、设备清理后才可继续。进程中断按归档中的执行记录和尝试目录区分已派发与未派发。
+- `diagnosis.go` 按症状和证据分组，`trace_facts.go` 提供核对建议。`trace_difference.go` 在相同应用、用例和设备的 20 条历史候选中核对绑定与输入。`Runs.tsx` 对顶部复跑和组复验共用设备映射与提交。`currentRunInput` 让本机 `current` 和 `run.impact` 沿用原项目、显式场景和构建选择，解析当前源码、资源与安装包。`reproduce` 读取归档。`ImportedOrigin` 追溯导入来源，`run_replay_artifact.go` 校验目标应用的本地安装包。验证结果按文件和逻辑应用归属。
+- `api/rpc.go` 在工作区快照前读取游标，`store/store.go` 在事件事务中裁剪窗口。`api/events.go` 处理全局与工作区游标。`StudioContext.tsx` 收到缺口后刷新订阅及相关查询，手动抓包连接独立，录制前缀用 `case.record.get` 查询。
+- `netplane/capture_forward.go` 在 CONNECT 首字节确认协议后匹配解密范围。`CaptureRoute` 与 `CaptureRules` 根据编译后的拦截目标判断证书需求。`planCellCapture` 将结果与动态 HTTPS 声明 `network.requiresTls` 一起交给预检和执行。普通队列和录制前缀共用 `batchCapture` 申请及释放代理。`attempt_execution.go` 按格挂载路由，首次挂载前读取流量返回 `NETWORK_CAPTURE_NOT_STARTED`。
+- `packaging/plugin.py` 将同一份 `skills/vilox` 打入 Runtime，`cmd/vilox/skill.go` 通过 CLI 帮助与 MCP 资源公开。用空状态的安装包核对发现、写入、单次调试和双次验证。
+- `rundir.RerunStatus` 从运行记录和结果推导 `remainingCells`。`run.rerun` 在工作区归档锁内重查剩余格并创建子运行。`rerun_resolution.go` 的关联关系也用于 `retention.go`。自动清理按整组最近的完成时间和总大小选择，收藏保护整组。手动删除须明确选全，独立复审落盘与清理互斥。
+- `rundir.Run.FinishQueued` 将同一批次在派发前做出的阻塞、跳过或取消决定一次落盘。已进入执行的尝试仍由 `Cell.BeginExecution` 和 `Cell.Finish` 分别持久化。并发验证要同时检查取消、暂停、磁盘失败与跨设备独立收尾。
+- `replay-inputs.ts` 与 `visual-checks.ts` 复用每份源码的一次解析。前者提供导入、数据、Mock 和布局资源，后者按用例与回调定位检查点。跨文件调用沿 esbuild 解析的边关联，行号指向用例侧调用点。
+- `casepkg.Collect` 在运行时冻结被引用的依赖，在发布时沿清单边界排除独立交付的包。`casepkg.OpenReference` 统一校验预检、用例预览与冻结输入读取的路径和 PNG 内容。`catalog.referenceChanges` 对照目标目录源声明的参考图与本地用例包。发布预览对比远端内容摘要，`catalog.publishStatus` 经当前工作区的目标源核对分支或合并请求。离线复核时向 `publish.Config.HTTPClient` 注入只在内存应答的客户端。
+- 清理归档时，`rundir/retention.go` 最后删除 `run.json`，子目录删除失败后仍可再次清理。批次暂停后累计设备耗时，暂停期间仅增加本轮墙钟时间。
+
 ## 一次运行的数据流
 
 ```mermaid

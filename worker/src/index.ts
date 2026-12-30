@@ -1,12 +1,15 @@
 // The public author API is a stable barrel. Runtime state belongs to the fresh
 // attempt isolate; implementation modules never create a second SDK identity.
-export const VERSION = "0.6.8";
+export const VERSION = "0.7.0";
 export {runtime,installRuntime} from "./runtime.js";
 export type {TestOptions,Registration,AuthorHook,AuthorFailure,Runtime} from "./runtime.js";
 export {test,beforeEach,afterEach,defineConfig,asset,data,hash,executeRegistration,finalizeRegistrations} from "./author.js";
 export {parseLosslessJSON,stringifyLosslessJSON,JSONNumber} from "./json.js";
 export type {LosslessJSONValue} from "./json.js";
 export {OpError,op} from "./operation.js";
+export { matchImageText } from "./vision.js";
+export type { ImageTextLocator, ImageTextMatch, ImageTextMatchOptions, ImageTextOptions, OCROptions, OCRItem, OCRResult } from "./vision.js";
+export type { CapabilityRequirement, ProjectProvider } from "./generated/protocol.js";
 export {Locator} from "./locator.js";
 export type {TextLocatorOptions,RoleLocatorOptions,LocatorFilter,NativeActionOptions,NativeReadOptions,NativeWaitOptions} from "./locator.js";
 export {expect} from "./expect.js";

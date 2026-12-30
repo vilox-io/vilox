@@ -70,7 +70,7 @@ func networkRules(ctx context.Context, d workersup.Definition, t workersup.Manif
 }
 
 func testCaptureDeclared(t workersup.ManifestTest) bool {
-	if t.Options.Network.Scope != "" || networkEnvironmentEffective(t.Options.Network.Environment) {
+	if t.Options.Network.RequiresTls || t.Options.Network.Scope != "" || networkEnvironmentEffective(t.Options.Network.Environment) {
 		return true
 	}
 	for _, requirement := range t.Options.Requires {
@@ -94,10 +94,11 @@ func networkEnvironmentEffective(environment *contracts.NetworkEnvironment) bool
 }
 
 type cellCapture struct {
-	route    netplane.CaptureRoute
-	rules    []netplane.Rule
-	required bool
-	err      error
+	route            netplane.CaptureRoute
+	rules            []netplane.Rule
+	required         bool
+	requiresDeviceCA bool
+	err              error
 }
 
 func (w WorkspaceSnapshot) networkFor(test workersup.ManifestTest) *contracts.NetworkEnvironment {
@@ -120,7 +121,12 @@ func planCellCapture(ctx context.Context, definition workersup.Definition, test 
 	}
 	defaults := len(frozen.CaptureHosts) != 0 || networkEnvironmentEffective(environment)
 	required := len(scene) != 0 || testCaptureDeclared(test) || (!test.Options.Network.ProxyOptional && defaults)
-	return cellCapture{route: route, rules: rules, required: required}
+	// The declaration describes a future route. It does not widen the set
+	// of hosts intercepted before that runtime rule has been registered.
+	return cellCapture{
+		route: route, rules: rules, required: required,
+		requiresDeviceCA: test.Options.Network.RequiresTls || route.RequiresDeviceCA(),
+	}
 }
 
 // Optional cells can share the batch proxy. No workspace lookup here:
@@ -182,16 +188,6 @@ func substitute(v any, vars map[string]any) (any, error) {
 	}
 }
 
-func frozenApp(d workersup.Definition, platform, kind string) string {
-	snapshot, _ := d.Config["workspaceSnapshot"].(map[string]any)
-	apps, _ := snapshot["apps"].(map[string]any)
-	if app, _ := apps[platform+":"+kind].(string); app != "" {
-		return app
-	}
-	app, _ := apps[platform].(string)
-	return app
-}
-
 func configuredAppID(definition workersup.Definition, platform string) string {
 	apps, _ := definition.Config["app"].(map[string]any)
 	platformApp, _ := apps[platform].(map[string]any)
@@ -199,7 +195,7 @@ func configuredAppID(definition workersup.Definition, platform string) string {
 	return id
 }
 
-// declaredArtifact reads the artifact the project configuration declares for
+// declaredArtifactForApp reads the artifact the project configuration declares for
 // this device from vilox.config.ts's app block. The declaration sits next to
 // the App id because both describe the same tested application: the id is
 // what the device resolves, the artifact is the build the workspace produces.
@@ -208,10 +204,6 @@ func configuredAppID(definition workersup.Definition, platform string) string {
 // Ambiguity — an object without an entry for the device's kind — resolves to
 // no artifact rather than guessing, because a wrong artifact cover-installs
 // over whatever the device carries.
-func declaredArtifact(definition workersup.Definition, device contracts.Device) string {
-	return declaredArtifactForApp(definition, device, frozenApp(definition, device.Platform, device.Kind))
-}
-
 func declaredArtifactForApp(definition workersup.Definition, device contracts.Device, appID string) string {
 	if appID == "" || configuredAppID(definition, device.Platform) != appID {
 		return ""
@@ -230,27 +222,56 @@ func declaredArtifactForApp(definition workersup.Definition, device contracts.De
 	return path
 }
 
-func resetArtifact(definition workersup.Definition, device contracts.Device, workspaceRoot, appPath, appID string) string {
-	if appID == "" {
-		return ""
+// One target owns the physical package, installation input and reset
+// policy for a case on this device. The root is applied only after imported
+// declarations have been checked as workspace-relative paths.
+type cellTarget struct {
+	app      contracts.RunCellApp
+	artifact string
+	reset    string
+}
+
+// Bind the frozen workspace once for each device. Different cases can still
+// select different applications and reset policies within this batch.
+type deviceTargets struct {
+	workspace   WorkspaceSnapshot
+	device      contracts.Device
+	artifactApp string
+	artifact    string
+}
+
+func planDeviceTargets(def workersup.Definition, device contracts.Device, override string) deviceTargets {
+	workspace := definitionWorkspaceSnapshot(def)
+	configured := configuredAppID(def, device.Platform)
+	artifact := declaredArtifactForApp(def, device, configured)
+	if override != "" {
+		artifact = override
+		if configured == "" {
+			configured = contracts.AppID(workspace.Apps, device.Platform, device.Kind)
+		}
 	}
-	configured := configuredAppID(definition, device.Platform)
-	if configured != "" && configured != appID {
-		return ""
+	return deviceTargets{workspace: workspace, device: device, artifactApp: configured, artifact: artifact}
+}
+
+func (targets deviceTargets) resolveCellTarget(logicalID, reset string) (cellTarget, error) {
+	packageID, err := targets.workspace.resolveRunApp(targets.device, logicalID)
+	if err != nil {
+		return cellTarget{}, err
 	}
-	selected := ""
-	defaultApp := frozenApp(definition, device.Platform, device.Kind)
-	ownsRunArtifact := configured == appID || configured == "" && defaultApp == appID
-	if appPath != "" && ownsRunArtifact {
-		selected = appPath
-	} else {
-		selected = declaredArtifactForApp(definition, device, appID)
+	artifact := ""
+	if packageID == targets.artifactApp {
+		artifact = targets.artifact
 	}
-	if selected == "" {
-		return ""
+	if reset == "reinstall" && artifact == "" {
+		return cellTarget{}, errors.New("REINSTALL_ARTIFACT_REQUIRED")
 	}
-	if filepath.IsAbs(selected) {
-		return selected
+	app := cellApp(logicalID, packageID, artifact)
+	return cellTarget{app: app, artifact: artifact, reset: reset}, nil
+}
+
+func (target cellTarget) installPath(root string) string {
+	if target.artifact == "" || filepath.IsAbs(target.artifact) {
+		return target.artifact
 	}
-	return filepath.Join(workspaceRoot, selected)
+	return filepath.Join(root, target.artifact)
 }

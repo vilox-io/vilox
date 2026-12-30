@@ -143,10 +143,10 @@ export function PluginPlanDialog({
         <>
           <Button
             variant="secondary"
-            disabled={draft.applying}
+            disabled={draft.applying && draft.action === "remove"}
             onClick={onClose}
           >
-            取消
+            {draft.applying && draft.action !== "remove" ? "取消安装" : "取消"}
           </Button>
           {!draft.loading && draft.error && !draft.plan && (
             <Button

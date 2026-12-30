@@ -8,6 +8,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/vilox-io/vilox/engine/internal/casepkg"
 )
 
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +38,13 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer root.Close()
-	file, err := root.Open(name)
+	var file *os.File
+	reference := strings.HasPrefix(name, "cases/")
+	if reference {
+		file, err = casepkg.OpenReference(root, name)
+	} else {
+		file, err = root.Open(name)
+	}
 	if errors.Is(err, fs.ErrNotExist) && path.Base(name) == "device.log" {
 		file, err = root.Open(name + ".gz")
 		if err == nil {
@@ -44,7 +52,7 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrInvalid) {
 			http.Error(w, "file not found", http.StatusNotFound)
 			return
 		}
@@ -59,22 +67,20 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", contentType(name))
 	modified := info.ModTime()
-	switch path.Ext(name) {
-	case ".jsonl", ".log":
-		// Several appends can share one HTTP Last-Modified second. An old
-		// validator must not turn a newly appended assertion into a 304.
+	// Mutable files can change within a single Last-Modified second.
+	if reference || path.Ext(name) == ".jsonl" || path.Ext(name) == ".log" {
 		w.Header().Set("Cache-Control", "no-store")
 		modified = time.Time{}
 	}
 	http.ServeContent(w, r, info.Name(), modified, file)
 }
 
-// Only run artifacts and exported bundles are served.
+// Only run artifacts, exported bundles and named case reference PNGs are served.
 func filePathAllowed(name string) bool {
 	if !fs.ValidPath(name) {
 		return false
 	}
-	return strings.HasPrefix(name, "runs/") || strings.HasPrefix(name, ".vilox/exports/")
+	return strings.HasPrefix(name, "runs/") || strings.HasPrefix(name, ".vilox/exports/") || casepkg.IsReferencePath(name)
 }
 
 func contentType(name string) string {

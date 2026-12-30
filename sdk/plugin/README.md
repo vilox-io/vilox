@@ -253,11 +253,11 @@ themselves. `Commands.Main` reports the returned error on stderr using the
 
 ## Author build
 
-Plugin authors keep their own Go module. Add the SDK at the release tag they
-target:
+Plugin authors keep their own Go module. Once the matching release tag is
+published, use the SDK version pinned by `vilox plugin create`.
 
 ```sh
-GOWORK=off go get github.com/vilox-io/vilox@v0.6.8
+GOWORK=off go get github.com/vilox-io/vilox@v0.6.9
 GOWORK=off go mod tidy
 GOWORK=off go mod vendor
 ```
@@ -270,3 +270,61 @@ The Engine builds source plugins offline with `CGO_ENABLED=0`,
 `GOFLAGS=-mod=vendor`, `GOWORK=off`, `GOPROXY=off`, and
 `GOTOOLCHAIN=local`. Commit `go.mod`, `go.sum`, and the generated `vendor/`
 tree, including `vendor/modules.txt`, with the plugin source.
+
+## Resident commands and vision providers
+
+Set `stdio: true` on an individual command to support the Engine's managed
+`--stdio-v1` transport. `Commands.Main` handles this argument automatically.
+The original one-shot command remains available. Each UTF-8 JSON line carries
+`{"id":1,"input":{}}` and receives `{"id":1,"result":{}}`. Diagnostics go to
+stderr. The host serializes each session and bounds the pool to two processes.
+Cancellation, a broken response or a deadline ends the session. The next call
+can start a fresh process. Idle sessions expire after two minutes.
+
+A read action may declare `provides: {"id":"vision.template","version":1}`
+or an OCR offer with `id` set to `vision.ocr` and a SHA-256 `modelDigest`.
+Declare `matchRange` only when word boxes are available. Use provider
+parameters for frozen configuration. Vision actions receive a base64 PNG
+in `screenshot`, optional frame identifiers, `parameters` and `matchRange`.
+Template operations also include `template` and `options`. OCR accepts a
+pixel `region`. Results conform to VisionTemplateResult or VisionOCRResult
+in the generated protocol. Report bounds in full screenshot pixels.
+
+The offline Python packager takes an adapter, a relocatable runtime and
+locked dependency files. It emits a host ZIP and a small catalog manifest.
+An isolated package declares a host, self-check command and optional file
+digests. The self-check reads an empty object and returns `{"ok":true}`
+before activation. Catalog archives use an exact SHA-256 and an optional
+HTTPS URL. Prestage offline ZIPs under `plugins/.artifacts/<sha256>.zip`
+in the Engine state directory. The same content is reusable across workspaces.
+
+### Model identity and distribution
+
+Use `--models <dir>` to include weights and configuration in the ZIP, or
+add `--split-models` to emit a model ZIP reusable across host builds.
+`--model-url <https-url>` enables separate distribution. For offline
+installation, stage the model archive at the same content-addressed cache
+location as host archives using its ZIP SHA-256. The Engine expands it into
+the pending version's `models/` directory before self-check. A new model
+requires a new plugin version. Installed versions retain their own files.
+
+For `modelDigest`, sort the full `models/...` paths in UTF-8 byte order.
+For each path, append the path and its lowercase hex SHA-256 as UTF-8
+strings, each prefixed by its byte count as an unsigned big-endian 64-bit
+integer. Hash the resulting stream with SHA-256. Both packaging modes use
+the same identity. Extra files, absent weights, mismatched contents or
+changes to the staged package during self-check abort installation.
+
+### Runtime layers and single-file installation
+
+`--split-runtime` puts the interpreter in a host-specific archive. Use
+`--runtime-module paddle` to place that dependency under `runtime/site`.
+The runner imports dependencies only from its package and interpreter.
+The install resolves `runtimeArchive` and `modelArchive` by digest before
+running the self-check. Set `--runtime-url` and `--model-url` to distribute
+these independently over HTTPS.
+
+`--offline-bundle` also generates one directly installable ZIP for users who
+cannot access the release host. Verified embedded resources enter the same
+cache as catalog resources. Each ZIP has a 512 MiB expanded size limit.
+The installed package digest is independent of the delivery method.

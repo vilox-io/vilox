@@ -15,7 +15,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/client"
 )
 
-var buildVersion = "0.6.8"
+var buildVersion = "0.7.0"
 
 func main() { os.Exit(run()) }
 
@@ -79,6 +79,9 @@ func (opts cliOptions) helpCommand(args []string) int {
 		return cliErrorExit(err)
 	}
 	pluginAuthorHelpAppendix(os.Stdout, args)
+	if len(args) == 0 {
+		printSkillHelp(os.Stdout)
+	}
 	return 0
 }
 
@@ -100,6 +103,7 @@ func run() int {
   vilox help
   vilox mcp
 `)
+		printSkillHelp(os.Stdout)
 		return 0
 	}
 	if args[0] == "version" {

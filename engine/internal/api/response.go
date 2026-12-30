@@ -19,14 +19,13 @@ type ownedResponse struct {
 	release func()
 }
 
-func (s *Server) response(result any, e error) contracts.APIResponse {
-	seq, _ := s.Store.Seq(context.Background())
+func (s *Server) response(result any, e error, seq string) contracts.APIResponse {
+	if seq == "" {
+		seq, _ = s.Store.Seq(context.Background())
+	}
 	if e == nil {
-		if snapshot, ok := result.(map[string]any); ok {
-			if cursor, ok := snapshot["asOf"].(string); ok {
-				seq = cursor
-			}
-		}
+		// A run's own asOf is its snapshot time. Only the event store supplies
+		// the outer cursor consumed by Studio's event stream.
 		return contracts.APIResponse{Result: result, AsOf: seq}
 	}
 	code := errs.CodeOf(e)
@@ -103,5 +102,5 @@ func publicMessage(code string) string {
 func (s *Server) write(w http.ResponseWriter, result any, e error, status int) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(s.response(result, e))
+	json.NewEncoder(w).Encode(s.response(result, e, ""))
 }

@@ -20,11 +20,12 @@ type toolSessionKey struct{}
 type toolSession struct {
 	id            string
 	fixedDeviceID string
+	fixedAppID    string
 }
 
 func withToolSession(ctx context.Context, session *Session) context.Context {
 	return context.WithValue(ctx, toolSessionKey{}, toolSession{
-		id: session.ID, fixedDeviceID: session.Target.DeviceID,
+		id: session.ID, fixedDeviceID: session.Target.DeviceID, fixedAppID: session.Target.AppID,
 	})
 }
 
@@ -40,6 +41,11 @@ func ToolSessionID(ctx context.Context) string {
 func ToolSessionDeviceID(ctx context.Context) string {
 	session, _ := ctx.Value(toolSessionKey{}).(toolSession)
 	return session.fixedDeviceID
+}
+
+func ToolSessionAppID(ctx context.Context) string {
+	session, _ := ctx.Value(toolSessionKey{}).(toolSession)
+	return session.fixedAppID
 }
 
 // EvidenceSink is the persistence boundary for observations a session records

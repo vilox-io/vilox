@@ -205,6 +205,9 @@ func (l Launch) lookupStatus(ctx context.Context) (Status, error) {
 	}
 	var record Instance
 	if err := l.Paths.Read("instance", &record); err != nil {
+		if os.IsNotExist(err) {
+			return Status{}, errors.New("ENGINE_NOT_STARTED: no Engine instance has been recorded in this runtime. Run vilox engine start")
+		}
 		return Status{}, err
 	}
 	if record.Phase == "stopped" {

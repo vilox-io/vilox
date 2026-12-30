@@ -11,11 +11,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
-func (o *Orchestrator) QualifyCase(ctx context.Context, workspace, original string, devices []string) (string, error) {
-	if len(devices) == 0 {
+func (o *Orchestrator) QualifyCase(ctx context.Context, workspace string, input contracts.CaseQualification) (string, error) {
+	if len(input.DeviceIDs) == 0 {
 		return "", errors.New("CASE_QUALIFY_DEVICES_REQUIRED")
 	}
 	w, root, err := o.caseRoot(ctx, workspace)
@@ -23,7 +24,7 @@ func (o *Orchestrator) QualifyCase(ctx context.Context, workspace, original stri
 		return "", err
 	}
 	defer root.Close()
-	name, err := NormalizeCasePath(w.Root, original)
+	name, err := NormalizeCasePath(w.Root, input.Path)
 	if err != nil {
 		return "", err
 	}
@@ -31,9 +32,11 @@ func (o *Orchestrator) QualifyCase(ctx context.Context, workspace, original stri
 		return "", err
 	}
 	return o.StartFiles(ctx, workspace, RunRequest{
-		Cases:   []string{filepath.Join(w.Root, filepath.FromSlash(name))},
-		Devices: append([]string{}, devices...),
-		Kind:    "qualify", Repeat: qualificationRepeat,
+		AppID: input.AppID, App: input.App,
+		Project: input.Project, Scene: input.Scene,
+		Cases:     []string{filepath.Join(w.Root, filepath.FromSlash(name))},
+		DeviceIDs: input.DeviceIDs, RequireDevicesIdle: input.RequireDevicesIdle,
+		Kind: "qualify", Repeat: qualificationRepeat,
 	})
 }
 

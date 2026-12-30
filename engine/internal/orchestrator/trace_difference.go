@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
+	"sort"
 	"sync"
 	"time"
 
@@ -13,20 +15,73 @@ import (
 
 // Reuse the same archive view across all cells in one diagnosis request.
 type traceHistory struct {
-	list          func() ([]rundir.Summary, error)
+	candidates    func() (map[string][]traceCandidate, error)
 	runs          map[string]*rundir.Run
 	inputs        map[string]map[string]string
 	registrations map[string]*registrationIndex
 	apps          map[string]map[string]string
+	bindings      map[string]*contracts.RunBindings
 }
 
-func newTraceHistory(root string) *traceHistory {
+type traceCandidate struct {
+	id      string
+	created time.Time
+	matches func(string, string) bool
+}
+
+// Unrelated runs must not consume the lookback budget. Retain one pair
+// matcher per relevant archive, including its sparse selection, and only
+// open full results for the requested case and device.
+func previousTraces(run *rundir.Run) (map[string][]traceCandidate, error) {
+	current := run.Record()
+	created, err := time.Parse(time.RFC3339Nano, current.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	apps := current.CaseAppIDs()
+	byCase := make(map[string][]traceCandidate)
+	err = rundir.VisitRecords(run.Root(), func(record rundir.Record) {
+		if !rundir.Terminal(record.Status) || record.SourceRunID != "" {
+			return
+		}
+		at, err := time.Parse(time.RFC3339Nano, record.CreatedAt)
+		if err != nil || !at.Before(created) {
+			return
+		}
+		candidate := traceCandidate{id: record.RunID, created: at}
+		for _, item := range record.Cases {
+			if item.AppID == "" || apps[item.CaseID] != item.AppID {
+				continue
+			}
+			if candidate.matches == nil {
+				candidate.matches = record.CellMatcher()
+			}
+			byCase[item.CaseID] = append(byCase[item.CaseID], candidate)
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, records := range byCase {
+		sort.Slice(records, func(i, j int) bool {
+			a, b := records[i], records[j]
+			if a.created.Equal(b.created) {
+				return a.id > b.id
+			}
+			return a.created.After(b.created)
+		})
+	}
+	return byCase, nil
+}
+
+func newTraceHistory(run *rundir.Run) *traceHistory {
 	return &traceHistory{
-		list:          sync.OnceValues(func() ([]rundir.Summary, error) { return rundir.List(root) }),
+		candidates:    sync.OnceValues(func() (map[string][]traceCandidate, error) { return previousTraces(run) }),
 		runs:          make(map[string]*rundir.Run),
 		inputs:        make(map[string]map[string]string),
 		registrations: make(map[string]*registrationIndex),
 		apps:          make(map[string]map[string]string),
+		bindings:      make(map[string]*contracts.RunBindings),
 	}
 }
 
@@ -68,6 +123,22 @@ func (h *traceHistory) frozenInputs(run *rundir.Run) map[string]string {
 	}
 	h.inputs[run.ID()] = inputs
 	return inputs
+}
+
+// Cache both readable and missing bindings once per diagnosis. Use the
+// producer's ordering so a different presentation order is immaterial.
+func (h *traceHistory) archivedBindings(run *rundir.Run) *contracts.RunBindings {
+	if cached, ok := h.bindings[run.ID()]; ok {
+		return cached
+	}
+	value, err := rundir.ReadBindings(run.Root(), run.ID())
+	if err != nil {
+		h.bindings[run.ID()] = nil
+		return nil
+	}
+	sortRunBindings(value)
+	h.bindings[run.ID()] = &value
+	return &value
 }
 
 // compareTrace finds the first verifiable step difference between the current
@@ -125,6 +196,18 @@ func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult,
 		if inputs[cell.CasePath] == "" || !maps.Equal(inputs, h.frozenInputs(candidate)) {
 			return unavailable("两次运行的归档输入清单不同或缺失，无法确认用例版本一致")
 		}
+		currentBindings := h.archivedBindings(current)
+		referenceBindings := h.archivedBindings(candidate)
+		switch {
+		case currentBindings == nil || referenceBindings == nil:
+			return unavailable("归档绑定记录缺失或无法读取，无法核实插件、资源与用例版本")
+		case !slices.EqualFunc(currentBindings.Plugins, referenceBindings.Plugins, sameCatalogEntry):
+			return unavailable("插件绑定或版本不同")
+		case !slices.EqualFunc(currentBindings.Resources, referenceBindings.Resources, sameResourceBinding):
+			return unavailable("资源绑定或解析后的修订不同")
+		case !slices.EqualFunc(currentBindings.Cases, referenceBindings.Cases, sameCatalogEntry):
+			return unavailable("用例包绑定或版本不同")
+		}
 		previous, err := readAttemptSteps(candidate, row)
 		if err != nil || !continuousTrace(previous) {
 			return unavailable("参照通过记录的步骤不完整")
@@ -134,17 +217,17 @@ func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult,
 	if requested != "" {
 		return inspect(requested)
 	}
-	summaries, err := h.list()
+	byCase, err := h.candidates()
 	if err != nil {
 		return unavailable("无法读取工作区运行记录")
 	}
 	examined := 0
 	reason := ""
-	for _, summary := range summaries {
-		if !earlier(summary.CreatedAt) || !rundir.Terminal(summary.Status) {
+	for _, candidate := range byCase[cell.CaseID] {
+		if !candidate.matches(cell.CaseID, cell.DeviceID) {
 			continue
 		}
-		result := inspect(summary.RunID)
+		result := inspect(candidate.id)
 		if result.Status != "unavailable" {
 			return result
 		}
@@ -157,9 +240,9 @@ func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult,
 		}
 	}
 	if examined == 0 {
-		return unavailable("没有更早的已完成记录")
+		return unavailable("没有同一应用、用例和设备的更早完成记录")
 	}
-	return unavailable(fmt.Sprintf("此前 %d 条记录均不可比，最近一条%s", examined, reason))
+	return unavailable(fmt.Sprintf("同一格此前 %d 条记录均不可比，最近一条%s", examined, reason))
 }
 
 // comparableCell returns the candidate's passing row for this cell, or the

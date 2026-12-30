@@ -161,9 +161,9 @@ export function routeHash(page: Page, params: NavigateParams = {}) {
   if (params.settingsTab) query.set("tab", params.settingsTab);
   if (page === "extensions" && params.pluginPage) query.set("pluginPage", params.pluginPage);
   if (params.extensionTab) query.set("tab", params.extensionTab);
-  if (page === "cases" && params.casePath && params.caseTestId) {
+  if (page === "cases" && params.casePath) {
     query.set("casePath", params.casePath);
-    query.set("caseTestId", params.caseTestId);
+    if (params.caseTestId) query.set("caseTestId", params.caseTestId);
   } else if (params.casePackage) query.set("package", params.casePackage);
   if (params.casesTab) query.set("tab", params.casesTab);
   return "#/" + page + (query.size ? "?" + query : "");

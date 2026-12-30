@@ -20,7 +20,7 @@
 安装器需要 **OpenSSL 3** 或更新版本，先在 `PATH` 中查找，再探测 Homebrew 的 `openssl@3` 安装位置。
 两者都没有时，先从 [brew.sh](https://brew.sh) 安装 Homebrew，再执行下面第一条命令。已有 OpenSSL 3 时从 `curl` 开始。
 
-本文适用于 Vilox 0.6.8。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
+本文适用于 Vilox 0.6.9。安装器下载的是最新正式包。安装后运行 `vilox version` 核对版本。版本不同时，请查看对应发布标签下的 README，或按[源码构建](#源码构建)体验本次修订。
 
 
 ```sh
@@ -39,7 +39,7 @@ vilox web open
 
 启动 Engine 后，运行 `vilox status --platform android` 检查目标平台。可将 `android` 换成 `ios` 或 `harmony`。需要补齐该平台工具时再加 `--fix`。
 
-要运行 Lab 示例，选择一个或多个平台，在 Mac 上装好对应工具，并为每个所选平台启动一台模拟器。下表的工具和系统镜像要求同样适用于 Vilox 执行器。
+要运行 Lab 示例，选择一个或多个平台，在 Mac 上装好对应工具，并为每个所选平台启动一台模拟器。下表列出快速入门使用的模拟器基线。Vilox 执行器最低要求为 Android API 24+、iOS 16+、HarmonyOS API 22+。Lab 示例 App 自身要求 Android API 26+、iOS 16+、HarmonyOS API 20+。
 
 | 平台 | 本机工具 | Lab 模拟器 |
 | --- | --- | --- |
@@ -132,7 +132,7 @@ vilox run start --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_ID"]
 同一文件可以注册多个 `test()`。只传文件路径会运行其中所有已注册测试；要只跑一个测试，请先收集测试，再把返回的 `path` 与 `testId` 拼成 `path#testId`。`testId` 由 Worker 分配，报告和复跑沿用同一个 `caseId`。
 
 ```sh
-vilox case list --collect
+vilox case list --collect true
 vilox run start --cases '["cases/example.vilox.ts#TEST_ID"]' --device-ids '["DEVICE_ID"]' --wait
 ```
 

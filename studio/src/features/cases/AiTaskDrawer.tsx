@@ -47,6 +47,7 @@ export interface ExplorationObservation {
 
 export interface ExplorationSession {
   id: string;
+  appId?: string;
   title: string;
   observations: ExplorationObservation[];
   hasLaunch: boolean;
@@ -137,7 +138,9 @@ export function parseExplorationSession(raw: unknown): ExplorationSession | unde
   const title = typeof value.title === "string" && value.title.trim()
     ? value.title.trim()
     : "未命名探索会话";
-  return { id: value.id, title, observations, hasLaunch };
+  const target = value.target as { appId?: unknown } | undefined;
+  const appId = typeof target?.appId === "string" ? target.appId : undefined;
+  return { id: value.id, title, observations, hasLaunch, appId };
 }
 
 export function parseExplorationSessions(raw: unknown): ExplorationSession[] {

@@ -58,28 +58,11 @@ func (c *cellRun) flowDetail(id string) (netplane.Flow, error) {
 	return c.o.Net.PresentFlow(c.workspaceID, flow), nil
 }
 
-// ensureNetworkCapture enters the batch-owned capture path for an operation
-// whose network semantics require interception. The recording-prefix entry has
-// no batch closure because it already owns an explicit capture session; there
-// the existing device proxy is enough and this helper preserves that legacy
-// entry point. Traffic before the first lazy operation cannot be reconstructed
-// and is not backfilled into the attempt window.
-func (c *cellRun) ensureNetworkCapture(ctx context.Context) (string, error) {
-	if c.ensureCapture == nil {
-		proxy := c.o.Net.DeviceProxy(c.device.DeviceID)
-		if proxy == "" {
-			return "", errors.New("CAPTURE_UNAVAILABLE")
-		}
-		return proxy, nil
-	}
-	return c.ensureCapture(ctx)
-}
-
 func (o *Orchestrator) networkRecordStart(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
-	if _, err := c.ensureNetworkCapture(ctx); err != nil {
+	if _, err := c.ensureCapture(ctx); err != nil {
 		return stepOutcome{Err: err}
 	}
 	recording := &networkRecordingState{
@@ -279,7 +262,11 @@ func (o *Orchestrator) networkFlows(c *cellRun, params map[string]any) stepOutco
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
-	flows, pending := o.Net.AttemptFlows(c.device.DeviceID, c.flowStart())
+	start, err := c.flowStart()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	flows, pending := o.Net.AttemptFlows(c.device.DeviceID, start)
 	host, path := getString(params, "host"), getString(params, "path")
 	method := strings.ToUpper(getString(params, "method"))
 	limit := 100
@@ -401,7 +388,11 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 	}
 	timeout := durationParam(params, 10*time.Second)
 	deadline := time.Now().Add(timeout)
-	after := c.flowStart()
+	start, err := c.flowStart()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	after := start
 	trace := newNetworkTracer(match)
 	var scan networkFlowScan
 	requests := []contracts.NetworkCapturedRequest{}
@@ -425,7 +416,7 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 		}
 	}
 	complete := len(scan.unverifiable) == 0 && !scan.windowIncomplete
-	outcomeNetwork := trace.finalize(c.flowStart(), -1, complete, "", "")
+	outcomeNetwork := trace.finalize(start, -1, complete, "", "")
 	result := map[string]any{
 		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
 		"requests": requests,
@@ -513,7 +504,10 @@ func (o *Orchestrator) networkObserve(ctx context.Context, c *cellRun, params ma
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
-	after := c.flowStart()
+	after, err := c.flowStart()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	if value, ok := contracts.JSONInteger(params["afterSeq"]); ok {
 		after = value
 	}
@@ -605,15 +599,15 @@ func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[s
 		if !replace || params["rules"] == nil || params["selections"] != nil {
 			return stepOutcome{Err: errors.New("MOCK_RULES_REQUIRED")}
 		}
-		if _, err := c.applyMocks(ctx, nil); err != nil {
-			return stepOutcome{Err: err}
+		// Clearing an empty overlay must not open an optional UI route.
+		if len(c.mocks) > 0 {
+			if _, err := c.applyMocks(ctx, nil); err != nil {
+				return stepOutcome{Err: err}
+			}
 		}
 		return stepOutcome{Value: map[string]any{"version": "1"}}
 	}
 	if err := netplane.ValidateRules(ctx, rules); err != nil {
-		return stepOutcome{Err: err}
-	}
-	if _, err := c.ensureNetworkCapture(ctx); err != nil {
 		return stepOutcome{Err: err}
 	}
 	return c.registerMocks(ctx, rules, replace)
@@ -667,7 +661,18 @@ func (c *cellRun) applyMocks(ctx context.Context, registrations []mockRegistrati
 	for _, registration := range registrations {
 		rules = append(rules, registration.rules...)
 	}
-	if err := c.o.Net.SetAttemptMocks(ctx, c.workspaceID, c.device, c.attemptID, rules); err != nil {
+	// A dynamic registration can introduce the first TLS target. Check the
+	// same compiled targets that will be installed on this attempt.
+	compiled := netplane.CompileCaptureRules(rules)
+	if compiled.RequiresDeviceCA() {
+		if reason := c.checkCaptureCA(ctx); reason != "" {
+			return 0, errors.New(reason)
+		}
+	}
+	if _, err := c.ensureCapture(ctx); err != nil {
+		return 0, err
+	}
+	if err := c.o.Net.SetAttemptMocks(ctx, c.workspaceID, c.device, c.attemptID, compiled); err != nil {
 		return 0, err
 	}
 	c.mocks = registrations
@@ -703,9 +708,6 @@ func (o *Orchestrator) networkReplay(ctx context.Context, c *cellRun, params map
 		return stepOutcome{Err: err}
 	}
 	if err := netplane.ValidateRules(ctx, rules); err != nil {
-		return stepOutcome{Err: err}
-	}
-	if _, err := c.ensureNetworkCapture(ctx); err != nil {
 		return stepOutcome{Err: err}
 	}
 	return c.registerMocks(ctx, rules, false)
@@ -768,12 +770,16 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 	if err := contracts.Validate("NetworkRequestMatch", match); err != nil {
 		return stepOutcome{Err: err}
 	}
-	if _, err := c.ensureNetworkCapture(ctx); err != nil {
+	if _, err := c.ensureCapture(ctx); err != nil {
 		return stepOutcome{Err: err}
 	}
 	timeout := durationParam(params, 10*time.Second)
 	deadline := time.Now().Add(timeout)
-	after := c.flowStart()
+	start, err := c.flowStart()
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	after := start
 	trace := newNetworkTracer(match)
 	for {
 		terminal, pending := o.Net.AttemptFlows(c.device.DeviceID, after)
@@ -790,7 +796,7 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 			}
 			trace.decide(flow, "matched", "")
 			complete := trace.uncertain == 0 && !flow.Incomplete && !flow.Truncated
-			network := trace.finalize(c.flowStart(), after, complete, "", "")
+			network := trace.finalize(start, after, complete, "", "")
 			var decoded any
 			if decode != nil {
 				var err error
@@ -803,7 +809,7 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 		}
 		if time.Now().After(deadline) {
 			scanNetworkFlowsTraced(ctx, pending, match, c.rawAttemptFlow, trace, nil)
-			return stepOutcome{Err: errors.New("NETWORK_CAPTURE_TIMEOUT"), Network: trace.finalize(c.flowStart(), -1, trace.uncertain == 0, "", "")}
+			return stepOutcome{Err: errors.New("NETWORK_CAPTURE_TIMEOUT"), Network: trace.finalize(start, -1, trace.uncertain == 0, "", "")}
 		}
 		select {
 		case <-ctx.Done():
@@ -817,7 +823,7 @@ func (o *Orchestrator) networkProxy(ctx context.Context, c *cellRun) stepOutcome
 	if o.Net == nil {
 		return stepOutcome{Err: errors.New("CAPTURE_UNAVAILABLE")}
 	}
-	proxy, err := c.ensureNetworkCapture(ctx)
+	proxy, err := c.ensureCapture(ctx)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}

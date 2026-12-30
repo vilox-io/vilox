@@ -108,11 +108,14 @@ func (g *Gateway) GroundScreen(ctx context.Context, workspace, owner, evidenceID
 	if item.Kind != "screenshot" {
 		return VisionGroundResult{}, errors.New("MODEL_EVIDENCE_KIND_DENIED")
 	}
-	if len(data) > 2<<20 {
-		return VisionGroundResult{}, errors.New("MODEL_IMAGE_TOO_LARGE")
+	if err := checkImageSize(data, maxGroundingImageBytes); err != nil {
+		return VisionGroundResult{}, err
 	}
 	prepared, width, height, err := prepareVisionGroundImage(data, request.Region)
 	if err != nil {
+		return VisionGroundResult{}, err
+	}
+	if err := checkImageSize(prepared, maxGroundingImageBytes); err != nil {
 		return VisionGroundResult{}, err
 	}
 

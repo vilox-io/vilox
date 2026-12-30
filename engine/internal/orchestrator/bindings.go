@@ -17,27 +17,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
-type RunReplayBinding struct {
-	RunID    string                   `json:"runId"`
-	Bindings contracts.RunBindings    `json:"bindings"`
-	App      RunApp                   `json:"app"`
-	Commits  map[string]rundir.Commit `json:"commits,omitempty"`
-	Missing  []string                 `json:"missing"`
-}
-
-func (o *Orchestrator) ResolveRunBindings(ctx context.Context, workspace string, cases []string, app RunApp) (contracts.RunBindings, error) {
-	w, err := o.Workspace(ctx, workspace)
-	if err != nil {
-		return contracts.RunBindings{}, err
-	}
-	_, entries, err := resolveRunCases(w.Root, cases)
-	if err != nil {
-		return contracts.RunBindings{}, err
-	}
-	return o.resolveRunBindings(ctx, workspace, entries, app)
-}
-
-func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string, caseEntries []string, app RunApp) (contracts.RunBindings, error) {
+func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string, caseEntries []string, app contracts.RunApp, matrix capabilityMatrix) (contracts.RunBindings, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return contracts.RunBindings{}, err
@@ -61,8 +41,17 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 	for _, entry := range sortedCaseEntries(dependencies.cases) {
 		bound.Cases = append(bound.Cases, entry)
 	}
+	bound.Providers, err = matrix.freeze(manager, dependencies.selection)
+	if err != nil {
+		return contracts.RunBindings{}, err
+	}
 	bound.Plugins = plugins
 	bound.Resources = resourcesBound
+	sortRunBindings(bound)
+	return bound, nil
+}
+
+func sortRunBindings(bound contracts.RunBindings) {
 	sort.Slice(bound.Plugins, func(i, j int) bool {
 		return workspaceEntryKey(bound.Plugins[i]) < workspaceEntryKey(bound.Plugins[j])
 	})
@@ -75,7 +64,6 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 	sort.Slice(bound.Cases, func(i, j int) bool {
 		return workspaceEntryKey(bound.Cases[i]) < workspaceEntryKey(bound.Cases[j])
 	})
-	return bound, nil
 }
 
 // Expand the local dependency graph identically for preflight and dispatch.
@@ -276,7 +264,13 @@ func resolveBindingPlugins(manager extensions.Manager, entries map[string]extens
 	return result, nil
 }
 
-func (o *Orchestrator) resolveBindingResources(ctx context.Context, workspace string, app RunApp, selected map[string]contracts.ResourceBinding) ([]contracts.ResourceBinding, error) {
+func buildInput(workspace string, app contracts.RunApp) resources.BuildInput {
+	return resources.BuildInput{
+		Workspace: workspace, Platform: app.Platform, Source: app.Source, Build: app.Build, Commit: app.Commit,
+	}
+}
+
+func (o *Orchestrator) resolveBindingResources(ctx context.Context, workspace string, app contracts.RunApp, selected map[string]contracts.ResourceBinding) ([]contracts.ResourceBinding, error) {
 	if len(selected) == 0 {
 		return []contracts.ResourceBinding{}, nil
 	}
@@ -288,43 +282,28 @@ func (o *Orchestrator) resolveBindingResources(ctx context.Context, workspace st
 		bindings = append(bindings, binding)
 	}
 	sort.Slice(bindings, func(i, j int) bool { return bindings[i].Input < bindings[j].Input })
-	return o.Protocol.Resources.ResolveRunResources(ctx, workspace, resources.BuildInput{
-		Platform: app.Platform, Source: app.Source, Build: app.Build, Commit: app.Commit,
-	}, bindings)
+	return o.Protocol.Resources.ResolveRunResources(ctx, workspace, buildInput(workspace, app), bindings)
 }
 
-func (o *Orchestrator) ResolveReplayBindings(ctx context.Context, workspace, runID string) (RunReplayBinding, error) {
-	w, err := o.Workspace(ctx, workspace)
+func (o *Orchestrator) replayBindings(ctx context.Context, workspace string, run *rundir.Run) (contracts.RunBindings, error) {
+	bindings, err := rundir.ReadBindings(run.Root(), run.ID())
 	if err != nil {
-		return RunReplayBinding{}, err
-	}
-	run, err := rundir.Open(w.Root, runID)
-	if err != nil {
-		return RunReplayBinding{}, err
-	}
-	bindings, err := rundir.ReadBindings(w.Root, runID)
-	if err != nil {
-		return RunReplayBinding{}, err
+		return contracts.RunBindings{}, err
 	}
 	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
-	plan := run.Plan()
-	result := RunReplayBinding{
-		RunID: runID, Bindings: bindings,
-		App: RunApp{
-			Platform: plan.App.Platform, Source: plan.App.Source, Build: plan.App.Build,
-			Commit: plan.App.Commit, Path: plan.App.Path,
-		},
-		Commits: map[string]rundir.Commit{},
-		Missing: []string{},
-	}
-	for source, commit := range plan.Commits {
-		result.Commits[source] = commit
+	var missing []string
+	for i, p := range bindings.Providers {
+		if p.Problem == "" {
+			if _, _, err := manager.VerifyProvider(p); err != nil {
+				bindings.Providers[i].Problem = "PROVIDER_REPLAY_UNAVAILABLE"
+			}
+		}
 	}
 	for _, binding := range bindings.Plugins {
 		pluginID := binding.EntryID
 		versions, err := manager.Versions(pluginID)
 		if err != nil {
-			result.Missing = append(result.Missing, "plugin:"+pluginID+"@"+binding.Version)
+			missing = append(missing, "plugin:"+pluginID+"@"+binding.Version)
 			continue
 		}
 		found := false
@@ -335,26 +314,29 @@ func (o *Orchestrator) ResolveReplayBindings(ctx context.Context, workspace, run
 			}
 		}
 		if !found {
-			result.Missing = append(result.Missing, "plugin:"+pluginID+"@"+binding.Version)
+			missing = append(missing, "plugin:"+pluginID+"@"+binding.Version)
 		}
 	}
 	for _, binding := range bindings.Resources {
 		if o.Protocol == nil || o.Protocol.Resources == nil || !o.Protocol.Resources.HasLocked(ctx, workspace, binding) {
-			result.Missing = append(result.Missing, "resource:"+binding.EntryRef.EntryID+"@"+binding.ResolvedRevision)
+			missing = append(missing, "resource:"+binding.EntryRef.EntryID+"@"+binding.ResolvedRevision)
 		}
 	}
 	// Reproduction reads archived input files, independent of current case installation.
 	if len(bindings.Cases) > 0 {
 		inputs, err := rundir.ReadInputsManifest(run.Dir())
 		if err != nil {
-			return RunReplayBinding{}, err
+			return contracts.RunBindings{}, err
 		}
 		if len(inputs.Files) == 0 {
-			result.Missing = append(result.Missing, "case:archived-inputs")
+			missing = append(missing, "case:archived-inputs")
 		}
 	}
-	sort.Strings(result.Missing)
-	return result, nil
+	if len(missing) > 0 {
+		sort.Strings(missing)
+		return contracts.RunBindings{}, errors.New("RUN_REPLAY_BINDINGS_MISSING: " + missingBindingText(missing))
+	}
+	return bindings, nil
 }
 
 func boundPluginRef(bindings contracts.RunBindings, pluginID string) (contracts.CatalogEntryRef, bool) {
@@ -402,7 +384,7 @@ func missingBindingText(missing []string) string {
 // injectActionResources uses the frozen bindings of an attempt when present.
 // A direct invocation resolves only its own declared workspace inputs.
 func (o *Orchestrator) injectActionResources(ctx context.Context, manager extensions.Manager,
-	plugin extensions.Installed, action extensions.Action, input map[string]any, frozen *contracts.RunBindings, app RunApp) (map[string]any, error) {
+	plugin extensions.Installed, action extensions.Action, input map[string]any, frozen *contracts.RunBindings, app contracts.RunApp) (map[string]any, error) {
 	workspace := manager.WorkspaceID
 	if len(action.ResourceInputs) == 0 {
 		return input, nil

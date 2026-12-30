@@ -20,7 +20,7 @@ var descriptions = map[string]string{
 	"vilox_env":       "Read and set the current environment and capture host allowlist.",
 	"vilox_context":   "List, search and read protocol, code and knowledge sources; publish knowledge entries.",
 	"vilox_catalog":   "Browse and configure catalog sources, plan upgrades and apply packages for one workspace.",
-	"vilox_plugin":    "List, install, remove, enable, configure and call plugins for one workspace.",
+	"vilox_plugin":    "List, install, remove, enable, select capability providers, configure and call plugins for one workspace.",
 	"vilox_task":      "Plan, start and inspect test tasks.",
 	"vilox_agent":     "Search and manage task-loop conversations across accessible applications by session ID; list, message, step and cancel them.",
 	"vilox_model":     "Read and update model configuration for one workspace.",
@@ -61,6 +61,12 @@ func Tools() []any {
 	tools := make([]any, 0, len(toolActions))
 	for _, name := range slices.Sorted(maps.Keys(toolActions)) {
 		actions := slices.Sorted(maps.Keys(toolActions[name]))
+		properties := map[string]any{
+			"action":      map[string]any{"type": "string", "enum": actions, "description": "Action to run."},
+			"application": map[string]any{"type": "string", "minLength": 1, "description": "Logical app ID, name, or package ID for this call."},
+			"workspaceId": map[string]any{"type": "string", "minLength": 1, "description": "Workspace ID for this call. Choose it or application when multiple workspaces are available."},
+			"params":      map[string]any{"type": "object", "description": "Action-specific parameters."},
+		}
 		variants := make([]any, 0, len(actions))
 		definitions := map[string]any{}
 		readOnly, destructive := true, false
@@ -69,32 +75,33 @@ func Tools() []any {
 			info := contracts.Methods[method]
 			params := contracts.MethodParameters(method)
 			if defs, ok := params["$defs"].(map[string]any); ok {
-				for key, value := range defs {
-					definitions[key] = value
-				}
+				maps.Copy(definitions, defs)
 				delete(params, "$defs")
 			}
-			variant := map[string]any{
-				"description": info.Description,
-				"properties":  map[string]any{"action": map[string]any{"const": action}, "params": params},
+			// Hosts deriving a signature from each oneOf branch need the
+			// selectors and discriminator even when they ignore the parent.
+			fields := maps.Clone(properties)
+			fields["action"] = map[string]any{"type": "string", "const": action}
+			fields["params"] = params
+			required := []string{"action"}
+			if keys, _ := params["required"].([]any); len(keys) > 0 {
+				required = append(required, "params")
 			}
-			shape := params
-			if ref, ok := params["$ref"].(string); ok && strings.HasPrefix(ref, "#/$defs/") {
-				shape, _ = definitions[strings.TrimPrefix(ref, "#/$defs/")].(map[string]any)
-			}
-			if required, _ := shape["required"].([]any); len(required) > 0 {
-				variant["required"] = []string{"params"}
-			}
-			variants = append(variants, variant)
+			variants = append(variants, map[string]any{
+				"type": "object", "description": info.Description,
+				"properties": fields, "required": required, "additionalProperties": false,
+			})
 			readOnly = readOnly && !info.Mutates
 			destructive = destructive || info.Destructive
 		}
-		tools = append(tools, map[string]any{"name": name, "description": descriptions[name], "inputSchema": map[string]any{"type": "object", "properties": map[string]any{
-			"action":      map[string]any{"type": "string", "enum": actions, "description": "Action to run, named after the resource method."},
-			"application": map[string]any{"type": "string", "minLength": 1, "description": "Logical application ID, name, or package ID for this call. Resolves to its unique owning workspace; ambiguity lists candidate names."},
-			"workspaceId": map[string]any{"type": "string", "minLength": 1, "description": "Workspace storage handle for this call only. Pass it or application for workspace-scoped tools when multiple workspaces are accessible; a sole accessible workspace is selected automatically. Never remembered across calls."},
-			"params":      map[string]any{"type": "object", "description": "Action-specific parameters; see the matching action variant."},
-		}, "required": []string{"action"}, "additionalProperties": false, "oneOf": variants, "$defs": definitions}, "annotations": map[string]any{"readOnlyHint": readOnly, "destructiveHint": destructive}})
+		tools = append(tools, map[string]any{
+			"name": name, "description": descriptions[name],
+			"inputSchema": map[string]any{
+				"type": "object", "properties": properties, "required": []string{"action"},
+				"additionalProperties": false, "oneOf": variants, "$defs": definitions,
+			},
+			"annotations": map[string]any{"readOnlyHint": readOnly, "destructiveHint": destructive},
+		})
 	}
 	return tools
 }

@@ -612,6 +612,33 @@
   line-height: 17px;
 }
 
+.market-reference-diff {
+  gap: var(--s2);
+}
+
+.market-reference-diff details,
+.market-receipt {
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.market-reference-diff summary,
+.market-receipt summary {
+  cursor: pointer;
+  color: var(--text);
+}
+
+.market-reference-diff details[open],
+.market-receipt[open] {
+  display: grid;
+  gap: var(--s2);
+}
+
+.market-reference-diff details p,
+.market-receipt p {
+  margin: var(--s1) 0;
+}
+
 .market-publish-entry-list {
   display: grid;
   gap: var(--s1);

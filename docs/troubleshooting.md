@@ -97,7 +97,7 @@ vilox run get --workspace WORKSPACE_ID --run-id RUN_ID
 ```
 
 `result.cleanupErrors` 是数组，每项为
-`{deviceId, resource, code}`，`resource` 是 `app`、`webview` 或
+`{deviceId, resource, code}`，`resource` 是 `app`、`webview`、`session` 或
 `capture`。任一项存在都代表收尾失败，即使用例全部通过也不能验收。
 显示「收尾中」（`phase: finishing`）时，等运行结束后再核对。手动抓包则看
 「停止抓包失败」提示或 `capture stop` 返回的错误。
@@ -130,9 +130,9 @@ vilox capture stop --workspace WORKSPACE_ID --device-id DEVICE_ID
 
 来源：`engine/internal/netplane/ca_status.go`。
 
-用 `vilox device list` 查看目标设备的 `ca.status`。`needs_setup` 表示信任库缺少 Vilox CA 或证书不匹配，会阻止需要抓包的用例格。检查工作区的抓包 URL、Mock、网络环境和用例声明。手动抓包即使启动成功，解密 HTTPS 仍需客户端信任 Vilox CA。
+用 `vilox device list` 查看目标设备的 `ca.status`。`needs_setup` 表示信任库缺少 Vilox CA 或证书不匹配，会阻止需要解密 HTTPS 的用例格。仅声明 HTTP URL 的用例可以单独执行。检查工作区的抓包 URL、Mock、网络环境和用例声明。手动抓包即使启动成功，解密 HTTPS 仍需客户端信任 Vilox CA。
 
-`unknown` 表示无法只读确认信任状态，常见于 iPhone、鸿蒙和 ADB 没有 root 权限的 Android 设备。可读的信任库通过校验后显示 `ready`。
+`unknown` 表示无法只读确认信任状态，常见于 iPhone、鸿蒙和缺少 root 权限的 Android 设备。可读的信任库通过校验后显示 `ready`。若只剩证书信任未知，可在预检面板选择一并执行，或采用 `includingUnconfirmedCa.ready` 的完整选择。`HOST_CA_UNAVAILABLE` 表示主机证书不可用，请核对 Engine 的证书文件和读取权限。
 
 运行用例只检查 CA。需要安装时，由用户在 Studio 显式操作，或执行 `vilox capture ca --workspace WORKSPACE_ID --device-id DEVICE_ID`。Android 真机由用户手动安装推送到 `Download` 的证书，iPhone 需传入返回的 `file` 所指证书并在系统中确认信任。各平台操作见[抓包 CA 指南](capture-and-mock.md#ca)。
 
@@ -205,7 +205,7 @@ scutil --proxy
 
 选择器没有匹配到任何节点（UNAVAILABLE），或匹配到多个（AMBIGUOUS）。
 
-处理：用 `vilox device observe --device ID --tree true` 看当前界面树核对选择器；多个匹配时用 `filter`/`nth`/`getByTestId` 收窄；元素是异步出现的，用 `waitFor` 或断言的自动重试而不是手工延时。
+处理：用 `vilox device observe --device ID --projection tree` 看当前界面树核对选择器；多个匹配时用 `filter`/`nth`/`getByTestId` 收窄；元素是异步出现的，用 `waitFor` 或断言的自动重试而不是手工延时。
 
 ### `TIMEOUT`
 

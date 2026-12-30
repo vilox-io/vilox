@@ -538,6 +538,79 @@
   white-space: nowrap;
 }
 
+.case-visual-inventory {
+  display: grid;
+  gap: var(--s2);
+}
+
+.case-reference-link {
+  justify-self: start;
+  text-align: left;
+}
+
+.case-reference-preview {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  text-align: center;
+}
+
+.case-reference-preview img {
+  max-width: 100%;
+  max-height: 65vh;
+  justify-self: center;
+  border-radius: var(--radius-sm);
+}
+
+.case-reference-preview figcaption {
+  font: var(--fs-sm) var(--font-mono);
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}
+
+.case-visual-checks-summary {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.case-visual-check-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.case-visual-check {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+}
+
+.case-visual-check-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.case-visual-check-head code {
+  overflow: hidden;
+  font: 11px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.case-visual-check-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .case-drawer-copy {
   margin: 0;
   color: var(--text-muted);
@@ -915,7 +988,15 @@
   font: 12px var(--font-mono);
 }
 
+.case-visual-compact {
+  display: none;
+}
+
 @media (max-width: 1180px) {
+  .case-visual-compact {
+    display: inline;
+  }
+
   /* 窄屏收掉属性栏,编辑器 + 列表两栏够用;右栏拖柄随栏一起隐去。 */
   .case-properties {
     display: none;
