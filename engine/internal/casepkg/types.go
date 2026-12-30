@@ -66,12 +66,13 @@ type CollectedFile struct {
 }
 
 type Collection struct {
-	ID                  string               `json:"id"`
-	App                 App                  `json:"app"`
-	Entries             []string             `json:"entries"`
-	Dependencies        []Dependency         `json:"dependencies"`
-	Files               []CollectedFile      `json:"files"`
-	AuthorConfirmations []AuthorConfirmation `json:"authorConfirmations,omitempty"`
+	ID                  string                         `json:"id"`
+	App                 App                            `json:"app"`
+	Entries             []string                       `json:"entries"`
+	Dependencies        []Dependency                   `json:"dependencies"`
+	Files               []CollectedFile                `json:"files"`
+	MocksByEntry        map[string]map[string][]string `json:"-"`
+	AuthorConfirmations []AuthorConfirmation           `json:"authorConfirmations,omitempty"`
 }
 
 type CollectRequest struct {

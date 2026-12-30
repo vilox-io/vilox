@@ -246,8 +246,7 @@ func archivedInputState(workspace *os.Root, archive string, file rundir.InputsFi
 	if rundir.HashBytes(current) == file.SHA256 {
 		return "unchanged", nil
 	}
-	// Named mocks outside the scene are archived verbatim. An edit to
-	// whitespace or field order alone leaves the decoded rule unchanged.
+	// Whitespace and field order do not change a decoded Mock rule.
 	if file.Kind != casepkg.KindMock {
 		return "changed", nil
 	}

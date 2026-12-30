@@ -151,14 +151,15 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 		}
 		add(blockedReason(err, "PLUGIN_CHECK_FAILED"), level, "请核对工作区已启用的插件版本和本机安装状态", "", "")
 	}
-	if err := checkRunDependencies(ctx, manager, selection, w.Root, entries, cases, definition, request.App, &result); err != nil {
+	inputs, err := checkRunDependencies(ctx, manager, selection, w.Root, entries, cases, definition, request.App, &result)
+	if err != nil {
 		return result, err
 	}
 	scene, err := netplane.InspectRunScene(ctx, w.Root, request.Scene)
 	if err != nil {
 		add(blockedReason(err, "MOCK_SCENE_COMPILE_FAILED"), "blocked", "请检查工作区 Mock 场景配置", "", "")
 	}
-	if err := matrix.planCapture(ctx, scene); err != nil {
+	if err := matrix.planCapture(ctx, scene, inputs.MocksByEntry); err != nil {
 		return result, err
 	}
 	artifacts := map[string]error{}
@@ -215,7 +216,7 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 
 // A binding conflict may require two valid packages. Only split the
 // selection if the combined check failed, then validate the healthy subset.
-func checkRunDependencies(ctx context.Context, manager extensions.Manager, selection extensions.WorkspaceSelection, root string, entries []string, cases []rundir.Case, definition workersup.Definition, app contracts.RunApp, result *contracts.RunPreflight) error {
+func checkRunDependencies(ctx context.Context, manager extensions.Manager, selection extensions.WorkspaceSelection, root string, entries []string, cases []rundir.Case, definition workersup.Definition, app contracts.RunApp, result *contracts.RunPreflight) (casepkg.Collection, error) {
 	// Some resolvers accept a platform alone. Preflight never executes them,
 	// so it cannot treat an inferred device platform as a verified build.
 	missingSelector := errors.New("BUILD_INPUT_UNCONFIRMED")
@@ -256,7 +257,7 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, selec
 		valid := make([]string, 0, len(entries))
 		for _, entry := range entries {
 			if err := ctx.Err(); err != nil {
-				return err
+				return casepkg.Collection{}, err
 			}
 			single, problem := check([]string{entry})
 			if problem != nil {
@@ -280,7 +281,7 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, selec
 	}
 	if err != nil {
 		report("", err)
-		return ctx.Err()
+		return casepkg.Collection{}, ctx.Err()
 	}
 	// A dynamic operation in the test itself is unresolved. Shared
 	// fixture loaders can also receive literal paths from their callers.
@@ -312,7 +313,7 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, selec
 			}
 		}
 	}
-	return ctx.Err()
+	return inputs, ctx.Err()
 }
 
 // The proxy endpoint needs a host key, including for HTTP. Only routes

@@ -120,7 +120,7 @@ func validateCellScope(current WorkspaceSnapshot, project *contracts.AuthorProje
 	return nil
 }
 
-func (m *runMatrix) planCapture(ctx context.Context, scene netplane.ScenePreview) error {
+func (m *runMatrix) planCapture(ctx context.Context, scene netplane.ScenePreview, named map[string]map[string][]string) error {
 	m.confirmation.Scene = scene.ID
 	// Only send the comparison value to the caller. Header overrides and
 	// mock bodies stay inside the Engine. Rule order matters, host order does not.
@@ -132,6 +132,14 @@ func (m *runMatrix) planCapture(ctx context.Context, scene netplane.ScenePreview
 		return err
 	}
 	scopeDigest := digest.Hash(scope)
+	entryDigests := make(map[string]string, len(named))
+	for file, responses := range named {
+		rules, err := json.Marshal(scene.NamedRules(responses))
+		if err != nil {
+			return err
+		}
+		entryDigests[file] = digest.Hash(rules)
+	}
 	captures := map[string]cellCapture{}
 	review := map[string]string{}
 	for _, batch := range m.batches {
@@ -144,7 +152,10 @@ func (m *runMatrix) planCapture(ctx context.Context, scene netplane.ScenePreview
 			if !ok {
 				capture = planCellCapture(ctx, m.definition, cell.test, scene.Rules)
 				captures[key] = capture
-				input, err := json.Marshal([]any{scopeDigest, frozen.networkFor(cell.test), capture.rules, capture.required, capture.requiresDeviceCA})
+				input, err := json.Marshal([]any{
+					scopeDigest, entryDigests[cell.caseItem.Path], frozen.networkFor(cell.test),
+					capture.route.UpstreamCADigests, capture.rules, capture.required, capture.requiresDeviceCA,
+				})
 				if err != nil {
 					return err
 				}

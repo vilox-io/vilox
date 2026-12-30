@@ -874,7 +874,7 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	if planned.provider == nil {
 		return errors.New("PROVIDER_UNAVAILABLE")
 	}
-	if err := matrix.planCapture(ctx, netplane.ScenePreview{}); err != nil {
+	if err := matrix.planCapture(ctx, netplane.ScenePreview{}, nil); err != nil {
 		return err
 	}
 	if planned.capture.err != nil {

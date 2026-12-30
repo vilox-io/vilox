@@ -107,7 +107,7 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 
 预检返回 `cells`（适用格按重复次数展开后的执行数）、`checks[]`、逐格 `readiness` 和 `confirmation`。`ready` 与 `authoring` 各含 `cases`、`deviceIds`、`cells` 三组选择。`confirmation` 记录本次核对的工作区、项目、场景、应用构建、逐格目标与提供者快照。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检按用例与设备报告 `ready`、`blocked`、`unknown` 或 `authoring`，并附原因。静态检查失败的文件单独列出。运行时计算的 Mock、输入和外部服务仍需核实。查看 `case list --collect true` 的 `visualChecks` 可核对参考图键、源码行、已有图片的平台和本地创作资格。
 
-`confirmation.scene` 记录预检实际选中的场景 ID，包括省略 `--scene` 时生效的活动场景。每个适用格的 `captureDigest` 用于比较抓包目标、有效网络环境和 Mock 规则。请原样传回该字段。场景切换或网络输入变化时，Engine 在创建运行前返回 `RUN_PREFLIGHT_CHANGED`。
+`confirmation.scene` 记录预检实际选中的场景 ID，包括省略 `--scene` 时生效的活动场景。每个适用格的 `captureDigest` 用于比较抓包目标、有效网络环境、上游根证书、场景规则以及入口和共享函数静态引用的具名 Mock 响应。请原样传回该字段。场景切换或网络输入变化时，Engine 在创建运行前返回 `RUN_PREFLIGHT_CHANGED`。
 
 ### 仅运行就绪项
 
@@ -297,6 +297,8 @@ vilox run import --file path/to/run.vilox.zip
 导入将归档恢复到当前工作区的 `runs/<全新本机ID>/`，返回新的 `runId`、归档来源 `sourceRunId`、`caseIds` 和 `mocks`。内联资源随包恢复。Git 引用和插件仅保留精确锁，目标环境须具备对应提交与已安装插件。导入不安装插件，也不启动复跑，不执行设备操作或代理写入。返回的 `runId` 可直接传给 `run.rerun`。MCP 使用同一个 `vilox_run` 工具，对应 action 为 `get`、`rerun`、`export` 和 `import`，字段与 CLI 相同。
 
 `run report` 读取已结束运行的版本化报告视图 `RunReport`（`version: 1`）；未结束的运行返回 `RUN_NOT_FINISHED`。省略 `cells` 时覆盖计划中的全部格，指定时按 `{caseId, deviceId}` 精确选择并包含所选格的全部尝试。每个格给出原状态、耗时、脱敏 `errorCode`、`evidenceIncomplete`、`cleanupErrors` 与全部尝试，尝试内只携带相对证据引用，不暴露工作区根路径、断言正文或文件句柄；读取报告不会写入归档或触发对外通知。仓库提供两个独立示例：JUnit 导出消费者 [sdk/plugin/examples/junit](../sdk/plugin/examples/junit/README.md) 只从标准输入读取这份报告 JSON 并输出 JUnit XML，不打开运行目录或访问网络；受控通知示例 [sdk/plugin/examples/notify-loopback](../sdk/plugin/examples/notify-loopback/README.md) 用 `plugin.invoke` 的 `guard: "confirm"` 动作，在操作员确认后逐收件人投递一次，不重试未知回执。MCP 的 `vilox_run` 对应 `report` 动作。
+
+运行结果写入失败会在 `run.get` 和 `run.list` 的 `archiveError` 中标记 `RUN_RESULT_WRITE_FAILED`。已完成的尝试保留原始结论。请对照计划次数、实际尝试与证据完整性检查归档。
 
 ### 实时事件与录制
 

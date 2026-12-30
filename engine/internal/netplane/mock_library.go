@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -271,20 +272,43 @@ func InspectRunScene(ctx context.Context, root, name string) (ScenePreview, erro
 	return preview, nil
 }
 
-// Inputs freezes the exact selection used to compile the reviewed rules.
-func (preview ScenePreview) Inputs() (map[string][]byte, error) {
+// NamedRules selects the responses reachable by name from one entry, including
+// those outside the active scene. A computed response can select any variant.
+func (preview ScenePreview) NamedRules(used map[string][]string) []contracts.MockRule {
+	if preview.state == nil || len(used) == 0 {
+		return nil
+	}
+	var rules []contracts.MockRule
+	for _, rule := range preview.state.Library.Rules {
+		names, ok := used[rule.Name]
+		if !ok {
+			continue
+		}
+		item := contracts.MockRule{RuleID: rule.RuleID, Name: rule.Name, Match: rule.Match}
+		for _, response := range rule.Responses {
+			if slices.Contains(names, "") || slices.Contains(names, response.Name) {
+				item.Responses = append(item.Responses, response)
+			}
+		}
+		sort.Slice(item.Responses, func(i, j int) bool { return item.Responses[i].Name < item.Responses[j].Name })
+		rules = append(rules, item)
+	}
+	return rules
+}
+
+// Inputs freezes the reviewed scene and the named rules from the same read.
+func (preview ScenePreview) Inputs(named map[string]bool) (map[string][]byte, error) {
 	state, chosen := preview.state, preview.chosen
 	files := make(map[string][]byte)
-	if !chosen.Paused && len(chosen.Selections) == 0 && !preview.explicit {
-		return files, nil
+	if chosen.Paused || len(chosen.Selections) > 0 || preview.explicit {
+		raw, err := json.Marshal(mockScenesDocument{Scenes: []contracts.MockScene{*chosen}, ActiveSceneID: chosen.SceneID})
+		if err != nil {
+			return nil, err
+		}
+		files["mocks/"+mockScenesFileName] = raw
 	}
-	raw, err := json.Marshal(mockScenesDocument{Scenes: []contracts.MockScene{*chosen}, ActiveSceneID: chosen.SceneID})
-	if err != nil {
-		return nil, err
-	}
-	files["mocks/"+mockScenesFileName] = raw
 	for _, rule := range state.Library.Rules {
-		if _, selected := chosen.Selections[rule.RuleID]; !selected {
+		if _, selected := chosen.Selections[rule.RuleID]; !selected && !named[rule.Name] {
 			continue
 		}
 		relative, err := filepath.Rel(preview.root, state.RuleFiles[rule.RuleID])

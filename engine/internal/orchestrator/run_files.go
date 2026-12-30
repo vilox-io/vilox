@@ -424,11 +424,18 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 	if err != nil {
 		return "", err
 	}
+	var inputs casepkg.Collection
+	if !reproduce {
+		inputs, err = collectRunInputs(collectRoot, entries, definition)
+		if err != nil {
+			return "", err
+		}
+	}
 	scene, err := netplane.InspectRunScene(ctx, collectRoot, request.Scene)
 	if err != nil {
 		return "", err
 	}
-	if err := matrix.planCapture(ctx, scene); err != nil {
+	if err := matrix.planCapture(ctx, scene, inputs.MocksByEntry); err != nil {
 		return "", err
 	}
 	if err := matrix.confirm(request.Confirmation); err != nil {
@@ -559,7 +566,7 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		if reproduce {
 			err = os.Rename(filepath.Join(replayStage, rundir.InputsDir), filepath.Join(run.Dir(), rundir.InputsDir))
 		} else {
-			err = archiveRunInputs(scene, w.Root, run, entries, definition)
+			err = archiveRunInputs(scene, w.Root, run, inputs, definition)
 		}
 	}
 	if err != nil {
@@ -1346,12 +1353,14 @@ func stageInputFiles(dir string, files []rundir.InputsFile) error {
 	return rundir.StageInputsWorkspace(dir)
 }
 
-func archiveRunInputs(scene netplane.ScenePreview, root string, run *rundir.Run, entries []string, definition workersup.Definition) error {
-	collection, err := collectRunInputs(root, entries, definition)
-	if err != nil {
-		return err
+func archiveRunInputs(scene netplane.ScenePreview, root string, run *rundir.Run, collection casepkg.Collection, definition workersup.Definition) error {
+	named := map[string]bool{}
+	for _, selections := range collection.MocksByEntry {
+		for name := range selections {
+			named[name] = true
+		}
 	}
-	sceneFiles, err := scene.Inputs()
+	sceneFiles, err := scene.Inputs(named)
 	if err != nil {
 		return err
 	}
@@ -1373,6 +1382,9 @@ func archiveRunInputs(scene netplane.ScenePreview, root string, run *rundir.Run,
 		}
 		if _, selected := sceneFiles[name]; selected || name == "mocks/scenes.json" {
 			continue
+		}
+		if len(item.MockResponses) > 0 {
+			return fmt.Errorf("MOCK_RULE_NOT_FOUND: %s", name)
 		}
 		data, err := os.ReadFile(item.Source)
 		if err != nil {

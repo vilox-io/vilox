@@ -13,6 +13,7 @@ type CaptureRoute struct {
 	hosts             []string
 	environment       *networkEnvironment
 	rules, sceneRules CaptureRules
+	UpstreamCADigests []string
 }
 
 func CompileCaptureRoute(hosts []string, environment *contracts.NetworkEnvironment, rules, scene []Rule) (CaptureRoute, error) {
@@ -31,7 +32,7 @@ func CompileCaptureRoute(hosts []string, environment *contracts.NetworkEnvironme
 		}
 		if len(plan.upstreamCAs) != 0 {
 			// Resolve the selected trust files once, before device preparation.
-			plan.trust, err = upstreamTLSClientConfig(plan)
+			plan.trust, route.UpstreamCADigests, err = loadUpstreamTrust(plan)
 			if err != nil {
 				return CaptureRoute{}, err
 			}

@@ -75,7 +75,11 @@ test.each(rows)('check $name', {id: 'example.rows'}, async ctx => {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := archiveRunInputs(scene, root, run, []string{entry}, def); err != nil {
+	inputs, err := collectRunInputs(root, []string{entry}, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := archiveRunInputs(scene, root, run, inputs, def); err != nil {
 		t.Fatal(err)
 	}
 
@@ -238,7 +242,11 @@ projects:[
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := archiveRunInputs(scene, root, run, []string{entry}, def); err != nil {
+	inputs, err := collectRunInputs(root, []string{entry}, def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := archiveRunInputs(scene, root, run, inputs, def); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range cases {
