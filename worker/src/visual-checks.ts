@@ -241,25 +241,94 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
 
   type Platform = typeof PLATFORM_KEYS[number];
 
-  function platformGuard(expression: ts.Expression) {
-    while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
-    if (!ts.isBinaryExpression(expression)) return;
-    const kind = expression.operatorToken.kind;
-    if (kind !== ts.SyntaxKind.EqualsEqualsEqualsToken && kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return;
-    const [channel, literal] = contextChannel(expression.left, "platform", checker)
-      ? [expression.left, expression.right] : [expression.right, expression.left];
-    if (!contextChannel(channel, "platform", checker)) return;
-    const value = literalString(literal);
-    if (!value || !isPlatform(value)) return;
-    return (target: Platform) => (target === value) === (kind === ts.SyntaxKind.EqualsEqualsEqualsToken);
+  function unwrap(expr: ts.Expression): ts.Expression {
+    while (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isNonNullExpression(expr)) {
+      expr = expr.expression;
+    }
+    return expr;
   }
 
-  // Following a platform-specific early return, only the surviving targets
-  // reach the remaining statements. Unknown conditions stay runtime checks.
+  function constValue(expr: ts.Expression) {
+    const decl = ts.isIdentifier(expr) && checker.getSymbolAtLocation(expr)?.valueDeclaration;
+    if (decl && ts.isVariableDeclaration(decl) && decl.parent.flags & ts.NodeFlags.Const && decl.initializer) {
+      return unwrap(decl.initializer);
+    }
+    return expr;
+  }
+
+  function runtimePlatform(expr: ts.Expression) {
+    const value = unwrap(expr);
+    if (!ts.isPropertyAccessExpression(value) || value.name.text !== "platform") return false;
+    const state = constValue(value.expression);
+    return ts.isCallExpression(state) && importedName(state.expression, checker) === "runtime";
+  }
+
+  // Accept local accessors only when every value returned comes from the
+  // author runtime. A business object's own platform field is unrelated.
+  function isPlatformValue(expr: ts.Expression) {
+    const value = constValue(unwrap(expr));
+    if (contextChannel(unwrap(expr), "platform", checker) || runtimePlatform(value)) return true;
+    if (!ts.isCallExpression(value) || !ts.isIdentifier(value.expression)) return false;
+    const decl = checker.getSymbolAtLocation(value.expression)?.valueDeclaration;
+    if (!decl || !ts.isFunctionDeclaration(decl) || !decl.body) return false;
+    const returns: ts.ReturnStatement[] = [];
+    function visit(node: ts.Node) {
+      if (ts.isFunctionLike(node)) return;
+      if (ts.isReturnStatement(node)) returns.push(node);
+      else ts.forEachChild(node, visit);
+    }
+    visit(decl.body);
+    return exits(decl.body) && returns.length > 0 && returns.every(item => item.expression && runtimePlatform(item.expression));
+  }
+
+  // Undefined means a runtime condition can still decide the outcome.
+  type Guard = (platform: Platform) => boolean | undefined;
+  function platformGuard(expression: ts.Expression): Guard | undefined {
+    const node = unwrap(expression);
+    if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+      const test = platformGuard(node.operand);
+      if (test) return target => {
+        const value = test(target);
+        return value === undefined ? undefined : !value;
+      };
+    }
+    if (!ts.isBinaryExpression(node)) return;
+    const kind = node.operatorToken.kind;
+    if (kind === ts.SyntaxKind.AmpersandAmpersandToken || kind === ts.SyntaxKind.BarBarToken) {
+      const left = platformGuard(node.left);
+      const right = platformGuard(node.right);
+      if (!left && !right) return;
+      const decisive = kind === ts.SyntaxKind.BarBarToken;
+      return target => {
+        const a = left?.(target), b = right?.(target);
+        if (a === decisive || b === decisive) return decisive;
+        return a === undefined || b === undefined ? undefined : !decisive;
+      };
+    }
+    if (kind !== ts.SyntaxKind.EqualsEqualsEqualsToken && kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return;
+    const value = isPlatformValue(node.left) ? literalString(node.right)
+      : isPlatformValue(node.right) ? literalString(node.left) : undefined;
+    if (!value || !isPlatform(value)) return;
+    return target => (target === value) === (kind === ts.SyntaxKind.EqualsEqualsEqualsToken);
+  }
+
+  type Path = { platform?: Platform; dynamic: boolean };
+  function branches(path: Path, test: Guard | undefined, desired: boolean): Path[] {
+    if (!test) return [{ ...path, dynamic: true }];
+    const result: Path[] = [];
+    for (const platform of path.platform ? [path.platform] : PLATFORM_KEYS) {
+      const outcome = test(platform);
+      if (outcome === desired || outcome === undefined) {
+        result.push({ platform, dynamic: path.dynamic || outcome === undefined });
+      }
+    }
+    return result;
+  }
+
   function collectBlock(node: ts.Block, result: VisualSites, platform: Platform | undefined, dynamic: boolean) {
-    let targets: Array<Platform | undefined> = [platform];
+    let paths: Path[] = [{ platform, dynamic }];
     for (const statement of node.statements) {
-      for (const target of targets) collectBody(statement, result, target, dynamic);
+      for (const path of paths) collectBody(statement, result, path.platform, path.dynamic);
       if (exits(statement)) return;
       if (!ts.isIfStatement(statement)) continue;
       const yes = exits(statement.thenStatement);
@@ -267,12 +336,8 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
       if (!yes && !no) continue;
       if (yes && no) return;
       const guard = platformGuard(statement.expression);
-      if (!guard) {
-        dynamic = true;
-        continue;
-      }
-      targets = PLATFORM_KEYS.filter(target => (targets.includes(undefined) || targets.includes(target)) && guard(target) !== yes);
-      if (!targets.length) return;
+      paths = paths.flatMap(path => branches(path, guard, !yes));
+      if (!paths.length) return;
     }
   }
 
@@ -295,15 +360,11 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
       const no = ts.isIfStatement(node) ? node.elseStatement : node.whenFalse;
       collectBody(guard, result, platform, dynamic);
       const test = platformGuard(guard);
-      if (test) {
-        for (const target of PLATFORM_KEYS) {
-          if (platform && platform !== target) continue;
-          const branch = test(target) ? yes : no;
-          if (branch) collectBody(branch, result, target, dynamic);
-        }
-      } else {
-        collectBody(yes, result, platform, true);
-        if (no) collectBody(no, result, platform, true);
+      for (const path of branches({ platform, dynamic }, test, true)) {
+        collectBody(yes, result, path.platform, path.dynamic);
+      }
+      if (no) for (const path of branches({ platform, dynamic }, test, false)) {
+        collectBody(no, result, path.platform, path.dynamic);
       }
       return;
     }
@@ -312,16 +373,10 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
         || node.operatorToken.kind === ts.SyntaxKind.BarBarToken || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) {
       collectBody(node.left, result, platform, dynamic);
-      const test = platformGuard(node.left);
-      if (!test || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
-        collectBody(node.right, result, platform, true);
-      } else {
-        const whenTrue = node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
-        for (const target of PLATFORM_KEYS) {
-          if ((!platform || platform === target) && test(target) === whenTrue) {
-            collectBody(node.right, result, target, dynamic);
-          }
-        }
+      const kind = node.operatorToken.kind;
+      const test = kind === ts.SyntaxKind.QuestionQuestionToken ? undefined : platformGuard(node.left);
+      for (const path of branches({ platform, dynamic }, test, kind === ts.SyntaxKind.AmpersandAmpersandToken)) {
+        collectBody(node.right, result, path.platform, path.dynamic);
       }
       return;
     }
