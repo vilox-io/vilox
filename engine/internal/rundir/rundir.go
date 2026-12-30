@@ -1011,6 +1011,9 @@ func (r *Run) FinishQueued(decisions []QueueDecision) error {
 func (r *Run) persistFinishedLocked(count int) error {
 	err := r.writeResult()
 	if err != nil {
+		// A result write can stop a repeat before its remaining attempts.
+		// Keep the recorded verdicts, but never publish a successful run.
+		r.record.ArchiveError = "RUN_RESULT_WRITE_FAILED"
 		r.record.EvidenceIncomplete = true
 		for i := len(r.cells) - count; i < len(r.cells); i++ {
 			r.cells[i].EvidenceIncomplete = true

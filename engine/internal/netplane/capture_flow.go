@@ -19,6 +19,8 @@ import (
 
 const captureFlowLimit = 5000
 
+const AttemptEndedWhilePending = "attempt_ended_while_pending"
+
 type FlowSummary = contracts.NetworkFlowSummary
 
 type Flow struct {
@@ -101,7 +103,7 @@ func (attempt *captureAttempt) archivePending() bool {
 			FlowID: open.FlowID, FirstSeq: open.FirstSeq, Seq: open.Seq,
 			DeviceID: open.DeviceID, attemptID: attempt.id, SourceLevel: open.SourceLevel,
 			Method: open.Method, URL: open.URL, At: open.At, Protocol: open.Protocol, Grpc: open.Grpc,
-			Incomplete: true, Error: "attempt_ended_while_pending",
+			Incomplete: true, Error: AttemptEndedWhilePending,
 		})
 	}
 	return true

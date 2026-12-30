@@ -333,6 +333,11 @@ func (c *cellRun) publishTrace(trace string) {
 }
 
 func (c *cellRun) archiveFlow(flow netplane.Flow) {
+	// Setup rollback can detach the route before the normal attempt teardown.
+	// Attribute unfinished requests as their frozen records arrive.
+	if flow.Incomplete && flow.Error == netplane.AttemptEndedWhilePending {
+		c.cell.MarkEvidenceIncomplete()
+	}
 	c.flowMu.Lock()
 	summary, err := json.Marshal(flow.Summary())
 	if err != nil {
@@ -358,8 +363,8 @@ func (c *cellRun) archiveFlow(flow netplane.Flow) {
 }
 
 func (c *cellRun) closeFlows() {
-	if c.o.Net != nil && c.o.Net.EndCaptureAttempt(c.device.DeviceID, c.attemptID) {
-		c.cell.MarkEvidenceIncomplete()
+	if c.o.Net != nil {
+		c.o.Net.EndCaptureAttempt(c.device.DeviceID, c.attemptID)
 	}
 }
 

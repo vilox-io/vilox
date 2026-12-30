@@ -180,12 +180,12 @@ func (c *batchCapture) ensure(ctx context.Context) (string, error) {
 		}
 		c.macGate = release
 	}
-	// Setup can change a proxy even when it fails. Close through the same
-	// owner immediately, before another lazy operation can try setup again.
+	// Setup can change a proxy even when it fails. Roll back this acquisition
+	// before the next cell can request its own capture.
 	c.attempted = true
 	proxy, err := c.ensureRunDeviceTimed(ctx, device)
 	if err != nil {
-		c.closeLocked(ctx)
+		c.releaseLocked(ctx)
 		return "", err
 	}
 	c.proxy = proxy
@@ -200,20 +200,25 @@ func (c *batchCapture) ensure(ctx context.Context) (string, error) {
 func (c *batchCapture) close(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.closeLocked(ctx)
+	if !c.closed {
+		c.closed = true
+		c.releaseLocked(ctx)
+	}
 	return c.closeErr
 }
 
-func (c *batchCapture) closeLocked(ctx context.Context) {
-	if c.closed {
-		return
-	}
-	c.closed = true
+func (c *batchCapture) releaseLocked(ctx context.Context) {
 	release := c.macGate
 	c.macGate = nil
 	if c.attempted {
+		c.attempted = false
+		c.proxy = ""
 		started := time.Now()
 		c.closeErr = c.orchestrator.Net.StopRunDevice(ctx, c.deviceID, c.workspace, c.runID)
+		if c.closeErr != nil {
+			// Ownership is unresolved. Preserve this error for batch cleanup.
+			c.closed = true
+		}
 		if state := c.orchestrator.fileRunState(c.runID); state != nil {
 			state.run.RecordTiming(c.deviceID, rundir.TimingCleanup, time.Since(started).Milliseconds())
 		}
