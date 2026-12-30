@@ -186,21 +186,14 @@ func (r *ReplayRecorder) onFrame(header screenHeader, annexB []byte, now time.Ti
 
 func (r *ReplayRecorder) evictLocked(now time.Time) {
 	cutoff := now.Add(-r.window)
-	// Always keep at least the latest GOP, and keep the GOP that spans cutoff
-	// so every saved window starts cleanly on a keyframe.
-	for len(r.gops) > 1 {
-		if r.totalSize > replayMaxBufferBytes {
-			r.totalSize -= r.gops[0].bytes
-			r.gops = r.gops[1:]
-			continue
+	// A stream without fresh keyframes must also respect the byte budget.
+	for len(r.gops) > 0 {
+		if r.totalSize <= replayMaxBufferBytes && (len(r.gops) == 1 || r.gops[1].samples[0].capturedAt.After(cutoff)) {
+			break
 		}
-		next := r.gops[1]
-		if len(next.samples) > 0 && !next.samples[0].capturedAt.After(cutoff) {
-			r.totalSize -= r.gops[0].bytes
-			r.gops = r.gops[1:]
-			continue
-		}
-		break
+		r.totalSize -= r.gops[0].bytes
+		r.gops[0] = nil
+		r.gops = r.gops[1:]
 	}
 }
 
@@ -241,33 +234,23 @@ func (r *ReplayRecorder) SaveFailure(since time.Time, mp4Path, metaPath string) 
 	}
 	eligible := r.gops[compatibleStart:]
 
-	// Find the first GOP whose last frame is at or after cutoff.
-	startIdx := len(eligible) - 1
-	for i := len(eligible) - 1; i >= 0; i-- {
-		samples := eligible[i].samples
-		if len(samples) == 0 {
-			continue
-		}
-		if samples[len(samples)-1].capturedAt.Before(cutoff) {
+	// A GOP beginning before the attempt can contain another case's screen.
+	// Keep decoder preroll only inside the current attempt.
+	for len(eligible) > 0 {
+		group := eligible[0].samples
+		if !group[0].capturedAt.Before(since) && !group[len(group)-1].capturedAt.Before(cutoff) {
 			break
 		}
-		startIdx = i
-		if !samples[0].capturedAt.After(cutoff) {
-			break
-		}
+		eligible = eligible[1:]
 	}
-
 	var samples []mp4H264Sample
-	for _, gop := range eligible[startIdx:] {
+	for _, gop := range eligible {
 		samples = append(samples, gop.samples...)
 	}
 	windowSeconds := r.windowSeconds
 	r.mu.Unlock()
 
 	if len(samples) == 0 {
-		return false, nil
-	}
-	if !since.IsZero() && samples[len(samples)-1].capturedAt.Before(since) {
 		return false, nil
 	}
 
@@ -295,6 +278,7 @@ func (r *ReplayRecorder) SaveFailure(since time.Time, mp4Path, metaPath string) 
 		return false, err
 	}
 	if err := writeAtomicFile(metaPath, metaBytes); err != nil {
+		_ = os.Remove(mp4Path)
 		return false, err
 	}
 	return true, nil

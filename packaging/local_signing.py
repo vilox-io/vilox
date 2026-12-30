@@ -56,8 +56,9 @@ def signature(path, *, verify=True):
 def verify_binaries(directory, selection=None):
     directory = Path(directory)
     paths = [directory / name for name in ('vilox-engine', 'vilox')]
-    if (directory / 'vilox-ios-webinspector').exists():
-        paths.append(directory / 'vilox-ios-webinspector')
+    for helper in ('vilox-ios-webinspector', 'vilox-ios-preview'):
+        if (directory / helper).exists():
+            paths.append(directory / helper)
     receipts = [signature(path) for path in paths]
     modes = {row['mode'] for row in receipts}
     if len(modes) != 1 or selection and modes != {selection['mode']}:
@@ -291,8 +292,9 @@ def _sign(path, identity, entitlements=None):
 def sign_binaries(directory, identity):
     directory = Path(directory)
     paths = [directory / name for name in ('vilox-engine', 'vilox')]
-    if (directory / 'vilox-ios-webinspector').exists():
-        paths.append(directory / 'vilox-ios-webinspector')
+    for helper in ('vilox-ios-webinspector', 'vilox-ios-preview'):
+        if (directory / helper).exists():
+            paths.append(directory / helper)
     if not all(path.is_file() and not path.is_symlink() for path in paths):
         raise ValueError('Complete owned Vilox candidate binaries are required')
     require_idle(paths)

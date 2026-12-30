@@ -18,10 +18,10 @@ import sys
 import tempfile
 import uuid
 
-from device_runtime import integrate, select_device
+from device_runtime import integrate, runtime_commands, select_device
 from local_signing import (cli_signing_subject, require_idle, require_local_update, require_signature_update,
                            runtime_signing, sign_binaries, signing_selection, verify_binaries)
-from sbom import COMMANDS, inventory, read_json, verify_inventory
+from sbom import inventory, read_json, verify_inventory
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location('vilox_sources', ROOT / 'scripts/source-manifest.py')
@@ -148,11 +148,16 @@ def _build_plugin(output, work, build_id, selection, sign_identity, without_ios_
     source, _ = device
     harmony_template = integrate(work, host, runtime, without_ios_physical, device)
     (runtime / 'bin').mkdir(parents=True)
-    for name in COMMANDS:
+    for name, package in runtime_commands(source).items():
         command = ['go', 'build', '-trimpath']
         if name == 'vilox':
             command += ['-ldflags', '-X main.buildVersion=' + version]
-        run(command + ['-o', runtime / 'bin' / name, './cmd/' + name], cwd=host,
+        elif name == 'vilox-ios-preview' and sys.platform == 'darwin':
+            plist = source / 'cmd/vilox-ios-preview/Info.plist'
+            if not plist.is_file():
+                raise SystemExit('Missing iOS preview helper Info.plist')
+            command += ['-ldflags', f"""-extldflags '"-Wl,-sectcreate,__TEXT,__info_plist,{plist}"'"""]
+        run(command + ['-o', runtime / 'bin' / name, package], cwd=host,
             env=dict(os.environ, GOWORK='off'))
     if sign_identity:
         signed = sign_binaries(runtime / 'bin', sign_identity)

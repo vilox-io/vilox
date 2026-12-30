@@ -18421,6 +18421,14 @@
      "maxSide": {
       "type": "integer",
       "description": "Longest frame edge in pixels; frames are scaled down to it."
+     },
+     "mode": {
+      "type": "string",
+      "enum": [
+       "h264",
+       "screenshots"
+      ],
+      "description": "Optional explicit stream mode override. Omit to use the platform default; pass \"screenshots\" on iOS to use the native Runner MJPEG stream instead of USB CoreMediaIO H.264."
      }
     },
     "required": [

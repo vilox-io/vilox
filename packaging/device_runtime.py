@@ -20,7 +20,16 @@ from device_source import device_root
 
 MODULE = 'github.com/vilox-io/vilox-device'
 SDK = 'github.com/vilox-io/vilox'
-RELEASE_COMMANDS = ('vilox-engine', 'vilox', 'vilox-ios-webinspector')
+
+
+def runtime_commands(source):
+    """Use the same command graph for build, software inventory and signing."""
+    commands = {name: './cmd/' + name for name in ('vilox-engine', 'vilox')}
+    if sys.platform == 'darwin':
+        commands['vilox-ios-webinspector'] = './cmd/vilox-ios-webinspector'
+        if (source / 'cmd/vilox-ios-preview/main.go').is_file():
+            commands['vilox-ios-preview'] = MODULE + '/cmd/vilox-ios-preview'
+    return commands
 
 
 def select_device(*, release):
@@ -156,10 +165,15 @@ def verify_release_inputs(runtime, report):
     source, info = select_device(release=True)
     listed = {(entry['name'], entry['version'], entry.get('moduleSum'))
               for entry in report['components'] if entry['kind'] == 'go-module'}
-    for name in RELEASE_COMMANDS:
+    for name, package in runtime_commands(source).items():
         binary = runtime / 'bin' / name
         build = json.loads(subprocess.check_output(['go', 'version', '-m', '-json', binary]))
-        device = next((dep for dep in build['Deps'] if dep['Path'] == MODULE), None)
+        if package.startswith(MODULE + '/'):
+            if build['Path'] != package:
+                raise SystemExit('Unexpected Device command: ' + name)
+            device = build['Main']
+        else:
+            device = next((dep for dep in build['Deps'] if dep['Path'] == MODULE), None)
         if (not device or device.get('Replace') or device['Version'] != info['Version']
                 or not info.get('Sum') or device['Sum'] != info['Sum']):
             raise SystemExit('Compiled Device dependency differs from engine/go.mod: ' + name)

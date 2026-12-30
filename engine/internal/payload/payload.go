@@ -64,6 +64,9 @@ func Load(path string) (Manifest, error) {
 	}
 	requiredFiles := []string{"bin/vilox-engine", "bin/vilox", "node/bin/node", "worker/dist/runner.js", "worker/dist/index.js", "worker/dist/outline.js", "worker/dist/lab-config.js", "native/vilox-device.apk", "native/scrcpy-server", "web/index.html", "compliance/NOTICE.txt", "compliance/sbom.json"}
 	if runtime.GOOS == "darwin" {
+		if _, present := manifest.Files["bin/vilox-ios-preview"]; present {
+			requiredFiles = append(requiredFiles, "bin/vilox-ios-preview")
+		}
 		requiredFiles = append(requiredFiles, "bin/vilox-ios-webinspector",
 			"native/harmony/entry-default-unsigned.hap", "native/harmony/entry-ohosTest-unsigned.hap",
 			"native/ios-simulator/vilox-simulator.xctestrun")
@@ -87,7 +90,7 @@ func Load(path string) (Manifest, error) {
 		if !info.Mode().IsRegular() {
 			return manifest, errors.New("PAYLOAD_FILE_TYPE_INVALID")
 		}
-		if (required == "bin/vilox-engine" || required == "bin/vilox" || required == "node/bin/node" || required == "bin/vilox-ios-webinspector") && info.Mode()&0111 == 0 {
+		if (required == "bin/vilox-engine" || required == "bin/vilox" || required == "node/bin/node" || required == "bin/vilox-ios-webinspector" || required == "bin/vilox-ios-preview") && info.Mode()&0111 == 0 {
 			return manifest, errors.New("PAYLOAD_EXECUTABLE_REQUIRED")
 		}
 	}

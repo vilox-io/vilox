@@ -81,7 +81,7 @@ func (s *Server) deviceOperation(ctx context.Context, _ authz.Principal, r contr
 		}
 		return result, err
 	case "device.screen":
-		ticket, err := s.Media.Ticket(ctx, str(x, "deviceId"), int(number(x, "fps")), int(number(x, "maxSide")), webRequest(ctx))
+		ticket, err := s.Media.Ticket(ctx, str(x, "deviceId"), int(number(x, "fps")), int(number(x, "maxSide")), str(x, "mode"), webRequest(ctx))
 		if err != nil {
 			return nil, err
 		}

@@ -10,12 +10,11 @@ import subprocess
 import sys
 import tempfile
 
-from device_runtime import MODULE, RELEASE_COMMANDS, SDK, select_device, signed_payload
+from device_runtime import MODULE, runtime_commands, SDK, select_device, signed_payload
 from plugin_licenses import supplement_license
 from source_licenses import license_title, local_go_module, repository_license
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMANDS = RELEASE_COMMANDS if sys.platform == 'darwin' else ('vilox-engine', 'vilox')
 CACHE = ROOT / '.checks/plugin-delivery-license-cache'
 
 
@@ -34,9 +33,9 @@ def read_json(path):
     return decode_json(path.read_bytes())
 
 
-def go_modules(host):
+def go_modules(host, source):
     raw = subprocess.check_output(
-        ['go', 'list', '-deps', '-json', *('./cmd/' + name for name in COMMANDS)],
+        ['go', 'list', '-deps', '-json', *runtime_commands(source).values()],
         cwd=host, env=dict(os.environ, GOWORK='off'), text=True)
     decoder, offset, modules = json.JSONDecoder(), 0, {}
     while offset < len(raw):
@@ -95,7 +94,7 @@ def go_components(output, root, source):
         license_file = goroot.parent / 'LICENSE'
     yield observe(output, 'Go standard library and runtime', go['GOVERSION'], 'compiler-runtime',
                   [license_file], 'BSD-3-Clause')
-    for name, module in sorted(go_modules(host).items()):
+    for name, module in sorted(go_modules(host, source).items()):
         folder = Path(module['Dir'])
         if name == SDK:
             owned = local_go_module(module, host, root, CACHE)
