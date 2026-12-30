@@ -96,7 +96,7 @@ func (m Manager) prepareProcess(ctx context.Context, p Installed, argv []string,
 			cancel()
 			return nil, err
 		}
-		base = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + home, "LANG=en_US.UTF-8", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1"}
+		base = []string{"PATH=/usr/bin:/bin:/usr/sbin", "HOME=" + home, "TMPDIR=" + home, "LANG=en_US.UTF-8", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1"}
 	}
 	if m.WorkspaceID != "" && p.Requires != nil {
 		// An optional credential absent from this application must also be

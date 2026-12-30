@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "a97a2e6add70a80a2ffb2f3a2bae7f978fe2fdd99c1dc81093dde4798c5c0fdb"
+const SchemaHash = "2de6121ff3e5b3e29e69e831bf34f3d4ba371d31256d0ba410bc3e685bce586c"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2170,10 +2170,11 @@ type PluginFamily struct {
 	Name string `json:"name"`
 }
 type PluginIsolation struct {
-	Host         string            `json:"host"`
-	SelfCheck    string            `json:"selfCheck"`
-	Files        map[string]string `json:"files,omitempty,omitzero"`
-	ModelArchive *PluginArtifact   `json:"modelArchive,omitempty,omitzero"`
+	Host           string            `json:"host"`
+	SelfCheck      string            `json:"selfCheck"`
+	Files          map[string]string `json:"files,omitempty,omitzero"`
+	ModelArchive   *PluginArtifact   `json:"modelArchive,omitempty,omitzero"`
+	RuntimeArchive *PluginArtifact   `json:"runtimeArchive,omitempty,omitzero"`
 }
 type PluginMigration struct {
 	ID      string         `json:"id"`

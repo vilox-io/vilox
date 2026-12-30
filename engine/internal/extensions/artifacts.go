@@ -25,7 +25,7 @@ func (m Manager) prepareArtifact(ctx context.Context, snapshot string, declared 
 	if !ok {
 		return "", errors.New("PLUGIN_HOST_UNSUPPORTED")
 	}
-	archive, err := m.artifactArchive(ctx, artifact)
+	archive, err := m.artifactArchive(ctx, artifact, "")
 	if err != nil {
 		return "", err
 	}
@@ -51,7 +51,9 @@ func (m Manager) prepareArtifact(ctx context.Context, snapshot string, declared 
 	return dir, nil
 }
 
-func (m Manager) artifactArchive(ctx context.Context, artifact contracts.PluginArtifact) (string, error) {
+// Offline ZIPs carry the exact same resources as the catalog. Move verified
+// copies out of staging so online and offline installs share a package digest.
+func (m Manager) artifactArchive(ctx context.Context, artifact contracts.PluginArtifact, stage string) (string, error) {
 	if !sha256Pattern.MatchString(artifact.Sha256) {
 		return "", errors.New("PLUGIN_ARTIFACT_DIGEST_INVALID")
 	}
@@ -59,17 +61,22 @@ func (m Manager) artifactArchive(ctx context.Context, artifact contracts.PluginA
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, artifact.Sha256+".zip")
-	file, err := os.Open(path)
-	if err == nil {
-		defer file.Close()
-		if err = verifyArchive(file, io.Discard, artifact.Sha256); err == nil {
-			return path, nil
-		}
-		if artifact.URL == "" {
+	name := artifact.Sha256 + ".zip"
+	path := filepath.Join(dir, name)
+	if stage != "" {
+		bundled := filepath.Join(stage, ".artifacts", name)
+		if err := verifyArchiveFile(bundled, artifact.Sha256); err == nil {
+			if err = ctx.Err(); err != nil {
+				return "", err
+			}
+			return path, os.Rename(bundled, path)
+		} else if !os.IsNotExist(err) {
 			return "", err
 		}
-	} else if !os.IsNotExist(err) {
+	}
+	if err := verifyArchiveFile(path, artifact.Sha256); err == nil {
+		return path, nil
+	} else if !os.IsNotExist(err) && (artifact.URL == "" || !errors.Is(err, errArtifactDigest)) {
 		return "", err
 	}
 	if artifact.URL == "" {
@@ -112,6 +119,17 @@ func (m Manager) artifactArchive(ctx context.Context, artifact contracts.PluginA
 	return path, os.Rename(tmp.Name(), path)
 }
 
+var errArtifactDigest = errors.New("PLUGIN_ARTIFACT_DIGEST_MISMATCH")
+
+func verifyArchiveFile(path, digest string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	return verifyArchive(file, io.Discard, digest)
+}
+
 func verifyArchive(src io.Reader, dst io.Writer, expected string) error {
 	hash := sha256.New()
 	n, err := io.Copy(io.MultiWriter(hash, dst), io.LimitReader(src, packageBytes+1))
@@ -119,7 +137,7 @@ func verifyArchive(src io.Reader, dst io.Writer, expected string) error {
 		return err
 	}
 	if n > packageBytes || hex.EncodeToString(hash.Sum(nil)) != expected {
-		return errors.New("PLUGIN_ARTIFACT_DIGEST_MISMATCH")
+		return errArtifactDigest
 	}
 	return nil
 }

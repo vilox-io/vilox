@@ -25,14 +25,20 @@ func (m Manager) checkIsolation(ctx context.Context, p Installed) (string, error
 	if spec.Host != runtime.GOOS+"-"+runtime.GOARCH {
 		return "", errors.New("PLUGIN_HOST_UNSUPPORTED")
 	}
-	if spec.ModelArchive != nil {
-		archive, err := m.artifactArchive(ctx, *spec.ModelArchive)
+	for _, resource := range []struct {
+		name    string
+		archive *contracts.PluginArtifact
+	}{{"runtime", spec.RuntimeArchive}, {"models", spec.ModelArchive}} {
+		if resource.archive == nil {
+			continue
+		}
+		target := filepath.Join(p.Directory, resource.name)
+		if err := os.Mkdir(target, 0700); err != nil {
+			return "", errors.New("PLUGIN_RESOURCE_DIRECTORY_CONFLICT")
+		}
+		archive, err := m.artifactArchive(ctx, *resource.archive, p.Directory)
 		if err != nil {
 			return "", err
-		}
-		target := filepath.Join(p.Directory, "models")
-		if err = os.Mkdir(target, 0700); err != nil {
-			return "", errors.New("PLUGIN_MODEL_DIRECTORY_CONFLICT")
 		}
 		if err = extract(ctx, archive, target); err != nil {
 			return "", err

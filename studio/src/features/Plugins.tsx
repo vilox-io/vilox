@@ -461,6 +461,7 @@ export function PluginCenter() {
           </div>
         ) : (
           <PluginBrowser
+            workspace={workspace}
             packages={packages}
             installed={installed}
             sources={data.sources}

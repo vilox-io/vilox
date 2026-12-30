@@ -128,7 +128,7 @@ await locator.waitFor({ state: 'visible', timeoutMs: 5000 });
 
 ### 本地视觉能力
 
-在工作区的插件详情中为 `vision.template` 和 `vision.ocr` 分别选择提供者。普通 UI 查询无需安装视觉插件。CLI 通过 `plugin providers` 查看当前选择，使用 `plugin select --id vision.template --plugin-id vilox-opencv` 指定实现，省略 `--plugin-id` 可清除选择。MCP 对应 `vilox_plugin` 的 `providers` 和 `select` 操作。
+在插件页选择「本地安装」，输入本机插件 ZIP 的绝对路径。PaddleOCR 离线安装选择以 `-offline.zip` 结尾的完整包。安装及自检成功后，在工作区的插件详情中为 `vision.template` 和 `vision.ocr` 分别选择提供者。普通 UI 查询无需安装视觉插件。CLI 通过 `plugin providers` 查看当前选择，使用 `plugin select --id vision.template --plugin-id vilox-opencv` 指定实现，省略 `--plugin-id` 可清除选择。MCP 对应 `vilox_plugin` 的 `providers` 和 `select` 操作。
 
 用例收集会扫描直接调用、可解析的共享函数和平台分支。计算属性、外部包回调等动态调用可在测试选项中显式声明 `capabilities: [{ id: "vision.ocr", version: 1, platform: "android", dynamic: true }]`。缺失必需能力只阻断适用的用例和平台。动态依赖在进入分支时校验。行内子串需要提供者声明 `matchRange`。
 

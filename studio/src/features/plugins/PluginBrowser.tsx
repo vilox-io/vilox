@@ -9,6 +9,7 @@ import {
   Skeleton,
   Tabs,
 } from "../../ui";
+import { LocalPluginInstall } from "./LocalPluginInstall";
 import type { MarketAction, MarketCheckResult } from "./api";
 import {
   MARKET_COMPONENT_KINDS,
@@ -41,6 +42,7 @@ interface PluginBrowserProps {
   installed: MarketPackageView[];
   sources: MarketSource[];
   checksByPlugin: ReadonlyMap<string, MarketCheckResult>;
+  workspace: string;
   workspaceName?: string;
   loading: boolean;
   notices?: ReactNode;
@@ -56,6 +58,7 @@ export function PluginBrowser({
   installed,
   sources,
   checksByPlugin,
+  workspace,
   workspaceName,
   loading,
   notices,
@@ -383,6 +386,7 @@ export function PluginBrowser({
               onChange={(event) => setQuery(event.target.value)}
             />
           </div>
+          <LocalPluginInstall key={workspace} workspace={workspace} onRefresh={onRefresh} />
           <Button variant="ghost" size="sm" icon={<RefreshCw size={15} />}
             disabled={loading} onClick={onRefresh}>
             {loading ? "刷新中…" : "刷新"}

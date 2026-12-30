@@ -18359,6 +18359,11 @@
      "$ref": "#/$defs/PluginArtifact",
      "x-preserve-presence": true,
      "description": "Optional host-independent ZIP extracted into models/ during staging."
+    },
+    "runtimeArchive": {
+     "$ref": "#/$defs/PluginArtifact",
+     "x-preserve-presence": true,
+     "description": "Optional host runtime ZIP extracted into runtime/ before self-check."
     }
    },
    "required": [

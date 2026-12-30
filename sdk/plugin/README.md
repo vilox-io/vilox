@@ -314,3 +314,17 @@ strings, each prefixed by its byte count as an unsigned big-endian 64-bit
 integer. Hash the resulting stream with SHA-256. Both packaging modes use
 the same identity. Extra files, absent weights, mismatched contents or
 changes to the staged package during self-check abort installation.
+
+### Runtime layers and single-file installation
+
+`--split-runtime` puts the interpreter in a host-specific archive. Use
+`--runtime-module paddle` to place that dependency under `runtime/site`.
+The runner imports dependencies only from its package and interpreter.
+The install resolves `runtimeArchive` and `modelArchive` by digest before
+running the self-check. Set `--runtime-url` and `--model-url` to distribute
+these independently over HTTPS.
+
+`--offline-bundle` also generates one directly installable ZIP for users who
+cannot access the release host. Verified embedded resources enter the same
+cache as catalog resources. Each ZIP has a 512 MiB expanded size limit.
+The installed package digest is independent of the delivery method.
