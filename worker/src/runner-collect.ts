@@ -102,17 +102,38 @@ function assignVisualChecks(
       parents.get(dependency.path)!.add(file);
     }
   }
+  function dependency(file: string, specifier: string) {
+    return inputs[file]?.imports.find(edge => !edge.external && edge.original === specifier)?.path;
+  }
+
+  function exportedHelper(file: string | undefined, name: string, seen = new Set<string>()):
+    { file: string; body: VisualSites } | undefined {
+    if (!file || !scans[file]) return;
+    const key = file + "\0" + name;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const scan = scans[file];
+    const binding = scan.exports.get(name);
+    if (binding?.module) return exportedHelper(dependency(file, binding.module), binding.name, seen);
+    const body = binding && scan.helpers.get(binding.name);
+    if (body) return { file, body };
+    if (binding || name === "default") return;
+    for (const module of scan.exportStars) {
+      const helper = exportedHelper(dependency(file, module), name, seen);
+      if (helper) return helper;
+    }
+  }
+
   function resolveCalls(file: string, body: VisualSites, visiting = new Set<VisualSites>()): VisualSite[] {
     if (!body.calls.length || visiting.has(body)) return body.checks;
     visiting.add(body);
     const result = [...body.checks];
     for (const call of body.calls) {
-      const target = call.module
-        ? inputs[file]?.imports.find(edge => edge.original === call.module)?.path
-        : file;
-      const helper = target && scans[target]?.helpers.get(call.name);
-      if (!helper || visiting.has(helper)) continue;
-      for (const check of resolveCalls(target, helper, visiting)) {
+      const helper = call.module
+        ? exportedHelper(dependency(file, call.module), call.name)
+        : { file, body: scans[file].helpers.get(call.name) };
+      if (!helper?.body || visiting.has(helper.body)) continue;
+      for (const check of resolveCalls(helper.file, helper.body, visiting)) {
         if (call.platform && check.platform && check.platform !== call.platform) continue;
         const forwarded = { ...check, line: call.line, dynamic: call.dynamic || check.dynamic || undefined };
         if (call.platform) forwarded.platform = call.platform;

@@ -26,6 +26,8 @@ export interface VisualCheckScan {
   tests: VisualCheckTestNode[];
   hooks: VisualSites;
   helpers: Map<string, VisualSites>;
+  exports: Map<string, { module?: string; name: string }>;
+  exportStars: string[];
   file: VisualSite[];
 }
 
@@ -145,7 +147,7 @@ function rawCheckDraft(call: ts.CallExpression, line: number): CheckDraft {
 // A named callback can be used by several registrations. Keep call-site
 // identity until the final pass so checks sharing a line remain independent.
 export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheckScan {
-  const scan: VisualCheckScan = { tests: [], hooks: sites(), helpers: new Map(), file: [] };
+  const scan: VisualCheckScan = { tests: [], hooks: sites(), helpers: new Map(), exports: new Map(), exportStars: [], file: [] };
   const bound = new Set<ts.CallExpression>();
 
   function readCheck(node: ts.CallExpression): VisualSite | undefined {
@@ -237,7 +239,44 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     return { module, name, platform, dynamic, line: tree.getLineAndCharacterOfPosition(callee.getStart(tree)).line + 1 };
   }
 
-  function collectBody(node: ts.Node, result: VisualSites, platform?: CapabilityRequirement["platform"], dynamic = false) {
+  type Platform = typeof PLATFORM_KEYS[number];
+
+  function platformGuard(expression: ts.Expression) {
+    while (ts.isParenthesizedExpression(expression)) expression = expression.expression;
+    if (!ts.isBinaryExpression(expression)) return;
+    const kind = expression.operatorToken.kind;
+    if (kind !== ts.SyntaxKind.EqualsEqualsEqualsToken && kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return;
+    const [channel, literal] = contextChannel(expression.left, "platform", checker)
+      ? [expression.left, expression.right] : [expression.right, expression.left];
+    if (!contextChannel(channel, "platform", checker)) return;
+    const value = literalString(literal);
+    if (!value || !isPlatform(value)) return;
+    return (target: Platform) => (target === value) === (kind === ts.SyntaxKind.EqualsEqualsEqualsToken);
+  }
+
+  // Following a platform-specific early return, only the surviving targets
+  // reach the remaining statements. Unknown conditions stay runtime checks.
+  function collectBlock(node: ts.Block, result: VisualSites, platform: Platform | undefined, dynamic: boolean) {
+    let targets: Array<Platform | undefined> = [platform];
+    for (const statement of node.statements) {
+      for (const target of targets) collectBody(statement, result, target, dynamic);
+      if (exits(statement)) return;
+      if (!ts.isIfStatement(statement)) continue;
+      const yes = exits(statement.thenStatement);
+      const no = !!statement.elseStatement && exits(statement.elseStatement);
+      if (!yes && !no) continue;
+      if (yes && no) return;
+      const guard = platformGuard(statement.expression);
+      if (!guard) {
+        dynamic = true;
+        continue;
+      }
+      targets = PLATFORM_KEYS.filter(target => (targets.includes(undefined) || targets.includes(target)) && guard(target) !== yes);
+      if (!targets.length) return;
+    }
+  }
+
+  function collectBody(node: ts.Node, result: VisualSites, platform?: Platform, dynamic = false) {
     const key = ts.isPropertyAssignment(node) ? propertyName(node.name) : "";
     if (ts.isPropertyAssignment(node) && isPlatform(key)
         && isFunctionLike(node.initializer)) {
@@ -245,12 +284,7 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
       return;
     }
     if (ts.isBlock(node)) {
-      let guarded = dynamic;
-      for (const statement of node.statements) {
-        collectBody(statement, result, platform, guarded);
-        if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) break;
-        if (ts.isIfStatement(statement) && exits(statement.thenStatement)) guarded = true;
-      }
+      collectBlock(node, result, platform, dynamic);
       return;
     }
     // A conditional check can require a reference that never gets used.
@@ -260,15 +294,11 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
       const yes = ts.isIfStatement(node) ? node.thenStatement : node.whenTrue;
       const no = ts.isIfStatement(node) ? node.elseStatement : node.whenFalse;
       collectBody(guard, result, platform, dynamic);
-      if (ts.isBinaryExpression(guard) && ts.isPropertyAccessExpression(guard.left)
-          && guard.left.name.text === "platform"
-          && (guard.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
-            || guard.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)
-          && ts.isStringLiteral(guard.right) && isPlatform(guard.right.text)) {
+      const test = platformGuard(guard);
+      if (test) {
         for (const target of PLATFORM_KEYS) {
           if (platform && platform !== target) continue;
-          const matches = (target === guard.right.text) === (guard.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken);
-          const branch = matches ? yes : no;
+          const branch = test(target) ? yes : no;
           if (branch) collectBody(branch, result, target, dynamic);
         }
       } else {
@@ -282,7 +312,17 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
         || node.operatorToken.kind === ts.SyntaxKind.BarBarToken || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) {
       collectBody(node.left, result, platform, dynamic);
-      collectBody(node.right, result, platform, true);
+      const test = platformGuard(node.left);
+      if (!test || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
+        collectBody(node.right, result, platform, true);
+      } else {
+        const whenTrue = node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken;
+        for (const target of PLATFORM_KEYS) {
+          if ((!platform || platform === target) && test(target) === whenTrue) {
+            collectBody(node.right, result, target, dynamic);
+          }
+        }
+      }
       return;
     }
     if (ts.isCallExpression(node)) {
@@ -357,19 +397,46 @@ export function scanVisualChecks({ tree, checker }: AuthoredSource): VisualCheck
     collectBody(body, helper);
     if (helper.checks.length || helper.calls.length) scan.helpers.set(name, helper);
   }
+  function exportBinding(name: string, local: ts.ModuleExportName, module?: string) {
+    if (!module && ts.isIdentifier(local)) {
+      const call = helperCall(local, undefined, false);
+      if (call) {
+        scan.exports.set(name, { module: call.module, name: call.name });
+        return;
+      }
+    }
+    scan.exports.set(name, { module, name: local.text });
+  }
+
   for (const statement of tree.statements) {
-    if (ts.isFunctionDeclaration(statement)) {
+    if (ts.isExportDeclaration(statement) && !statement.isTypeOnly) {
+      const module = literalString(statement.moduleSpecifier);
+      if (!statement.exportClause && module) scan.exportStars.push(module);
+      if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
+        for (const item of statement.exportClause.elements) {
+          if (!item.isTypeOnly) exportBinding(item.name.text, item.propertyName ?? item.name, module);
+        }
+      }
+    } else if (ts.isFunctionDeclaration(statement)) {
       const name = statement.name?.text ?? "default";
       inspectHelper(name, statement.body);
-      const helper = scan.helpers.get(name);
-      if (helper && statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword)) {
-        scan.helpers.set("default", helper);
+      if (statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
+        const isDefault = statement.modifiers.some(modifier => modifier.kind === ts.SyntaxKind.DefaultKeyword);
+        scan.exports.set(isDefault ? "default" : name, { name });
       }
     } else if (ts.isExportAssignment(statement)) {
-      inspectHelper("default", callbackBody(statement.expression));
+      if (ts.isIdentifier(statement.expression)) exportBinding("default", statement.expression);
+      else {
+        inspectHelper("default", callbackBody(statement.expression));
+        scan.exports.set("default", { name: "default" });
+      }
     } else if (ts.isVariableStatement(statement)) {
       for (const decl of statement.declarationList.declarations) {
-        if (ts.isIdentifier(decl.name)) inspectHelper(decl.name.text, callbackBody(decl.name));
+        if (!ts.isIdentifier(decl.name)) continue;
+        inspectHelper(decl.name.text, callbackBody(decl.name));
+        if (statement.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
+          scan.exports.set(decl.name.text, { name: decl.name.text });
+        }
       }
     }
   }
