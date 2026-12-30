@@ -112,7 +112,15 @@ func (s *workspaceCatalog) catalogApply(ctx context.Context, r contracts.APIRequ
 		return nil, err
 	}
 	if publishing {
+		if !s.caller.IsOperator() {
+			return nil, errors.New("HUMAN_REQUIRED")
+		}
 		return s.applyPublish(ctx, r.WorkspaceID, requested)
+	}
+	for _, item := range requested.Items {
+		if item.Entry.Kind == "plugin" && (item.Action == "install" || item.Action == "upgrade") && !s.caller.IsOperator() {
+			return nil, errors.New("HUMAN_REQUIRED")
+		}
 	}
 	m, input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, &requested, true)
 	if err != nil {

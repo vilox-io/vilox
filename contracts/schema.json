@@ -954,17 +954,19 @@
       "draft",
       "merged",
       "closed",
-      "partial"
+      "partial",
+      "unknown"
      ]
     },
     "branch": {
      "type": "string",
      "minLength": 1,
-     "description": "Branch actually created or written."
+     "description": "Target branch. For unknown results, verify its state before any further action."
     },
     "failedAction": {
      "type": "string",
      "enum": [
+      "branch",
       "commit",
       "mergeRequest"
      ]
@@ -982,7 +984,10 @@
    "if": {
     "properties": {
      "status": {
-      "const": "partial"
+      "enum": [
+       "partial",
+       "unknown"
+      ]
      }
     }
    },
@@ -1551,6 +1556,10 @@
     "failureReplay": {
      "$ref": "#/$defs/FailureReplayConfig",
      "description": "Experimental workspace default for H.264 failure replay."
+    },
+    "agentDisabled": {
+     "type": "boolean",
+     "description": "Disable interactive Agent turns for this workspace. History, cancellation and explicit test assertions remain available. Defaults to false."
     }
    },
    "required": [
@@ -18743,6 +18752,144 @@
     "stable"
    ],
    "additionalProperties": false
+  },
+  "ReportAttempt": {
+   "type": "object",
+   "properties": {
+    "attempt": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "status": {
+     "type": "string",
+     "enum": [
+      "passed",
+      "failed",
+      "unstable",
+      "blocked",
+      "interrupted",
+      "unverified",
+      "skipped",
+      "cancelled"
+     ]
+    },
+    "durationMs": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "errorCode": {
+     "type": "string"
+    },
+    "evidenceIncomplete": {
+     "type": "boolean"
+    },
+    "evidence": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "attempt",
+    "status",
+    "durationMs",
+    "evidence"
+   ],
+   "additionalProperties": false
+  },
+  "ReportCell": {
+   "type": "object",
+   "properties": {
+    "caseId": {
+     "type": "string"
+    },
+    "testId": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    },
+    "appId": {
+     "type": "string"
+    },
+    "platform": {
+     "type": "string"
+    },
+    "deviceId": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string",
+     "enum": [
+      "passed",
+      "failed",
+      "unstable",
+      "blocked",
+      "interrupted",
+      "unverified",
+      "skipped",
+      "cancelled"
+     ]
+    },
+    "durationMs": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "errorCode": {
+     "type": "string"
+    },
+    "evidenceIncomplete": {
+     "type": "boolean"
+    },
+    "cleanupErrors": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "attempts": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ReportAttempt"
+     }
+    }
+   },
+   "required": [
+    "caseId",
+    "deviceId",
+    "status",
+    "durationMs",
+    "attempts"
+   ],
+   "additionalProperties": false
+  },
+  "RunReport": {
+   "type": "object",
+   "properties": {
+    "version": {
+     "type": "integer",
+     "const": 1
+    },
+    "runId": {
+     "type": "string"
+    },
+    "sourceRunId": {
+     "type": "string"
+    },
+    "cells": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ReportCell"
+     }
+    }
+   },
+   "required": [
+    "version",
+    "runId",
+    "cells"
+   ],
+   "additionalProperties": false
   }
  },
  "x-methods": {
@@ -18891,6 +19038,10 @@
      "failureReplay": {
       "$ref": "#/$defs/FailureReplayConfig",
       "description": "Experimental workspace default for H.264 failure replay."
+     },
+     "agentDisabled": {
+      "type": "boolean",
+      "description": "Disable interactive Agent turns for this workspace. History, cancellation and explicit test assertions remain available. Defaults to false. Changing this setting requires a local operator."
      }
     },
     "required": [],
@@ -21083,7 +21234,7 @@
   "context.publish": {
    "scope": "view",
    "mutates": true,
-   "human": false,
+   "human": true,
    "params": {
     "type": "object",
     "properties": {
@@ -21141,9 +21292,9 @@
    },
    "workspace": "required",
    "cli": "context publish",
-   "mcp": "vilox_context",
+   "mcp": "",
    "description": "Publish a knowledge entry.",
-   "mcpPolicy": "view",
+   "mcpPolicy": "",
    "result": {
     "type": "object",
     "properties": {
@@ -21502,7 +21653,7 @@
    "workspace": "required",
    "cli": "catalog apply",
    "mcp": "vilox_catalog",
-   "description": "Apply the complete reviewed plan in its workspace. Re-plan on publish drift. A partial publishResult identifies remote writes already made and the failed step. Inspect the branch before further action.",
+   "description": "Apply a reviewed workspace plan. Publishing and installation of executable plugins require the local operator. A partial result records confirmed writes. Verify an unknown result at the destination before acting.",
    "mcpPolicy": "view",
    "result": {
     "type": "object",
@@ -21607,7 +21758,7 @@
   "plugin.install": {
    "scope": "view",
    "mutates": true,
-   "human": false,
+   "human": true,
    "params": {
     "type": "object",
     "properties": {
@@ -21623,9 +21774,9 @@
    },
    "workspace": "required",
    "cli": "plugin install",
-   "mcp": "vilox_plugin",
+   "mcp": "",
    "description": "Install a plugin from a local package path.",
-   "mcpPolicy": "view",
+   "mcpPolicy": "",
    "result": {
     "$ref": "#/$defs/InstalledPlugin"
    }
@@ -21703,12 +21854,12 @@
     "properties": {
      "confirm": {
       "type": "boolean",
-      "description": "Explicit confirmation for this invocation after reviewing the destination and input. Omission does not authorize a guarded write."
+      "description": "Local operator confirmation after reviewing this plugin version, destination and input. Guarded writes require confirmation."
      },
      "expectedVersion": {
       "type": "string",
       "minLength": 1,
-      "description": "Reject execution if the workspace has switched away from the reviewed plugin version."
+      "description": "Required for guarded actions. Reject execution if the workspace has switched away from the reviewed plugin version."
      },
      "pluginId": {
       "type": "string",
@@ -23943,6 +24094,40 @@
     "items": {
      "$ref": "#/$defs/ProviderChoice"
     }
+   }
+  },
+  "run.report": {
+   "scope": "view",
+   "mutates": false,
+   "human": false,
+   "params": {
+    "type": "object",
+    "properties": {
+     "runId": {
+      "type": "string",
+      "description": "Completed run to inspect."
+     },
+     "cells": {
+      "type": "array",
+      "description": "Exact case and device pairs. Omit to report every planned pair.",
+      "minItems": 1,
+      "items": {
+       "$ref": "#/$defs/RunCellRef"
+      }
+     }
+    },
+    "required": [
+     "runId"
+    ],
+    "additionalProperties": false
+   },
+   "workspace": "optional",
+   "cli": "run report",
+   "mcp": "vilox_run",
+   "description": "Read the versioned report view for selected cells and all their attempts. Includes evidence references and sanitized error codes.",
+   "mcpPolicy": "view",
+   "result": {
+    "$ref": "#/$defs/RunReport"
    }
   }
  },

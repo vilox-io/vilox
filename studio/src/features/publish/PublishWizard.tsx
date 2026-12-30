@@ -163,7 +163,7 @@ function ReceiptLookup({ workspace, sourceId, storageKey }: {
         {busy ? "查询中…" : "查询回执"}
       </Button>
       {result && <p role="status">
-        {{ draft: "尚未合入目标分支", merged: "已合入目标分支", closed: "合并请求已关闭", partial: "部分提交" }[result.status]}
+        {{ draft: "尚未合入目标分支", merged: "已合入目标分支", closed: "合并请求已关闭", partial: "部分提交", unknown: "发布结果待核实" }[result.status]}
         {result.commit && <code> · {result.commit.slice(0, 10)}</code>}
       </p>}
       {error && <p className="market-error-text" role="alert">{error}</p>}
@@ -371,7 +371,7 @@ export function PublishWizard({
         // A storage restriction must not turn a completed remote write into a failed submission.
       }
     }
-    if (receipt.status === "partial") {
+    if (receipt.status === "partial" || receipt.status === "unknown") {
       pending.current = null;
       setBusy(false);
       setPartial(receipt);
@@ -619,7 +619,8 @@ export function PublishWizard({
           <div className="market-publish-step">
             {partial && (
               <section className="market-publish-preview-section" role="alert">
-                <h3>{partial.failedAction === "mergeRequest" ? "已提交，未确认创建合并请求" : "已建分支，未确认提交"}</h3>
+                <h3>{partial.status === "unknown" ? "发布回执缺失，请先核对远端状态" :
+                  partial.failedAction === "mergeRequest" ? "已提交，创建合并请求失败" : "已建分支，提交失败"}</h3>
                 <p>分支 <code>{partial.branch}</code></p>
                 {partial.commit && <p>提交 <code>{partial.commit}</code></p>}
                 <p>{partial.error}</p>

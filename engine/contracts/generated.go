@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "5218b6e8a876a91f1505aeaf3748972a2a05e931c1b24aabf7f3d54dd9e0df0d"
+const SchemaHash = "6da23c5babdc575a35ef3ba6f6b48fce2c8441fb14c3bd4b567134f011684252"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2333,6 +2333,8 @@ type Receipt struct {
 	At            string `json:"at"`
 	SessionID     string `json:"sessionId,omitempty,omitzero"`
 }
+type ReportAttempt = types.ReportAttempt
+type ReportCell = types.ReportCell
 type ReproExportResult struct {
 	Path string `json:"path"`
 }
@@ -2613,6 +2615,7 @@ type RunRecoveredCell struct {
 	RunID    string `json:"runId"`
 	Attempt  int64  `json:"attempt"`
 }
+type RunReport = types.RunReport
 type RunRerunResolution struct {
 	OriginalFailures      int64              `json:"originalFailures"`
 	RecoveredFailures     int64              `json:"recoveredFailures"`
@@ -2990,6 +2993,7 @@ type Workspace struct {
 	Managed                     bool                        `json:"managed,omitempty,omitzero"`
 	MissingCaseBindings         []string                    `json:"missingCaseBindings,omitempty,omitzero"`
 	FailureReplay               FailureReplayConfig         `json:"failureReplay,omitempty,omitzero"`
+	AgentDisabled               bool                        `json:"agentDisabled,omitempty,omitzero"`
 }
 type WorkspacePreview struct {
 	WorkspaceID string `json:"workspaceId"`
@@ -3078,7 +3082,7 @@ var Methods = map[string]MethodInfo{
 	"context.sources":          {"view", false, false, "required", "context sources", "vilox_context", "view", "List declared protocol, code and knowledge sources.", "rpc", false},
 	"context.search":           {"view", false, false, "required", "context search", "vilox_context", "view", "Search declared sources.", "rpc", false},
 	"context.read":             {"view", false, false, "required", "context read", "vilox_context", "view", "Read a source reference.", "rpc", false},
-	"context.publish":          {"view", true, false, "required", "context publish", "vilox_context", "view", "Publish a knowledge entry.", "rpc", false},
+	"context.publish":          {"view", true, true, "required", "context publish", "", "", "Publish a knowledge entry.", "rpc", false},
 	"catalog.list":             {"view", false, false, "required", "catalog list", "vilox_catalog", "view", "List catalog entries filtered by source, kind or search text.", "rpc", false},
 	"catalog.sources":          {"view", false, false, "required", "catalog sources", "vilox_catalog", "view", "List configured catalog sources with reachability, revision, and publish capability.", "rpc", false},
 	"catalog.source.add":       {"view", true, false, "required", "catalog source add", "vilox_catalog", "view", "Add a Git catalog source, or replace the configuration of an existing source with the same id. The catalog refreshes immediately.", "rpc", false},
@@ -3087,10 +3091,10 @@ var Methods = map[string]MethodInfo{
 	"catalog.caseSource.set":   {"view", true, false, "required", "catalog case-source set", "vilox_catalog", "view", "Set the default case publishing destination for this application. Discovery and installation include all configured sources.", "rpc", false},
 	"catalog.get":              {"view", false, false, "required", "catalog get", "vilox_catalog", "view", "Read the current catalog entry, optionally checking its revision.", "rpc", false},
 	"catalog.plan":             {"view", false, false, "required", "catalog plan", "vilox_catalog", "view", "Plan catalog changes with exact revisions, conflicts and missing permissions. Submit one publish item separately with empty bindings and review the returned publishPreview.", "rpc", false},
-	"catalog.apply":            {"view", true, false, "required", "catalog apply", "vilox_catalog", "view", "Apply the complete reviewed plan in its workspace. Re-plan on publish drift. A partial publishResult identifies remote writes already made and the failed step. Inspect the branch before further action.", "rpc", false},
+	"catalog.apply":            {"view", true, false, "required", "catalog apply", "vilox_catalog", "view", "Apply a reviewed workspace plan. Publishing and installation of executable plugins require the local operator. A partial result records confirmed writes. Verify an unknown result at the destination before acting.", "rpc", false},
 	"catalog.check":            {"view", false, false, "required", "catalog check", "vilox_catalog", "view", "Refresh catalog sources. With a workspace, compare installed entries and report current, update, unreadable or removed with a reason.", "rpc", false},
 	"plugin.list":              {"view", false, false, "required", "plugin list", "vilox_plugin", "view", "List installed plugins and declared capabilities.", "rpc", false},
-	"plugin.install":           {"view", true, false, "required", "plugin install", "vilox_plugin", "view", "Install a plugin from a local package path.", "rpc", false},
+	"plugin.install":           {"view", true, true, "required", "plugin install", "", "", "Install a plugin from a local package path.", "rpc", false},
 	"plugin.remove":            {"view", true, false, "required", "plugin remove", "vilox_plugin", "view", "Remove a plugin.", "rpc", false},
 	"plugin.enable":            {"view", true, false, "required", "plugin enable", "vilox_plugin", "view", "Enable or disable a plugin.", "rpc", false},
 	"plugin.invoke":            {"view", true, false, "required", "plugin invoke", "vilox_plugin", "view", "Invoke a plugin action declared in the actions contract; backs the vilox <platform> CLI projection.", "rpc", false},
@@ -3152,4 +3156,5 @@ var Methods = map[string]MethodInfo{
 	"catalog.referenceChanges": {"view", false, false, "required", "catalog reference-changes", "vilox_catalog", "view", "Compare local case reference PNGs against one refreshed catalog source. Return differing packages and unreadable entries. The operation only reads content.", "rpc", false},
 	"plugin.providers":         {"view", false, false, "required", "plugin providers", "vilox_plugin", "view", "List explicit workspace capability selections.", "rpc", false},
 	"plugin.select":            {"view", true, false, "required", "plugin select", "vilox_plugin", "view", "Select a workspace capability provider. Omit pluginId to clear the selection.", "rpc", false},
+	"run.report":               {"view", false, false, "optional", "run report", "vilox_run", "view", "Read the versioned report view for selected cells and all their attempts. Includes evidence references and sanitized error codes.", "rpc", false},
 }

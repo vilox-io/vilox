@@ -121,7 +121,7 @@ func (s *Server) resolveObjectOwner(ctx context.Context, p authz.Principal, r co
 			return "", errors.New("AGENT_SESSION_NOT_FOUND")
 		}
 		return owner, nil
-	case "run.get", "run.cancel", "run.pause", "run.resume", "run.rerun", "run.triage", "run.diagnose", "run.export":
+	case "run.get", "run.cancel", "run.pause", "run.resume", "run.rerun", "run.triage", "run.diagnose", "run.export", "run.report":
 		apps, err := s.allowedWorkspaces(ctx, p)
 		if err != nil {
 			return "", err

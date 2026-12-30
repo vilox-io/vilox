@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/authz"
 	"github.com/vilox-io/vilox/engine/internal/resources"
 )
 
@@ -48,10 +49,11 @@ func (registry *CatalogRegistry) Read(ctx context.Context, workspace, sourceID s
 
 type workspaceCatalog struct {
 	*Server
+	caller  authz.Principal
 	sources *CatalogSources
 }
 
-func (s *Server) catalogOperation(ctx context.Context, request contracts.APIRequest) (any, error) {
+func (s *Server) catalogOperation(ctx context.Context, caller authz.Principal, request contracts.APIRequest) (any, error) {
 	sources, err := s.CatalogSources.forWorkspace(request.WorkspaceID)
 	if err != nil {
 		return nil, err
@@ -61,5 +63,5 @@ func (s *Server) catalogOperation(ctx context.Context, request contracts.APIRequ
 	if _, err := s.workspace(ctx, request.WorkspaceID); err != nil {
 		return nil, err
 	}
-	return (&workspaceCatalog{Server: s, sources: sources}).dispatchCatalog(ctx, request)
+	return (&workspaceCatalog{Server: s, sources: sources, caller: caller}).dispatchCatalog(ctx, request)
 }

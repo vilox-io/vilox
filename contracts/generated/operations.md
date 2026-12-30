@@ -53,7 +53,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `catalog.source.preview` | `vilox catalog source preview` | `vilox_catalog` | view | required | `view` |
 | `catalog.source.remove` | `vilox catalog source remove` | `vilox_catalog` | view | required | `view` |
 | `catalog.sources` | `vilox catalog sources` | `vilox_catalog` | view | required | `view` |
-| `context.publish` | `vilox context publish` | `vilox_context` | view | required | `view` |
+| `context.publish` | `vilox context publish` | — | — | required | `view` |
 | `context.read` | `vilox context read` | `vilox_context` | view | required | `view` |
 | `context.search` | `vilox context search` | `vilox_context` | view | required | `view` |
 | `context.sources` | `vilox context sources` | `vilox_context` | view | required | `view` |
@@ -96,7 +96,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `plugin.account.remove` | `vilox plugin account remove` | — | — | required | `engine.manage` |
 | `plugin.account.save` | `vilox plugin account save` | — | — | required | `engine.manage` |
 | `plugin.enable` | `vilox plugin enable` | `vilox_plugin` | view | required | `view` |
-| `plugin.install` | `vilox plugin install` | `vilox_plugin` | view | required | `view` |
+| `plugin.install` | `vilox plugin install` | — | — | required | `view` |
 | `plugin.invoke` | `vilox plugin invoke` | `vilox_plugin` | view | required | `view` |
 | `plugin.list` | `vilox plugin list` | `vilox_plugin` | view | required | `view` |
 | `plugin.providers` | `vilox plugin providers` | `vilox_plugin` | view | required | `view` |
@@ -115,6 +115,7 @@ Source: `contracts/schema.json`. MCP names identify canonical tools. A dash mean
 | `run.pause` | `vilox run pause` | `vilox_run` | run | optional | `run` |
 | `run.preflight` | `vilox run preflight` | `vilox_run` | view | required | `view` |
 | `run.quality` | `vilox run quality` | `vilox_run` | view | required | `view` |
+| `run.report` | `vilox run report` | `vilox_run` | view | optional | `view` |
 | `run.rerun` | `vilox run rerun` | `vilox_run` | run | optional | `run` |
 | `run.resume` | `vilox run resume` | `vilox_run` | run | optional | `run` |
 | `run.review` | `vilox run review` | `vilox_run` | run | required | `run` |

@@ -129,7 +129,7 @@ def declaration(n, d, lang):
 # Share wire types with plugin authors without exporting the host RPC surface.
 sdk_names = {
     "MockLibrary", "NetworkEnvironment", "NetworkMockResponse", "NetworkRule",
-    "ProtoPatch", "FlowDecodeOutput", "PluginDecoder", "NetworkStreamChunk",
+    "ProtoPatch", "FlowDecodeOutput", "PluginDecoder", "NetworkStreamChunk", "RunReport",
 }
 
 

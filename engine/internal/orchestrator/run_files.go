@@ -31,6 +31,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/hoststorage"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
+	"github.com/vilox-io/vilox/engine/internal/redact"
 	"github.com/vilox-io/vilox/engine/internal/resources"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
@@ -1451,20 +1452,59 @@ func splitCellID(cellID string) (string, string) {
 	return cellID[:index], cellID[index+1:]
 }
 
-// ExportFileRun writes a separate reproduction bundle for each export.
-func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {
+// Select the same permitted pairs and every matching attempt for both
+// consumers, including planned cells that were never dispatched.
+func (o *Orchestrator) exportRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (*rundir.Run, rundir.Record, []rundir.CellResult, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
-		return "", err
+		return nil, rundir.Record{}, nil, err
 	}
 	run, err := rundir.Open(w.Root, runID)
 	if err != nil {
-		return "", err
+		return nil, rundir.Record{}, nil, err
 	}
-	// Finish publishes run.json last, after the final attempts and timings.
 	record := run.Record()
 	if !rundir.Terminal(record.Status) {
-		return "", errors.New("RUN_NOT_FINISHED")
+		return nil, rundir.Record{}, nil, errors.New("RUN_NOT_FINISHED")
+	}
+	results := run.Results()
+	if len(cells) > 0 {
+		record.Cases, record.Devices, record.Cells, err = exportSelection(record.Plan, cells)
+		if err != nil {
+			return nil, rundir.Record{}, nil, err
+		}
+		included := record.CellMatcher()
+		results = slices.DeleteFunc(results, func(row rundir.CellResult) bool { return !included(row.CaseID, row.DeviceID) })
+		record.CleanupErrors = filterCleanupErrors(record.CleanupErrors, record.Devices)
+		record.Status = record.Verdict(rundir.Matrix(record, results))
+		record.EvidenceIncomplete = record.ArchiveError != ""
+	}
+	record.EvidenceIncomplete = record.EvidenceIncomplete || slices.ContainsFunc(results, func(row rundir.CellResult) bool {
+		return row.EvidenceIncomplete
+	})
+	return run, record, results, nil
+}
+
+func (o *Orchestrator) ReportFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (contracts.RunReport, error) {
+	run, record, results, err := o.exportRun(ctx, workspace, runID, cells)
+	if errors.Is(err, fs.ErrNotExist) {
+		return contracts.RunReport{}, errors.New("RUN_NOT_FOUND")
+	}
+	var fileError *os.PathError
+	if errors.As(err, &fileError) {
+		return contracts.RunReport{}, errors.New("RUN_REPORT_UNAVAILABLE")
+	}
+	if err != nil {
+		return contracts.RunReport{}, err
+	}
+	return rundir.Report(ctx, run, record, results)
+}
+
+// ExportFileRun writes a separate reproduction bundle for each export.
+func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {
+	run, record, results, err := o.exportRun(ctx, workspace, runID, cells)
+	if err != nil {
+		return "", err
 	}
 	files := map[string][]byte{}
 	bindingsRaw, err := os.ReadFile(filepath.Join(run.Dir(), rundir.BindingsFile))
@@ -1493,25 +1533,21 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 		}
 		inline[binding.Input] = value
 	}
-	plan := run.Plan()
-	results, err := filteredResults(run, cells)
-	if err != nil {
-		return "", err
-	}
-	selectedCases, selectedDevices, selectedCells, err := exportSelection(plan, cells)
-	if err != nil {
-		return "", err
-	}
-	record.Cases, record.Devices, record.Cells = selectedCases, selectedDevices, selectedCells
-	if len(cells) > 0 {
-		record.Status = record.Verdict(rundir.Matrix(record, results))
-		record.CleanupErrors = filterCleanupErrors(record.CleanupErrors, selectedDevices)
-		record.EvidenceIncomplete = record.ArchiveError != ""
-	}
-	record.EvidenceIncomplete = record.EvidenceIncomplete || slices.ContainsFunc(results, func(row rundir.CellResult) bool {
-		return row.EvidenceIncomplete
-	})
+	// Export portable diagnostics without embedding host paths, request
+	// bodies or credentials from the original failure messages.
 	record.App.Path = ""
+	record.Cases = slices.Clone(record.Cases)
+	record.CleanupErrors = slices.Clone(record.CleanupErrors)
+	for i := range record.Cases {
+		record.Cases[i].Title = redact.RedactText(record.Cases[i].Title)
+	}
+	for i := range record.CleanupErrors {
+		record.CleanupErrors[i].Code = rundir.ReportCode(record.CleanupErrors[i].Code)
+	}
+	for i := range results {
+		results[i].Title = redact.RedactText(results[i].Title)
+		results[i].Reason = rundir.ReportCode(results[i].Reason)
+	}
 	bundle := runBundle{Record: record, Inline: inline}
 	raw, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {
@@ -1571,9 +1607,9 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	}
 	scope := "all"
 	if len(cells) > 0 {
-		scope = fmt.Sprintf("%d-cells", len(selectedCells))
-		if len(selectedCells) == 1 {
-			cell := selectedCells[0]
+		scope = fmt.Sprintf("%d-cells", len(record.Cells))
+		if len(record.Cells) == 1 {
+			cell := record.Cells[0]
 			caseName := strings.ReplaceAll(path.Base(cell.CaseID), ".vilox.ts#", "-")
 			scope = fmt.Sprintf("cell-%.32s-%.16s", caseName, strings.TrimPrefix(cell.DeviceID, "device_"))
 		}
@@ -1585,7 +1621,7 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 		}
 		return char
 	}, name)
-	target := filepath.Join(w.Root, ".vilox", "exports", name)
+	target := filepath.Join(run.Root(), ".vilox", "exports", name)
 	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 		return "", err
 	}
@@ -1605,42 +1641,17 @@ func filterCleanupErrors(values []contracts.RunCleanupError, devices []string) [
 	return filtered
 }
 
-func filteredResults(run *rundir.Run, cells []RunCellRef) ([]rundir.CellResult, error) {
-	results := run.Results()
-	if len(cells) > 0 {
-		byCase := map[string]bool{}
-		for _, item := range run.Plan().Cases {
-			byCase[item.CaseID] = true
-		}
-		devices := map[string]bool{}
-		for _, device := range run.Plan().Devices {
-			devices[device] = true
-		}
-		wanted := map[string]bool{}
-		for _, cell := range cells {
-			if cell.DeviceID == "" || !byCase[cell.CaseID] || !devices[cell.DeviceID] {
-				return nil, errors.New("RUN_CELL_NOT_FOUND")
-			}
-			wanted[cell.CaseID+"\x00"+cell.DeviceID] = true
-		}
-		filtered := []rundir.CellResult{}
-		for _, result := range results {
-			if wanted[result.CaseID+"\x00"+result.DeviceID] {
-				filtered = append(filtered, result)
-			}
-		}
-		results = filtered
-	}
-	return results, nil
-}
-
 func exportSelection(plan rundir.Plan, cells []RunCellRef) ([]rundir.Case, []string, []rundir.CellRef, error) {
 	if len(cells) == 0 {
 		return plan.Cases, plan.Devices, plan.Cells, nil
 	}
 	wantedCases, wantedDevices := map[string]bool{}, map[string]bool{}
 	wantedCells := make(map[rundir.CellRef]bool, len(cells))
+	hasCell := plan.CellMatcher()
 	for _, cell := range cells {
+		if !hasCell(cell.CaseID, cell.DeviceID) {
+			return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
+		}
 		wantedCases[cell.CaseID] = true
 		wantedDevices[cell.DeviceID] = true
 		wantedCells[rundir.CellRef(cell)] = true
