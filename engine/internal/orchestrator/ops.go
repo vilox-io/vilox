@@ -236,22 +236,22 @@ func WorkspaceAppAuthorized(workspace contracts.Workspace, platform, kind, app s
 func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	pluginID, actionID := getString(params, "pluginId"), getString(params, "action")
 	target := pluginID + "/" + actionID
-	bindings, err := rundir.ReadBindings(c.workspace.Root, c.runID)
+	bindings, err := c.runBindings()
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}
-	manager := extensions.Manager{WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
 	values := c.definition.Env
-	manager.Env = func(ctx context.Context) (map[string]string, error) {
-		return values, nil
+	runtime := extensions.Executor{
+		WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli",
+		Env: func(ctx context.Context) (map[string]string, error) { return values, nil },
 	}
 	bound, found := boundPluginRef(bindings, pluginID)
 	if !found {
 		return stepOutcome{Target: target, Err: errors.New("PLUGIN_NOT_BOUND")}
 	}
-	manager.ExpectedPackageDigest = bound.PackageDigest
+	runtime.ExpectedPackageDigest = bound.PackageDigest
 	// Verify the frozen package before using its declarations to open endpoints.
-	plugin, err := manager.VerifiedVersion(pluginID, bound.Version)
+	plugin, err := runtime.VerifiedVersion(pluginID, bound.Version)
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}
@@ -267,7 +267,7 @@ func (o *Orchestrator) pluginCall(ctx context.Context, c *cellRun, params map[st
 				return stepOutcome{Target: target, Err: err}
 			}
 		}
-		output, err := o.InvokePluginAction(ctx, manager, plugin, action, object(params, "input"), c.device, c.appID, &bindings, contracts.RunApp{})
+		output, err := o.InvokePluginAction(ctx, runtime, plugin, action, object(params, "input"), c.device, c.appID, &bindings)
 		return stepOutcome{Target: target, Value: output, Err: err}
 	}
 	return stepOutcome{Target: target, Err: errors.New("PLUGIN_ACTION_NOT_FOUND")}
@@ -282,18 +282,21 @@ func copyActionInput(input map[string]any) map[string]any {
 }
 
 // InvokePluginAction runs after the caller acquires and authorizes its device.
-// A case supplies frozen bindings. A direct call resolves the workspace selection.
-func (o *Orchestrator) InvokePluginAction(ctx context.Context, manager extensions.Manager,
+// A case supplies frozen bindings. A direct call prepares the action's
+// workspace bindings before entering this method, so both paths share the
+// same action validation and host-owned input injection.
+func (o *Orchestrator) InvokePluginAction(ctx context.Context, runtime extensions.Executor,
 	plugin extensions.Installed, action extensions.Action, supplied map[string]any,
-	device contracts.Device, appID string, frozen *contracts.RunBindings, app contracts.RunApp) (output any, err error) {
-	if frozen == nil {
-		manager.ExpectedPackageDigest = plugin.PackageDigest
+	device contracts.Device, appID string, frozen *contracts.RunBindings) (output any, err error) {
+	runtime.Processes = &o.pluginProcesses
+	if runtime.ExpectedPackageDigest == "" {
+		runtime.ExpectedPackageDigest = plugin.PackageDigest
 	}
 	input := copyActionInput(supplied)
 	if len(action.DeviceEndpoints) > 0 {
 		delete(input, "endpoints")
 	}
-	input, err = o.injectActionResources(ctx, manager, plugin, action, input, frozen, app)
+	input, err = o.injectActionResources(ctx, runtime.WorkspaceID, plugin, action, input, frozen)
 	if err != nil {
 		return nil, err
 	}
@@ -320,8 +323,7 @@ func (o *Orchestrator) InvokePluginAction(ctx context.Context, manager extension
 	if err != nil {
 		return nil, err
 	}
-	manager.Processes = &o.pluginProcesses
-	_, output, err = manager.RunCommand(ctx, plugin.ID, plugin.Version, action.Command, payload)
+	_, output, err = runtime.RunCommand(ctx, plugin.ID, plugin.Version, action.Command, payload)
 	if err != nil {
 		return output, err
 	}
@@ -343,10 +345,11 @@ func (o *Orchestrator) resourceRead(ctx context.Context, c *cellRun, params map[
 	if input == "" || path == "" {
 		return stepOutcome{Target: target, Err: errors.New("RESOURCE_READ_INPUT_REQUIRED")}
 	}
-	if o.Protocol == nil || o.Protocol.Resources == nil {
+	access := o.lockedResources()
+	if access == nil {
 		return stepOutcome{Target: target, Err: errors.New("RESOURCE_MANAGER_UNAVAILABLE")}
 	}
-	bindings, err := rundir.ReadBindings(c.workspace.Root, c.runID)
+	bindings, err := c.runBindings()
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}
@@ -365,7 +368,7 @@ func (o *Orchestrator) resourceRead(ctx context.Context, c *cellRun, params map[
 	if binding.ResolvedRevision == "" {
 		return stepOutcome{Target: target, Err: fmt.Errorf("RESOURCE_READ_REVISION_UNRESOLVED: %s", input)}
 	}
-	content, err := o.Protocol.Resources.ReadLocked(ctx, c.workspaceID, binding, path)
+	content, err := access.ReadLocked(ctx, c.workspaceID, binding, path)
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}

@@ -15,7 +15,49 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+
+	"github.com/vilox-io/vilox/engine/contracts"
 )
+
+// PreparePlugin takes one source snapshot for catalog installation, local
+// builds and publication. Only a Go source package needs the toolchain.
+func (m Manager) PreparePlugin(ctx context.Context, sourceDir, snapshot, catalogDigest string, progress func(phase, detail string)) (string, error) {
+	root, err := filepath.EvalSymlinks(sourceDir)
+	if err != nil {
+		return "", err
+	}
+	var files []string
+	if catalogDigest != "" {
+		files, err = trackedPluginFiles(ctx, root)
+	} else {
+		files, err = localPluginFiles(ctx, root)
+	}
+	if err != nil {
+		return "", err
+	}
+	digest, err := pluginSourceDigest(ctx, root, files, snapshot)
+	if err != nil {
+		return "", err
+	}
+	if catalogDigest != "" && digest != catalogDigest {
+		return "", errors.New("CATALOG_PACKAGE_DIGEST_MISMATCH")
+	}
+	manifest, err := ReadSourceManifest(snapshot)
+	if err != nil {
+		return "", err
+	}
+	if goSourcePackage(snapshot) {
+		return buildGoPlugin(ctx, filepath.Join(m.Root, "plugin-build-cache"), snapshot, digest, manifest, progress)
+	}
+	if len(manifest.Artifacts) != 0 {
+		if progress != nil {
+			progress("install", "Preparing verified host artifact")
+		}
+		return prepareArtifact(ctx, m.directory(), snapshot, manifest)
+	}
+	_, err = readInstallManifest(snapshot, contracts.CommandNamespaces())
+	return snapshot, err
+}
 
 // Local authors can start without a Git repository. An index, when present,
 // explicitly selects the files shared by the build and publication.

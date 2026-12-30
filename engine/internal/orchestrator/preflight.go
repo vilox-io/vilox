@@ -233,9 +233,6 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, selec
 		if err != nil {
 			return casepkg.Collection{}, err
 		}
-		if _, err := resolveBindingPlugins(manager, dependencies.pluginEntries); err != nil {
-			return casepkg.Collection{}, err
-		}
 		if len(dependencies.resources) > 0 {
 			if err := buildInput(selection.WorkspaceID, app).Validate(); err != nil {
 				return casepkg.Collection{}, err

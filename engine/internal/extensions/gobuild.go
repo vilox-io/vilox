@@ -33,54 +33,6 @@ func BuildGoPlugin(ctx context.Context, m Manager, sourceDir string, progress fu
 	return m.PreparePlugin(ctx, sourceDir, sourceSnapshot, "", progress)
 }
 
-// PreparePlugin materializes exactly one source snapshot in the caller's
-// temporary directory. Publication reads that snapshot; installation uses
-// the resulting package. Only catalog entries can also be prebuilt packages.
-func (m Manager) PreparePlugin(ctx context.Context, sourceDir, snapshot, catalogDigest string, progress func(phase, detail string)) (string, error) {
-	root, err := filepath.EvalSymlinks(sourceDir)
-	if err != nil {
-		return "", err
-	}
-	var files []string
-	if catalogDigest != "" {
-		files, err = trackedPluginFiles(ctx, root)
-	} else {
-		files, err = localPluginFiles(ctx, root)
-	}
-	if err != nil {
-		return "", err
-	}
-	digest, err := pluginSourceDigest(ctx, root, files, snapshot)
-	if err != nil {
-		return "", err
-	}
-	if catalogDigest != "" && digest != catalogDigest {
-		return "", errors.New("CATALOG_PACKAGE_DIGEST_MISMATCH")
-	}
-	if !goSourcePackage(snapshot) {
-		manifest, err := ReadSourceManifest(snapshot)
-		if err != nil {
-			return "", err
-		}
-		if len(manifest.Artifacts) != 0 {
-			if progress != nil {
-				progress("install", "Preparing verified host artifact")
-			}
-			return m.prepareArtifact(ctx, snapshot, manifest)
-		}
-		_, err = readInstallManifest(snapshot, contracts.CommandNamespaces())
-		return snapshot, err
-	}
-	manifest, err := ReadSourceManifest(snapshot)
-	if err != nil {
-		return "", err
-	}
-	if err = validateGoModule(snapshot); err != nil {
-		return "", err
-	}
-	return m.buildGoPlugin(ctx, snapshot, digest, manifest, progress)
-}
-
 const pluginSDKModule = "github.com/vilox-io/vilox"
 
 func validateGoModule(root string) error {
@@ -139,7 +91,10 @@ func validateGoModule(root string) error {
 	return nil
 }
 
-func (m Manager) buildGoPlugin(ctx context.Context, sourceSnapshot, sourceDigest string, manifest Manifest, progress func(phase, detail string)) (string, error) {
+func buildGoPlugin(ctx context.Context, cacheRoot, sourceSnapshot, sourceDigest string, manifest Manifest, progress func(phase, detail string)) (string, error) {
+	if err := validateGoModule(sourceSnapshot); err != nil {
+		return "", err
+	}
 	goPath, err := findGoForPlugin(ctx)
 	if err != nil {
 		return "", err
@@ -154,7 +109,6 @@ func (m Manager) buildGoPlugin(ctx context.Context, sourceSnapshot, sourceDigest
 		return "", err
 	}
 
-	cacheRoot := filepath.Join(m.Root, "plugin-build-cache")
 	if err = localipc.SecureDir(cacheRoot); err != nil {
 		return "", err
 	}

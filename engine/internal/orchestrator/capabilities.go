@@ -147,8 +147,8 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 	}
 	p, _ := snapshotFor(bindings.Providers, request.ID)
 	out.Target = request.ID + " · " + p.PluginID + "@" + p.Entry.Version + "/" + p.Action
-	manager := extensions.Manager{WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli", ExpectedPackageDigest: p.Entry.PackageDigest}
-	plugin, action, err := manager.VerifyProvider(p)
+	runtime := extensions.Executor{WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli", ExpectedPackageDigest: p.Entry.PackageDigest}
+	plugin, action, err := runtime.VerifyProvider(p)
 	if err != nil {
 		out.CapabilityBlocked = true
 		out.Err = err
@@ -163,7 +163,7 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 	out.CapabilityFacts["pluginId"] = p.PluginID
 	out.CapabilityFacts["packageDigest"] = p.Entry.PackageDigest
 	out.CapabilityFacts["modelDigest"] = p.ModelDigest
-	out.Value, out.Err = o.InvokePluginAction(ctx, manager, plugin, action, input, c.device, c.appID, &bindings, contracts.RunApp{})
+	out.Value, out.Err = o.InvokePluginAction(ctx, runtime, plugin, action, input, c.device, c.appID, &bindings)
 	if out.Err != nil {
 		return out
 	}

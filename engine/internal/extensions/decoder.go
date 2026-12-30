@@ -12,7 +12,7 @@ import (
 // Decode executes one explicitly declared contribution. The selected registry
 // version covers the entire process lifetime.
 // This is a local subprocess boundary, not an OS sandbox.
-func (m Manager) Decode(ctx context.Context, id, version, decoderID string, input, configuration []byte) (Installed, map[string]any, error) {
+func (m Executor) Decode(ctx context.Context, id, version, decoderID string, input, configuration []byte) (Installed, map[string]any, error) {
 	p, err := m.VerifiedVersion(id, version)
 	if err != nil {
 		return Installed{}, nil, err

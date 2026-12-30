@@ -79,7 +79,7 @@ func (pool *ProcessPool) notify() {
 	pool.changed = make(chan struct{})
 }
 
-func (pool *ProcessPool) acquire(ctx context.Context, key [32]byte, proc *preparedProcess) (*resident, error) {
+func (pool *ProcessPool) acquire(ctx context.Context, key [32]byte, proc *preparedProcess, plugin Installed) (*resident, error) {
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
 	if pool.children == nil {
@@ -123,6 +123,13 @@ func (pool *ProcessPool) acquire(ctx context.Context, key [32]byte, proc *prepar
 		select {
 		case <-ctx.Done():
 		case <-changed:
+			// The command was verified before waiting for the slot. A
+			// replacement or damaged model during that wait must not be
+			// passed to the child, including a newly available process.
+			if err := verifyPackageIntegrity(plugin.Directory, plugin.PackageDigest); err != nil {
+				pool.mu.Lock()
+				return nil, err
+			}
 		}
 		pool.mu.Lock()
 	}
@@ -175,16 +182,16 @@ func (pool *ProcessPool) Close() {
 	}
 }
 
-func (pool *ProcessPool) call(ctx context.Context, m Manager, p Installed, command string, input []byte) ([]byte, error) {
+func (pool *ProcessPool) call(ctx context.Context, e Executor, p Installed, command string, input []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	proc, err := m.prepareProcess(context.WithoutCancel(ctx), p, append(strings.Fields(command), "--stdio-v1"), commandCodes)
+	proc, err := e.prepareProcess(context.WithoutCancel(ctx), p, append(strings.Fields(command), "--stdio-v1"), commandCodes)
 	if err != nil {
 		return nil, err
 	}
-	identity, _ := json.Marshal([]any{m.WorkspaceID, p.PackageDigest, p.Directory, command, proc.cmd.Env})
+	identity, _ := json.Marshal([]any{e.WorkspaceID, p.PackageDigest, p.Directory, command, proc.cmd.Env})
 	key := sha256.Sum256(identity)
-	r, err := pool.acquire(ctx, key, proc)
+	r, err := pool.acquire(ctx, key, proc, p)
 	if r == nil || r.proc != proc {
 		proc.cancel()
 	}
@@ -193,6 +200,9 @@ func (pool *ProcessPool) call(ctx context.Context, m Manager, p Installed, comma
 	}
 	healthy := false
 	defer func() { pool.release(key, r, healthy) }()
+	if err := ctx.Err(); err != nil {
+		return nil, commandCodes.cancellation(err)
+	}
 	stop := context.AfterFunc(ctx, r.proc.cancel)
 	r.seq++
 	frame, err := json.Marshal(struct {

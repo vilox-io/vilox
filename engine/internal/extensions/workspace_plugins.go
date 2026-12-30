@@ -31,35 +31,73 @@ func (m Manager) listWorkspacePlugins(ctx context.Context, workspaceID string, i
 
 func (m Manager) SelectedPlugins(selection WorkspaceSelection, includeDisabled bool) ([]Installed, error) {
 	plugins := []Installed{}
+	var values map[string]registration
 	for _, entry := range selection.Entries {
 		if entry.Entry.Kind != "plugin" {
 			continue
 		}
-		pluginID := workspacePluginIDOf(entry)
 		// Ambient integrations (build, decoding and environment) must not
 		// acquire optional vision dependencies through workspace enumeration.
 		if !includeDisabled && (!entry.Enabled || entry.CapabilityOnly) {
 			continue
 		}
-		if entry.Entry.Version == "" {
-			return nil, errors.New("PLUGIN_VERSION_NOT_SELECTED")
-		}
-		plugin, err := m.VerifiedVersion(pluginID, entry.Entry.Version)
-		if err != nil {
-			if err.Error() == "PLUGIN_PACKAGE_UNAVAILABLE" {
-				return nil, errors.New("PLUGIN_NOT_INSTALLED")
+		if values == nil {
+			registry, lock, err := m.lockedRegistry()
+			if err != nil {
+				return nil, err
 			}
-			return nil, err
+			defer unlock(lock)
+			values = registry
 		}
-		if entry.Entry.PackageDigest != "" && entry.Entry.PackageDigest != plugin.PackageDigest {
-			return nil, errors.New("PLUGIN_PACKAGE_DIGEST_MISMATCH")
+		plugin, err := m.verifiedWorkspacePlugin(values, entry)
+		if err != nil {
+			id := workspacePluginIDOf(entry)
+			name := entry.Entry.DisplayName
+			if name == "" {
+				name = id
+			}
+			plugin = Installed{
+				Manifest: Manifest{ID: id, Name: name, Kind: "cli", Version: entry.Entry.Version},
+				EntryRef: entry.Entry,
+				Enabled:  entry.Enabled,
+				Problem:  err.Error(),
+			}
 		}
-		plugin.EntryRef = entry.Entry
-		plugin.Enabled = entry.Enabled
 		plugins = append(plugins, plugin)
 	}
 	sort.Slice(plugins, func(i, j int) bool { return plugins[i].ID < plugins[j].ID })
 	return plugins, nil
+}
+
+// SelectedPlugin checks only the requested workspace version. Settings are
+// editable while disabled, so action callers must also check Enabled.
+func (m Manager) SelectedPlugin(selection WorkspaceSelection, id string) (Installed, error) {
+	entry, ok := workspaceEntryByPluginID(selection, id)
+	if !ok {
+		return Installed{}, errors.New("PLUGIN_NOT_FOUND")
+	}
+	values, lock, err := m.lockedRegistry()
+	if err != nil {
+		return Installed{}, err
+	}
+	defer unlock(lock)
+	return m.verifiedWorkspacePlugin(values, entry)
+}
+
+func (m Manager) verifiedWorkspacePlugin(values map[string]registration, entry WorkspaceEntry) (Installed, error) {
+	if entry.Entry.Version == "" {
+		return Installed{}, errors.New("PLUGIN_VERSION_NOT_SELECTED")
+	}
+	plugin, err := m.Executor().verifiedVersion(values, workspacePluginIDOf(entry), entry.Entry.Version)
+	if err != nil {
+		return Installed{}, err
+	}
+	if entry.Entry.PackageDigest != "" && entry.Entry.PackageDigest != plugin.PackageDigest {
+		return Installed{}, errors.New("PLUGIN_PACKAGE_DIGEST_MISMATCH")
+	}
+	plugin.EntryRef = entry.Entry
+	plugin.Enabled = entry.Enabled
+	return plugin, nil
 }
 
 func (m Manager) InstallForWorkspace(ctx context.Context, source string, reserved []string) (Installed, error) {
@@ -127,27 +165,16 @@ func (m Manager) EnableForWorkspace(ctx context.Context, id string, enabled bool
 		return Installed{}, errors.New("PLUGIN_NOT_INSTALLED")
 	}
 	entry := selection.Entries[index]
-	if entry.Entry.Version == "" {
-		return Installed{}, errors.New("PLUGIN_VERSION_NOT_SELECTED")
-	}
-	installed, err := m.VerifiedVersion(id, entry.Entry.Version)
+	installed, err := m.SelectedPlugin(selection, id)
 	if err != nil {
-		if err.Error() == "PLUGIN_PACKAGE_UNAVAILABLE" {
-			return Installed{}, errors.New("PLUGIN_NOT_INSTALLED")
-		}
 		return Installed{}, err
-	}
-	if entry.Entry.PackageDigest != "" && entry.Entry.PackageDigest != installed.PackageDigest {
-		return Installed{}, errors.New("PLUGIN_PACKAGE_DIGEST_MISMATCH")
 	}
 	if !enabled && entry.Enabled {
 		if err := workspacePluginDependencyError(selection, id, entry); err != nil {
 			return Installed{}, err
 		}
 	}
-	installed.EntryRef = entry.Entry
 	if entry.Enabled == enabled {
-		installed.Enabled = enabled
 		return installed, nil
 	}
 	updated := copyWorkspaceSelection(selection)

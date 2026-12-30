@@ -26,7 +26,8 @@ type caseDependencyWalker struct {
 	cases         map[string]contracts.CatalogEntryRef
 	visiting      map[string]bool
 	completed     map[string]contracts.CatalogEntryRef
-	versions      map[string][]extensions.Installed
+	installed     map[string]extensions.Installed
+	plugins       []contracts.CatalogEntryRef
 }
 
 func newCaseDependencyWalker(
@@ -47,7 +48,7 @@ func newCaseDependencyWalker(
 		cases:         cases,
 		visiting:      map[string]bool{},
 		completed:     map[string]contracts.CatalogEntryRef{},
-		versions:      map[string][]extensions.Installed{},
+		installed:     map[string]extensions.Installed{},
 	}
 }
 
@@ -270,6 +271,19 @@ func (walker *caseDependencyWalker) addPlugin(entry extensions.WorkspaceEntry) e
 		}
 		return nil
 	}
+	runtime := walker.manager.Executor()
+	runtime.ExpectedPackageDigest = entry.Entry.PackageDigest
+	installed, err := runtime.VerifiedVersion(pluginID, entry.Entry.Version)
+	if err != nil {
+		return fmt.Errorf("%w: %s@%s", err, pluginID, entry.Entry.Version)
+	}
+	ref := entry.Entry
+	ref.PackageDigest = installed.PackageDigest
+	if ref.DisplayName == "" {
+		ref.DisplayName = installed.Name
+	}
+	walker.installed[pluginID] = installed
+	walker.plugins = append(walker.plugins, ref)
 	walker.pluginEntries[key] = entry
 	walker.pluginKeys[pluginID] = key
 	return nil
@@ -280,28 +294,7 @@ func (walker *caseDependencyWalker) requirePluginActions(entry extensions.Worksp
 	if pluginID == "" {
 		pluginID = entry.Entry.EntryID
 	}
-	versions, ok := walker.versions[pluginID]
-	if !ok {
-		values, err := walker.manager.Versions(pluginID)
-		if err != nil {
-			if err.Error() == "PLUGIN_NOT_INSTALLED" {
-				return fmt.Errorf("PLUGIN_VERSION_NOT_INSTALLED: %s@%s", pluginID, entry.Entry.Version)
-			}
-			return fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s@%s: %w", pluginID, entry.Entry.Version, err)
-		}
-		versions = values
-		walker.versions[pluginID] = versions
-	}
-	var installed *extensions.Installed
-	for index := range versions {
-		if versions[index].Version == entry.Entry.Version {
-			installed = &versions[index]
-			break
-		}
-	}
-	if installed == nil {
-		return fmt.Errorf("PLUGIN_VERSION_NOT_INSTALLED: %s@%s", pluginID, entry.Entry.Version)
-	}
+	installed := walker.installed[pluginID]
 	available := make(map[string]extensions.Action, len(installed.Actions))
 	for _, action := range installed.Actions {
 		available[action.ID] = action

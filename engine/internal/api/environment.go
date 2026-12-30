@@ -127,7 +127,7 @@ func (s *Server) environmentSet(ctx context.Context, r contracts.APIRequest) (co
 	manager.Env = func(ctx context.Context) (map[string]string, error) {
 		return service.Resolve(ctx, workspaceID)
 	}
-	_, output, err := manager.RunCommand(ctx, selected.ID, selected.Version, selected.Environment.Command, payload)
+	_, output, err := manager.Executor().RunCommand(ctx, selected.ID, selected.Version, selected.Environment.Command, payload)
 	if err != nil {
 		return contracts.NetworkEnvironmentStatus{}, err
 	}

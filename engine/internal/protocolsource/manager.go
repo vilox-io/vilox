@@ -75,7 +75,8 @@ type PublishInput struct {
 
 type Manager struct {
 	Root      string
-	Plugins   extensions.Manager
+	plugins   func(context.Context, string) ([]extensions.Installed, error)
+	runtime   extensions.Executor
 	Store     envVarStore
 	Resources *resources.Manager
 
@@ -95,11 +96,11 @@ type binding struct {
 }
 
 func New(root string, plugins extensions.Manager) *Manager {
-	return &Manager{Root: root, Plugins: plugins, commits: map[string]string{}, fallbacks: map[string]bool{}, lastRaw: map[string][]byte{}}
+	return &Manager{Root: root, plugins: plugins.WorkspacePlugins, runtime: plugins.Executor(), commits: map[string]string{}, fallbacks: map[string]bool{}, lastRaw: map[string][]byte{}}
 }
 
-func (m *Manager) pluginsForWorkspace(workspace string) extensions.Manager {
-	plugins := m.Plugins
+func (m *Manager) pluginsForWorkspace(workspace string) extensions.Executor {
+	plugins := m.runtime
 	plugins.WorkspaceID = workspace
 	if m.Store == nil || workspace == "" {
 		return plugins
@@ -137,7 +138,7 @@ func (m *Manager) Resolve(ctx context.Context, app App) (Resolution, error) {
 
 func (m *Manager) ResolveBuildSources(ctx context.Context, app resources.BuildInput) (Resolution, error) {
 	result := Resolution{Commits: map[string]string{}, Fallback: map[string]bool{}}
-	plugins, err := m.Plugins.WorkspacePlugins(ctx, app.Workspace)
+	plugins, err := m.plugins(ctx, app.Workspace)
 	if err != nil {
 		return result, err
 	}
@@ -343,7 +344,7 @@ func (m *Manager) Search(ctx context.Context, workspace, query string, kinds, so
 	if len(kinds) > 0 && len(sources) > 0 {
 		return result, errors.New("CONTEXT_SOURCE_FILTER_CONFLICT")
 	}
-	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
+	plugins, err := m.plugins(ctx, workspace)
 	if err != nil {
 		return result, err
 	}
@@ -410,7 +411,7 @@ func (m *Manager) Search(ctx context.Context, workspace, query string, kinds, so
 }
 
 func (m *Manager) contextProvider(ctx context.Context, workspace, id string, publish bool) (extensions.Installed, error) {
-	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
+	plugins, err := m.plugins(ctx, workspace)
 	if err != nil {
 		return extensions.Installed{}, err
 	}
@@ -639,7 +640,7 @@ func (m *Manager) mergedDescriptor(paths []string) (string, []byte, error) {
 }
 
 func (m *Manager) bindings(ctx context.Context, workspace string) ([]binding, error) {
-	plugins, err := m.Plugins.WorkspacePlugins(ctx, workspace)
+	plugins, err := m.plugins(ctx, workspace)
 	if err != nil {
 		return nil, err
 	}

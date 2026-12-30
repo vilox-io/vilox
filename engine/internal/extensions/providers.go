@@ -129,7 +129,7 @@ func (m Manager) ResolveProvider(selection WorkspaceSelection, id string, projec
 	return p
 }
 
-func (m Manager) VerifyProvider(p contracts.ProviderSnapshot) (Installed, Action, error) {
+func (m Executor) VerifyProvider(p contracts.ProviderSnapshot) (Installed, Action, error) {
 	if p.Problem != "" {
 		return Installed{}, Action{}, errors.New(p.Problem)
 	}
