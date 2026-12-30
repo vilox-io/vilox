@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/vilox-io/vilox-device/executiontrace"
@@ -92,10 +93,9 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, w contracts.Worksp
 	return d, nil
 }
 
-// Older snapshots did not include capture targets. Bind them once on
-// adoption, only in the supervisor's private copy. The new run then archives
-// this selection alongside the original bundle and environment.
-func freezeLegacyCaptureHosts(definition *workersup.Definition, hosts []string) error {
+// A replay consumes archived inputs but cannot import a grant. Narrow the
+// private adopted copy so the worker sees the same scope as the Engine.
+func scopeReplay(definition *workersup.Definition, current contracts.Workspace) error {
 	if definition.Config == nil {
 		definition.Config = make(map[string]any)
 	}
@@ -108,9 +108,27 @@ func freezeLegacyCaptureHosts(definition *workersup.Definition, hosts []string) 
 	if !ok || snapshot == nil {
 		return errors.New("DEFINITION_WORKSPACE_SCOPE_INVALID")
 	}
-	if _, present := snapshot["captureHosts"]; present {
-		return nil
+	if _, present := snapshot["captureHosts"]; !present {
+		snapshot["captureHosts"] = append([]string{}, current.CaptureHosts...)
 	}
+	frozen := definitionWorkspaceSnapshot(*definition)
+	for platform, apps := range frozen.AllowedApps {
+		frozen.AllowedApps[platform] = slices.DeleteFunc(apps, func(pkg string) bool {
+			return !slices.Contains(current.AllowedApps[platform], pkg)
+		})
+	}
+	snapshot["allowedApps"] = frozen.AllowedApps
+	snapshot["backendOrigins"] = slices.DeleteFunc(frozen.BackendOrigins, func(origin string) bool {
+		return !slices.Contains(current.BackendOrigins, origin)
+	})
+	delete(frozen.Policy, "extensionSelection")
+	if !systemDialogsAccepted(current) {
+		if frozen.Policy == nil {
+			frozen.Policy = map[string]any{}
+		}
+		frozen.Policy["systemDialogs"] = "manual"
+	}
+	snapshot["policy"] = frozen.Policy
 	raw, err := os.ReadFile(definition.SnapshotPath)
 	if err != nil {
 		return err
@@ -119,7 +137,6 @@ func freezeLegacyCaptureHosts(definition *workersup.Definition, hosts []string) 
 	if err := json.Unmarshal(raw, &document); err != nil {
 		return err
 	}
-	snapshot["captureHosts"] = append([]string{}, hosts...)
 	document["config"], err = json.Marshal(definition.Config)
 	if err != nil {
 		return err

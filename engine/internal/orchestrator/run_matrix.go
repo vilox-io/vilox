@@ -103,16 +103,8 @@ func casesByDevice(cases []rundir.Case, request RunRequest) map[string][]rundir.
 
 func validateCellScope(current WorkspaceSnapshot, project *contracts.AuthorProject, device contracts.Device, target cellTarget) error {
 	if project != nil && project.Platform == device.Platform {
-		if pkg, _ := project.Use["app"].(string); pkg != "" {
-			if pkg != target.app.PackageID {
-				return errors.New("CASE_APPLICATION_CONFLICT")
-			}
-			if !workspaceConfigAppAuthorized(current, device.Platform, device.Kind, pkg) {
-				return errors.New("PROJECT_APP_NOT_AUTHORIZED")
-			}
-			if target.app.AppID == current.AppID {
-				return nil
-			}
+		if pkg, _ := project.Use["app"].(string); pkg != "" && pkg != target.app.PackageID {
+			return errors.New("CASE_APPLICATION_CONFLICT")
 		}
 	}
 	pkg, err := current.resolveRunApp(device, target.app.AppID)

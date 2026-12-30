@@ -264,6 +264,10 @@ func (request RunRequest) selectedCases(collectRoot, workspaceName string, defin
 		return nil, err
 	}
 	frozen := definitionWorkspaceSnapshot(definition)
+	project, err := definitionProject(definition)
+	if err != nil {
+		return nil, err
+	}
 	for index := range cases {
 		item := &cases[index]
 		if original := archivedApps[item.CaseID]; original != "" {
@@ -279,7 +283,10 @@ func (request RunRequest) selectedCases(collectRoot, workspaceName string, defin
 			item.AppID = request.AppID
 		}
 		if item.AppID == "" {
-			item.AppID = frozen.AppID
+			item.AppID, err = frozen.projectDefault(project)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if item.AppName == "" {
 			item.AppName = applicationName(frozen.Applications, item.AppID, workspaceName)
@@ -372,7 +379,7 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		}
 	}()
 	if reproduce {
-		if err := freezeLegacyCaptureHosts(&definition, w.CaptureHosts); err != nil {
+		if err := scopeReplay(&definition, w); err != nil {
 			return "", err
 		}
 		// Archive the exact adopted definition, including any newly bound hosts.

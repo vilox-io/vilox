@@ -59,6 +59,42 @@ func validateProjectScope(def workersup.Definition, snapshot WorkspaceSnapshot) 
 	return nil
 }
 
+// A project supplies a package default for an unbound test. Resolve its
+// logical owner without changing the workspace's primary mapping.
+func (snapshot WorkspaceSnapshot) projectDefault(project *contracts.AuthorProject) (string, error) {
+	if project == nil {
+		return snapshot.AppID, nil
+	}
+	pkg, _ := project.Use["app"].(string)
+	if pkg == "" {
+		return snapshot.AppID, nil
+	}
+	matches := func(targets map[string]string) bool {
+		for key, target := range targets {
+			if target == pkg && targetKeyMatchesPlatform(key, project.Platform, "") {
+				return true
+			}
+		}
+		return false
+	}
+	if matches(snapshot.Apps) {
+		return snapshot.AppID, nil
+	}
+	var found string
+	for _, app := range snapshot.Applications {
+		if matches(app.Targets) {
+			if found != "" && found != app.ID {
+				return "", errors.New("CASE_APPLICATION_CONFLICT")
+			}
+			found = app.ID
+		}
+	}
+	if found == "" {
+		return "", errors.New("PROJECT_APP_NOT_AUTHORIZED")
+	}
+	return found, nil
+}
+
 func targetKeyMatchesPlatform(key, platform, kind string) bool {
 	if key == platform {
 		return true

@@ -203,7 +203,9 @@ func (o *Orchestrator) executeOperation(ctx context.Context, c *cellRun, operati
 }
 
 func (o *Orchestrator) requireWorkspaceApp(c *cellRun, app string) error {
-	if workspaceAppAuthorized(c.workspaceSnapshot(), c.device.Platform, c.device.Kind, c.appID, app) {
+	allowed := workspaceAppAuthorized(c.workspaceSnapshot(), c.device.Platform, c.device.Kind, c.appID, app)
+	current := WorkspaceSnapshot{Applications: c.workspace.Applications, Apps: c.workspace.Apps, AllowedApps: c.workspace.AllowedApps}
+	if allowed && workspaceAppAuthorized(current, c.device.Platform, c.device.Kind, c.appID, app) {
 		return nil
 	}
 	return errors.New("APP_NOT_AUTHORIZED")
@@ -638,11 +640,8 @@ func (o *Orchestrator) nativeActionOperation(ctx context.Context, c *cellRun, pa
 	if app == "" {
 		app = c.appID
 	} else if app != c.appID {
-		if workspaceAppAuthorized(c.workspaceSnapshot(), c.device.Platform, c.device.Kind, c.appID, app) {
-			// Authorized business Apps addressable by this workspace need no
-			// dialog constraint: the executor applies the act against that App.
-		} else if !systemDialogPackage(c.device.Platform, app) || !systemDialogsAccepted(c.workspace) ||
-			action != "tap" || !selectorUsesDialogPackage(selector, app) {
+		if err := o.requireWorkspaceApp(c, app); err != nil && (!systemDialogPackage(c.device.Platform, app) || !systemDialogsAccepted(c.workspace) ||
+			action != "tap" || !selectorUsesDialogPackage(selector, app)) {
 			return stepOutcome{Err: errors.New("APP_NOT_AUTHORIZED")}
 		}
 	}
