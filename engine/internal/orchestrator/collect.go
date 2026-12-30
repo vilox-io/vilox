@@ -30,19 +30,34 @@ type WorkspaceSnapshot struct {
 }
 
 func (o *Orchestrator) Collect(ctx context.Context, workspace string, entries []string, config map[string]any, project string) (workersup.Definition, error) {
-	return o.collectTypeScript(ctx, workspace, entries, nil, config, project)
+	w, err := o.Workspace(ctx, workspace)
+	if err != nil {
+		return workersup.Definition{}, err
+	}
+	return o.collectTypeScript(ctx, w, entries, nil, config, project)
 }
+
 func (o *Orchestrator) CollectSource(ctx context.Context, workspace, source string, config map[string]any, project string) (workersup.Definition, error) {
-	return o.collectTypeScript(ctx, workspace, nil, &source, config, project)
+	w, err := o.Workspace(ctx, workspace)
+	if err != nil {
+		return workersup.Definition{}, err
+	}
+	return o.collectTypeScript(ctx, w, nil, &source, config, project)
 }
-func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, entries []string, source *string, config map[string]any, project string) (workersup.Definition, error) {
-	w, e := o.Workspace(ctx, workspace)
-	if e != nil {
-		return workersup.Definition{}, e
+
+func executionSnapshot(w contracts.Workspace) WorkspaceSnapshot {
+	policy := maps.Clone(w.Policy)
+	// Provider selections and catalog metadata belong to bindings.json.
+	// The worker only consumes execution policies, e.g. system dialogs.
+	delete(policy, "extensionSelection")
+	return WorkspaceSnapshot{
+		Applications: w.Applications, AppID: w.AppID, Apps: maps.Clone(w.Apps),
+		AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins, Policy: policy,
+		NetworkEnvironment: w.NetworkEnvironment, CaptureHosts: append([]string{}, w.CaptureHosts...),
 	}
-	if config == nil {
-		config = map[string]any{}
-	}
+}
+
+func (o *Orchestrator) collectTypeScript(ctx context.Context, w contracts.Workspace, entries []string, source *string, config map[string]any, project string) (workersup.Definition, error) {
 	copyConfig := map[string]any{}
 	for k, v := range config {
 		if k == "workspaceSnapshot" || k == "authoring" || k == "projectSelection" || k == "selectedProject" {
@@ -50,27 +65,23 @@ func (o *Orchestrator) collectTypeScript(ctx context.Context, workspace string, 
 		}
 		copyConfig[k] = v
 	}
-	snapshot := WorkspaceSnapshot{
-		Applications: w.Applications, AppID: w.AppID, Apps: maps.Clone(w.Apps),
-		AllowedApps: w.AllowedApps, BackendOrigins: w.BackendOrigins, Policy: maps.Clone(w.Policy),
-		NetworkEnvironment: w.NetworkEnvironment, CaptureHosts: append([]string{}, w.CaptureHosts...),
-	}
+	snapshot := executionSnapshot(w)
 	if project != "" {
 		copyConfig["projectSelection"] = project
 	}
 	copyConfig["workspaceSnapshot"] = snapshot
-	values, err := (&envvars.Service{Store: o.Store}).Resolve(ctx, workspace)
+	values, err := (&envvars.Service{Store: o.Store}).Resolve(ctx, w.WorkspaceID)
 	if err != nil {
 		return workersup.Definition{}, err
 	}
 	var d workersup.Definition
 	if source == nil {
-		d, e = o.Workers.Collect(ctx, w.Root, entries, copyConfig, values)
+		d, err = o.Workers.Collect(ctx, w.Root, entries, copyConfig, values)
 	} else {
-		d, e = o.Workers.CollectSource(ctx, w.Root, *source, copyConfig, values)
+		d, err = o.Workers.CollectSource(ctx, w.Root, *source, copyConfig, values)
 	}
-	if e != nil {
-		return d, e
+	if err != nil {
+		return d, err
 	}
 	if e := validateProjectScope(d, snapshot); e != nil {
 		// No consumer has received this definition yet. Release the collector

@@ -13968,6 +13968,11 @@
      "$ref": "#/$defs/RunPreflightChoices",
      "x-preserve-presence": true,
      "description": "Optional complete ordered selections that include cells whose only uncertainty is device CA trust. Use one group instead of the strict group only when explicitly requested."
+    },
+    "confirmation": {
+     "$ref": "#/$defs/RunConfirmation",
+     "x-preserve-presence": true,
+     "description": "Effective targets and providers from run.preflight. Return this selection when starting a reviewed plan. A changed target, scope or provider requires a new preflight."
     }
    },
    "required": [
@@ -18010,6 +18015,11 @@
      "$ref": "#/$defs/FailureReplayConfig",
      "description": "Experimental per-run override for H.264 failure replay. Omit to inherit the workspace default.",
      "x-preserve-presence": true
+    },
+    "confirmation": {
+     "$ref": "#/$defs/RunConfirmation",
+     "x-preserve-presence": true,
+     "description": "Effective targets and providers from run.preflight. Return this selection when starting a reviewed plan. A changed target, scope or provider requires a new preflight."
     }
    },
    "required": [
@@ -18086,6 +18096,11 @@
     "requireDevicesIdle": {
      "type": "boolean",
      "description": "When true, reject before creating or queueing the run unless every selected device is live, prepared, and idle. Omitted or false keeps normal per-device queueing. Busy, missing, and unprepared devices fail with DEVICE_BUSY, DEVICE_NOT_FOUND, or DEVICE_NOT_PREPARED and structured data identifying the device."
+    },
+    "confirmation": {
+     "$ref": "#/$defs/RunConfirmation",
+     "x-preserve-presence": true,
+     "description": "Effective targets and providers from run.preflight. Return this selection when starting a reviewed plan. A changed target, scope or provider requires a new preflight."
     }
    },
    "required": [
@@ -18570,6 +18585,84 @@
      "description": "Rolling H.264 buffer duration in seconds (default 12)."
     }
    }
+  },
+  "RunCellInput": {
+   "type": "object",
+   "properties": {
+    "caseId": {
+     "type": "string"
+    },
+    "deviceId": {
+     "type": "string"
+    },
+    "platform": {
+     "type": "string"
+    },
+    "kind": {
+     "type": "string"
+    },
+    "appId": {
+     "type": "string"
+    },
+    "packageId": {
+     "type": "string"
+    },
+    "artifact": {
+     "type": "string"
+    },
+    "reset": {
+     "type": "string"
+    },
+    "applicable": {
+     "type": "boolean"
+    },
+    "capabilities": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/CapabilityRequirement"
+     }
+    }
+   },
+   "required": [
+    "caseId",
+    "deviceId",
+    "applicable"
+   ],
+   "additionalProperties": false
+  },
+  "RunConfirmation": {
+   "type": "object",
+   "properties": {
+    "workspaceId": {
+     "type": "string"
+    },
+    "project": {
+     "type": "string"
+    },
+    "scene": {
+     "type": "string"
+    },
+    "app": {
+     "$ref": "#/$defs/RunApp"
+    },
+    "cells": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunCellInput"
+     }
+    },
+    "providers": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ProviderSnapshot"
+     }
+    }
+   },
+   "required": [
+    "workspaceId",
+    "cells"
+   ],
+   "additionalProperties": false
   }
  },
  "x-methods": {

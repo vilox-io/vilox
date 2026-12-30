@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/redact"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
@@ -33,6 +34,16 @@ func definitionProject(def workersup.Definition) (*contracts.AuthorProject, erro
 // The worker binds the selected project into the definition snapshot; the
 // engine only verifies the app stays inside the workspace's declared scope.
 func validateProjectScope(def workersup.Definition, snapshot WorkspaceSnapshot) error {
+	// Project definitions, including unselected projects, travel with the
+	// worker snapshot. Credentials must be supplied by the plugin account.
+	if projects, ok := def.Config["projects"].([]any); ok {
+		for _, raw := range projects {
+			value, _ := raw.(map[string]any)
+			if redact.SensitiveValue(value["providers"], nil) {
+				return errors.New("PROVIDER_PARAMETERS_SENSITIVE")
+			}
+		}
+	}
 	project, err := definitionProject(def)
 	if err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/redact"
 )
 
 var sha256Pattern = regexp.MustCompile("^[a-f0-9]{64}$")
@@ -77,6 +78,7 @@ func (m Manager) ResolveProvider(selection WorkspaceSelection, id string, projec
 		}
 		if project.PackageDigest != "" || project.ModelDigest != "" {
 			if choice.PluginID != project.PluginID {
+				p.Parameters = nil
 				p.Problem = "PROVIDER_LOCK_CONFLICT"
 				return p
 			}
@@ -85,6 +87,11 @@ func (m Manager) ResolveProvider(selection WorkspaceSelection, id string, projec
 			p.Parameters = choice.Parameters
 		}
 		break
+	}
+	if redact.SensitiveValue(p.Parameters, nil) {
+		p.Parameters = nil
+		p.Problem = "PROVIDER_PARAMETERS_SENSITIVE"
+		return p
 	}
 	entry, ok := workspaceEntryByPluginID(selection, p.PluginID)
 	switch {

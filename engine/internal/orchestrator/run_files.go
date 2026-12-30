@@ -207,6 +207,9 @@ func (o *Orchestrator) SetProviders(values []providers.Provider) {
 }
 
 func (request *RunRequest) normalize() error {
+	if request.Cells != nil && len(request.Cells) == 0 {
+		return errors.New("RUN_SELECTION_EMPTY")
+	}
 	if len(request.Cases) == 0 || len(request.DeviceIDs) == 0 {
 		return errors.New("RUN_CASES_AND_DEVICES_REQUIRED")
 	}
@@ -358,7 +361,7 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		}
 		definition, err = o.Workers.AdoptSnapshot(archivedSnapshot, values)
 	} else {
-		definition, err = o.Collect(ctx, workspace, entries, nil, request.Project)
+		definition, err = o.collectTypeScript(ctx, w, entries, nil, nil, request.Project)
 	}
 	if err != nil {
 		return "", err
@@ -410,8 +413,15 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 			app.Platform = device.Platform
 		}
 	}
+	matrix, err := o.planMatrix(w, request, definition, cases, devices, reproduce)
+	if err != nil {
+		return "", err
+	}
+	if err := matrix.confirm(request.Confirmation); err != nil {
+		return "", err
+	}
 	if imported && reproduce {
-		if err := validateReplayArtifacts(w.Root, definition, devices, cases, request.Cells); err != nil {
+		if err := validateReplayArtifacts(w.Root, matrix); err != nil {
 			return "", err
 		}
 	}
@@ -431,10 +441,6 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 			}
 		}
 	}
-	tests := map[string]workersup.ManifestTest{}
-	for _, test := range definition.Manifest {
-		tests[test.TestID] = test
-	}
 	var bindings contracts.RunBindings
 	var sceneInput map[string]any
 	if reproduce {
@@ -445,9 +451,7 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		if request.Scene != "" {
 			sceneInput = map[string]any{"name": request.Scene}
 		}
-		bindings, err = o.resolveRunBindings(ctx, workspace, entries, app, capabilityMatrix{
-			definition: definition, tests: tests, cases: cases, devices: devices, selected: selectedCellSet(request.Cells),
-		})
+		bindings, err = o.resolveRunBindings(ctx, w, entries, app, matrix)
 	}
 	if err != nil {
 		return "", err
@@ -511,6 +515,13 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 			o.runMu.Unlock()
 			return "", admitErr
 		}
+		for i, live := range admitted {
+			if live.Platform != devices[i].Platform || live.Kind != devices[i].Kind {
+				claims.release()
+				o.runMu.Unlock()
+				return "", errors.New("DEVICE_TARGET_CHANGED")
+			}
+		}
 		devices = admitted
 		deviceAdmission = claims
 		plan.Snapshot = o.runSnapshot(devices)
@@ -552,30 +563,15 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 
 	// Compile selected inputs once before any device queue starts. Devices
 	// can dequeue far apart, even after the original CA files change.
-	captures := map[string]cellCapture{}
-	batches := map[string][]*queuedCell{}
-	selected := selectedCellSet(run.Plan().Cells)
-	count := 0
+	matrix.planCapture(ctx, scene)
+	batches := matrix.batches
+	count := len(matrix.confirmation.Cells)
 	for _, device := range devices {
-		provider := o.Providers[device.Platform]
-		for _, item := range cases {
-			if !selected.includes(item.CaseID, device.DeviceID) {
-				continue
+		for _, item := range batches[device.DeviceID] {
+			item.state = state
+			if item.applicable {
+				item.capabilityProblem = checkCapabilities(bindings.Providers, item.test, device.Platform, nil)
 			}
-			test, collected := tests[item.TestID]
-			applicable := collected && runTestApplies(test, device)
-			capture, planned := captures[item.TestID]
-			if applicable && !planned {
-				capture = planCellCapture(ctx, definition, test, scene)
-				captures[item.TestID] = capture
-			}
-			batches[device.DeviceID] = append(batches[device.DeviceID], &queuedCell{
-				state: state, caseItem: item, test: test,
-				capabilityProblem: checkCapabilities(bindings.Providers, test, device.Platform, nil),
-				provider:          provider, deviceID: device.DeviceID,
-				collected: collected, applicable: applicable, capture: capture,
-			})
-			count++
 		}
 	}
 	if order == "random" {

@@ -3,7 +3,6 @@ package orchestrator
 import (
 	"context"
 	"errors"
-	"maps"
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/internal/envvars"
@@ -26,15 +25,7 @@ func (o *Orchestrator) AgentWebPort(ctx context.Context, workspace, app string) 
 	if err != nil {
 		return 0, err
 	}
-	snapshot := WorkspaceSnapshot{
-		Applications:       w.Applications,
-		AppID:              w.AppID,
-		NetworkEnvironment: w.NetworkEnvironment,
-		Apps:               maps.Clone(w.Apps),
-		AllowedApps:        w.AllowedApps,
-		BackendOrigins:     w.BackendOrigins,
-		Policy:             maps.Clone(w.Policy),
-	}
+	snapshot := executionSnapshot(w)
 	if scoped, allowed := harmonyWorkspaceApp(snapshot, app); scoped && !allowed {
 		return 0, errors.New("APP_NOT_AUTHORIZED")
 	}

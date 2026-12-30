@@ -61,28 +61,38 @@ func (m Manager) loadWorkspace(ctx context.Context, workspaceID string) (contrac
 	}
 	var workspace contracts.Workspace
 	revision, err := m.WorkspaceStore.GetInWorkspace(ctx, "workspace", workspaceID, workspaceID, &workspace)
-	selection := WorkspaceSelection{WorkspaceID: workspaceID, Entries: []WorkspaceEntry{}, Bindings: []contracts.ResourceBinding{}}
 	if errors.Is(err, corestore.ErrNotFound) {
 		return contracts.Workspace{}, 0, WorkspaceSelection{}, errors.New("WORKSPACE_NOT_FOUND")
 	}
 	if err != nil {
 		return contracts.Workspace{}, 0, WorkspaceSelection{}, err
 	}
+	selection, err := SelectionFor(workspace)
+	if err != nil {
+		return contracts.Workspace{}, 0, WorkspaceSelection{}, err
+	}
+	return workspace, revision, selection, nil
+}
+
+// SelectionFor decodes the exact workspace used to collect the tests. Loading
+// the store again here could combine old targets with a new provider choice.
+func SelectionFor(workspace contracts.Workspace) (WorkspaceSelection, error) {
+	selection := WorkspaceSelection{WorkspaceID: workspace.WorkspaceID, Entries: []WorkspaceEntry{}, Bindings: []contracts.ResourceBinding{}}
 	raw, exists := workspace.Policy[workspaceSelectionPolicyKey]
 	if exists {
 		body, err := json.Marshal(raw)
 		if err != nil {
-			return contracts.Workspace{}, 0, WorkspaceSelection{}, err
+			return WorkspaceSelection{}, err
 		}
 		if err = json.Unmarshal(body, &selection); err != nil {
-			return contracts.Workspace{}, 0, WorkspaceSelection{}, fmt.Errorf("WORKSPACE_SELECTION_INVALID: %w", err)
+			return WorkspaceSelection{}, fmt.Errorf("WORKSPACE_SELECTION_INVALID: %w", err)
 		}
 	}
-	if selection.WorkspaceID != workspaceID {
-		return contracts.Workspace{}, 0, WorkspaceSelection{}, errors.New("WORKSPACE_SELECTION_INVALID")
+	if selection.WorkspaceID != workspace.WorkspaceID {
+		return WorkspaceSelection{}, errors.New("WORKSPACE_SELECTION_INVALID")
 	}
-	if err = validateWorkspaceSelection(selection); err != nil {
-		return contracts.Workspace{}, 0, WorkspaceSelection{}, err
+	if err := validateWorkspaceSelection(selection); err != nil {
+		return WorkspaceSelection{}, err
 	}
 	for i := range selection.Bindings {
 		ref := &selection.Bindings[i].EntryRef
@@ -92,7 +102,7 @@ func (m Manager) loadWorkspace(ctx context.Context, workspaceID string) (contrac
 			}
 		}
 	}
-	return workspace, revision, selection, nil
+	return selection, nil
 }
 
 func (m Manager) saveWorkspaceSelection(ctx context.Context, workspace contracts.Workspace, revision int64, selection WorkspaceSelection, mounts []resources.Mount) error {

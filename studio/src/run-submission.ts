@@ -395,6 +395,7 @@ export function useRunSubmission(
     setError("");
     try {
       let selected = selection;
+      let confirmation = preflight?.confirmation;
       if (!preflight || action === "check") {
         setInspection(undefined);
         setPhase("checking");
@@ -405,23 +406,37 @@ export function useRunSubmission(
         }
         setInspection({ report, includeCA: false });
         selected = report.ready;
+        confirmation = report.confirmation;
         // One-click starts are safe only if the entire applicable plan is ready.
         if (action === "check" || selected.cells.length !== report.readiness.length) return;
       }
       if (action !== "original" && !selected?.cells.length) return;
       if (action === "qualify" && preflight && readyCount !== preflight.readiness.length) return;
+      if (confirmation && action === "ready" && selected) {
+        const chosen = new Set(selected.cells.map(cell => cellKey(cell.caseId, cell.deviceId)));
+        confirmation = {
+          ...confirmation,
+          cells: confirmation.cells.filter(cell => chosen.has(cellKey(cell.caseId, cell.deviceId))),
+        };
+      }
       setPhase("starting");
       const result = action === "qualify"
         ? await call("case.qualify", workspace, {
-            path: params.cases[0], deviceIds: params.deviceIds, appId: params.appId, app: params.app,
+            confirmation, path: params.cases[0], deviceIds: params.deviceIds, appId: params.appId, app: params.app,
             project: params.project, scene: params.scene, requireDevicesIdle: params.requireDevicesIdle,
           })
-        : await startRun(workspace, action === "original" ? params : { ...params, ...selected });
+        : await startRun(workspace, { ...params, ...(action === "original" ? {} : selected), confirmation });
       if (!result?.runId) throw new Error("运行未返回 runId");
       if (current.current === request) onStarted(result.runId, action === "qualify");
     } catch (reason) {
       if (current.current === request) {
-        setError(reason instanceof Error ? reason.message : "检查或启动运行失败");
+        const message = reason instanceof Error ? reason.message : "检查或启动运行失败";
+        if (message.includes("RUN_PREFLIGHT_CHANGED")) {
+          setInspection("stale");
+          setError("运行输入已变化，请重新检查。" + message);
+        } else {
+          setError(message);
+        }
       }
     } finally {
       if (current.current === request) {

@@ -844,7 +844,7 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	if err != nil {
 		return err
 	}
-	definition, err := o.CollectSource(ctx, workspace, prefix, nil, "")
+	definition, err := o.collectTypeScript(ctx, w, nil, &prefix, nil, "")
 	if err != nil {
 		return err
 	}
@@ -853,9 +853,36 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	if err != nil {
 		return err
 	}
-	capture := planCellCapture(ctx, definition, definition.Manifest[0], nil)
-	if capture.err != nil {
-		return capture.err
+	device, err := o.Authority.LiveDevice(ctx, deviceID)
+	if err != nil {
+		return err
+	}
+	item.CaseID = name
+	request := RunRequest{AppID: session.AppID, DeviceIDs: []string{deviceID}}
+	matrix, err := o.planMatrix(w, request, definition, []rundir.Case{item}, []contracts.Device{device}, false)
+	if err != nil {
+		return err
+	}
+	planned := matrix.batches[deviceID][0]
+	if !planned.applicable {
+		return errors.New("PLATFORM_NOT_APPLICABLE")
+	}
+	if planned.targetErr != nil {
+		return planned.targetErr
+	}
+	if planned.provider == nil {
+		return errors.New("PROVIDER_UNAVAILABLE")
+	}
+	matrix.planCapture(ctx, nil)
+	if planned.capture.err != nil {
+		return planned.capture.err
+	}
+	if reason := checkCapabilities(matrix.providers.snapshots, planned.test, device.Platform, nil); reason != "" {
+		return errors.New(reason)
+	}
+	bindings, err := o.resolveRunBindings(ctx, w, []string{name}, contracts.RunApp{Platform: device.Platform}, matrix)
+	if err != nil {
+		return err
 	}
 	cacheRoot := filepath.Join(w.Root, ".vilox")
 	if err := os.MkdirAll(cacheRoot, 0755); err != nil {
@@ -866,7 +893,6 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 		return err
 	}
 	defer os.RemoveAll(tempRoot)
-	item.CaseID = name
 	run, err := rundir.Create(tempRoot, rundir.Plan{
 		Kind:    "recording",
 		Cases:   []rundir.Case{item},
@@ -876,24 +902,21 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 		return err
 	}
 	defer run.Finish("")
+	if err := rundir.WriteBindings(run, bindings); err != nil {
+		return err
+	}
 	release, err := o.Authority.AcquireDevice(deviceID, "recording-prefix")
 	if err != nil {
 		return err
 	}
 	defer release()
 	defer o.clearRunObservation(deviceID)
-	device, err := o.Authority.LiveDevice(ctx, deviceID)
+	live, err := o.Authority.LiveDevice(ctx, deviceID)
 	if err != nil {
 		return err
 	}
-	targets := planDeviceTargets(definition, device, "")
-	target, err := targets.resolveCellTarget(item.AppID, definition.Manifest[0].Options.Reset[device.Platform])
-	if err != nil {
-		return err
-	}
-	provider := o.Providers[device.Platform]
-	if provider == nil {
-		return errors.New("PROVIDER_UNAVAILABLE")
+	if live.Platform != device.Platform || live.Kind != device.Kind {
+		return errors.New("DEVICE_TARGET_CHANGED")
 	}
 	if err := run.Begin(); err != nil {
 		return err
@@ -906,8 +929,8 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	}()
 	cell := run.Cell(item.CaseID, deviceID)
 	if err := o.ExecuteCell(ctx, CellJob{
-		Run: run, Cell: cell, Definition: definition, Test: definition.Manifest[0], Capture: capture, EnsureCapture: batch.ensure,
-		Target: target, CasePath: item.Path, WorkspaceID: workspace, Device: device, Provider: provider,
+		Run: run, Cell: cell, Definition: definition, Test: planned.test, Capture: planned.capture, EnsureCapture: batch.ensure,
+		Target: planned.target, CasePath: item.Path, WorkspaceID: workspace, Device: live, Provider: planned.provider,
 	}); err != nil {
 		return err
 	}

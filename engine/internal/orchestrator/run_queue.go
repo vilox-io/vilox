@@ -105,6 +105,7 @@ type queuedCell struct {
 	provider          providers.Provider
 	deviceID          string
 	target            cellTarget
+	targetErr         error
 	collected         bool
 	applicable        bool
 	ensureCapture     func(context.Context) (string, error)
@@ -351,7 +352,10 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		return
 	}
 	var decisions []rundir.QueueDecision
-	targets := planDeviceTargets(state.definition, liveDevice, state.run.Plan().App.Path)
+	if planned, known := snapshotDevice(state.run.Plan(), deviceID); known && (planned.Platform != liveDevice.Platform || planned.Kind != liveDevice.Kind) {
+		o.failBatchBlocked(ctx, batch, "DEVICE_TARGET_CHANGED")
+		return
+	}
 	runnable := make([]*queuedCell, 0, len(batch))
 	for _, item := range batch {
 		switch {
@@ -361,17 +365,11 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 			decisions = append(decisions, item.decision(rundir.StatusSkipped, "PLATFORM_NOT_APPLICABLE"))
 		case item.capabilityProblem != "":
 			decisions = append(decisions, item.decision(rundir.StatusBlocked, item.capabilityProblem))
+		case item.targetErr != nil:
+			decisions = append(decisions, item.decision(rundir.StatusBlocked, item.targetErr.Error()))
+		case item.capture.err != nil:
+			decisions = append(decisions, item.decision(rundir.StatusBlocked, blockedReason(item.capture.err, "NETWORK_CAPTURE_INVALID")))
 		default:
-			target, appErr := targets.resolveCellTarget(item.caseItem.AppID, item.test.Options.Reset[liveDevice.Platform])
-			if appErr != nil {
-				decisions = append(decisions, item.decision(rundir.StatusBlocked, appErr.Error()))
-				continue
-			}
-			if item.capture.err != nil {
-				decisions = append(decisions, item.decision(rundir.StatusBlocked, blockedReason(item.capture.err, "NETWORK_CAPTURE_INVALID")))
-				continue
-			}
-			item.target = target
 			runnable = append(runnable, item)
 		}
 	}

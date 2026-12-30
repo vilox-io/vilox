@@ -26,6 +26,10 @@ func (m Manager) listWorkspacePlugins(ctx context.Context, workspaceID string, i
 	if err != nil {
 		return nil, err
 	}
+	return m.SelectedPlugins(selection, includeDisabled)
+}
+
+func (m Manager) SelectedPlugins(selection WorkspaceSelection, includeDisabled bool) ([]Installed, error) {
 	plugins := []Installed{}
 	for _, entry := range selection.Entries {
 		if entry.Entry.Kind != "plugin" {

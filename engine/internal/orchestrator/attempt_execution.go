@@ -41,6 +41,7 @@ type CellJob struct {
 // cellRun is the in-memory attempt behind one attemptId. It is the only state
 // attempt.op needs; steps and results live in the run directory.
 type cellRun struct {
+	runBindings         func() (contracts.RunBindings, error)
 	o                   *Orchestrator
 	runID               string
 	casePath            string
@@ -111,6 +112,9 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		inputsRoot = rundir.InputsWorkspaceRoot(job.Run.Dir())
 	}
 	c := &cellRun{
+		runBindings: sync.OnceValues(func() (contracts.RunBindings, error) {
+			return rundir.ReadBindings(job.Run.Root(), job.Run.ID())
+		}),
 		o: o, runID: job.Run.ID(), casePath: job.CasePath, workspaceID: workspace.WorkspaceID,
 		cell: job.Cell, definition: job.Definition, test: job.Test, device: job.Device,
 		provider: job.Provider, workspace: workspace, appID: job.Target.app.PackageID,

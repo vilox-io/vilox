@@ -17,16 +17,12 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
-func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string, caseEntries []string, app contracts.RunApp, matrix capabilityMatrix) (contracts.RunBindings, error) {
-	w, err := o.Workspace(ctx, workspace)
-	if err != nil {
-		return contracts.RunBindings{}, err
-	}
-	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
+func (o *Orchestrator) resolveRunBindings(ctx context.Context, w contracts.Workspace, caseEntries []string, app contracts.RunApp, plan *runMatrix) (contracts.RunBindings, error) {
+	manager := plan.providers.manager
 	bound := contracts.RunBindings{
 		Plugins: []contracts.CatalogEntryRef{}, Resources: []contracts.ResourceBinding{}, Cases: []contracts.CatalogEntryRef{},
 	}
-	dependencies, err := collectCaseDependencies(ctx, manager, workspace, w.Root, caseEntries)
+	dependencies, err := collectCaseDependencies(manager, plan.providers.selection, w.Root, caseEntries)
 	if err != nil {
 		return contracts.RunBindings{}, err
 	}
@@ -34,17 +30,14 @@ func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string,
 	if err != nil {
 		return contracts.RunBindings{}, err
 	}
-	resourcesBound, err := o.resolveBindingResources(ctx, workspace, app, dependencies.resources)
+	resourcesBound, err := o.resolveBindingResources(ctx, w.WorkspaceID, app, dependencies.resources)
 	if err != nil {
 		return contracts.RunBindings{}, err
 	}
 	for _, entry := range sortedCaseEntries(dependencies.cases) {
 		bound.Cases = append(bound.Cases, entry)
 	}
-	bound.Providers, err = matrix.freeze(manager, dependencies.selection)
-	if err != nil {
-		return contracts.RunBindings{}, err
-	}
+	bound.Providers = plan.providers.snapshots
 	bound.Plugins = plugins
 	bound.Resources = resourcesBound
 	sortRunBindings(bound)
@@ -68,11 +61,7 @@ func sortRunBindings(bound contracts.RunBindings) {
 
 // Expand the local dependency graph identically for preflight and dispatch.
 // Resolving a build or fetching remote content belongs to dispatch.
-func collectCaseDependencies(ctx context.Context, manager extensions.Manager, workspace, root string, caseEntries []string) (*caseDependencyWalker, error) {
-	selection, err := manager.WorkspaceSelection(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
+func collectCaseDependencies(manager extensions.Manager, selection extensions.WorkspaceSelection, root string, caseEntries []string) (*caseDependencyWalker, error) {
 	pluginEntries := map[string]extensions.WorkspaceEntry{}
 	resourceBindings := map[string]contracts.ResourceBinding{}
 	caseEntriesByID := map[string]contracts.CatalogEntryRef{}

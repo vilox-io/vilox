@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "9c57f1eb45e376773a889c080c66491ae6e626ca2d43db20e0a0d48a3192ff5e"
+const SchemaHash = "a78e0e299ed7b356303567ed2282b50d7c2dcf2549e48a002814e04ce23b6691"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1050,13 +1050,14 @@ type CaseHistoryVersions struct {
 	Versions []CaseHistoryVersion `json:"versions"`
 }
 type CaseQualification struct {
-	Path               string   `json:"path"`
-	DeviceIDs          []string `json:"deviceIds"`
-	AppID              string   `json:"appId,omitempty,omitzero"`
-	App                RunApp   `json:"app,omitempty,omitzero"`
-	Project            string   `json:"project,omitempty,omitzero"`
-	Scene              string   `json:"scene,omitempty,omitzero"`
-	RequireDevicesIdle bool     `json:"requireDevicesIdle,omitempty,omitzero"`
+	Path               string           `json:"path"`
+	DeviceIDs          []string         `json:"deviceIds"`
+	AppID              string           `json:"appId,omitempty,omitzero"`
+	App                RunApp           `json:"app,omitempty,omitzero"`
+	Project            string           `json:"project,omitempty,omitzero"`
+	Scene              string           `json:"scene,omitempty,omitzero"`
+	RequireDevicesIdle bool             `json:"requireDevicesIdle,omitempty,omitzero"`
+	Confirmation       *RunConfirmation `json:"confirmation,omitempty,omitzero"`
 }
 type CaseReferenceChanges struct {
 	PackageID    string   `json:"packageId"`
@@ -2449,6 +2450,18 @@ type RunCellApp struct {
 	PackageID        string `json:"packageId"`
 	DeclaredArtifact string `json:"declaredArtifact,omitempty,omitzero"`
 }
+type RunCellInput struct {
+	CaseID       string                  `json:"caseId"`
+	DeviceID     string                  `json:"deviceId"`
+	Platform     string                  `json:"platform,omitempty,omitzero"`
+	Kind         string                  `json:"kind,omitempty,omitzero"`
+	AppID        string                  `json:"appId,omitempty,omitzero"`
+	PackageID    string                  `json:"packageId,omitempty,omitzero"`
+	Artifact     string                  `json:"artifact,omitempty,omitzero"`
+	Reset        string                  `json:"reset,omitempty,omitzero"`
+	Applicable   bool                    `json:"applicable"`
+	Capabilities []CapabilityRequirement `json:"capabilities,omitempty,omitzero"`
+}
 type RunCellRef struct {
 	CaseID   string `json:"caseId"`
 	DeviceID string `json:"deviceId"`
@@ -2461,6 +2474,14 @@ type RunCleanupError struct {
 type RunCommit struct {
 	Sha      string `json:"sha"`
 	Fallback bool   `json:"fallback"`
+}
+type RunConfirmation struct {
+	WorkspaceID string             `json:"workspaceId"`
+	Project     string             `json:"project,omitempty,omitzero"`
+	Scene       string             `json:"scene,omitempty,omitzero"`
+	App         RunApp             `json:"app,omitempty,omitzero"`
+	Cells       []RunCellInput     `json:"cells"`
+	Providers   []ProviderSnapshot `json:"providers,omitempty,omitzero"`
 }
 type RunDetails struct {
 	TimingSummary     *RunTimingSummary  `json:"timingSummary,omitempty,omitzero"`
@@ -2524,6 +2545,7 @@ type RunInput struct {
 	Cells              []RunCellRef         `json:"cells,omitempty,omitzero"`
 	ReferenceDeviceID  string               `json:"referenceDeviceId,omitempty,omitzero"`
 	FailureReplay      *FailureReplayConfig `json:"failureReplay,omitempty,omitzero"`
+	Confirmation       *RunConfirmation     `json:"confirmation,omitempty,omitzero"`
 }
 type RunPreflight struct {
 	Cells                  int64                 `json:"cells"`
@@ -2532,6 +2554,7 @@ type RunPreflight struct {
 	Ready                  RunPreflightSelection `json:"ready"`
 	Authoring              RunPreflightSelection `json:"authoring"`
 	IncludingUnconfirmedCa *RunPreflightChoices  `json:"includingUnconfirmedCa,omitempty,omitzero"`
+	Confirmation           *RunConfirmation      `json:"confirmation,omitempty,omitzero"`
 }
 type RunPreflightCheck struct {
 	Code           string `json:"code"`
