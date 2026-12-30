@@ -41,6 +41,7 @@ type mockLibraryState struct {
 	Library    contracts.MockLibrary
 	RuleFiles  map[string]string
 	RuleHashes map[string]string
+	RuleBytes  map[string][]byte
 	ScenesPath string
 }
 
@@ -126,6 +127,7 @@ func readMockLibrary(root string) (*mockLibraryState, error) {
 		Library:    emptyMockLibrary(),
 		RuleFiles:  map[string]string{},
 		RuleHashes: map[string]string{},
+		RuleBytes:  make(map[string][]byte),
 		ScenesPath: filepath.Join(root, mockScenesFileName),
 	}
 	dir := filepath.Base(root)
@@ -152,6 +154,7 @@ func readMockLibrary(root string) (*mockLibraryState, error) {
 		state.Library.Rules = append(state.Library.Rules, rule)
 		state.RuleFiles[rule.RuleID] = filePath
 		state.RuleHashes[rule.RuleID] = rule.Hash
+		state.RuleBytes[rule.RuleID] = raw
 		return nil
 	}); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -315,12 +318,9 @@ func (preview ScenePreview) Inputs(named map[string]bool) (map[string][]byte, er
 		if err != nil {
 			return nil, err
 		}
-		rule.Hash = ""
-		raw, err := json.Marshal(rule)
-		if err != nil {
-			return nil, err
-		}
-		files[filepath.ToSlash(relative)] = raw
+		// Archive the exact source bytes read for this selection. Decoding
+		// removes formatting and editor metadata used by input provenance.
+		files[filepath.ToSlash(relative)] = state.RuleBytes[rule.RuleID]
 	}
 	return files, nil
 }
