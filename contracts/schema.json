@@ -12844,6 +12844,10 @@
     },
     "description": {
      "type": "string"
+    },
+    "stdio": {
+     "type": "boolean",
+     "description": "Opt in to sequential request-correlated NDJSON over managed stdio."
     }
    },
    "required": [
@@ -13094,6 +13098,10 @@
     },
     "problem": {
      "type": "string"
+    },
+    "isolation": {
+     "$ref": "#/$defs/PluginIsolation",
+     "x-preserve-presence": true
     }
    },
    "required": [
@@ -18326,6 +18334,48 @@
     "attemptId",
     "operation",
     "params"
+   ],
+   "additionalProperties": false
+  },
+  "PluginIsolation": {
+   "type": "object",
+   "properties": {
+    "host": {
+     "type": "string",
+     "minLength": 1
+    },
+    "selfCheck": {
+     "type": "string",
+     "minLength": 1
+    },
+    "files": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+     }
+    }
+   },
+   "required": [
+    "host",
+    "selfCheck"
+   ],
+   "additionalProperties": false
+  },
+  "PluginArtifact": {
+   "type": "object",
+   "properties": {
+    "url": {
+     "type": "string",
+     "minLength": 1
+    },
+    "sha256": {
+     "type": "string",
+     "pattern": "^[a-f0-9]{64}$"
+    }
+   },
+   "required": [
+    "sha256"
    ],
    "additionalProperties": false
   }

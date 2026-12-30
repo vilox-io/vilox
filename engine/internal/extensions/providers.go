@@ -9,7 +9,7 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 )
 
-var modelDigestPattern = regexp.MustCompile("^[a-f0-9]{64}$")
+var sha256Pattern = regexp.MustCompile("^[a-f0-9]{64}$")
 
 func validCapability(id string) bool {
 	return id == "vision.template" || id == "vision.ocr"
@@ -25,7 +25,7 @@ func validateOffers(actions []Action) error {
 		if !validCapability(offer.ID) || offer.Version != 1 || seen[offer.ID] ||
 			action.Effect != "read" || len(action.DeviceEndpoints) > 0 ||
 			(offer.MatchRange && offer.ID != "vision.ocr") ||
-			(offer.ModelDigest != "" || offer.ID == "vision.ocr") && !modelDigestPattern.MatchString(offer.ModelDigest) {
+			(offer.ModelDigest != "" || offer.ID == "vision.ocr") && !sha256Pattern.MatchString(offer.ModelDigest) {
 			return errors.New("PLUGIN_CAPABILITY_INVALID")
 		}
 		seen[offer.ID] = true

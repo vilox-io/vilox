@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -88,6 +89,15 @@ func (m Manager) prepareProcess(ctx context.Context, p Installed, argv []string,
 		internal = append(internal, settingsEnv)
 	}
 	base := envvars.StripInternal(os.Environ())
+	if p.Isolation != nil {
+		// No inherited interpreter paths, user site packages or shell credentials.
+		home := filepath.Join(m.directory(), ".runtime", p.ID, p.Version, fmt.Sprintf("%x", sha256.Sum256([]byte(m.WorkspaceID))))
+		if err := os.MkdirAll(home, 0700); err != nil {
+			cancel()
+			return nil, err
+		}
+		base = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + home, "LANG=en_US.UTF-8", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1"}
+	}
 	if m.WorkspaceID != "" && p.Requires != nil {
 		// An optional credential absent from this application must also be
 		// absent in the child, even if the launcher exported the same name.

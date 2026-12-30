@@ -6,6 +6,7 @@
 package plugin
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -74,7 +75,11 @@ func EndpointAddress(input Object, name string) (string, error) {
 // status 1 when Run fails.
 func (c Commands) Main() {
 	Main(func(ctx context.Context) error {
-		return c.Run(ctx, os.Args[1:], os.Stdin, os.Stdout)
+		args := os.Args[1:]
+		if len(args) > 1 && args[len(args)-1] == "--stdio-v1" {
+			return c.Serve(ctx, args[:len(args)-1], os.Stdin, os.Stdout)
+		}
+		return c.Run(ctx, args, os.Stdin, os.Stdout)
 	})
 }
 
@@ -172,4 +177,33 @@ func (c Commands) RunWithLimits(ctx context.Context, args []string, in io.Reader
 	}
 	_, err = out.Write(encoded.Bytes())
 	return err
+}
+
+// Serve handles correlated NDJSON frames serially. A malformed request or
+// handler failure ends the session so subsequent frames cannot be misrouted.
+func (c Commands) Serve(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 4096), types.RPCRequestBytes+128)
+	encoder := json.NewEncoder(out)
+	encoder.SetEscapeHTML(false)
+	for scanner.Scan() {
+		var request struct {
+			ID    uint64          `json:"id"`
+			Input json.RawMessage `json:"input"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &request) != nil || request.ID == 0 {
+			return errors.New("invalid stdio request")
+		}
+		var result bytes.Buffer
+		if err := c.Run(ctx, args, bytes.NewReader(request.Input), &result); err != nil {
+			return err
+		}
+		if err := encoder.Encode(struct {
+			ID     uint64          `json:"id"`
+			Result json.RawMessage `json:"result"`
+		}{request.ID, result.Bytes()}); err != nil {
+			return err
+		}
+	}
+	return scanner.Err()
 }

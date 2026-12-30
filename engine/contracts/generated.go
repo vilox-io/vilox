@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "871811616c965eceace55800ff788a52e7a4ae376d34ecbe526997a5d19ee5af"
+const SchemaHash = "462207a6bea0ce8f3763d231966bbaf42959255e6d4ae89c7705d06025d74d59"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1569,6 +1569,7 @@ type InstalledPlugin struct {
 	Enabled       bool               `json:"enabled"`
 	Directory     string             `json:"directory"`
 	Problem       string             `json:"problem,omitempty,omitzero"`
+	Isolation     *PluginIsolation   `json:"isolation,omitempty,omitzero"`
 }
 type JSONPatchOperation = types.JSONPatchOperation
 type LabInstallResult struct {
@@ -2140,9 +2141,14 @@ type PluginActionUI struct {
 	SubmitLabel string          `json:"submitLabel,omitempty,omitzero"`
 	ResultKey   string          `json:"resultKey,omitempty,omitzero"`
 }
+type PluginArtifact struct {
+	URL    string `json:"url,omitempty,omitzero"`
+	Sha256 string `json:"sha256"`
+}
 type PluginCommand struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Stdio       bool   `json:"stdio,omitempty,omitzero"`
 }
 type PluginContext struct {
 	SearchSources []string `json:"searchSources,omitempty,omitzero"`
@@ -2162,6 +2168,11 @@ type PluginEnvironment struct {
 type PluginFamily struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+}
+type PluginIsolation struct {
+	Host      string            `json:"host"`
+	SelfCheck string            `json:"selfCheck"`
+	Files     map[string]string `json:"files,omitempty,omitzero"`
 }
 type PluginMigration struct {
 	ID      string         `json:"id"`

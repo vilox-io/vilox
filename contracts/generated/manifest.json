@@ -1,18 +1,18 @@
 {
-  "schemaHash": "871811616c965eceace55800ff788a52e7a4ae376d34ecbe526997a5d19ee5af",
+  "schemaHash": "462207a6bea0ce8f3763d231966bbaf42959255e6d4ae89c7705d06025d74d59",
   "protocolVersion": "2.0.0",
   "nativeSchemaHash": "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441",
   "nativeProtocolVersion": "2.0.0",
   "files": {
     "contracts/generated/operations.md": "e7dfbffad7e7c4d54fc29e6d346682df03332f7b7ee9b1e1cab61a470883a489",
     "sdk/types/generated.go": "63923567c5df0da69cfd1e4821000e600ad315ce29395ba0c657771698e5815f",
-    "engine/contracts/generated.go": "647ee67f0a01d348349d07c5ac9ea537359691cc97fd3fc9177f30faa80e91dc",
-    "engine/contracts/schema.json": "871811616c965eceace55800ff788a52e7a4ae376d34ecbe526997a5d19ee5af",
-    "contracts/generated/protocol.ts": "c6e1c5d40aea742d12d3618e04ab6b775267da389d8dfaf0a567ae3620f1372e",
-    "contracts/generated/schema.json": "871811616c965eceace55800ff788a52e7a4ae376d34ecbe526997a5d19ee5af",
+    "engine/contracts/generated.go": "c18b1d2cc65862330cf9c1e087bd55593fff91998fb21ff21377f99370ba4f5d",
+    "engine/contracts/schema.json": "462207a6bea0ce8f3763d231966bbaf42959255e6d4ae89c7705d06025d74d59",
+    "contracts/generated/protocol.ts": "fe64243b7dfdef85480900371f34ac47a79aaa88617bfa1e6441ef628b96fe8d",
+    "contracts/generated/schema.json": "462207a6bea0ce8f3763d231966bbaf42959255e6d4ae89c7705d06025d74d59",
     "contracts/generated/native-schema.json": "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441",
-    "worker/src/generated/protocol.ts": "c6e1c5d40aea742d12d3618e04ab6b775267da389d8dfaf0a567ae3620f1372e",
-    "worker/src/generated/schema.json": "871811616c965eceace55800ff788a52e7a4ae376d34ecbe526997a5d19ee5af",
-    "studio/src/generated/protocol.ts": "c6e1c5d40aea742d12d3618e04ab6b775267da389d8dfaf0a567ae3620f1372e"
+    "worker/src/generated/protocol.ts": "fe64243b7dfdef85480900371f34ac47a79aaa88617bfa1e6441ef628b96fe8d",
+    "worker/src/generated/schema.json": "462207a6bea0ce8f3763d231966bbaf42959255e6d4ae89c7705d06025d74d59",
+    "studio/src/generated/protocol.ts": "fe64243b7dfdef85480900371f34ac47a79aaa88617bfa1e6441ef628b96fe8d"
   }
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/deviceendpoint"
 	"github.com/vilox-io/vilox/engine/internal/evidence"
+	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/model"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/protocolsource"
@@ -19,31 +20,32 @@ import (
 )
 
 type Orchestrator struct {
-	Store          *store.Store
-	Authority      *authority.Authority
-	Evidence       *evidence.Store
-	Net            *netplane.Netplane
-	Workers        *workersup.Supervisor
-	Model          *model.Gateway
-	Providers      map[string]providers.Provider
-	Endpoints      *deviceendpoint.Manager
-	Protocol       *protocolsource.Manager
-	WebViews       *webview.Manager
-	RuntimeVersion string
-	RuntimeBuildID string
-	StartBatchLogs func(ctx context.Context, deviceID string, writeError func(error)) BatchLogSession
-	runMu          sync.Mutex
-	closing        bool
-	handover       bool
-	runAdmissions  map[string]int
-	stepTraces     sync.Map
-	appCommits     sync.Map
-	fileRuns       sync.Map
-	queueMu        sync.Mutex
-	deviceQueues   map[string]*deviceQueue
-	queueStop      chan struct{}
-	queueOnce      sync.Once
-	queueWG        sync.WaitGroup
+	pluginProcesses extensions.ProcessPool
+	Store           *store.Store
+	Authority       *authority.Authority
+	Evidence        *evidence.Store
+	Net             *netplane.Netplane
+	Workers         *workersup.Supervisor
+	Model           *model.Gateway
+	Providers       map[string]providers.Provider
+	Endpoints       *deviceendpoint.Manager
+	Protocol        *protocolsource.Manager
+	WebViews        *webview.Manager
+	RuntimeVersion  string
+	RuntimeBuildID  string
+	StartBatchLogs  func(ctx context.Context, deviceID string, writeError func(error)) BatchLogSession
+	runMu           sync.Mutex
+	closing         bool
+	handover        bool
+	runAdmissions   map[string]int
+	stepTraces      sync.Map
+	appCommits      sync.Map
+	fileRuns        sync.Map
+	queueMu         sync.Mutex
+	deviceQueues    map[string]*deviceQueue
+	queueStop       chan struct{}
+	queueOnce       sync.Once
+	queueWG         sync.WaitGroup
 
 	observationMu sync.Mutex
 	observations  map[string]authority.RunObservation

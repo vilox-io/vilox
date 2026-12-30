@@ -318,6 +318,7 @@ func (o *Orchestrator) InvokePluginAction(ctx context.Context, manager extension
 	if err != nil {
 		return nil, err
 	}
+	manager.Processes = &o.pluginProcesses
 	_, output, err = manager.RunCommand(ctx, plugin.ID, plugin.Version, action.Command, payload)
 	if err != nil {
 		return output, err
