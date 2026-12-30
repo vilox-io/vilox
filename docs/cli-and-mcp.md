@@ -78,6 +78,7 @@ vilox run get --run-id RUN_ID
 - 原运行有复跑结论时，`run.get` 和 `run.list` 都返回 `rerunResolution`。`result.status` 保留原始结论。叠加复跑后的 `status` 独立为 `passed`、`failed` 或 `unverified`。`originalFailures` 与 `recoveredFailures` 统计原始失败及其恢复数。`originalUndispatched` 与 `recoveredUndispatched` 统计首轮未派发和其中补跑通过的格数。`originalUnverified`、`recoveredUnverified`、`unresolvedUnverified` 和 `remainingUnverified` 分别记录原始无法判定、复跑后已验证、复跑仍无法判定和最终仍无法判定的格数。`recoveredCells` 列出已恢复格对应的 `caseId`、`deviceId`、复跑 `runId` 和代表 `attempt`。
 - `matrix` 是每个 `caseId` 与 `deviceId` 组合的一行聚合。`attempts` 和 `passedAttempts` 给出尝试总数与通过数，其他字段来自矩阵选中的代表 attempt。同格既有通过又有失败时，聚合状态为 `unstable`；真实失败优先于 `unverified`，`unverified` 优先于通过。`deviceStats[]` 的 `unverified` 是独立计数，同时计入 `finished` 和 `total`。
 - `result.attachments` 按 `<caseId>/<deviceId>/attempts/<三位 attempt>` 分组。`stepsBytes`、`flowsBytes` 和 `evidenceIncomplete` 描述选中 attempt 或整格的实时证据状态。
+- `run.get` 传入 `includeComparisons: true`（CLI 加 `--include-comparisons true`）时，已结束的运行还会返回 `comparisons[]`：逐格给出 `caseId`、`deviceId`、`segment`、`providers` 和 `stable`，无法比较时在 `reason` 中说明原因；`deviceStats[]` 同时给出可比较批次的 `comparisonSegment` 或 `comparisonReason`。未结束的运行不返回比较分段。
 
 运行和格共用以下状态。`queued`、`running` 不是终态，其余为终态。
 
@@ -104,33 +105,49 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 
 编译失败或没有注册测试的入口在文件行返回 `diagnostic`，可从编辑器定位后重新检查。每个测试的 `visualChecks` 给出检查点、调用行以及各平台实际选用的图片路径 `images`。在 Studio 的用例属性中预览。窄窗口可点「视觉检查」查看同一份清单。`invalidOn` 表示已存在但无法读取的图片，需修正原文件。
 
-预检返回 `cells`（适用格按重复次数展开后的执行数）、`checks[]` 和逐格 `readiness`。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检按用例与设备报告 `ready`、`blocked`、`unknown` 或 `authoring`，并附原因。静态检查失败的文件单独列出。运行时计算的 Mock、输入和外部服务仍需核实。查看 `case list --collect true` 的 `visualChecks` 可核对参考图键、源码行、已有图片的平台和本地创作资格。
+预检返回 `cells`（适用格按重复次数展开后的执行数）、`checks[]`、逐格 `readiness` 和 `confirmation`。`ready` 与 `authoring` 各含 `cases`、`deviceIds`、`cells` 三组选择。`confirmation` 记录本次核对的工作区、项目、场景、应用构建、逐格目标与提供者快照。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检按用例与设备报告 `ready`、`blocked`、`unknown` 或 `authoring`，并附原因。静态检查失败的文件单独列出。运行时计算的 Mock、输入和外部服务仍需核实。查看 `case list --collect true` 的 `visualChecks` 可核对参考图键、源码行、已有图片的平台和本地创作资格。
 
 ### 仅运行就绪项
 
-普通运行从用例包读取参考图。Studio 的主按钮在预检后只提交当前选择，运行用例和精准回归都使用准确的格配对。CLI 或 MCP 将 `ready` 中的 `cases`、`deviceIds`、`cells` 一起覆盖到原请求，保留应用、项目、场景和重复数。空选择结束操作。
+普通运行从用例包读取参考图。Studio 的主按钮在预检后只提交当前选择，运行用例和精准回归都使用准确的格配对。CLI 或 MCP 将 `ready` 中的 `cases`、`deviceIds`、`cells` 一起覆盖到原请求，保留应用、项目、场景和重复数，并把预检返回的 `confirmation` 交回 `run.start`。复用 `confirmation` 要求同一工作区、同一输入（`project`、`app`、`scene`）和同一配对：`confirmation.cells` 按顺序对应所选格，目标包、重置策略和提供者须与预检一致，否则返回 `RUN_PREFLIGHT_CHANGED`，需要重新预检。只提交 `ready` 子集时，按选中的 `caseId` 与 `deviceId` 过滤 `confirmation.cells`；按原请求运行全部格时原样带回 `confirmation`。空选择结束操作。
 
 ```sh
 vilox --workspace "$WORKSPACE_ID" run preflight --json @request.json > preflight.json
 if jq -e '.ready.cells | length > 0' preflight.json >/dev/null; then
-  jq -s '.[0] + .[1].ready | del(.referenceDeviceId)' request.json preflight.json > ready.json
+  jq -s '
+    .[0] as $request | .[1] as $report |
+    ($report.ready.cells | map([.caseId, .deviceId])) as $chosen |
+    ($request + $report.ready + {
+      confirmation: ($report.confirmation | .cells |= map(
+        select([.caseId, .deviceId] as $pair | $chosen | any(. == $pair))
+      ))
+    }) | del(.referenceDeviceId)
+  ' request.json preflight.json > ready.json
   vilox --workspace "$WORKSPACE_ID" run start --json @ready.json
 fi
 ```
 
-设备信任状态无法查询时，`CA_READINESS_UNKNOWN` 保留为 `unknown`。如果这是唯一的不确定因素，预检会额外提供 `includingUnconfirmedCa`。它包含按原用例和设备顺序排列的完整选择。普通运行用其中的 `ready`，指定设备创作参考图用其中的 `authoring`。缺证书、设备忙、动态引用、模型未配置等其他问题仍需单独处理。重新预检后需再次选择。
+设备信任状态无法查询时，`CA_READINESS_UNKNOWN` 保留为 `unknown`。如果这是唯一的不确定因素，预检会额外提供 `includingUnconfirmedCa`。它包含按原用例和设备顺序排列的两组选择：`ready` 用于普通运行，`authoring` 用于指定设备创作参考图。使用其中任一组时同样按选中的 `caseId` 与 `deviceId` 过滤 `confirmation.cells`。缺证书、设备忙、动态引用、模型未配置等其他问题仍需单独处理。重新预检后需再次选择。
 
-用户明确选择包含这些格时，使用同一份报告中的完整选择。
+用户明确选择包含这些格时，使用同一份报告中的 `includingUnconfirmedCa.ready` 或 `includingUnconfirmedCa.authoring`，并把 `confirmation.cells` 过滤为相同配对。
 
 ```sh
-jq -s '.[0] + (.[1].includingUnconfirmedCa.ready // .[1].ready) |
-  del(.referenceDeviceId)' request.json preflight.json > selected.json
+jq -s '
+  .[0] as $request | .[1] as $report |
+  ($report.includingUnconfirmedCa.ready // $report.ready) as $selected |
+  ($selected.cells | map([.caseId, .deviceId])) as $chosen |
+  ($request + $selected + {
+    confirmation: ($report.confirmation | .cells |= map(
+      select([.caseId, .deviceId] as $pair | $chosen | any(. == $pair))
+    ))
+  }) | del(.referenceDeviceId)
+' request.json preflight.json > selected.json
 if jq -e '.cells | length > 0' selected.json >/dev/null; then
   vilox --workspace "$WORKSPACE_ID" run start --json @selected.json
 fi
 ```
 
-`BUILD_INPUT_UNCONFIRMED` 表示有资源需要跟随被测包构建，本次仅能由插件在启动时解析。核对实际应用后，在请求中填写 `app.build` 或完整 `app.commit`，重新预检并沿用到启动。Studio 会在受影响的报告中显示构建依据。`case.qualify` 使用文件路径和设备列表，可以带上同一 `appId`、`app`、`project`、`scene` 和 `requireDevicesIdle`。`case.check` 的 `scopes` 来自实际注册的测试，整文件双次验证要求每台设备都适用。
+`BUILD_INPUT_UNCONFIRMED` 表示有资源需要跟随被测包构建，本次仅能由插件在启动时解析。核对实际应用后，在请求中填写 `app.build` 或完整 `app.commit`，重新预检并沿用到启动。Studio 会在受影响的报告中显示构建依据。`case.qualify` 使用文件路径和设备列表，可以带上同一 `appId`、`app`、`project`、`scene`、`requireDevicesIdle` 和预检返回的 `confirmation`。`case.check` 的 `scopes` 来自实际注册的测试，整文件双次验证要求每台设备都适用。
 
 ### 暂停、继续与修复复验
 
@@ -146,7 +163,7 @@ MCP 使用 `vilox_run` 的 `rerun` 动作，参数为 `{"runId":"RUN_ID","remain
 
 ### 用例包的参考图交付
 
-用例作者随包提交脚本、图片与清单。迁移已有用例时，作者可在本地包上显式传 `referenceDeviceId` 预检，只把 `authoring` 的非空格集合和同一设备 ID 交给 `run.start`。业务条件独立成立后才写入缺图，后续另跑一次验证。`requireExisting` 的检查需要单独提供可信参考图。`case.reference` 使用归档步骤中的 `expectedVersion` 更新已有图片，空版本只可在本地作者包中显式新建。
+用例作者随包提交脚本、图片与清单。迁移已有用例时，作者可在本地包上显式传 `referenceDeviceId` 预检，只把 `authoring` 的非空格集合、同一设备 ID 和按该集合过滤后的 `confirmation` 交给 `run.start`。业务条件独立成立后才写入缺图，后续另跑一次验证。`requireExisting` 的检查需要单独提供可信参考图。`case.reference` 使用归档步骤中的 `expectedVersion` 更新已有图片，空版本只可在本地作者包中显式新建。
 
 ```sh
 vilox --workspace WORKSPACE_ID catalog reference-changes --source-id SOURCE_ID
@@ -171,7 +188,7 @@ vilox --workspace WORKSPACE_ID catalog publish-status --source-id SOURCE_ID --me
 
 参考图新增、修改或缺失时，`run impact` 根据检查点和平台选择受影响格。平台专属图优先，动态检查按文件保守处理。
 
-当 `cells` 非空时，将返回的 `cases`、`deviceIds`、`cells` 和非空的 `appId`、`app`、`scene`、`project` 交给 `run preflight`，核对后用相同参数 `run start`。省略 `cells` 会展开整个矩阵，显式空列表会报错。项目来自原始收集快照。原项目被删除或注册清单不可读时，修正输入或显式新建运行。实际执行使用当前工作区内容，输入有改动时应重新预览。
+当 `cells` 非空时，将返回的 `cases`、`deviceIds`、`cells` 和非空的 `appId`、`app`、`scene`、`project` 交给 `run preflight`，核对后用相同参数 `run start`，并把预检返回的 `confirmation` 随最终选择交给 `run start`；只运行就绪子集时按同样规则过滤 `confirmation.cells`。省略 `cells` 会展开整个矩阵，显式空列表会报错。项目来自原始收集快照。原项目被删除或注册清单不可读时，修正输入或显式新建运行。实际执行使用当前工作区内容，输入有改动时应重新预览。
 
 ### 运行诊断
 
@@ -275,6 +292,8 @@ vilox run import --file path/to/run.vilox.zip
 
 导入将归档恢复到当前工作区的 `runs/<全新本机ID>/`，返回新的 `runId`、归档来源 `sourceRunId`、`caseIds` 和 `mocks`。内联资源随包恢复。Git 引用和插件仅保留精确锁，目标环境须具备对应提交与已安装插件。导入不安装插件，也不启动复跑，不执行设备操作或代理写入。返回的 `runId` 可直接传给 `run.rerun`。MCP 使用同一个 `vilox_run` 工具，对应 action 为 `get`、`rerun`、`export` 和 `import`，字段与 CLI 相同。
 
+`run report` 读取已结束运行的版本化报告视图 `RunReport`（`version: 1`）；未结束的运行返回 `RUN_NOT_FINISHED`。省略 `cells` 时覆盖计划中的全部格，指定时按 `{caseId, deviceId}` 精确选择并包含所选格的全部尝试。每个格给出原状态、耗时、脱敏 `errorCode`、`evidenceIncomplete`、`cleanupErrors` 与全部尝试，尝试内只携带相对证据引用，不暴露工作区根路径、断言正文或文件句柄；读取报告不会写入归档或触发对外通知。仓库提供两个独立示例：JUnit 导出消费者 [sdk/plugin/examples/junit](../sdk/plugin/examples/junit/README.md) 只从标准输入读取这份报告 JSON 并输出 JUnit XML，不打开运行目录或访问网络；受控通知示例 [sdk/plugin/examples/notify-loopback](../sdk/plugin/examples/notify-loopback/README.md) 用 `plugin.invoke` 的 `guard: "confirm"` 动作，在操作员确认后逐收件人投递一次，不重试未知回执。MCP 的 `vilox_run` 对应 `report` 动作。
+
 ### 实时事件与录制
 
 `workspace.list` 返回的 `asOf` 是读取工作区前的事件游标。订阅 `/v1/events?after=序号`，重连时传入已消费的 `Last-Event-ID`。省略游标从保留窗口起点读取。显式游标过期时，`engine.events.gap` 提醒客户端重读当前状态。Engine 每写入 512 条事件裁剪一次，保留最近 16,384 个序号范围，重启时清空实时事件。运行历史保存在工作区的 `runs/` 中。
@@ -299,6 +318,8 @@ vilox --workspace WORKSPACE_ID workspace set-data-scope --json '{"application":{
 ```
 
 单项开启或关闭只影响该应用。整体替换授权列表时传入 `applications` 数组，每项包含已核对的 `appId` 和 `fingerprint`。范围变化会返回 `WORKSPACE_DATA_SCOPE_CHANGED`，请重新核对。用 `{"clear":true}` 清空授权。
+
+`workspace.update` 的 `agentDisabled: true` 关闭当前工作区首页 Agent 的交互式回合：该设置只接受本机操作员，已有的进行中交互会话会被停止，界面隐藏新的会话推进入口。归档历史仍可只读查看和取消，模型配置、手动调试、用例中的显式模型断言（如 `ctx.agent.check`）以及 `run.get`、`run.report`、`run.diagnose`、`run.triage` 等只读运行证据各自独立，不受该开关影响。
 
 `agent.get` 的 `draftAvailability` 表示当前轨迹能否生成用例。用 `agent.evidence` 读取同一工作区和会话下的截图、界面树或 DOM 快照，参数为 `sessionId` 和 `evidenceId`。保存新用例时，把原始 `agent.draft` 参数及返回的 `sessionRevision` 放入 `case.save` 的 `draftRequest`，并设置 `createOnly: true`。在 `case.read` 返回的 `draftOrigin` 中可查看该版源码对应的探索来源及是否经过编辑。
 
@@ -354,11 +375,11 @@ export async function apply(context: TestContext) {
 vilox mcp
 ```
 
-在宿主中看 `tools/list` 返回的工具与参数。`vilox_device` 负责设备准备和观察，`vilox_case` 管理用例，`vilox_run` 运行用例和读取证据，`vilox_capture` 和 `vilox_mock` 负责抓包与 Mock。`vilox_catalog` 用于浏览和安装目录条目，`vilox_plugin` 用于调用已安装插件的动作。完整映射见[操作目录](../contracts/generated/operations.md)。
+在宿主中看 `tools/list` 返回的工具与参数。`vilox_device` 负责设备准备和观察，`vilox_case` 管理用例，`vilox_run` 运行用例和读取证据，`vilox_capture` 和 `vilox_mock` 负责抓包与 Mock。`vilox_catalog` 用于浏览目录源和条目、生成并应用计划（发布与可执行插件的安装、升级仅限本机操作员）；`vilox_plugin` 用于查看和调用已安装插件的动作。完整映射见[操作目录](../contracts/generated/operations.md)。
 
-MCP 的工具发现和调用共用契约中的公开映射。实际业务请求使用受限套接字，以 MCP 身份连接 Engine。
+MCP 的工具发现和调用共用契约中的公开映射，只投影带 MCP 映射的方法和动作（例如 `plugin.install` 与 `context.publish` 不在 MCP 工具中）。实际业务请求使用受限套接字，以 MCP 身份连接 Engine，调用仍受方法与权限检查约束。
 
-`agent.approve` 和 `workspace.setDataScope` 由本机操作员在 Studio 或 CLI 完成。会话代填 `agent.localInput` 通过 Studio 提交。MCP 宿主遇到等待确认或代填的会话时，应交给用户处理。
+`agent.approve` 和 `workspace.setDataScope` 由本机操作员在 Studio 或 CLI 完成。会话代填 `agent.localInput` 通过 Studio 提交。`plugin.install`、`context.publish`、带 `confirm: true` 的 `plugin.invoke`、发布或安装/升级可执行插件的 `catalog.apply`，以及修改 `workspace.update` 的 `agentDisabled`，同样只接受本机操作员，MCP 调用返回 `HUMAN_REQUIRED`。MCP 宿主遇到等待确认或代填的会话时，应交给用户处理。
 
 用 `vilox_app` 查看模拟器上的已装应用时，工作区选择器与 `action`、`params` 同级。
 

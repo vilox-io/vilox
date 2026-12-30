@@ -8,7 +8,7 @@ Codex、Pi 等外部 agent 在各自的宿主中处理项目代码。需要验�
 
 ## 插件市场与凭据边界
 
-插件市场由 catalog RPC 提供，目录来自配置的 Git 目录源（见[目录源](catalog-sources.md)）。开源版默认没有配置任何源，市场为空不是故障；用 `catalog source add` 或在「扩展 → 来源」添加团队仓库。`catalog.list` 浏览源中的插件、用例和资源，`catalog.get` 按 `sourceId`、`kind`、`entryId` 读取当前最新条目，若提供 `revision` 则校验当前修订，不一致返回 `CATALOG_ENTRY_REVISION_MISMATCH`。`catalog.plan` / `catalog.apply` 安装或升级，`catalog.check` 根据工作区安装基线检查可用更新。移除目录源会停止同步并解除指向该源的工作区用例源绑定，已安装插件与工作区选择保留。`vilox --workspace WORKSPACE_ID plugin install --source` 用于安装本地插件目录或包，已安装插件的运行时能力继续由 `plugin.list`、`plugin.invoke`、`plugin.enable`、`plugin.remove` 和 `plugin.settings.*` 提供。
+插件市场由 catalog RPC 提供，目录来自配置的 Git 目录源（见[目录源](catalog-sources.md)）。开源版默认没有配置任何源，市场为空不是故障；用 `catalog source add` 或在「扩展 → 来源」添加团队仓库。`catalog.list` 浏览源中的插件、用例和资源，`catalog.get` 按 `sourceId`、`kind`、`entryId` 读取当前最新条目，若提供 `revision` 则校验当前修订，不一致返回 `CATALOG_ENTRY_REVISION_MISMATCH`。`catalog.plan` / `catalog.apply` 安装或升级，`catalog.check` 根据工作区安装基线检查可用更新；`catalog.apply` 发布，或安装、升级 `kind=plugin` 的可执行插件时，调用方须为本机操作员。移除目录源会停止同步并解除指向该源的工作区用例源绑定，已安装插件与工作区选择保留。`vilox --workspace WORKSPACE_ID plugin install --source` 用于安装本地插件目录或包（只接受本机操作员），已安装插件的运行时能力继续由 `plugin.list`、`plugin.invoke`、`plugin.enable`、`plugin.remove` 和 `plugin.settings.*` 提供。
 
 插件运行凭据来自 manifest 的 `requires.env` 声明。用户在设置页写入工作区环境变量后，Engine 只在调用插件子进程时注入声明的变量，读取接口不返回值。
 
@@ -34,6 +34,8 @@ vilox --workspace WORKSPACE_ID plugin remove --plugin-id PLUGIN_ID
 
 `plugin.list` 返回当前工作区安装的全部插件，包含已禁用插件。只有启用的插件可以执行。本地安装与目录源安装共用工作区版本锁。
 
+`plugin.install` 只接受本机操作员（Studio 或本机 CLI）；MCP 的工具和动作来自契约公开映射，不投影 `plugin.install` 和 `context.publish`。
+
 ### 插件设置
 
 在插件详情中配置当前工作区专用值，或显式关联本机账号。使用 `plugin.account.list`、`plugin.account.save`、`plugin.account.remove` 管理本机账号。这些命令都需要工作区，账号可读写的字段由该工作区选用的插件版本声明。通过 `plugin.account.bind` 为工作区绑定账号，传空账号 ID 解除并恢复该工作区的专用配置。共享账号的修改影响所有引用方，仍在使用的账号不能删除。
@@ -42,9 +44,11 @@ vilox --workspace WORKSPACE_ID plugin remove --plugin-id PLUGIN_ID
 
 ### 确认写入
 
-动作声明 `"guard": "confirm"` 后，调用方应先向用户展示工作区、插件版本、动作和输入。用户确认后，在 `plugin.invoke` 的顶层传 `"confirm": true`，并用 `expectedVersion` 指定核对过的插件版本。CLI 投影命令使用 `--expected-version VERSION --confirm`，放在 `--json` 之前。通过 `context.publish` 发布内容也需要明确确认。
+动作声明 `"guard": "confirm"` 后，调用方应先向用户展示工作区、插件版本、动作和输入。用户确认后，由本机操作员在 `plugin.invoke` 的顶层同时传 `"confirm": true` 和 `expectedVersion`（核对过的插件版本）；直接调用缺少 `expectedVersion` 返回 `PLUGIN_ACTION_VERSION_REQUIRED`。CLI 投影命令使用 `--expected-version VERSION --confirm`，放在 `--json` 之前；省略 `--expected-version` 时投影按列出的插件版本填值。`confirm: true` 只接受本机操作员，MCP 调用返回 `HUMAN_REQUIRED`。`context.publish` 同样只接受本机操作员并需要 `confirm: true`，提供 `expectedVersion` 时校验插件版本，MCP 不提供该动作。
 
 缺少确认时，Engine 在启动插件之前返回 `PLUGIN_ACTION_CONFIRMATION_REQUIRED`。若已切换版本，则返回 `PLUGIN_ACTION_VERSION_CHANGED`，需要重新核对。用例里的 `ctx.plugin.call` 无法批准此类动作。共享本机账号和写入确认各自独立。
+
+受控外部通知示例见 [sdk/plugin/examples/notify-loopback](../sdk/plugin/examples/notify-loopback/README.md)：它只面向显式的本地回环替身，`notify.preview` 生成核对目标与内容的计划，`notify.send` 声明 `guard: "confirm"`，在操作员确认并核对版本后先重查目标再逐收件人投递一次。`partial` 与 `unknown` 结果保留回执事实，插件不会自动重发。
 
 ### 资源输入与直接调用
 
