@@ -156,6 +156,21 @@ await ctx.ui.getByImageText("提交", { screenshot, minConfidence: 0.9 }).click(
 
 `exact: false` 匹配包含目标文字的整行。`matchRange: true` 只允许使用识别器给出的词边界定位子串。若缺少词框、目标重复或帧已失效，点击失败。
 
+需要在同一帧查询多段文字或获取滑动起点时，从 `@vilox/test` 导入 `matchImageText`。它使用已有的识别结果，返回所有命中项的文字、行置信度和全屏像素框。请按业务规则处理不可读区域和多个候选。同一行内的重复子串也会分别返回。
+
+```ts
+const frame = await ctx.vision.ocr({ matchRange: true });
+if (!frame.items.length) throw new Error("SCREEN_TEXT_UNREADABLE");
+const hits = matchImageText(frame, "立即预约", { matchRange: true });
+if (hits.length !== 1 || !frame.observationId) throw new Error("TARGET_NOT_UNIQUE");
+const [left, top, right, bottom] = hits[0].bounds;
+await ctx.ui.tapPoint({
+  x: (left + right) / 2,
+  y: (top + bottom) / 2,
+  observationId: frame.observationId,
+});
+```
+
 ## 断言 `expect`
 
 `expect` 按被断言对象分派：

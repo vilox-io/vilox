@@ -25,10 +25,14 @@ export interface OCRResult {
   evidenceId?: string;
 }
 
-export interface ImageTextOptions extends OCROptions {
+export interface ImageTextMatchOptions {
+  matchRange?: boolean;
   exact?: boolean;
   minConfidence?: number;
 }
+
+export type ImageTextOptions = OCROptions & ImageTextMatchOptions;
+export type ImageTextMatch = Pick<OCRItem, "text" | "bounds" | "confidence">;
 
 async function capture(ctx: TestContext, screenshot?: Uint8Array) {
   const source = screenshot ?? await ctx.ui.screenshot();
@@ -124,54 +128,81 @@ async function inferText(frame: Frame, matchRange: boolean, region?: TemplateReg
 function rangeBounds(item: OCRItem, text: string): Bounds[] {
   if (item.text === text) return [item.bounds];
   if (!item.words?.length) throw new Error("OCR_RANGE_UNAVAILABLE");
+  // Every occurrence must have two real word boundaries. Ignoring one
+  // unlocatable occurrence could turn a duplicate into a unique click.
+  const boundaries = new Map<number, number>([[0, 0]]);
+  let offset = 0;
+  for (const [index, word] of item.words.entries()) {
+    offset += word.text.length;
+    boundaries.set(offset, index + 1);
+  }
   const found: Bounds[] = [];
-  for (let start = 0; start < item.words.length; start++) {
-    let part = "";
+  for (let at = item.text.indexOf(text); at >= 0; at = item.text.indexOf(text, at + 1)) {
+    const start = boundaries.get(at);
+    const end = boundaries.get(at + text.length);
+    if (start === undefined || end === undefined) throw new Error("OCR_RANGE_UNAVAILABLE");
     const box: Bounds = [...item.words[start].bounds];
-    for (let end = start; end < item.words.length; end++) {
-      const word = item.words[end];
-      part += word.text;
-      if (!text.startsWith(part)) break;
-      const [l,t,r,b] = word.bounds;
-      box[0] = Math.min(box[0], l); box[1] = Math.min(box[1], t);
-      box[2] = Math.max(box[2], r); box[3] = Math.max(box[3], b);
-      if (part === text) { found.push(box); break; }
+    for (let i = start + 1; i < end; i++) {
+      const [left, top, right, bottom] = item.words[i].bounds;
+      box[0] = Math.min(box[0], left);
+      box[1] = Math.min(box[1], top);
+      box[2] = Math.max(box[2], right);
+      box[3] = Math.max(box[3], bottom);
+    }
+    found.push(box);
+  }
+  return found;
+}
+
+function confidenceThreshold(text: string, options: ImageTextMatchOptions) {
+  const threshold = options.minConfidence ?? 0.8;
+  if (!text.trim() || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new Error("OCR_QUERY_INVALID");
+  return threshold;
+}
+
+/** Query an existing OCR frame without capturing, dispatching or inferring again. */
+export function matchImageText(
+  result: Pick<OCRResult, "items">, text: string, options: ImageTextMatchOptions = {},
+): ImageTextMatch[] {
+  const threshold = confidenceThreshold(text, options);
+  const partial = options.matchRange || options.exact === false;
+  const hits: ImageTextMatch[] = [];
+  for (const item of result.items) {
+    if (item.confidence < threshold) continue;
+    if (partial ? !item.text.includes(text) : item.text !== text) continue;
+    const boxes = options.matchRange ? rangeBounds(item, text) : [item.bounds];
+    for (const bounds of boxes) {
+      hits.push({ text: options.matchRange ? text : item.text, confidence: item.confidence, bounds: [...bounds] });
     }
   }
-  if (!found.length) throw new Error("OCR_RANGE_UNAVAILABLE");
-  return found;
+  return hits;
 }
 
 export class ImageTextLocator {
   private readonly ctx: TestContext;
   private readonly text: string;
-  private readonly options: ImageTextOptions & { minConfidence: number };
+  private readonly options: ImageTextOptions;
   constructor(ctx: TestContext, text: string, options: ImageTextOptions = {}) {
-    const threshold = options.minConfidence ?? 0.8;
-    if (!text.trim() || !Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new Error("OCR_QUERY_INVALID");
+    confidenceThreshold(text, options);
     this.ctx = ctx;
     this.text = text;
-    this.options = { ...options, minConfidence: threshold };
+    this.options = { ...options };
   }
 
   private async resolve() {
-    const { items, observationId } = await this.ctx.vision.ocr(this.options);
-    const { exact, matchRange, minConfidence } = this.options;
-    const matches = items.filter(item => item.confidence >= minConfidence
-      && (matchRange || exact === false ? item.text.includes(this.text) : item.text === this.text));
-    const boxes = matches.flatMap(item => matchRange ? rangeBounds(item, this.text) : [item.bounds]);
-    return { boxes, observationId };
+    const frame = await this.ctx.vision.ocr(this.options);
+    return { hits: matchImageText(frame, this.text, this.options), observationId: frame.observationId };
   }
 
-  async isVisible() { return (await this.resolve()).boxes.length > 0; }
+  async isVisible() { return (await this.resolve()).hits.length > 0; }
 
   click() {
     return ownOperation(async () => {
-      const { boxes, observationId } = await this.resolve();
-      if (!boxes.length) throw new Error("OCR_TEXT_NOT_FOUND");
-      if (boxes.length !== 1) throw new Error("OCR_TEXT_AMBIGUOUS");
+      const { hits, observationId } = await this.resolve();
+      if (!hits.length) throw new Error("OCR_TEXT_NOT_FOUND");
+      if (hits.length !== 1) throw new Error("OCR_TEXT_AMBIGUOUS");
       if (!observationId) throw new Error("OBSERVED_POINT_REQUIRED");
-      const [left,top,right,bottom] = boxes[0];
+      const [left, top, right, bottom] = hits[0].bounds;
       return this.ctx.ui.tapPoint({ x: (left+right)/2, y: (top+bottom)/2, observationId });
     });
   }
