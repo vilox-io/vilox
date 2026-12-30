@@ -18668,9 +18668,10 @@
           "type": "string",
           "enum": [
             "RUN_DISK_FULL",
-            "RUN_DISK_QUOTA_EXCEEDED"
+            "RUN_DISK_QUOTA_EXCEEDED",
+            "RUN_RESULT_WRITE_FAILED"
           ],
-          "description": "Host storage failure that stopped dispatch. Existing verdicts are retained."
+          "description": "Host storage or result write failure that interrupted the plan. Existing verdicts are retained."
         }
       },
       "required": [
@@ -20198,9 +20199,10 @@
           "type": "string",
           "enum": [
             "RUN_DISK_FULL",
-            "RUN_DISK_QUOTA_EXCEEDED"
+            "RUN_DISK_QUOTA_EXCEEDED",
+            "RUN_RESULT_WRITE_FAILED"
           ],
-          "description": "Host storage failure that stopped dispatch. Existing verdicts are retained."
+          "description": "Host storage or result write failure that interrupted the plan. Existing verdicts are retained."
         }
       },
       "required": [

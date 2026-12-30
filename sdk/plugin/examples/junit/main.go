@@ -194,8 +194,8 @@ func validateCell(index int, cell types.ReportCell) error {
 	}
 	for attemptIndex, attempt := range cell.Attempts {
 		attemptWhere := fmt.Sprintf("%s.attempts[%d]", where, attemptIndex)
-		if attempt.Attempt < 1 {
-			return fail(codeInputInvalid, "%s.attempt must be at least 1", attemptWhere)
+		if attempt.Attempt < 0 {
+			return fail(codeInputInvalid, "%s.attempt must not be negative", attemptWhere)
 		}
 		if !terminalStatus(attempt.Status) {
 			return fail(codeInputInvalid, "%s.status %q is not a terminal Vilox status", attemptWhere, attempt.Status)

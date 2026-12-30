@@ -153,6 +153,12 @@ function relativeWhen(value?: string) {
   return formatWhen(value);
 }
 
+const archiveErrorMessage: Record<NonNullable<RunSummary["archiveError"]>, string> = {
+  RUN_DISK_FULL: "归档磁盘已满，已停止派发。请检查宿主机空间与证据完整性。",
+  RUN_DISK_QUOTA_EXCEEDED: "归档磁盘配额已用尽，已停止派发。请检查宿主机空间与证据完整性。",
+  RUN_RESULT_WRITE_FAILED: "运行结果写入失败，部分尝试可能未完成。请核对尝试记录和归档文件。",
+};
+
 function recoveredRerunLabel(run: RunSummary) {
   const resolution = run.rerunResolution;
   if (!resolution || resolution.recoveredFailures === 0
@@ -2736,9 +2742,7 @@ export default function RunsPage() {
                   <span>{counts.queued} 排队中</span>
                 </div>
                 {selectedRun.archiveError && (
-                  <Banner tone="warn">
-                    {selectedRun.archiveError === "RUN_DISK_FULL" ? "归档磁盘已满" : "归档磁盘配额已用尽"}，已停止派发。请检查宿主机空间与证据完整性。
-                  </Banner>
+                  <Banner tone="warn">{archiveErrorMessage[selectedRun.archiveError]}</Banner>
                 )}
                 <RunIssues
                   key={detailWorkspace + "\n" + selectedRunId}

@@ -66,7 +66,7 @@ Every `<testcase>` exposes:
   - cleanup: each cleanup error as `cleanupError.N` (1-based, input order)
   - attempts: for each attempt `N` (1-based position in `cell.attempts`), or
     none when the cell has zero attempts: `attempt.N.number` (the raw
-    positive `attempt` value), `attempt.N.status`
+    `attempt` value, including an explicit `0`), `attempt.N.status`
     (original attempt status), `attempt.N.durationMs`, optional
     `attempt.N.errorCode`, `attempt.N.evidenceIncomplete` (`true`/`false`),
     `attempt.N.evidenceCount`, and each evidence reference as
@@ -108,14 +108,15 @@ validated and the XML is assembled in memory before the single output write.
 
 | Code | Meaning |
 | --- | --- |
-| `REPORT_INPUT_INVALID` | Input is not one strict JSON object, exceeds the report size limit, contains unknown fields or `null` values, omits required fields/arrays or required numeric fields, has negative durations, an attempt number below `1`, or an unknown/non-terminal status |
+| `REPORT_INPUT_INVALID` | Input is not one strict JSON object, exceeds the report size limit, contains unknown fields or `null` values, omits required fields, has negative durations or attempt numbers, or uses an unknown/non-terminal status |
 | `REPORT_VERSION_UNSUPPORTED` | `version` is not `1` |
 | `REPORT_OUTPUT_FAILED` | XML encoding or writing to standard output failed |
 
 Required identifiers `runId`, `caseId`, and `deviceId` must be non-empty.
-Cell and attempt `durationMs` must be present, non-null numbers at least `0`,
-so an explicit zero duration is valid. Every attempt `attempt` number must be
-present and at least `1`.
+Version 1 requires `durationMs` on each cell and attempt, and `attempt` on
+each attempt. All three fields must be present, non-null integers of at
+least `0`. For example, if the first attempt has `"attempt": 0`, the XML
+property `attempt.1.number` has value `0`.
 Accepted cell and attempt statuses are `passed`, `failed`, `unstable`,
 `blocked`, `interrupted`, `unverified`, `skipped`, and `cancelled`.
 
