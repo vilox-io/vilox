@@ -298,17 +298,15 @@ func (n *Netplane) enableMacSystemProxy(ctx context.Context, device *captureDevi
 	if err := n.saveMacProxySnapshot(&snapshot); err != nil {
 		return err
 	}
-	own := macProxySetting{Enabled: true, Server: "127.0.0.1", Port: port}
-	for _, kind := range []string{"webproxy", "securewebproxy", "socksfirewallproxy"} {
-		if err = applyMacProxySetting(ctx, service, kind, own); err != nil {
-			break
-		}
-	}
+	// A cancelled networksetup can still have changed the first slot.
 	n.capture.mu.Lock()
 	n.capture.macProxyOwner = device
 	n.capture.mu.Unlock()
-	if err != nil {
-		return err
+	own := macProxySetting{Enabled: true, Server: "127.0.0.1", Port: port}
+	for _, kind := range []string{"webproxy", "securewebproxy", "socksfirewallproxy"} {
+		if err := applyMacProxySetting(ctx, service, kind, own); err != nil {
+			return err
+		}
 	}
 	return n.prepareMacBypassLocked(ctx, device, "", nil)
 }

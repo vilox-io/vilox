@@ -55,8 +55,6 @@ type Flow struct {
 	requestUnary         []byte
 	appCommit            string
 	attemptID            string
-	flowEpoch            int64
-	deviceEpoch          int64
 }
 
 // FlowCursor uses the same publication order as openFlow and finishFlow.
@@ -74,14 +72,39 @@ func (n *Netplane) AttemptFlows(deviceID string, after int64) (terminal, pending
 	attempt := n.capture.deviceAttempts[deviceID]
 	if attempt != nil {
 		terminal = attempt.terminal
-		for _, flow := range attempt.pending {
-			pending = append(pending, flow)
-		}
+		pending = attempt.pendingSummaries()
 	}
 	n.capture.mu.Unlock()
 	start := sort.Search(len(terminal), func(i int) bool { return terminal[i].Seq > after })
 	sort.Slice(pending, func(i, j int) bool { return pending[i].Seq < pending[j].Seq })
 	return terminal[start:len(terminal):len(terminal)], pending
+}
+
+func (attempt *captureAttempt) pendingSummaries() []FlowSummary {
+	pending := make([]FlowSummary, 0, len(attempt.pending))
+	for _, flow := range attempt.pending {
+		pending = append(pending, flow)
+	}
+	return pending
+}
+
+// Only the published metadata is immutable while a response is in flight.
+// Keep the original sequence and flow ID without borrowing its live buffers.
+func (attempt *captureAttempt) archivePending() bool {
+	if len(attempt.pending) == 0 {
+		return false
+	}
+	pending := attempt.pendingSummaries()
+	sort.Slice(pending, func(i, j int) bool { return pending[i].Seq < pending[j].Seq })
+	for _, open := range pending {
+		attempt.writeFlow(Flow{
+			FlowID: open.FlowID, FirstSeq: open.FirstSeq, Seq: open.Seq,
+			DeviceID: open.DeviceID, attemptID: attempt.id, SourceLevel: open.SourceLevel,
+			Method: open.Method, URL: open.URL, At: open.At, Protocol: open.Protocol, Grpc: open.Grpc,
+			Incomplete: true, Error: "attempt_ended_while_pending",
+		})
+	}
+	return true
 }
 
 func (n *Netplane) FlowsSince(deviceID string, after int64) []FlowSummary {
@@ -105,8 +128,8 @@ func (n *Netplane) WorkspaceFlowCount(workspace string) int64 {
 }
 
 // ClearCapture drops live flows for one device, or the whole workspace when
-// deviceID is empty. Flow ordering remains monotonic. Epochs discard requests
-// that were already in flight when the user cleared, so they cannot reappear
+// deviceID is empty. Flow ordering remains monotonic. Removing the open
+// entries also discards their eventual responses, so they cannot reappear
 // when they finish. Run archives are outside this buffer; traffic used by an
 // active run is not user-clearable.
 func (n *Netplane) ClearCapture(workspace, deviceID string) error {
@@ -126,17 +149,12 @@ func (n *Netplane) ClearCapture(workspace, deviceID string) error {
 		return nil
 	}
 	if deviceID == "" {
-		state.flowEpoch++
 		state.flows = map[string][]*Flow{}
 		state.flowsByID = map[string]*Flow{}
 		state.flowBytes = 0
 		state.openFlows = map[string]FlowSummary{}
 		return nil
 	}
-	if state.deviceEpoch == nil {
-		state.deviceEpoch = map[string]int64{}
-	}
-	state.deviceEpoch[deviceID]++
 	delete(state.flows, deviceID)
 	for flowID, flow := range state.flowsByID {
 		if flow.DeviceID == deviceID {
@@ -389,8 +407,10 @@ func encodeMessages(messages []json.RawMessage) string {
 func (n *Netplane) openFlow(ep *captureEndpoint, flow *Flow) {
 	n.capture.mu.Lock()
 	state := n.capture.workspaces[ep.workspace]
-	flow.flowEpoch = state.flowEpoch
-	flow.deviceEpoch = state.deviceEpoch[flow.DeviceID]
+	if state == nil || !ep.devices[flow.DeviceID] {
+		n.capture.mu.Unlock()
+		return
+	}
 	state.flowSeq++
 	flow.FirstSeq, flow.Seq = state.flowSeq, state.flowSeq
 	summary := captureFlowEventSummary(flow, "open")
@@ -412,11 +432,17 @@ func (n *Netplane) finishFlow(ep *captureEndpoint, flow *Flow, started time.Time
 	}
 	n.capture.mu.Lock()
 	state := n.capture.workspaces[ep.workspace]
-	delete(state.openFlows, flow.FlowID)
-	if flow.flowEpoch != state.flowEpoch || flow.deviceEpoch != state.deviceEpoch[flow.DeviceID] {
+	// A connection can finish after clear, endpoint teardown or removal and
+	// re-creation of a workspace. Only its original open entry can admit it.
+	if state == nil {
 		n.capture.mu.Unlock()
 		return
 	}
+	if _, open := state.openFlows[flow.FlowID]; !open {
+		n.capture.mu.Unlock()
+		return
+	}
+	delete(state.openFlows, flow.FlowID)
 	state.flowSeq++
 	flow.Seq = state.flowSeq
 	n.memory.retainFlow(ep.workspace, flow)

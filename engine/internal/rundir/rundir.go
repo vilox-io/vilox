@@ -971,7 +971,7 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 	c.run.mu.Lock()
 	defer c.run.mu.Unlock()
 	c.finishLocked(status, reason, failedStep)
-	return c.run.writeResult()
+	return c.run.persistFinishedLocked(1)
 }
 
 // QueueDecision settles a slot that never entered the attempt loop.
@@ -1003,7 +1003,20 @@ func (r *Run) FinishQueued(decisions []QueueDecision) error {
 	for i, d := range decisions {
 		cells[i].finishLocked(d.Status, d.Reason, 0)
 	}
-	return r.writeResult()
+	return r.persistFinishedLocked(len(cells))
+}
+
+// A failed write leaves the verdict in memory for final run publication.
+// Attribute the evidence gap to the affected attempts before releasing mu.
+func (r *Run) persistFinishedLocked(count int) error {
+	err := r.writeResult()
+	if err != nil {
+		r.record.EvidenceIncomplete = true
+		for i := len(r.cells) - count; i < len(r.cells); i++ {
+			r.cells[i].EvidenceIncomplete = true
+		}
+	}
+	return err
 }
 
 func (c *Cell) finishLocked(status, reason string, failedStep int) {

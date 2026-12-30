@@ -35,7 +35,9 @@ type CellJob struct {
 	EnsureCapture func(context.Context) (string, error)
 	BatchLogs     BatchLogSession
 	BatchReplay   BatchReplaySession
-	cleanupApps   map[string]providers.Provider
+
+	replayUnavailable bool
+	cleanupApps       map[string]providers.Provider
 }
 
 // cellRun is the in-memory attempt behind one attemptId. It is the only state
@@ -89,12 +91,15 @@ type mockRegistration struct {
 
 // ExecuteCell runs one test on one device. It writes one steps.jsonl line per
 // authored operation and one result row even when preparation fails.
-func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
+func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) (resultErr error) {
 	if job.Run == nil || job.Cell == nil {
 		return errors.New("RUN_CELL_REQUIRED")
 	}
 	if job.Provider == nil {
 		return errors.New("DEVICE_PROVIDER_REQUIRED")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	workspace, err := o.Workspace(ctx, job.WorkspaceID)
 	if err != nil {
@@ -138,16 +143,21 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	logPath := filepath.Join(job.Cell.Dir(), "device.log")
 	if job.BatchLogs != nil {
 		if err := job.BatchLogs.BeginAttempt(logPath); err != nil {
+			job.BatchLogs = nil
 			job.Cell.MarkEvidenceIncomplete()
 			slog.Warn("start run device log attempt", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		}
 	}
 
 	status, reason := rundir.StatusBlocked, ""
+	var executeErr error
 	defer func() {
 		c.closeFlows()
 		if o.WebViews != nil {
-			if err := o.WebViews.CloseAttempt(context.WithoutCancel(ctx), c.workspaceID, c.attemptID); err != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			err := o.WebViews.CloseAttempt(cleanup, c.workspaceID, c.attemptID)
+			cancel()
+			if err != nil {
 				recordCleanupFailure(job.Run, c.device.DeviceID, "webview", err)
 			}
 		}
@@ -168,15 +178,19 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 			}
 		}
 		finalStatus, finalReason, failedStep := c.stepVerdict(status, reason)
-		if finalStatus == rundir.StatusFailed && job.BatchReplay != nil {
-			mp4Path := filepath.Join(job.Cell.Dir(), "replay.mp4")
-			metaPath := filepath.Join(job.Cell.Dir(), "replay.json")
-			if _, replayErr := job.BatchReplay.SaveFailure(attemptStartedAt, mp4Path, metaPath); replayErr != nil {
-				job.Cell.MarkEvidenceIncomplete()
-				slog.Warn("write failure replay video", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", replayErr)
+		if finalStatus == rundir.StatusFailed {
+			job.saveFailureReplay(attemptStartedAt)
+		}
+		// Recovery may replace the session. End this attempt's capture, logs
+		// and replay window first, while the batch still holds the device.
+		if errors.Is(executeErr, workersup.ErrWorkerTimedOut) || c.abandonedNative.Load() {
+			if err := o.recoverNativeExecution(c); err != nil {
+				o.Authority.InvalidateSession(c.device)
+				recordCleanupFailure(job.Run, c.device.DeviceID, "session", err)
 			}
 		}
 		if err := job.Cell.Finish(finalStatus, finalReason, failedStep); err != nil {
+			resultErr = err
 			slog.Error("finish run cell", "runId", c.runID, "caseId", job.Cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
 		} else {
 			o.publishRunUpdated(c.workspaceID, c.runID, job.Run.Record().Status, cellRef)
@@ -187,13 +201,18 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		return nil
 	}
 	if o.Net != nil {
-		if err := c.configureCapture(ctx, job); err != nil {
+		captureCtx, stopCapture := context.WithCancel(ctx)
+		defer stopCapture()
+		if err := c.configureCapture(captureCtx, job); err != nil {
 			reason = operationFailure(err)
 			return nil
 		}
 	}
 	if err := c.prepare(ctx, job.Target, job.cleanupApps); err != nil {
 		reason = operationFailure(err)
+		return nil
+	}
+	if ctx.Err() != nil {
 		return nil
 	}
 	timeout := cellTimeout(c.test)
@@ -208,16 +227,6 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 	cancel()
 	c.operations.Lock()
 	c.operations.Unlock()
-	if errors.Is(executeErr, workersup.ErrWorkerTimedOut) || c.abandonedNative.Load() {
-		// The worker abandoned its transport wait, but the runner's SDK work
-		// still owns the single execution slot. Recover the device at the same
-		// boundary that abandoned it: stop that session, open its replacement,
-		// and relink the new execution identity before the next cell arrives.
-		if err := o.recoverNativeExecution(c); err != nil {
-			o.Authority.InvalidateSession(c.device)
-			recordCleanupFailure(job.Run, c.device.DeviceID, "session", err)
-		}
-	}
 	failures, failureErr := authorFailures(result)
 	var authorErr *workersup.AuthorError
 	if len(failures) == 0 && errors.As(executeErr, &authorErr) {
@@ -249,6 +258,26 @@ func (o *Orchestrator) ExecuteCell(ctx context.Context, job CellJob) error {
 		reason = "STEP_FAILED"
 	}
 	return nil
+}
+
+func (job CellJob) saveFailureReplay(started time.Time) {
+	if job.replayUnavailable {
+		job.Cell.MarkEvidenceIncomplete()
+		return
+	}
+	if job.BatchReplay == nil {
+		return // Replay disabled or unsupported on this device.
+	}
+	mp4 := filepath.Join(job.Cell.Dir(), "replay.mp4")
+	meta := filepath.Join(job.Cell.Dir(), "replay.json")
+	saved, err := job.BatchReplay.SaveFailure(started, mp4, meta)
+	if !saved || err != nil {
+		job.Cell.MarkEvidenceIncomplete()
+	}
+	if err != nil {
+		job.Run.ReportWriteError(err)
+		slog.Warn("write failure replay video", "runId", job.Run.ID(), "caseId", job.Cell.CaseID(), "deviceId", job.Device.DeviceID, "error", err)
+	}
 }
 
 // attemptFor returns the in-memory cell for one worker operation.
@@ -329,8 +358,8 @@ func (c *cellRun) archiveFlow(flow netplane.Flow) {
 }
 
 func (c *cellRun) closeFlows() {
-	if c.o.Net != nil {
-		c.o.Net.EndCaptureAttempt(c.device.DeviceID, c.attemptID)
+	if c.o.Net != nil && c.o.Net.EndCaptureAttempt(c.device.DeviceID, c.attemptID) {
+		c.cell.MarkEvidenceIncomplete()
 	}
 }
 
@@ -447,12 +476,18 @@ func (c *cellRun) configureCapture(ctx context.Context, job CellJob) error {
 	c.rules = job.Capture.rules
 	net := c.o.Net
 	open := sync.OnceValue(func() error {
+		// Eager capture precedes the worker deadline. A lazy route must
+		// observe that deadline directly, even before an AfterFunc runs.
+		captureCtx := ctx
+		if c.execution != nil {
+			captureCtx = c.execution
+		}
 		if job.Capture.requiresDeviceCA {
-			if reason := c.checkCaptureCA(ctx); reason != "" {
+			if reason := c.checkCaptureCA(captureCtx); reason != "" {
 				return errors.New(reason)
 			}
 		}
-		seq, err := net.BeginCaptureAttempt(ctx, c.workspaceID, c.device, c.attemptID, job.Capture.route, c.archiveFlow)
+		seq, err := net.BeginCaptureAttempt(captureCtx, c.workspaceID, c.device, c.attemptID, job.Capture.route, c.archiveFlow)
 		if err != nil {
 			return err
 		}
@@ -462,8 +497,23 @@ func (c *cellRun) configureCapture(ctx context.Context, job CellJob) error {
 		return nil
 	})
 	c.ensureCapture = func(stepCtx context.Context) (string, error) {
+		// Lazy network operations arrive on independent worker RPC contexts.
+		// Stop an outstanding gate wait or setup when the attempt ends.
+		if c.execution != nil {
+			if err := c.execution.Err(); err != nil {
+				return "", err
+			}
+			setup, cancel := context.WithCancel(stepCtx)
+			defer cancel()
+			stop := context.AfterFunc(c.execution, cancel)
+			defer stop()
+			stepCtx = setup
+		}
 		proxy, err := job.EnsureCapture(stepCtx)
 		if err != nil {
+			return "", err
+		}
+		if err := stepCtx.Err(); err != nil {
 			return "", err
 		}
 		return proxy, open()

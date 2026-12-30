@@ -106,12 +106,8 @@ func (n *Netplane) prepareMacBypass(ctx context.Context, deviceID, workspace str
 }
 
 func (n *Netplane) syncMacBypassLocked(ctx context.Context, owner *captureDevice, deviceID string, replacement *CaptureRules) error {
-	owned, err := macProxyPointsAtVilox(ctx, owner.Port)
-	if err != nil {
+	if err := checkMacProxyOwnership(ctx, owner.Port); err != nil {
 		return err
-	}
-	if !owned {
-		return errors.New("MAC_PROXY_TAKEN_OVER")
 	}
 	return n.prepareMacBypassLocked(ctx, owner, deviceID, replacement)
 }

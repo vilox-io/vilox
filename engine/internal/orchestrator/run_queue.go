@@ -111,6 +111,7 @@ type queuedCell struct {
 	ensureCapture     func(context.Context) (string, error)
 	batchLogs         BatchLogSession
 	batchReplay       BatchReplaySession
+	replayUnavailable bool
 }
 
 // batchCapture owns the capture lifecycle of one device batch. Its zero value
@@ -158,6 +159,9 @@ func (c *batchCapture) ensure(ctx context.Context) (string, error) {
 	if c.closed {
 		return "", errors.New("RUN_BATCH_CAPTURE_CLOSED")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if c.proxy != "" {
 		return c.proxy, nil
 	}
@@ -176,12 +180,12 @@ func (c *batchCapture) ensure(ctx context.Context) (string, error) {
 		}
 		c.macGate = release
 	}
-	// From here on the device may carry proxy state written by this run even
-	// if setup fails, so close still hands that pending cleanup to this run's
-	// teardown. StopRunDevice ignores records owned by anyone else.
+	// Setup can change a proxy even when it fails. Close through the same
+	// owner immediately, before another lazy operation can try setup again.
 	c.attempted = true
 	proxy, err := c.ensureRunDeviceTimed(ctx, device)
 	if err != nil {
+		c.closeLocked(ctx)
 		return "", err
 	}
 	c.proxy = proxy
@@ -196,25 +200,27 @@ func (c *batchCapture) ensure(ctx context.Context) (string, error) {
 func (c *batchCapture) close(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.closeLocked(ctx)
+	return c.closeErr
+}
+
+func (c *batchCapture) closeLocked(ctx context.Context) {
 	if c.closed {
-		return c.closeErr
+		return
 	}
 	c.closed = true
 	release := c.macGate
 	c.macGate = nil
-	var result error
-	if c.orchestrator != nil && c.orchestrator.Net != nil && (c.proxy != "" || c.attempted) {
+	if c.attempted {
 		started := time.Now()
-		result = c.orchestrator.Net.StopRunDevice(ctx, c.deviceID, c.workspace, c.runID)
+		c.closeErr = c.orchestrator.Net.StopRunDevice(ctx, c.deviceID, c.workspace, c.runID)
 		if state := c.orchestrator.fileRunState(c.runID); state != nil {
 			state.run.RecordTiming(c.deviceID, rundir.TimingCleanup, time.Since(started).Milliseconds())
 		}
 	}
-	c.closeErr = result
 	if release != nil {
 		release()
 	}
-	return result
 }
 
 type deviceQueue struct {
@@ -338,17 +344,21 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 	}()
 	ctx := state.ctx
-	if state.pause.Load() {
-		pending = batch
-		return
-	}
 	if err := ctx.Err(); err != nil {
 		o.finishStoppedBatch(batch)
+		return
+	}
+	if state.pause.Load() {
+		pending = batch
 		return
 	}
 	liveDevice, err := o.Authority.LiveDevice(ctx, deviceID)
 	if err != nil {
 		o.failBatchBlocked(ctx, batch, blockedReason(err, "DEVICE_UNAVAILABLE"))
+		return
+	}
+	if ctx.Err() != nil {
+		o.finishStoppedBatch(batch)
 		return
 	}
 	var decisions []rundir.QueueDecision
@@ -397,8 +407,8 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		pending = batch
 		return
 	}
-	o.Authority.DescribeDeviceRun(deviceID, batch[0].state.run.ID(), "", "")
 	defer release()
+	o.Authority.DescribeDeviceRun(deviceID, state.run.ID(), "", "")
 	prepareStarted := time.Now()
 	prepErr := o.ensureRunDevicePrepared(ctx, deviceID)
 	state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(prepareStarted).Milliseconds())
@@ -408,17 +418,11 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		o.failBatchBlocked(ctx, batch, code)
 		return
 	}
-	var capture *batchCapture
-	// Capture owns device proxy state, so it must close while the batch still
-	// owns the device lease. Registering this defer after defer release() makes
-	// LIFO cleanup run StopRunDevice first and release the device only after
-	// the endpoint is closed.
+	// Close streams, terminate touched apps and restore capture before giving
+	// up the device lease. A paused batch parks its cells after all four.
+	capture := newBatchCapture(o, deviceID, state.workspace, state.run.ID())
 	defer func() {
-		if capture == nil {
-			return
-		}
-		cleanupCtx := context.WithoutCancel(ctx)
-		if closeErr := capture.close(cleanupCtx); closeErr != nil {
+		if closeErr := capture.close(ctx); closeErr != nil {
 			recordCleanupFailure(state.run, deviceID, "capture", closeErr)
 		}
 	}()
@@ -429,22 +433,11 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		if started {
 			defer o.clearRunObservation(deviceID)
 			defer o.appCommits.Delete(deviceID)
-			if len(cleanupApps) == 0 {
-				return
-			}
-			cleanupCtx := context.WithoutCancel(ctx)
-			device, err := o.Authority.LiveDevice(cleanupCtx, deviceID)
-			if err == nil {
-				cleanupStarted := time.Now()
-				err = terminateBatchApps(cleanupCtx, cleanupApps, device)
-				state.run.RecordTiming(deviceID, rundir.TimingCleanup, time.Since(cleanupStarted).Milliseconds())
-			}
-			if err != nil {
-				recordCleanupFailure(state.run, deviceID, "app", err)
+			if len(cleanupApps) != 0 {
+				state.terminateBatchApps(deviceID, cleanupApps)
 			}
 		}
 	}()
-	capture = newBatchCapture(o, deviceID, state.workspace, state.run.ID())
 	for _, item := range batch {
 		item.ensureCapture = capture.ensure
 	}
@@ -463,6 +456,9 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	checkedApps := map[string]bool{}
 	freshErrors := map[string]error{}
 	for _, item := range batch {
+		if ctx.Err() != nil {
+			break
+		}
 		if checkedApps[item.target.app.PackageID] {
 			continue
 		}
@@ -475,6 +471,10 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	}
 	if freshChecked {
 		state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(freshStarted).Milliseconds())
+	}
+	if ctx.Err() != nil {
+		o.finishStoppedBatch(batch)
+		return
 	}
 	if len(freshErrors) != 0 {
 		decisions = decisions[:0]
@@ -532,19 +532,26 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	// Saving a WLAN proxy can replace the wireless HDC connection. Bind the
 	// stream to the resulting connection and release it before proxy restore.
 	var logs BatchLogSession
-	if o.StartBatchLogs != nil {
-		logs = o.StartBatchLogs(ctx, deviceID, state.run.ReportWriteError)
+	if o.StartBatchLogs != nil && ctx.Err() == nil {
+		// Discovery can be cancelled during startup. Once attached the stream
+		// belongs to the batch, including the last in-flight input's receipt.
+		stream, stopLogs := context.WithCancel(context.WithoutCancel(ctx))
+		stopStartup := context.AfterFunc(ctx, stopLogs)
+		logs = o.StartBatchLogs(stream, deviceID, state.run.ReportWriteError)
+		stopStartup()
 		defer func() {
+			stopLogs()
 			state.run.MarkDeviceLogFailures(logs.Close())
 		}()
 	}
 	var replay BatchReplaySession
-	if cfg := state.run.Plan().FailureReplay; cfg != nil && cfg.Enabled && o.StartBatchReplay != nil {
-		session, replayErr := o.StartBatchReplay(ctx, deviceID, int(cfg.WindowSeconds))
+	var replayErr error
+	if cfg := state.run.Plan().FailureReplay; cfg != nil && cfg.Enabled && o.StartBatchReplay != nil && ctx.Err() == nil {
+		replay, replayErr = o.StartBatchReplay(ctx, deviceID, int(cfg.WindowSeconds))
 		if replayErr != nil {
 			slog.Warn("start failure replay buffer", "runId", state.run.ID(), "deviceId", deviceID, "error", replayErr)
-		} else if session != nil {
-			replay = session
+		}
+		if replay != nil {
 			defer replay.Close()
 		}
 	}
@@ -562,6 +569,7 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		}
 		item.batchLogs = logs
 		item.batchReplay = replay
+		item.replayUnavailable = replayErr != nil
 		o.executeQueuedCell(ctx, item, cleanupApps)
 	}
 }
@@ -578,21 +586,22 @@ func recordCleanupFailure(run *rundir.Run, deviceID, resource string, err error)
 	}
 }
 
-// A repeat starts with a new app process. Termination preserves user data
-// and stays inside the same device lease as the final batch cleanup.
-func terminateBatchApp(ctx context.Context, item *queuedCell, device contracts.Device) error {
-	appID := item.target.app.PackageID
-	return terminateManagedApp(ctx, item.provider, device, appID)
-}
-
-func terminateBatchApps(ctx context.Context, apps map[string]providers.Provider, device contracts.Device) error {
-	var result error
+func (r *fileRun) terminateBatchApps(deviceID string, apps map[string]providers.Provider) {
+	ctx := context.WithoutCancel(r.ctx)
+	discovery, cancel := context.WithTimeout(ctx, time.Minute)
+	device, err := r.o.Authority.LiveDevice(discovery, deviceID)
+	cancel()
+	if err != nil {
+		recordCleanupFailure(r.run, deviceID, "app", err)
+		return
+	}
+	started := time.Now()
 	for _, appID := range slices.Sorted(maps.Keys(apps)) {
-		if err := terminateManagedApp(ctx, apps[appID], device, appID); err != nil && result == nil {
-			result = err
+		if err := terminateManagedApp(ctx, apps[appID], device, appID); err != nil {
+			recordCleanupFailure(r.run, deviceID, "app", fmt.Errorf("%w (app %s)", err, appID))
 		}
 	}
-	return result
+	r.run.RecordTiming(deviceID, rundir.TimingCleanup, time.Since(started).Milliseconds())
 }
 
 func terminateManagedApp(ctx context.Context, provider providers.Provider, device contracts.Device, appID string) error {
@@ -600,6 +609,10 @@ func terminateManagedApp(ctx context.Context, provider providers.Provider, devic
 	if !ok {
 		return errors.New("APP_MANAGEMENT_UNSUPPORTED")
 	}
+	// Each platform terminate command has at most a minute. Give each app
+	// its own budget so one timeout cannot cancel the remaining cleanup.
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
 	return manager.ExecuteApp(ctx, device, providers.AppRequest{Action: "terminate", AppID: appID}, batchCommands{})
 }
 
@@ -709,6 +722,9 @@ func (o *Orchestrator) ensureRunDeviceAppFresh(ctx context.Context, deviceID str
 	if err != nil {
 		return false, err
 	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	appID := item.target.app.PackageID
 	artifact := item.target.installPath(item.state.run.Root())
 	if artifact == "" {
@@ -740,6 +756,9 @@ func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID string,
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if state.pause.Load() {
 			return nil, nil
 		}
@@ -754,7 +773,7 @@ func (o *Orchestrator) acquireQueuedDevice(ctx context.Context, deviceID string,
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-o.queueStop:
-			return nil, errors.New("ENGINE_STOPPING")
+			return nil, ErrStopping
 		case <-ticker.C:
 		}
 	}
@@ -779,10 +798,18 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell, 
 		// write lease, so ReprepareHeld — not a fresh acquisition — is the
 		// only correct preparation entry.
 		current, err := o.recoverRunDevice(ctx, item.deviceID)
-		if err == nil && attempt > 0 && item.test.Options.Reset[current.Platform] == "" {
-			err = terminateBatchApp(ctx, item, current)
+		if ctx.Err() != nil {
+			o.finishStoppedCell(item, attempt == 0)
+			return
+		}
+		if err == nil && attempt > 0 && item.target.reset == "" {
+			// This termination settles the previous process even if its reply
+			// is lost. prepare takes responsibility again on the next attempt.
+			appID := item.target.app.PackageID
+			delete(cleanupApps, appID)
+			err = terminateManagedApp(context.WithoutCancel(ctx), item.provider, current, appID)
 			if err != nil {
-				recordCleanupFailure(run, item.deviceID, "app", err)
+				recordCleanupFailure(run, item.deviceID, "app", fmt.Errorf("%w (app %s)", err, appID))
 			}
 		}
 		if err == nil {
@@ -790,7 +817,7 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell, 
 				Run: run, Cell: cell, Definition: item.state.definition, Test: item.test,
 				Target: item.target, CasePath: item.caseItem.Path, WorkspaceID: item.state.workspace, Device: current, Provider: item.provider,
 				EnsureCapture: item.ensureCapture, Capture: item.capture, BatchLogs: item.batchLogs, BatchReplay: item.batchReplay,
-				cleanupApps: cleanupApps,
+				cleanupApps: cleanupApps, replayUnavailable: item.replayUnavailable,
 			})
 		}
 		// The cell has ended and this batch still holds the device write
@@ -804,15 +831,23 @@ func (o *Orchestrator) executeQueuedCell(ctx context.Context, item *queuedCell, 
 			o.reprepareHeldRunner(ctx, item.deviceID)
 		}
 		if err != nil {
+			// Finish adds the row before persisting result.json. A write failure
+			// there must not append a synthetic second attempt or run a repeat.
+			if _, lookupErr := run.Attempt(cell.CaseID(), item.deviceID, attempt+1); lookupErr == nil {
+				return
+			}
 			if ctx.Err() != nil {
-				o.finishStoppedCell(item, false)
+				o.finishStoppedCell(item, attempt == 0)
 			} else {
 				o.finishQueuedCell(item, rundir.StatusBlocked, operationFailure(err))
 			}
 			return
 		}
-		if attempt+1 < run.Plan().Repeat && lastCellResult(run, cell.CaseID(), item.deviceID).Status == rundir.StatusBlocked {
-			return
+		if attempt+1 < run.Plan().Repeat {
+			switch lastCellResult(run, cell.CaseID(), item.deviceID).Status {
+			case rundir.StatusBlocked, rundir.StatusCancelled:
+				return
+			}
 		}
 	}
 }
@@ -936,6 +971,7 @@ func (state *fileRun) finishDecisions(decisions []rundir.QueueDecision) {
 	}
 	if err := state.run.FinishQueued(decisions); err != nil {
 		slog.Error("finish queued batch", "runId", state.run.ID(), "error", err)
+		return
 	}
 	state.o.publishRunRecord(state.workspace, state.run.Record())
 }
@@ -984,6 +1020,7 @@ func (o *Orchestrator) finishQueuedCell(item *queuedCell, status, reason string)
 	cell := item.state.run.Cell(item.caseItem.CaseID, item.deviceID)
 	if err := cell.Finish(status, reason, 0); err != nil {
 		slog.Error("finish queued cell", "runId", item.state.run.ID(), "error", err)
+		return
 	}
 	o.publishQueuedCellUpdated(item)
 }

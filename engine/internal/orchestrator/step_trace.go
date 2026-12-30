@@ -56,6 +56,7 @@ type stepOutcome struct {
 }
 
 type attemptFailure struct {
+	archived   bool
 	blocked    bool
 	code       string
 	explained  bool
@@ -134,14 +135,13 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		step.InputSent = &outcome.InputSent
 	}
 	finished := time.Now()
+	var evidenceErr error
 	if !outcome.SkipEvidence && status != rundir.StatusCancelled && (status == rundir.StatusFailed || status == rundir.StatusUnverified || outcome.Assertion != nil) {
 		operationMs := finished.Sub(started).Milliseconds()
-		c.saveStepEvidence(ctx, &step, outcome)
+		evidenceErr = c.saveStepEvidence(ctx, &step, outcome)
 		if len(outcome.ReferencePixels) > 0 {
 			path, err := c.cell.File(fmt.Sprintf("reference-%03d.png", index), outcome.ReferencePixels)
-			if err != nil {
-				return err
-			}
+			evidenceErr = errors.Join(evidenceErr, err)
 			step.Review.ReferenceImage = path
 		}
 		finished = time.Now()
@@ -149,12 +149,13 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 	}
 	if len(outcome.CapabilityPixels) > 0 && status != rundir.StatusCancelled {
 		path, err := c.cell.File(fmt.Sprintf("step-%03d.png", index), outcome.CapabilityPixels)
-		if err != nil {
-			return err
-		}
+		evidenceErr = errors.Join(evidenceErr, err)
 		step.Screenshot = path
 		step.EvidenceTiming = &rundir.StepEvidenceTiming{Source: "operation", DurationMs: time.Since(finished).Milliseconds()}
 		finished = time.Now()
+	}
+	if evidenceErr != nil {
+		step.EvidenceError = evidenceErr.Error()
 	}
 	if outcome.CapabilityFacts != nil {
 		if step.Facts == nil {
@@ -164,33 +165,41 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 	}
 	step.DurationMs = finished.Sub(started).Milliseconds()
 	step.FinishedAt = finished.UTC().Format(time.RFC3339Nano)
-	if err := c.cell.Step(step); err != nil {
+	// A missing append cannot change a dispatched input's receipt or erase an
+	// assertion failure. Only a persisted step may be referenced by index.
+	writeErr := c.cell.Step(step)
+	if writeErr != nil {
 		c.cell.MarkEvidenceIncomplete()
-		if outcome.Err != nil {
-			err = errors.Join(outcome.Err, err)
-		}
-		slog.Error("write run step", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "error", err)
-		return err
+		slog.Error("write run step", "runId", c.runID, "caseId", c.cell.CaseID(), "deviceId", c.device.DeviceID, "index", index, "error", writeErr)
+	} else {
+		defer c.publishTrace("steps")
 	}
-	defer c.publishTrace("steps")
 	if status == rundir.StatusFailed {
-		c.recordFailure(index, outcome)
+		c.recordFailure(index, outcome, writeErr == nil)
+		if writeErr != nil {
+			return outcome.Err
+		}
 		return stepIndexedError{err: outcome.Err, stepIndex: index}
 	}
 	if status == rundir.StatusUnverified {
 		c.recordUnverified(index, outcome)
 		return nil
 	}
+	// A net.observe result must name a step for subsequent check.value calls.
+	if operation == "net.observe" && outcome.Err == nil && writeErr != nil {
+		return writeErr
+	}
 	c.explainRejectedFailure(outcome.Assertion)
 	return nil
 }
 
-func (c *cellRun) recordFailure(index int, outcome stepOutcome) {
+func (c *cellRun) recordFailure(index int, outcome stepOutcome, archived bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.failures[index] = attemptFailure{
-		blocked: outcome.CapabilityBlocked,
-		code:    operationFailure(outcome.Err),
+		archived: archived,
+		blocked:  outcome.CapabilityBlocked,
+		code:     operationFailure(outcome.Err),
 	}
 }
 
@@ -211,7 +220,7 @@ func (c *cellRun) failure(index int) (attemptFailure, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	failure, ok := c.failures[index]
-	if !ok || failure.unverified {
+	if !ok || !failure.archived || failure.unverified {
 		return attemptFailure{}, false
 	}
 	return failure, ok
@@ -232,7 +241,11 @@ func (c *cellRun) explainRejectedFailure(assertion *rundir.Assertion) {
 }
 
 func (c *cellRun) stepVerdict(status, reason string) (string, string, int) {
-	if status != rundir.StatusPassed && status != rundir.StatusFailed && status != rundir.StatusUnverified {
+	// Storage exhaustion blocks further work, but a failure already observed
+	// before that interruption still determines the business verdict.
+	switch status {
+	case rundir.StatusPassed, rundir.StatusFailed, rundir.StatusUnverified, rundir.StatusBlocked:
+	default:
 		return status, reason, 0
 	}
 	c.mu.Lock()
@@ -258,6 +271,9 @@ func (c *cellRun) stepVerdict(status, reason string) (string, string, int) {
 	}
 	if failedStep != 0 {
 		failure := c.failures[failedStep]
+		if !failure.archived {
+			failedStep = 0
+		}
 		if failure.blocked {
 			return rundir.StatusBlocked, failure.code, failedStep
 		}
@@ -278,7 +294,7 @@ func stepTreeObservation(frame *contracts.Observation) providers.RawObservation 
 
 // Save both artifacts independently. If a new capture failed, the validated
 // assertion tree remains useful and the missing screenshot stays explicit.
-func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outcome stepOutcome) {
+func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outcome stepOutcome) error {
 	step.EvidenceTiming = &rundir.StepEvidenceTiming{Source: "postOperation"}
 	var observation providers.RawObservation
 	var captureErr, shotErr, treeErr error
@@ -309,9 +325,7 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 	}
 	step.Tree, treeErr = c.writeStepTree(step.Index, observation)
 	step.Facts = stepProfileFacts(string(c.device.Platform), observation.Viewport, observation.Screenshot)
-	if err := errors.Join(captureErr, shotErr, treeErr); err != nil {
-		step.EvidenceError = err.Error()
-	}
+	return errors.Join(captureErr, shotErr, treeErr)
 }
 
 func stepProfileFacts(platform string, viewport map[string]any, screenshot []byte) map[string]any {
