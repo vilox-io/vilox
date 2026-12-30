@@ -51,10 +51,36 @@ The plugin applies these rules on every invocation:
 - Before delivery, `notify.send` reads `GET /target` again and compares the
   target ID, revision, and recipient list with the reviewed plan. Any change
   returns `NOTIFY_TARGET_CHANGED` with zero delivery requests.
-- The plugin posts to each reviewed recipient once. It never retries a failed
-  or unknown delivery. The HTTP transport uses a fresh connection per request,
-  disables proxies, ignores redirects, and does not provide a replayable request
-  body.
+- `notify.send` has one 115-second work budget derived from the existing
+  2-minute `plugin.invoke` RPC client budget, leaving a 5-second return window
+  before that client cancellation. If the command is called with a context that
+  already has an earlier deadline, the send deadline is that deadline minus 5
+  seconds. The budget starts before `GET /target` and covers the target recheck
+  and every sequential delivery attempt. After the last attempt or budget
+  cutoff, the plugin uses the reserved window to classify outcomes, serialize
+  all obtained receipts, and exit.
+- Every HTTP request keeps the existing 15-second client timeout, 5-second dial
+  timeout, and 10-second response-header timeout. Each per-request context
+  inherits the remaining send deadline, so it can only be shorter than 15
+  seconds and never extends the caller or platform deadline. If the command
+  context has fewer than 5 seconds before its deadline at the start of
+  `notify.send`, the command returns `NOTIFY_SEND_BUDGET_INSUFFICIENT` before
+  any HTTP request.
+- The plugin posts to each reviewed recipient at most once. It never retries a
+  rejected, unknown, or unsent delivery. When the total budget or caller
+  context ends, an in-flight request is recorded as `unknown`, and every
+  recipient not yet dispatched is recorded with `NOTIFY_NOT_SENT`. The reserved
+  return window lets the command return all receipts already obtained instead
+  of being killed at the RPC deadline. All 32 recipients share the same budget,
+  so slow requests can leave later recipients unsent.
+- The manifest's commands are one-shot rather than `stdio: true`, so they do
+  not hit the 90-second resident command limit. The Engine cancels a child with
+  SIGTERM and allows a 250 ms wait delay after cancellation. The RPC client
+  deadline is not propagated as a context deadline to the plugin process, so
+  the plugin's 115-second self-budget is what returns results 5 seconds before
+  that cancellation.
+- The HTTP transport uses a fresh connection per request, disables proxies,
+  ignores redirects, and does not provide a replayable request body.
 - The configured token appears only in the outbound `Authorization` header to
   the loopback test double. Responses replace any occurrence of the token with
   `[REDACTED]`. Content or plan fields containing the token return
@@ -211,13 +237,22 @@ The possible outcomes are:
 | Status | Meaning |
 | --- | --- |
 | `sent` | Every planned recipient returned a receipt |
-| `partial` | At least one recipient was confirmed and at least one was rejected |
-| `failed` | Every attempted recipient was explicitly rejected |
+| `partial` | At least one recipient was confirmed and at least one failed or was not sent |
+| `failed` | No recipient was confirmed or unknown, and at least one was rejected or not sent |
 | `unknown` | At least one recipient had a missing, lost, or uncertain receipt |
 
-An unknown result is terminal for that invocation. The plugin does not resend
-it. Inspect the local test double and any target state before deciding whether
-a new operator-reviewed plan is appropriate.
+The manifest output schema has no separate unsent list. `failed` therefore
+contains two distinguishable cases: an explicit rejection carries its sanitized
+server error code, while a recipient never attempted because the send budget or
+caller context ended carries the reserved code `NOTIFY_NOT_SENT`. A
+server-supplied `NOTIFY_NOT_SENT` is mapped to `NOTIFY_REJECTED`, so a rejection
+cannot be mistaken for an unsent recipient. Every planned recipient appears
+exactly once across `confirmed`, `unknown`, and `failed`, and `summary` labels
+the reserved code as `not-sent`.
+
+An unknown or unsent result is terminal for that invocation. The plugin does
+not resend it. Inspect the local test double and any target state before
+deciding whether a new operator-reviewed plan is appropriate.
 
 Pre-effect failures return stable plugin error codes through `VILOX_PLUGIN_ERROR`.
 The host surfaces errors such as `PLUGIN_ACTION_CONFIRMATION_REQUIRED`,
@@ -239,5 +274,11 @@ and the real plugin build and installation path. It checks these observations:
 - Approved delivery posts once per recipient.
 - A partial rejection returns `partial`, while missing and lost receipts return
   `unknown` with exactly one attempt per recipient.
+- A 32-recipient budget probe verifies the 115-second send budget, 5-second
+  return reserve, 15-second per-request cap, and shorter caller deadlines are
+  never extended.
+- At the budget and cancellation boundaries, confirmed receipts are returned,
+  the in-flight recipient is recorded as `unknown`, later recipients are
+  recorded as `NOTIFY_NOT_SENT`, and no recipient is attempted more than once.
 - Credential headers reach only the loopback double, and token values never
   appear in preview, delivery, status, or error output.

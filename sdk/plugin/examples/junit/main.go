@@ -101,10 +101,44 @@ func readReport(input io.Reader) (types.RunReport, error) {
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return types.RunReport{}, fail(codeInputInvalid, "input must contain exactly one JSON object")
 	}
+	if err := validateRequiredNumbers(trimmed); err != nil {
+		return types.RunReport{}, err
+	}
 	if err := validateReport(report); err != nil {
 		return types.RunReport{}, err
 	}
 	return report, nil
+}
+
+func validateRequiredNumbers(data []byte) error {
+	var presence struct {
+		Cells []struct {
+			DurationMs *int64 `json:"durationMs"`
+			Attempts   []struct {
+				Attempt    *int64 `json:"attempt"`
+				DurationMs *int64 `json:"durationMs"`
+			} `json:"attempts"`
+		} `json:"cells"`
+	}
+	if err := json.Unmarshal(data, &presence); err != nil {
+		return fail(codeInputInvalid, "decode report: %v", err)
+	}
+	for cellIndex, cell := range presence.Cells {
+		where := fmt.Sprintf("cells[%d]", cellIndex)
+		if cell.DurationMs == nil {
+			return fail(codeInputInvalid, "%s.durationMs is required", where)
+		}
+		for attemptIndex, attempt := range cell.Attempts {
+			attemptWhere := fmt.Sprintf("%s.attempts[%d]", where, attemptIndex)
+			if attempt.Attempt == nil {
+				return fail(codeInputInvalid, "%s.attempt is required", attemptWhere)
+			}
+			if attempt.DurationMs == nil {
+				return fail(codeInputInvalid, "%s.durationMs is required", attemptWhere)
+			}
+		}
+	}
+	return nil
 }
 
 func rejectNulls(data []byte) error {
@@ -160,8 +194,8 @@ func validateCell(index int, cell types.ReportCell) error {
 	}
 	for attemptIndex, attempt := range cell.Attempts {
 		attemptWhere := fmt.Sprintf("%s.attempts[%d]", where, attemptIndex)
-		if attempt.Attempt < 0 {
-			return fail(codeInputInvalid, "%s.attempt must not be negative", attemptWhere)
+		if attempt.Attempt < 1 {
+			return fail(codeInputInvalid, "%s.attempt must be at least 1", attemptWhere)
 		}
 		if !terminalStatus(attempt.Status) {
 			return fail(codeInputInvalid, "%s.status %q is not a terminal Vilox status", attemptWhere, attempt.Status)
@@ -271,7 +305,7 @@ func convert(report types.RunReport) xmlTestSuites {
 }
 
 func buildTestCase(report types.RunReport, cell types.ReportCell) (xmlTestCase, string) {
-	primary, errorType := classify(cell)
+	primary, outcomeType := classify(cell)
 	testCase := xmlTestCase{
 		Name:       displayName(cell),
 		ClassName:  className(cell),
@@ -284,29 +318,28 @@ func buildTestCase(report types.RunReport, cell types.ReportCell) (xmlTestCase, 
 	switch primary {
 	case "error":
 		testCase.Error = &xmlOutcome{
-			Type:    errorType,
+			Type:    outcomeType,
 			Message: message,
 			Text:    detailText(report, cell),
 		}
 	case "failure":
 		testCase.Failure = &xmlOutcome{
-			Type:    cell.Status,
+			Type:    outcomeType,
 			Message: message,
 			Text:    detailText(report, cell),
 		}
 	case "skipped":
-		testCase.Skipped = &xmlOutcome{Type: cell.Status, Message: message}
+		testCase.Skipped = &xmlOutcome{Type: outcomeType, Message: message}
 	}
 	return testCase, primary
 }
 
-// classify selects one primary JUnit outcome per cell without changing the
+// classify scans the aggregate status and every attempt without changing the
 // original Vilox status. Error facts take priority over failure, and failure
 // over skipped. All facts remain available in the testcase properties.
-func classify(cell types.ReportCell) (primary, errorType string) {
-	switch cell.Status {
-	case "blocked", "interrupted", "unverified":
-		return "error", cell.Status
+func classify(cell types.ReportCell) (primary, outcomeType string) {
+	if status := firstStatus(cell, "error"); status != "" {
+		return "error", status
 	}
 	if cell.EvidenceIncomplete || anyAttemptEvidenceIncomplete(cell) {
 		return "error", "evidence_incomplete"
@@ -314,14 +347,37 @@ func classify(cell types.ReportCell) (primary, errorType string) {
 	if len(cell.CleanupErrors) != 0 {
 		return "error", "cleanup_error"
 	}
-	switch cell.Status {
-	case "failed", "unstable":
-		return "failure", ""
-	case "skipped", "cancelled":
-		return "skipped", ""
-	default:
-		return "passed", ""
+	if status := firstStatus(cell, "failure"); status != "" {
+		return "failure", status
 	}
+	if status := firstStatus(cell, "skipped"); status != "" {
+		return "skipped", status
+	}
+	return "passed", ""
+}
+
+func firstStatus(cell types.ReportCell, class string) string {
+	if statusClass(cell.Status) == class {
+		return cell.Status
+	}
+	for _, attempt := range cell.Attempts {
+		if statusClass(attempt.Status) == class {
+			return attempt.Status
+		}
+	}
+	return ""
+}
+
+func statusClass(status string) string {
+	switch status {
+	case "blocked", "interrupted", "unverified":
+		return "error"
+	case "failed", "unstable":
+		return "failure"
+	case "skipped", "cancelled":
+		return "skipped"
+	}
+	return "passed"
 }
 
 func anyAttemptEvidenceIncomplete(cell types.ReportCell) bool {

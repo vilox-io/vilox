@@ -66,7 +66,7 @@ Every `<testcase>` exposes:
   - cleanup: each cleanup error as `cleanupError.N` (1-based, input order)
   - attempts: for each attempt `N` (1-based position in `cell.attempts`), or
     none when the cell has zero attempts: `attempt.N.number` (the raw
-    `attempt` value, including `0` when reported), `attempt.N.status`
+    positive `attempt` value), `attempt.N.status`
     (original attempt status), `attempt.N.durationMs`, optional
     `attempt.N.errorCode`, `attempt.N.evidenceIncomplete` (`true`/`false`),
     `attempt.N.evidenceCount`, and each evidence reference as
@@ -75,17 +75,18 @@ Every `<testcase>` exposes:
 
 ### Outcome classification
 
-Each testcase has zero or one outcome child element. A cell with multiple
-facts uses one primary outcome with priority `error` > `failure` > `skipped`
-for suite/root counts and never rewrites the original `status` attribute:
+Each testcase has zero or one outcome child element. Classification scans the
+aggregate cell and every attempt. A cell with multiple facts uses one primary
+outcome with priority `error` > `failure` > `skipped` for suite/root counts and
+never rewrites the original aggregate `status` attribute:
 
-| Priority | First matching cell facts | JUnit child | Primary count |
+| Priority | First matching facts on the cell or any attempt | JUnit child | Primary count |
 | --- | --- | --- | --- |
-| 1 | `blocked`, `interrupted`, or `unverified` | `<error type="<status>">` | error |
-| 2 | `evidenceIncomplete` on the cell or any attempt | `<error type="evidence_incomplete">` | error |
+| 1 | `blocked`, `interrupted`, or `unverified` (cell first, then attempts in order) | `<error type="<status>">` | error |
+| 2 | `evidenceIncomplete` | `<error type="evidence_incomplete">` | error |
 | 3 | `cleanupErrors` present | `<error type="cleanup_error">` | error |
-| 4 | `failed` or `unstable` | `<failure type="<status>">` | failure |
-| 5 | `skipped` or `cancelled` | `<skipped message="status=<status>">` | skipped |
+| 4 | `failed` or `unstable` (cell first, then attempts in order) | `<failure type="<status>">` | failure |
+| 5 | `skipped` or `cancelled` (cell first, then attempts in order) | `<skipped type="<status>" message="status=<cell status>">` | skipped |
 | 6 | `passed` with complete evidence and no cleanup errors | none | passed |
 
 When a cell has several facts, all facts remain in its `<properties>` and in
@@ -93,9 +94,9 @@ the `<failure>`/`<error>` detail text. For example, a `failed` cell with
 `evidenceIncomplete: true` and a cleanup error keeps `status="failed"`, emits
 one `<error>` (counted once under `errors`), and retains the failure status,
 missing evidence, cleanup errors, every attempt, and every evidence reference.
-`skipped` and `cancelled` are distinguishable by `status` and the skipped
-message. `<failure>` and `<error>` body text lists all attempts, evidence
-references, flags, and cleanup errors for human readers.
+`skipped` and `cancelled` remain distinguishable through the original status
+properties and the outcome type. `<failure>` and `<error>` body text lists all
+attempts, evidence references, flags, and cleanup errors for human readers.
 
 ## Failure feedback
 
@@ -107,11 +108,14 @@ validated and the XML is assembled in memory before the single output write.
 
 | Code | Meaning |
 | --- | --- |
-| `REPORT_INPUT_INVALID` | Input is not one strict JSON object, exceeds the report size limit, contains unknown fields or `null` values, omits required fields/arrays, has negative durations/attempts, or uses an unknown/non-terminal status |
+| `REPORT_INPUT_INVALID` | Input is not one strict JSON object, exceeds the report size limit, contains unknown fields or `null` values, omits required fields/arrays or required numeric fields, has negative durations, an attempt number below `1`, or an unknown/non-terminal status |
 | `REPORT_VERSION_UNSUPPORTED` | `version` is not `1` |
 | `REPORT_OUTPUT_FAILED` | XML encoding or writing to standard output failed |
 
 Required identifiers `runId`, `caseId`, and `deviceId` must be non-empty.
+Cell and attempt `durationMs` must be present, non-null numbers at least `0`,
+so an explicit zero duration is valid. Every attempt `attempt` number must be
+present and at least `1`.
 Accepted cell and attempt statuses are `passed`, `failed`, `unstable`,
 `blocked`, `interrupted`, `unverified`, `skipped`, and `cancelled`.
 

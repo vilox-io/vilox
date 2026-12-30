@@ -100,6 +100,9 @@ func reportAttempt(run *Run, cell CellResult) contracts.ReportAttempt {
 	if err != nil || len(steps) == 0 && requiresTrace {
 		out.EvidenceIncomplete = true
 	}
+	if cell.FailedStep > len(steps) {
+		out.EvidenceIncomplete = true
+	}
 	// Consumers receive relative names only. They must still request evidence
 	// through the authorized host, even when a local file happens to exist.
 	ref := func(name string) bool {
@@ -114,7 +117,8 @@ func reportAttempt(run *Run, cell CellResult) contracts.ReportAttempt {
 		ref("steps.jsonl")
 	}
 	ref("flows.jsonl")
-	base := filepath.ToSlash(AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)) + "/"
+	attemptDir := AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
+	base := filepath.ToSlash(attemptDir) + "/"
 	for i, step := range steps {
 		if step.EvidenceError != "" || i+1 != step.Index {
 			out.EvidenceIncomplete = true
@@ -128,6 +132,13 @@ func reportAttempt(run *Run, cell CellResult) contracts.ReportAttempt {
 		if step.Tree != "" {
 			name := strings.TrimPrefix(step.Tree, base)
 			if name != fmt.Sprintf("tree-%03d.json", step.Index) || !ref(name) {
+				out.EvidenceIncomplete = true
+			}
+		}
+		if step.Review != nil && step.Review.ReferenceImage != "" {
+			name := fmt.Sprintf("reference-%03d.png", step.Index)
+			expected := filepath.Join(attemptDir, name)
+			if step.Review.ReferenceImage != expected || !ref(name) {
 				out.EvidenceIncomplete = true
 			}
 		}

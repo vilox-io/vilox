@@ -29,6 +29,13 @@ const (
 	contentLimit          = 64 << 10
 	recipientLimit        = 32
 	receiptLimit          = 512
+	invokeRPCBudget       = 2 * time.Minute
+	returnReserve         = 5 * time.Second
+	sendBudget            = invokeRPCBudget - returnReserve
+	requestTimeout        = 15 * time.Second
+	dialTimeout           = 5 * time.Second
+	responseHeaderTimeout = 10 * time.Second
+	notSentCode           = "NOTIFY_NOT_SENT"
 )
 
 type codedError string
@@ -194,9 +201,14 @@ func send(ctx context.Context, input io.Reader, origin, token string) (sendOutpu
 	if target != origin {
 		return sendOutput{}, fail("NOTIFY_CREDENTIAL_ORIGIN_MISMATCH")
 	}
+	sendCtx, cancelSend, err := boundedSendContext(ctx)
+	if err != nil {
+		return sendOutput{}, err
+	}
+	defer cancelSend()
 	client, transport := loopbackClient()
 	defer transport.CloseIdleConnections()
-	snapshot, err := fetchTarget(ctx, client, target, token)
+	snapshot, err := fetchTarget(sendCtx, client, target, token)
 	if err != nil {
 		return sendOutput{}, err
 	}
@@ -208,8 +220,12 @@ func send(ctx context.Context, input io.Reader, origin, token string) (sendOutpu
 		Failed:    []deliveryFailure{},
 		Unknown:   []deliveryFailure{},
 	}
-	for _, recipient := range request.Plan.Recipients {
-		outcome := deliverOnce(ctx, client, request.Plan, recipient, token)
+	for index, recipient := range request.Plan.Recipients {
+		outcome := deliverOnce(sendCtx, client, request.Plan, recipient, token)
+		if outcome.kind == "unsent" {
+			appendUnsent(&result, request.Plan.Recipients[index:])
+			break
+		}
 		switch outcome.kind {
 		case "confirmed":
 			result.Confirmed = append(result.Confirmed, confirmation{
@@ -231,6 +247,38 @@ func send(ctx context.Context, input io.Reader, origin, token string) (sendOutpu
 	result.Status = outcomeStatus(result)
 	result.Summary = formatSummary(result)
 	return result, nil
+}
+
+func boundedSendContext(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	now := time.Now()
+	if ctx.Err() != nil {
+		return nil, func() {}, fail("NOTIFY_SEND_BUDGET_INSUFFICIENT")
+	}
+	deadline := now.Add(sendBudget)
+	if parentDeadline, ok := ctx.Deadline(); ok {
+		bounded := parentDeadline.Add(-returnReserve)
+		if bounded.Before(deadline) {
+			deadline = bounded
+		}
+	}
+	if !deadline.After(now) {
+		return nil, func() {}, fail("NOTIFY_SEND_BUDGET_INSUFFICIENT")
+	}
+	sendCtx, cancel := context.WithDeadline(ctx, deadline)
+	return sendCtx, cancel, nil
+}
+
+func requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, requestTimeout)
+}
+
+func appendUnsent(result *sendOutput, recipients []string) {
+	for _, recipient := range recipients {
+		result.Failed = append(result.Failed, deliveryFailure{
+			Recipient: recipient,
+			Code:      notSentCode,
+		})
+	}
 }
 
 func loopbackTarget(raw string) (string, error) {
@@ -262,14 +310,14 @@ func loopbackTarget(raw string) (string, error) {
 func loopbackClient() (*http.Client, *http.Transport) {
 	transport := &http.Transport{
 		Proxy:                 nil,
-		DialContext:           (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: -1}).DialContext,
+		DialContext:           (&net.Dialer{Timeout: dialTimeout, KeepAlive: -1}).DialContext,
 		DisableKeepAlives:     true,
 		ForceAttemptHTTP2:     false,
-		ResponseHeaderTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: responseHeaderTimeout,
 	}
 	client := &http.Client{
 		Transport: transport,
-		Timeout:   15 * time.Second,
+		Timeout:   requestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -278,7 +326,9 @@ func loopbackClient() (*http.Client, *http.Transport) {
 }
 
 func fetchTarget(ctx context.Context, client *http.Client, target, token string) (targetSnapshot, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target+"/target", nil)
+	requestCtx, cancel := requestContext(ctx)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, target+"/target", nil)
 	if err != nil {
 		return targetSnapshot{}, fail("NOTIFY_TARGET_INVALID")
 	}
@@ -424,9 +474,14 @@ func deliverOnce(ctx context.Context, client *http.Client, plan deliveryPlan, re
 	if err != nil {
 		return recipientOutcome{kind: "failed", recipient: recipient, detail: "NOTIFY_REQUEST_INVALID"}
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, plan.Target+"/deliver", nil)
+	requestCtx, cancel := requestContext(ctx)
+	defer cancel()
+	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, plan.Target+"/deliver", nil)
 	if err != nil {
 		return recipientOutcome{kind: "failed", recipient: recipient, detail: "NOTIFY_REQUEST_INVALID"}
+	}
+	if requestCtx.Err() != nil {
+		return recipientOutcome{kind: "unsent", recipient: recipient, detail: notSentCode}
 	}
 	authorize(request, token)
 	request.Header.Set("Content-Type", "application/json")
@@ -477,7 +532,7 @@ func deliverOnce(ctx context.Context, client *http.Client, plan deliveryPlan, re
 
 func safeErrorCode(code, token string) string {
 	code = strings.TrimSpace(code)
-	if !errorCodePattern.MatchString(code) || strings.Contains(code, token) {
+	if !errorCodePattern.MatchString(code) || code == notSentCode || strings.Contains(code, token) {
 		return "NOTIFY_REJECTED"
 	}
 	return code
@@ -509,7 +564,11 @@ func formatSummary(result sendOutput) string {
 		parts = append(parts, "confirmed "+item.Recipient+"="+item.Receipt)
 	}
 	for _, item := range result.Failed {
-		parts = append(parts, "failed "+item.Recipient+"="+item.Code)
+		outcome := "failed"
+		if item.Code == notSentCode {
+			outcome = "not-sent"
+		}
+		parts = append(parts, outcome+" "+item.Recipient+"="+item.Code)
 	}
 	for _, item := range result.Unknown {
 		parts = append(parts, "unknown "+item.Recipient+"="+item.Code)
