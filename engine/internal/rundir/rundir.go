@@ -1111,16 +1111,31 @@ func Matrix(record Record, rows []CellResult) []CellResult {
 	for _, cell := range AggregateCells(rows) {
 		indexed[CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}] = cell
 	}
-	selected := make(map[CellRef]bool, len(record.Cells))
-	for _, ref := range record.Cells {
-		selected[ref] = true
+	// Preserve the original case and device ordering even when callers
+	// supply sparse pairs in a different order.
+	byCase := make(map[string][]string)
+	if len(record.Cells) != 0 {
+		order := make(map[string]int, len(record.Devices))
+		for i, id := range record.Devices {
+			order[id] = i
+		}
+		for _, ref := range record.Cells {
+			if _, ok := order[ref.DeviceID]; ok {
+				byCase[ref.CaseID] = append(byCase[ref.CaseID], ref.DeviceID)
+			}
+		}
+		for id, devices := range byCase {
+			sort.Slice(devices, func(i, j int) bool { return order[devices[i]] < order[devices[j]] })
+			byCase[id] = slices.Compact(devices)
+		}
 	}
 	cells := make([]CellResult, 0, len(indexed))
 	for _, item := range record.Cases {
-		for _, device := range record.Devices {
-			if len(selected) > 0 && !selected[CellRef{CaseID: item.CaseID, DeviceID: device}] {
-				continue
-			}
+		devices := record.Devices
+		if len(record.Cells) != 0 {
+			devices = byCase[item.CaseID]
+		}
+		for _, device := range devices {
 			cell, found := indexed[CellRef{CaseID: item.CaseID, DeviceID: device}]
 			if !found {
 				status := StatusQueued

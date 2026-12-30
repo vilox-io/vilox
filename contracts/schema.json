@@ -12619,6 +12619,12 @@
       "$ref": "#/$defs/RunCellRef"
      },
      "description": "Terminal slots proven never dispatched and still available after related reruns. Use run.rerun remainingOnly to recheck and submit the exact set. Omitted when empty."
+    },
+    "comparisons": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/RunCellComparison"
+     }
     }
    },
    "required": [
@@ -17203,6 +17209,12 @@
      "items": {
       "type": "string"
      }
+    },
+    "differences": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/InputDifference"
+     }
     }
    },
    "required": [
@@ -17327,6 +17339,15 @@
     "incomplete": {
      "type": "integer",
      "minimum": 0
+    },
+    "providers": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "unverifiedInputs": {
+     "type": "boolean"
     }
    },
    "required": [
@@ -18661,6 +18682,65 @@
    "required": [
     "workspaceId",
     "cells"
+   ],
+   "additionalProperties": false
+  },
+  "InputDifference": {
+   "type": "object",
+   "properties": {
+    "capabilityId": {
+     "type": "string"
+    },
+    "dimension": {
+     "type": "string"
+    },
+    "before": {
+     "type": "string"
+    },
+    "after": {
+     "type": "string"
+    },
+    "conditional": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "capabilityId",
+    "dimension",
+    "before",
+    "after"
+   ],
+   "additionalProperties": false
+  },
+  "RunCellComparison": {
+   "type": "object",
+   "properties": {
+    "caseId": {
+     "type": "string"
+    },
+    "deviceId": {
+     "type": "string"
+    },
+    "segment": {
+     "type": "string"
+    },
+    "reason": {
+     "type": "string"
+    },
+    "providers": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "stable": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "caseId",
+    "deviceId",
+    "stable"
    ],
    "additionalProperties": false
   }
@@ -20016,6 +20096,10 @@
      "runId": {
       "type": "string",
       "description": "Run ID."
+     },
+     "includeComparisons": {
+      "type": "boolean",
+      "description": "Include evidence-backed comparison segments for completed cells. Omitted for live details."
      }
     },
     "required": [

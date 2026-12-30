@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/runanalysis"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
@@ -46,7 +47,11 @@ func (o *Orchestrator) RunQuality(ctx context.Context, workspace string, limit i
 		return result, err
 	}
 	result.Runs = int64(len(runs))
-	result.Versions = summarizeVersions(runs)
+	samples, err := versionSamples(ctx, runs)
+	if err != nil {
+		return result, err
+	}
+	result.Versions = runanalysis.SummarizeVersions(samples)
 	result.Assets, err = qualityAssets(ctx, w.Root, files, runs)
 	return result, err
 }

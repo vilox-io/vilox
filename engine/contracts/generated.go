@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "a78e0e299ed7b356303567ed2282b50d7c2dcf2549e48a002814e04ce23b6691"
+const SchemaHash = "5218b6e8a876a91f1505aeaf3748972a2a05e931c1b24aabf7f3d54dd9e0df0d"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1534,18 +1534,26 @@ type HostRouteFlowSource struct {
 	SourceStrength string `json:"sourceStrength"`
 }
 type ImpactItem struct {
-	CaseID   string   `json:"caseId"`
-	DeviceID string   `json:"deviceId"`
-	Title    string   `json:"title"`
-	Selected bool     `json:"selected"`
-	Reasons  []string `json:"reasons"`
-	Paths    []string `json:"paths"`
+	CaseID      string            `json:"caseId"`
+	DeviceID    string            `json:"deviceId"`
+	Title       string            `json:"title"`
+	Selected    bool              `json:"selected"`
+	Reasons     []string          `json:"reasons"`
+	Paths       []string          `json:"paths"`
+	Differences []InputDifference `json:"differences,omitempty,omitzero"`
 }
 type InputComparison struct {
 	Source       string   `json:"source"`
 	Dependencies string   `json:"dependencies"`
 	ChangedPaths []string `json:"changedPaths"`
 	UnknownPaths []string `json:"unknownPaths"`
+}
+type InputDifference struct {
+	CapabilityID string `json:"capabilityId"`
+	Dimension    string `json:"dimension"`
+	Before       string `json:"before"`
+	After        string `json:"after"`
+	Conditional  bool   `json:"conditional,omitempty,omitzero"`
 }
 type InstalledApp = device.InstalledApp
 type InstalledPlugin struct {
@@ -2293,21 +2301,23 @@ type QualityAsset struct {
 	Cases    int64  `json:"cases"`
 }
 type QualityVersion struct {
-	AppID      string `json:"appId"`
-	Platform   string `json:"platform"`
-	Build      string `json:"build"`
-	Commit     string `json:"commit"`
-	LatestAt   string `json:"latestAt"`
-	RunID      string `json:"runId"`
-	Runs       int64  `json:"runs"`
-	Total      int64  `json:"total"`
-	Passed     int64  `json:"passed"`
-	Failed     int64  `json:"failed"`
-	Unstable   int64  `json:"unstable"`
-	Unverified int64  `json:"unverified"`
-	Blocked    int64  `json:"blocked"`
-	Skipped    int64  `json:"skipped"`
-	Incomplete int64  `json:"incomplete"`
+	AppID            string   `json:"appId"`
+	Platform         string   `json:"platform"`
+	Build            string   `json:"build"`
+	Commit           string   `json:"commit"`
+	LatestAt         string   `json:"latestAt"`
+	RunID            string   `json:"runId"`
+	Runs             int64    `json:"runs"`
+	Total            int64    `json:"total"`
+	Passed           int64    `json:"passed"`
+	Failed           int64    `json:"failed"`
+	Unstable         int64    `json:"unstable"`
+	Unverified       int64    `json:"unverified"`
+	Blocked          int64    `json:"blocked"`
+	Skipped          int64    `json:"skipped"`
+	Incomplete       int64    `json:"incomplete"`
+	Providers        []string `json:"providers,omitempty,omitzero"`
+	UnverifiedInputs bool     `json:"unverifiedInputs,omitempty,omitzero"`
 }
 type Readiness = device.Readiness
 type Receipt struct {
@@ -2450,6 +2460,14 @@ type RunCellApp struct {
 	PackageID        string `json:"packageId"`
 	DeclaredArtifact string `json:"declaredArtifact,omitempty,omitzero"`
 }
+type RunCellComparison struct {
+	CaseID    string   `json:"caseId"`
+	DeviceID  string   `json:"deviceId"`
+	Segment   string   `json:"segment,omitempty,omitzero"`
+	Reason    string   `json:"reason,omitempty,omitzero"`
+	Providers []string `json:"providers,omitempty,omitzero"`
+	Stable    bool     `json:"stable"`
+}
 type RunCellInput struct {
 	CaseID       string                  `json:"caseId"`
 	DeviceID     string                  `json:"deviceId"`
@@ -2484,18 +2502,19 @@ type RunConfirmation struct {
 	Providers   []ProviderSnapshot `json:"providers,omitempty,omitzero"`
 }
 type RunDetails struct {
-	TimingSummary     *RunTimingSummary  `json:"timingSummary,omitempty,omitzero"`
-	ExternalExecution bool               `json:"externalExecution,omitempty,omitzero"`
-	Run               Run                `json:"run"`
-	Bindings          *RunBindings       `json:"bindings,omitempty,omitzero"`
-	BindingsError     string             `json:"bindingsError,omitempty,omitzero"`
-	RerunResolution   RunRerunResolution `json:"rerunResolution,omitempty,omitzero"`
-	Result            map[string]any     `json:"result"`
-	Matrix            []RunCell          `json:"matrix"`
-	AsOf              string             `json:"asOf"`
-	Timings           []DeviceTiming     `json:"timings,omitempty,omitzero"`
-	DeviceStats       []DeviceRunStats   `json:"deviceStats,omitempty,omitzero"`
-	RemainingCells    []RunCellRef       `json:"remainingCells,omitempty,omitzero"`
+	TimingSummary     *RunTimingSummary   `json:"timingSummary,omitempty,omitzero"`
+	ExternalExecution bool                `json:"externalExecution,omitempty,omitzero"`
+	Run               Run                 `json:"run"`
+	Bindings          *RunBindings        `json:"bindings,omitempty,omitzero"`
+	BindingsError     string              `json:"bindingsError,omitempty,omitzero"`
+	RerunResolution   RunRerunResolution  `json:"rerunResolution,omitempty,omitzero"`
+	Result            map[string]any      `json:"result"`
+	Matrix            []RunCell           `json:"matrix"`
+	AsOf              string              `json:"asOf"`
+	Timings           []DeviceTiming      `json:"timings,omitempty,omitzero"`
+	DeviceStats       []DeviceRunStats    `json:"deviceStats,omitempty,omitzero"`
+	RemainingCells    []RunCellRef        `json:"remainingCells,omitempty,omitzero"`
+	Comparisons       []RunCellComparison `json:"comparisons,omitempty,omitzero"`
 }
 type RunDeviceSnapshot struct {
 	DeviceID   string `json:"deviceId"`

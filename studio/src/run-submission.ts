@@ -301,8 +301,8 @@ export async function listCases(workspace: string, options?: { collect?: boolean
   return value;
 }
 
-export async function getRun(workspace: string, runId: string) {
-  const value = await call("run.get", workspace, { runId });
+export async function getRun(workspace: string, runId: string, includeComparisons = false) {
+  const value = await call("run.get", workspace, { runId, includeComparisons });
   if (!value?.run?.runId) throw new Error("运行详情格式无效");
   return value;
 }

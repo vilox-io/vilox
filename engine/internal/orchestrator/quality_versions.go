@@ -1,90 +1,60 @@
 package orchestrator
 
 import (
-	"github.com/vilox-io/vilox/engine/contracts"
+	"context"
+	"slices"
+
+	"github.com/vilox-io/vilox/engine/internal/runanalysis"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
-// versionKey isolates a cell by run ID when the archive cannot name the app,
-// platform or the tested build. Identity never falls back to package names or
-// file paths: an unknown dimension stays empty and only its own run is grouped.
-type versionKey struct {
-	runID    string
-	appID    string
-	platform string
-	build    string
-	commit   string
-}
-
-func versionKeyFor(record rundir.Record, appIDs map[string]string, platforms map[string]string, cell rundir.CellResult) versionKey {
-	key := versionKey{
-		appID:    appIDs[cell.CaseID],
-		platform: platforms[cell.DeviceID],
-		build:    record.App.Build,
-		commit:   record.App.Commit,
-	}
-	if key.appID == "" || key.platform == "" || (key.build == "" && key.commit == "") {
-		key.runID = record.RunID
-	}
-	return key
-}
-
-// summarizeVersions folds finished runs into one row per declared app version.
-// The caller passes runs newest first; each version keeps the first run it
-// appears in and counts cells over the aggregate matrix, where a cell's
-// repeated attempts already collapsed into a single verdict.
-func summarizeVersions(runs []*rundir.Run) []contracts.QualityVersion {
-	versions := []contracts.QualityVersion{}
-	indexes := map[versionKey]int{}
-
+// Ordinary UI cells do not require any vision trace reads. For conditional
+// calls, check every attempt before attributing a model to this version.
+func versionSamples(ctx context.Context, runs []*rundir.Run) ([]runanalysis.VersionSample, error) {
+	samples := make([]runanalysis.VersionSample, 0, len(runs))
 	for _, run := range runs {
-		record := run.Record()
-		counted := map[versionKey]bool{}
-		appIDs := record.CaseAppIDs()
-		platforms := make(map[string]string, len(record.Devices))
-		if record.Snapshot != nil {
-			for _, device := range record.Snapshot.Devices {
-				platforms[device.DeviceID] = device.Platform
+		record, results := run.Snapshot()
+		m := runanalysis.VersionSample{Record: record, Cells: rundir.Matrix(record, results), Providers: map[rundir.CellRef][]runanalysis.ProviderInput{}}
+		history := newTraceHistory(run)
+		reg := history.registration(run)
+		byCell := attemptsByCell(results)
+		for _, cell := range m.Cells {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if reg == nil || cell.EvidenceIncomplete {
+				continue
+			}
+			ref := rundir.CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}
+			test, ok := reg.tests[cell.CaseID]
+			if !ok {
+				continue
+			}
+			if len(test.Capabilities) == 0 {
+				m.Providers[ref] = nil
+				continue
+			}
+			var providers []runanalysis.ProviderInput
+			rows := byCell[ref]
+			verified := len(rows) > 0
+			for i, row := range rows {
+				trace, err := readAttemptSteps(run, row)
+				if err != nil || !continuousTrace(trace) {
+					verified = false
+					break
+				}
+				actual, gap := history.executedProviders(run, row, trace)
+				if gap != "" || i > 0 && !slices.Equal(providers, actual) {
+					verified = false
+					break
+				}
+				providers = actual
+			}
+			if verified {
+				m.Providers[ref] = providers
 			}
 		}
-		for _, cell := range rundir.Matrix(record, run.Results()) {
-			key := versionKeyFor(record, appIDs, platforms, cell)
-			idx, exists := indexes[key]
-			if !exists {
-				idx = len(versions)
-				indexes[key] = idx
-				versions = append(versions, contracts.QualityVersion{
-					AppID:    key.appID,
-					Platform: key.platform,
-					Build:    key.build,
-					Commit:   key.commit,
-					LatestAt: record.CreatedAt,
-					RunID:    record.RunID,
-				})
-			}
-			if !counted[key] {
-				counted[key] = true
-				versions[idx].Runs++
-			}
-			versions[idx].Total++
-			switch cell.Status {
-			case rundir.StatusPassed:
-				versions[idx].Passed++
-			case rundir.StatusFailed:
-				versions[idx].Failed++
-			case rundir.StatusUnstable:
-				versions[idx].Unstable++
-			case rundir.StatusUnverified:
-				versions[idx].Unverified++
-			case rundir.StatusSkipped:
-				versions[idx].Skipped++
-			default:
-				versions[idx].Blocked++
-			}
-			if cell.EvidenceIncomplete {
-				versions[idx].Incomplete++
-			}
-		}
+		samples = append(samples, m)
 	}
-	return versions
+	return samples, nil
 }

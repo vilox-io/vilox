@@ -5,11 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 
 	"github.com/vilox-io/vilox/engine/contracts"
-	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
+	"github.com/vilox-io/vilox/engine/internal/runanalysis"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
@@ -37,11 +36,9 @@ func (o *Orchestrator) planMatrix(w contracts.Workspace, request RunRequest, def
 	}
 	if project != nil {
 		m.confirmation.Project = project.Name
-		m.providers.projects = project.Providers
 	}
 	if !reproduce {
-		m.providers.manager = extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, WorkspaceID: w.WorkspaceID, Kind: "cli"}
-		m.providers.selection, err = extensions.SelectionFor(w)
+		m.providers, err = o.currentProviders(w, project)
 		if err != nil {
 			return nil, err
 		}
@@ -71,7 +68,7 @@ func (o *Orchestrator) planMatrix(w contracts.Workspace, request RunRequest, def
 				if cell.targetErr == nil {
 					cell.targetErr = validateCellScope(current, project, device, cell.target)
 				}
-				input.Capabilities = requirementsFor(test.Capabilities, device.Platform)
+				input.Capabilities = runanalysis.Requirements(test.Capabilities, device.Platform)
 				if !reproduce {
 					m.providers.include(input.Capabilities)
 				}
@@ -146,16 +143,6 @@ func (m *runMatrix) planCapture(ctx context.Context, scene []netplane.Rule) {
 	}
 }
 
-func requirementsFor(requirements []contracts.CapabilityRequirement, platform string) []contracts.CapabilityRequirement {
-	var relevant []contracts.CapabilityRequirement
-	for _, need := range requirements {
-		if need.Platform == "" || need.Platform == platform {
-			relevant = append(relevant, need)
-		}
-	}
-	return relevant
-}
-
 // Confirmation is an expectation supplied by the caller, never a source of
 // execution inputs. A ready-only submission projects the reviewed cell list.
 func (m *runMatrix) confirm(reviewed *contracts.RunConfirmation) error {
@@ -171,18 +158,15 @@ func (m *runMatrix) confirm(reviewed *contracts.RunConfirmation) error {
 	}
 	for i, cell := range current.Cells {
 		old := reviewed.Cells[i]
-		if !slices.Equal(old.Capabilities, cell.Capabilities) {
-			return fmt.Errorf("RUN_PREFLIGHT_CHANGED: %s / %s capability requirements", cell.CaseID, cell.DeviceID)
+		before := runanalysis.Providers(old.Capabilities, reviewed.Providers)
+		after := runanalysis.Providers(cell.Capabilities, current.Providers)
+		if changes := runanalysis.Differences(before, after); len(changes) > 0 {
+			d := changes[0]
+			return fmt.Errorf("RUN_PREFLIGHT_CHANGED: %s / %s %s %s %s -> %s", cell.CaseID, cell.DeviceID, d.CapabilityID, d.Dimension, d.Before, d.After)
 		}
 		old.Capabilities, cell.Capabilities = nil, nil
 		if !reflect.DeepEqual(old, cell) {
 			return fmt.Errorf("RUN_PREFLIGHT_CHANGED: %s / %s target %s -> %s, reset %s -> %s", cell.CaseID, cell.DeviceID, old.PackageID, cell.PackageID, old.Reset, cell.Reset)
-		}
-	}
-	for _, provider := range current.Providers {
-		old, ok := snapshotFor(reviewed.Providers, provider.ID)
-		if !ok || !reflect.DeepEqual(old, provider) {
-			return fmt.Errorf("RUN_PREFLIGHT_CHANGED: %s provider %s@%s -> %s@%s, check artifact, model and parameters", provider.ID, old.PluginID, old.Entry.Version, provider.PluginID, provider.Entry.Version)
 		}
 	}
 	return nil

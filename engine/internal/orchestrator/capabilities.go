@@ -22,6 +22,18 @@ type capabilityPlan struct {
 	snapshots []contracts.ProviderSnapshot
 }
 
+func (o *Orchestrator) currentProviders(w contracts.Workspace, project *contracts.AuthorProject) (capabilityPlan, error) {
+	selection, err := extensions.SelectionFor(w)
+	plan := capabilityPlan{
+		manager:   extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, WorkspaceID: w.WorkspaceID, Kind: "cli"},
+		selection: selection,
+	}
+	if project != nil {
+		plan.projects = project.Providers
+	}
+	return plan, err
+}
+
 func (plan *capabilityPlan) include(requirements []contracts.CapabilityRequirement) {
 	for _, need := range requirements {
 		if _, found := snapshotFor(plan.snapshots, need.ID); found {

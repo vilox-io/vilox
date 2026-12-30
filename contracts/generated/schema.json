@@ -9745,6 +9745,12 @@
           "items": {
             "type": "string"
           }
+        },
+        "differences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InputDifference"
+          }
         }
       },
       "required": [
@@ -9794,6 +9800,33 @@
         "dependencies",
         "changedPaths",
         "unknownPaths"
+      ],
+      "additionalProperties": false
+    },
+    "InputDifference": {
+      "type": "object",
+      "properties": {
+        "capabilityId": {
+          "type": "string"
+        },
+        "dimension": {
+          "type": "string"
+        },
+        "before": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        },
+        "conditional": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "capabilityId",
+        "dimension",
+        "before",
+        "after"
       ],
       "additionalProperties": false
     },
@@ -17938,6 +17971,15 @@
         "incomplete": {
           "type": "integer",
           "minimum": 0
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unverifiedInputs": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -18749,6 +18791,38 @@
       "additionalProperties": false,
       "description": "Resolved package for this attempt and its logical application when known. The artifact is the matching declaration basename."
     },
+    "RunCellComparison": {
+      "type": "object",
+      "properties": {
+        "caseId": {
+          "type": "string"
+        },
+        "deviceId": {
+          "type": "string"
+        },
+        "segment": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "stable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "caseId",
+        "deviceId",
+        "stable"
+      ],
+      "additionalProperties": false
+    },
     "RunCellInput": {
       "type": "object",
       "properties": {
@@ -19017,6 +19091,12 @@
             "$ref": "#/$defs/RunCellRef"
           },
           "description": "Terminal slots proven never dispatched and still available after related reruns. Use run.rerun remainingOnly to recheck and submit the exact set. Omitted when empty."
+        },
+        "comparisons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RunCellComparison"
+          }
         }
       },
       "required": [
@@ -23680,6 +23760,10 @@
           "runId": {
             "type": "string",
             "description": "Run ID."
+          },
+          "includeComparisons": {
+            "type": "boolean",
+            "description": "Include evidence-backed comparison segments for completed cells. Omitted for live details."
           }
         },
         "required": [

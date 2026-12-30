@@ -14,6 +14,7 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
+	"github.com/vilox-io/vilox/engine/internal/runanalysis"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
@@ -103,7 +104,7 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 		if err != nil {
 			return out, err
 		}
-		definition, err = o.Collect(ctx, workspace, files, nil, out.Project)
+		definition, err = o.collectTypeScript(ctx, w, files, nil, nil, out.Project)
 		if err != nil {
 			return out, err
 		}
@@ -118,24 +119,30 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 		return out, err
 	}
 	after.images = images
-	return planImpact(out, run, current, before, after, inputs), nil
+	providers, err := o.currentProviders(w, after.selectedProject)
+	if err != nil {
+		return out, err
+	}
+	return planImpact(out, run, current, before, after, inputs, providers), nil
 }
 
 // Worker applies project defaults before emitting the manifest. Compare
 // effective options per test so a local override can stay unchanged.
 type registrationIndex struct {
-	images    map[string]bool
-	assets    map[string]bool
-	project   string
-	config    map[string]any
-	workspace WorkspaceSnapshot
-	assertion time.Duration
-	scopes    map[string]any
-	tests     map[string]workersup.ManifestTest
+	images          map[string]bool
+	assets          map[string]bool
+	project         string
+	selectedProject *contracts.AuthorProject
+	replays         map[string]contracts.ReplayInputs
+	config          map[string]any
+	workspace       WorkspaceSnapshot
+	assertion       time.Duration
+	scopes          map[string]any
+	tests           map[string]workersup.ManifestTest
 }
 
 func indexRegistration(def workersup.Definition) (*registrationIndex, error) {
-	index := &registrationIndex{tests: make(map[string]workersup.ManifestTest, len(def.Manifest)), assets: map[string]bool{}}
+	index := &registrationIndex{replays: def.ReplayInputs, tests: make(map[string]workersup.ManifestTest, len(def.Manifest)), assets: map[string]bool{}}
 	for _, name := range def.InputRefs {
 		index.assets[path.Clean(name)] = true
 	}
@@ -153,6 +160,7 @@ func indexRegistration(def workersup.Definition) (*registrationIndex, error) {
 	}
 	if project != nil {
 		index.project = project.Name
+		index.selectedProject = project
 	}
 	index.workspace = definitionWorkspaceSnapshot(def)
 	// Host membership is unordered. Sort the decoded copy once per registration.
@@ -187,35 +195,44 @@ func archivedRegistration(run *rundir.Run) (*registrationIndex, error) {
 	if err != nil || json.Unmarshal(raw, &snapshot) != nil || len(snapshot.Manifest) == 0 {
 		return nil, errors.New("RUN_IMPACT_INPUTS_UNAVAILABLE")
 	}
-	return indexRegistration(workersup.Definition{Manifest: snapshot.Manifest, Config: snapshot.Config})
+	return indexRegistration(workersup.Definition{Manifest: snapshot.Manifest, Config: snapshot.Config, InputRefs: snapshot.InputRefs, ReplayInputs: snapshot.ReplayInputs})
+}
+
+// cellOptions deliberately keeps an empty network override distinct from
+// an absent one. Reset policies on other platforms do not affect this cell.
+type cellOptions struct {
+	Project      string
+	PackageID    string
+	Assertion    time.Duration
+	CaptureHosts []string
+	Options      any
+	Scope        any
+}
+
+func (index *registrationIndex) options(caseID, appID string, device contracts.Device) (cellOptions, bool) {
+	if index == nil || index.workspace.CaptureHosts == nil {
+		return cellOptions{}, false
+	}
+	test, ok := index.tests[caseID]
+	if !ok {
+		return cellOptions{}, false
+	}
+	test.Options.Reset = map[string]string{device.Platform: test.Options.Reset[device.Platform]}
+	test.Options.Network.Environment = index.workspace.networkFor(test)
+	out := cellOptions{Project: index.project, PackageID: index.packageID(appID, device), Assertion: index.assertion, CaptureHosts: index.workspace.CaptureHosts, Options: test.Options}
+	if name := test.Options.Network.Scope; name != "" {
+		out.Scope = index.scopes[name]
+		if out.Scope == nil {
+			return cellOptions{}, false
+		}
+	}
+	return out, true
 }
 
 func (before *registrationIndex) sameOptions(after *registrationIndex, caseID, appID string, device contracts.Device) bool {
-	if before == nil || after == nil || before.project != after.project || before.assertion != after.assertion {
-		return false
-	}
-	old, had := before.tests[caseID]
-	current, has := after.tests[caseID]
-	if !had || !has || before.packageID(appID, device) != after.packageID(appID, device) {
-		return false
-	}
-	// A project's app and reset policy can change on just one platform.
-	if old.Options.Reset[device.Platform] != current.Options.Reset[device.Platform] {
-		return false
-	}
-	old.Options.Reset, current.Options.Reset = nil, nil
-	// Compare the same effective network inputs used at dispatch. An explicit
-	// empty environment suppresses inherited overrides.
-	if !slices.Equal(before.workspace.CaptureHosts, after.workspace.CaptureHosts) {
-		return false
-	}
-	old.Options.Network.Environment = before.workspace.networkFor(old)
-	current.Options.Network.Environment = after.workspace.networkFor(current)
-	if !reflect.DeepEqual(old.Options, current.Options) {
-		return false
-	}
-	scope := old.Options.Network.Scope
-	return scope == "" || (before.scopes[scope] != nil && reflect.DeepEqual(before.scopes[scope], after.scopes[scope]))
+	left, had := before.options(caseID, appID, device)
+	right, has := after.options(caseID, appID, device)
+	return had && has && reflect.DeepEqual(left, right)
 }
 
 func (index *registrationIndex) packageID(appID string, device contracts.Device) string {
@@ -223,14 +240,21 @@ func (index *registrationIndex) packageID(appID string, device contracts.Device)
 	return contracts.AppID(targets, device.Platform, device.Kind)
 }
 
-func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case, before, after *registrationIndex, inputs map[string]contracts.InputComparison) contracts.RunImpact {
+func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case, before, after *registrationIndex, inputs map[string]contracts.InputComparison, providers capabilityPlan) contracts.RunImpact {
 	record := run.Record()
 	matrix := rundir.Matrix(record, run.Results())
 	previous := map[rundir.CellRef]rundir.CellResult{}
-	selectedBefore := map[string]bool{}
+	selectedBefore := map[string][]string{}
+	archived, _ := rundir.ReadBindings(run.Root(), run.ID())
+	devices := map[string]contracts.RunDeviceSnapshot{}
+	if record.Snapshot != nil {
+		for _, device := range record.Snapshot.Devices {
+			devices[device.DeviceID] = device
+		}
+	}
 	for _, row := range matrix {
 		previous[rundir.CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}] = row
-		selectedBefore[row.CaseID] = true
+		selectedBefore[row.CaseID] = append(selectedBefore[row.CaseID], row.DeviceID)
 	}
 	available := map[string]bool{}
 	chosenDevices := map[string]bool{}
@@ -241,17 +265,18 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 		available[item.CaseID] = true
 		chosenCase := false
 		_, registered := before.tests[item.CaseID]
-		if !selectedBefore[item.CaseID] && registered {
-			continue
-		}
-		for _, id := range record.Devices {
-			ref := rundir.CellRef{CaseID: item.CaseID, DeviceID: id}
-			row, exists := previous[ref]
-			if !exists && selectedBefore[item.CaseID] {
+		ids := selectedBefore[item.CaseID]
+		if len(ids) == 0 {
+			if registered {
 				continue
 			}
+			ids = record.Devices
+		}
+		for _, id := range ids {
+			ref := rundir.CellRef{CaseID: item.CaseID, DeviceID: id}
+			row, exists := previous[ref]
 			choice := contracts.ImpactItem{CaseID: item.CaseID, DeviceID: id, Title: item.Title, Paths: []string{}, Reasons: []string{}}
-			device, known := snapshotDevice(record.Plan, id)
+			device, known := devices[id]
 			deviceKnown := known && device.Kind != "" && device.Kind != "unknown" && device.Platform != ""
 			target := contracts.Device{Platform: device.Platform, Kind: device.Kind}
 			if deviceKnown && !runTestApplies(after.tests[item.CaseID], target) {
@@ -262,6 +287,24 @@ func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case,
 				comparable := registered && deviceKnown && before.workspace.CaptureHosts != nil
 				if comparable && !before.sameOptions(after, item.CaseID, out.AppID, target) {
 					choice.Reasons = append(choice.Reasons, "options")
+				}
+				if exists && registered && deviceKnown {
+					was := runanalysis.Requirements(before.tests[item.CaseID].Capabilities, device.Platform)
+					now := runanalysis.Requirements(after.tests[item.CaseID].Capabilities, device.Platform)
+					providers.include(now)
+					choice.Differences = runanalysis.Differences(runanalysis.Providers(was, archived.Providers), runanalysis.Providers(now, providers.snapshots))
+					for _, change := range choice.Differences {
+						reason := "dependency"
+						switch change.Dimension {
+						case "parameters":
+							reason = "options"
+						case "unverified":
+							reason = "unverified"
+						}
+						if !slices.Contains(choice.Reasons, reason) {
+							choice.Reasons = append(choice.Reasons, reason)
+						}
+					}
 				}
 				input := inputs[item.Path]
 				if deviceKnown {
@@ -354,7 +397,7 @@ func markImpact(choice *contracts.ImpactItem, row rundir.CellResult, exists bool
 		if inputs.Source == "changed" {
 			choice.Reasons = append(choice.Reasons, "source")
 		}
-		if inputs.Dependencies == "changed" {
+		if inputs.Dependencies == "changed" && !slices.Contains(choice.Reasons, "dependency") {
 			choice.Reasons = append(choice.Reasons, "dependency")
 		}
 		choice.Paths = append(choice.Paths, inputs.ChangedPaths...)
@@ -364,7 +407,7 @@ func markImpact(choice *contracts.ImpactItem, row rundir.CellResult, exists bool
 		}
 		missingInput := inputs.Source == "" || inputs.Source == "unknown" || inputs.Dependencies == "unknown" || len(inputs.UnknownPaths) > 0
 		missingVerdict := row.EvidenceIncomplete || row.Status == rundir.StatusUnverified || row.Status == rundir.StatusCancelled || row.Status == rundir.StatusSkipped
-		if !baselineKnown || missingInput || missingVerdict {
+		if (!baselineKnown || missingInput || missingVerdict) && !slices.Contains(choice.Reasons, "unverified") {
 			choice.Reasons = append(choice.Reasons, "unverified")
 		}
 	}

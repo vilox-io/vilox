@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/runanalysis"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
@@ -18,6 +19,7 @@ type traceHistory struct {
 	candidates    func() (map[string][]traceCandidate, error)
 	runs          map[string]*rundir.Run
 	inputs        map[string]map[string]string
+	entries       map[entryKey]map[string]string
 	registrations map[string]*registrationIndex
 	apps          map[string]map[string]string
 	bindings      map[string]*contracts.RunBindings
@@ -79,6 +81,7 @@ func newTraceHistory(run *rundir.Run) *traceHistory {
 		candidates:    sync.OnceValues(func() (map[string][]traceCandidate, error) { return previousTraces(run) }),
 		runs:          make(map[string]*rundir.Run),
 		inputs:        make(map[string]map[string]string),
+		entries:       make(map[entryKey]map[string]string),
 		registrations: make(map[string]*registrationIndex),
 		apps:          make(map[string]map[string]string),
 		bindings:      make(map[string]*contracts.RunBindings),
@@ -110,6 +113,7 @@ func (h *traceHistory) frozenInputs(run *rundir.Run) map[string]string {
 	if inputs, ok := h.inputs[run.ID()]; ok {
 		return inputs
 	}
+	h.inputs[run.ID()] = nil
 	manifest, err := rundir.ReadInputsManifest(run.Dir())
 	if err != nil || len(manifest.Files) == 0 {
 		return nil
@@ -192,8 +196,8 @@ func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult,
 		if reason != "" {
 			return unavailable(reason)
 		}
-		inputs := h.frozenInputs(current)
-		if inputs[cell.CasePath] == "" || !maps.Equal(inputs, h.frozenInputs(candidate)) {
+		inputs := h.cellFiles(current, cell)
+		if inputs[cell.CasePath] == "" || !maps.Equal(inputs, h.cellFiles(candidate, row)) {
 			return unavailable("两次运行的归档输入清单不同或缺失，无法确认用例版本一致")
 		}
 		currentBindings := h.archivedBindings(current)
@@ -208,9 +212,29 @@ func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult,
 		case !slices.EqualFunc(currentBindings.Cases, referenceBindings.Cases, sameCatalogEntry):
 			return unavailable("用例包绑定或版本不同")
 		}
-		previous, err := readAttemptSteps(candidate, row)
-		if err != nil || !continuousTrace(previous) {
-			return unavailable("参照通过记录的步骤不完整")
+		actual, gap := h.executedProviders(current, cell, steps)
+		if gap != "" {
+			return unavailable("当前尝试" + gap)
+		}
+		var previous []rundir.Step
+		for _, attempt := range candidate.Results() {
+			if attempt.CaseID != row.CaseID || attempt.DeviceID != row.DeviceID {
+				continue
+			}
+			trace, err := readAttemptSteps(candidate, attempt)
+			if err != nil || !continuousTrace(trace) {
+				return unavailable("参照通过记录的步骤不完整")
+			}
+			expected, gap := h.executedProviders(candidate, attempt, trace)
+			if gap != "" {
+				return unavailable("参照尝试" + gap)
+			}
+			if changes := runanalysis.Differences(expected, actual); len(changes) > 0 {
+				return unavailable(runanalysis.DescribeChanges(changes))
+			}
+			if attempt.Attempt == row.Attempt {
+				previous = trace
+			}
 		}
 		return diffSteps(candidate, row, steps, previous)
 	}
@@ -257,6 +281,11 @@ func (h *traceHistory) comparableCell(current, candidate *rundir.Run, cell rundi
 	}
 	if record.EvidenceIncomplete || record.ArchiveError != "" {
 		return rundir.CellResult{}, "记录证据不完整"
+	}
+	for _, issue := range record.CleanupErrors {
+		if issue.DeviceID == cell.DeviceID || issue.DeviceID == "" {
+			return rundir.CellResult{}, "参照记录清理失败"
+		}
 	}
 	plan, currentPlan := candidate.Plan(), current.Plan()
 
@@ -339,18 +368,23 @@ func snapshotDevice(plan rundir.Plan, deviceID string) (contracts.RunDeviceSnaps
 	return contracts.RunDeviceSnapshot{}, false
 }
 
+type runtimeIdentity struct{ Version, Schema, Build string }
+
+func runtimeFor(plan rundir.Plan) (runtimeIdentity, bool) {
+	if plan.Snapshot == nil {
+		return runtimeIdentity{}, false
+	}
+	meta := plan.Snapshot.Runtime
+	version, _ := meta["version"].(string)
+	schema, _ := meta["schemaHash"].(string)
+	build, _ := meta["buildId"].(string)
+	return runtimeIdentity{version, schema, build}, version != "" && schema != "" && build != ""
+}
+
 func runtimeEqual(left, right rundir.Plan) bool {
-	if left.Snapshot == nil || right.Snapshot == nil {
-		return false
-	}
-	for _, key := range []string{"version", "schemaHash", "buildId"} {
-		leftValue, leftOK := left.Snapshot.Runtime[key].(string)
-		rightValue, rightOK := right.Snapshot.Runtime[key].(string)
-		if !leftOK || !rightOK || leftValue == "" || leftValue != rightValue {
-			return false
-		}
-	}
-	return true
+	a, first := runtimeFor(left)
+	b, second := runtimeFor(right)
+	return first && second && a == b
 }
 
 func continuousTrace(steps []rundir.Step) bool {

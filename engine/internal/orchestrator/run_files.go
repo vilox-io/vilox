@@ -916,7 +916,7 @@ func runCasesForManifest(root string, manifest []workersup.ManifestTest, selecti
 }
 
 // FileRun returns completed and active attempts, including runs in a shared workspace.
-func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (map[string]any, error) {
+func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string, includeComparisons bool) (map[string]any, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -977,7 +977,10 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	bindings, bindingsErr := rundir.ReadBindings(w.Root, runID)
 	if bindingsErr == nil {
 		details["bindings"] = bindings
+		sortRunBindings(bindings)
+		history.bindings[runID] = &bindings
 	} else {
+		history.bindings[runID] = nil
 		code := errs.CodeOf(bindingsErr)
 		switch code {
 		case "RUN_BINDINGS_NOT_FOUND", "RUN_BINDINGS_INVALID":
@@ -985,6 +988,13 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 		default:
 			details["bindingsError"] = "RUN_BINDINGS_READ_FAILED"
 		}
+	}
+	if includeComparisons && rundir.Terminal(record.Status) {
+		comparisons, err := history.comparisons(ctx, run, matrix, cells)
+		if err != nil {
+			return nil, err
+		}
+		details["comparisons"] = comparisons
 	}
 	if fromDisk && !rundir.Terminal(record.Status) {
 		details["externalExecution"] = true

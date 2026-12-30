@@ -149,7 +149,7 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	case "run.list":
 		return s.Orchestrator.FileRuns(ctx, ws)
 	case "run.get":
-		return s.Orchestrator.FileRun(ctx, ws, str(x, "runId"))
+		return s.Orchestrator.FileRun(ctx, ws, str(x, "runId"), boolean(x, "includeComparisons"))
 	case "run.export":
 		var cells []orchestrator.RunCellRef
 		if value, exists := x["cells"]; exists {
