@@ -703,20 +703,6 @@ func (o *Orchestrator) finishUnstartedCells(run *rundir.Run, reason string) {
 	}
 }
 
-type cellSet map[rundir.CellRef]bool
-
-func selectedCellSet(cells []rundir.CellRef) cellSet {
-	selected := make(cellSet, len(cells))
-	for _, cell := range cells {
-		selected[cell] = true
-	}
-	return selected
-}
-
-func (selected cellSet) includes(caseID, deviceID string) bool {
-	return len(selected) == 0 || selected[rundir.CellRef{CaseID: caseID, DeviceID: deviceID}]
-}
-
 func validateRunCells(request RunRequest, cases []rundir.Case, rerun bool) error {
 	if len(request.Cells) == 0 {
 		return nil

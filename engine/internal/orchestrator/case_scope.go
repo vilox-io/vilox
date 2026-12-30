@@ -944,14 +944,6 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	return nil
 }
 
-func writeCaseFile(root *os.Root, name string, body []byte) error {
-	full := filepath.FromSlash(name)
-	if err := root.MkdirAll(filepath.Dir(full), 0755); err != nil {
-		return err
-	}
-	return root.WriteFile(full, body, 0644)
-}
-
 func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step) (string, error) {
 	if outline.BodyStart < 0 || outline.BodyEnd < outline.BodyStart || outline.BodyEnd > len(source) {
 		return "", errors.New("CASE_BODY_UNAVAILABLE")

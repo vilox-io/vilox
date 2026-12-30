@@ -303,10 +303,6 @@ func boundResourceInput(bindings []contracts.ResourceBinding, pluginID, actionID
 	return contracts.ResourceBinding{}, false
 }
 
-func bindingKey(binding contracts.ResourceBinding) string {
-	return binding.Input + "\x00" + workspaceEntryKey(binding.EntryRef)
-}
-
 func workspaceEntryKey(entry contracts.CatalogEntryRef) string {
 	return entry.SourceID + "\x00" + entry.Kind + "\x00" + entry.EntryID
 }
