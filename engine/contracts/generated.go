@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "03ee2208b8244f1f182b070d264ae536770f6dd1cf414b7003087879fc4c9289"
+const SchemaHash = "22f3f3cd3b4f08a2bb7af6a48a6a5aba75a22ffe6fe49511ecf23ee2cac71867"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -2473,16 +2473,17 @@ type RunCellComparison struct {
 	Stable    bool     `json:"stable"`
 }
 type RunCellInput struct {
-	CaseID       string                  `json:"caseId"`
-	DeviceID     string                  `json:"deviceId"`
-	Platform     string                  `json:"platform,omitempty,omitzero"`
-	Kind         string                  `json:"kind,omitempty,omitzero"`
-	AppID        string                  `json:"appId,omitempty,omitzero"`
-	PackageID    string                  `json:"packageId,omitempty,omitzero"`
-	Artifact     string                  `json:"artifact,omitempty,omitzero"`
-	Reset        string                  `json:"reset,omitempty,omitzero"`
-	Applicable   bool                    `json:"applicable"`
-	Capabilities []CapabilityRequirement `json:"capabilities,omitempty,omitzero"`
+	CaseID        string                  `json:"caseId"`
+	DeviceID      string                  `json:"deviceId"`
+	Platform      string                  `json:"platform,omitempty,omitzero"`
+	Kind          string                  `json:"kind,omitempty,omitzero"`
+	AppID         string                  `json:"appId,omitempty,omitzero"`
+	PackageID     string                  `json:"packageId,omitempty,omitzero"`
+	Artifact      string                  `json:"artifact,omitempty,omitzero"`
+	Reset         string                  `json:"reset,omitempty,omitzero"`
+	Applicable    bool                    `json:"applicable"`
+	CaptureDigest string                  `json:"captureDigest,omitempty,omitzero"`
+	Capabilities  []CapabilityRequirement `json:"capabilities,omitempty,omitzero"`
 }
 type RunCellRef struct {
 	CaseID   string `json:"caseId"`

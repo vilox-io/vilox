@@ -107,6 +107,8 @@ vilox run preflight --cases '["cases/example.vilox.ts"]' --device-ids '["DEVICE_
 
 预检返回 `cells`（适用格按重复次数展开后的执行数）、`checks[]`、逐格 `readiness` 和 `confirmation`。`ready` 与 `authoring` 各含 `cases`、`deviceIds`、`cells` 三组选择。`confirmation` 记录本次核对的工作区、项目、场景、应用构建、逐格目标与提供者快照。每条检查给出 `code`、`level`（`ok`/`warning`/`blocked`/`unknown`）和 `message`，设备或用例相关项附 `deviceId`、`caseId`。磁盘检查报告 `availableBytes` 与 `referenceBytes`，参考用量取自最近一次以相同用例设备组合和重复数完整通过的历史归档 `referenceRunId`。Studio 的「新建运行」执行同一检查。可选的 `--scene` 检查本次指定的 Mock 场景。预检会核对工作区已启用的插件包。使用构建或提交定位应用时，在预检中传入与启动时相同的 `app`，缺失插件将标为阻塞。实际构建来源解析留到启动时执行。预检按用例与设备报告 `ready`、`blocked`、`unknown` 或 `authoring`，并附原因。静态检查失败的文件单独列出。运行时计算的 Mock、输入和外部服务仍需核实。查看 `case list --collect true` 的 `visualChecks` 可核对参考图键、源码行、已有图片的平台和本地创作资格。
 
+`confirmation.scene` 记录预检实际选中的场景 ID，包括省略 `--scene` 时生效的活动场景。每个适用格的 `captureDigest` 用于比较抓包目标、有效网络环境和 Mock 规则。请原样传回该字段。场景切换或网络输入变化时，Engine 在创建运行前返回 `RUN_PREFLIGHT_CHANGED`。
+
 ### 仅运行就绪项
 
 普通运行从用例包读取参考图。Studio 的主按钮在预检后只提交当前选择，运行用例和精准回归都使用准确的格配对。CLI 或 MCP 将 `ready` 中的 `cases`、`deviceIds`、`cells` 一起覆盖到原请求，保留应用、项目、场景和重复数，并把预检返回的 `confirmation` 交回 `run.start`。复用 `confirmation` 要求同一工作区、同一输入（`project`、`app`、`scene`）和同一配对：`confirmation.cells` 按顺序对应所选格，目标包、重置策略和提供者须与预检一致，否则返回 `RUN_PREFLIGHT_CHANGED`，需要重新预检。只提交 `ready` 子集时，按选中的 `caseId` 与 `deviceId` 过滤 `confirmation.cells`；按原请求运行全部格时原样带回 `confirmation`。空选择结束操作。
@@ -275,6 +277,8 @@ vilox run rerun --run-id RUN_ID --cells '[{"caseId":"cases/example.vilox.ts#TEST
 ```
 
 默认的 `--mode reproduce` 使用冻结的 Worker 快照、用例源码、数据、参考图、Mock、场景和资源修订。`--mode current` 读取当前工作区的源码、插件、安装包及资源。本机运行沿用原项目、显式场景和构建选择。原运行省略场景时使用当前活动场景。导入的运行及其派生复跑按本机配置解析目标应用。两种模式都沿用逻辑应用、重复次数、顺序和种子。
+
+复现时，业务插件须同时具备当前工作区授权和可核验的冻结制品。禁用或移除插件后，新运行排除该绑定，使用它的动作返回 `PLUGIN_NOT_BOUND`，独立 UI 格可以继续执行。已授权插件缺少归档制品摘要时返回 `RUN_REPLAY_BINDINGS_MISSING`。
 
 同时省略 `cells` 和 `remainingOnly` 时，复跑矩阵中所有 `failed`、`unstable`、`unverified`、`interrupted` 或 `blocked` 的格。组复验只提交该组的配对。`caseId` 使用运行中显示的 `路径#testId`。原设备离线时，可通过 `deviceMap` 显式选择同平台、同类型的本机设备，`cells` 仍传原设备 ID。
 

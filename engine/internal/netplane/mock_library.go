@@ -198,7 +198,8 @@ func (n *Netplane) loadMockLibrary(ctx context.Context, workspace string) (*mock
 // CompileScene compiles the selected responses of the workspace's current
 // scene into proxy rules. workspaceRoot contains vilox.config.ts, cases/ and mocks/.
 func CompileScene(workspaceRoot string) ([]Rule, error) {
-	return PreviewRunScene(context.Background(), workspaceRoot, "")
+	preview, err := InspectRunScene(context.Background(), workspaceRoot, "")
+	return preview.Rules, err
 }
 
 func selectedRunScene(ctx context.Context, root, name string) (*mockLibraryState, *contracts.MockScene, error) {
@@ -230,18 +231,16 @@ func selectedRunScene(ctx context.Context, root, name string) (*mockLibraryState
 	return state, chosen, nil
 }
 
-// PreviewRunScene compiles the same selection RunSceneInputs would freeze
-// without activating it in the workspace.
-func PreviewRunScene(ctx context.Context, root, name string) ([]Rule, error) {
-	preview, err := InspectRunScene(ctx, root, name)
-	return preview.Rules, err
-}
-
 // ScenePreview retains the provenance of the actual rules installed by the
 // proxy. Paused rules and other responses can still be used by named mocks.
 type ScenePreview struct {
-	Rules   []Rule
-	Sources map[string]SceneSource
+	ID       string
+	Rules    []Rule
+	Sources  map[string]SceneSource
+	root     string
+	state    *mockLibraryState
+	chosen   *contracts.MockScene
+	explicit bool
 }
 
 type SceneSource struct {
@@ -258,7 +257,10 @@ func InspectRunScene(ctx context.Context, root, name string) (ScenePreview, erro
 	if err != nil {
 		return ScenePreview{}, err
 	}
-	preview := ScenePreview{Rules: rules, Sources: make(map[string]SceneSource, len(rules))}
+	preview := ScenePreview{
+		ID: scene.SceneID, Rules: rules, Sources: make(map[string]SceneSource, len(rules)),
+		root: root, state: state, chosen: scene, explicit: name != "",
+	}
 	for _, rule := range rules {
 		relative, err := filepath.Rel(root, state.RuleFiles[rule.ID])
 		if err != nil {
@@ -269,16 +271,11 @@ func InspectRunScene(ctx context.Context, root, name string) (ScenePreview, erro
 	return preview, nil
 }
 
-// RunSceneInputs freezes just the selected scene and its referenced rules.
-// CompileScene reads the staged copy, so a later change to the live workspace
-// cannot alter this run or its reproductions.
-func RunSceneInputs(ctx context.Context, root, name string) (map[string][]byte, error) {
-	state, chosen, err := selectedRunScene(ctx, root, name)
-	if err != nil {
-		return nil, err
-	}
+// Inputs freezes the exact selection used to compile the reviewed rules.
+func (preview ScenePreview) Inputs() (map[string][]byte, error) {
+	state, chosen := preview.state, preview.chosen
 	files := make(map[string][]byte)
-	if !chosen.Paused && len(chosen.Selections) == 0 && name == "" {
+	if !chosen.Paused && len(chosen.Selections) == 0 && !preview.explicit {
 		return files, nil
 	}
 	raw, err := json.Marshal(mockScenesDocument{Scenes: []contracts.MockScene{*chosen}, ActiveSceneID: chosen.SceneID})
@@ -290,7 +287,7 @@ func RunSceneInputs(ctx context.Context, root, name string) (map[string][]byte, 
 		if _, selected := chosen.Selections[rule.RuleID]; !selected {
 			continue
 		}
-		relative, err := filepath.Rel(root, state.RuleFiles[rule.RuleID])
+		relative, err := filepath.Rel(preview.root, state.RuleFiles[rule.RuleID])
 		if err != nil {
 			return nil, err
 		}

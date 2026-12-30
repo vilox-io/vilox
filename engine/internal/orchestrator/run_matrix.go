@@ -2,11 +2,14 @@ package orchestrator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/digest"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/runanalysis"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -14,7 +17,7 @@ import (
 )
 
 // The same device batches drive inspection, provider resolution and dispatch.
-// Captures use the preview scene during inspection and the archived scene at start.
+// Capture selection is shared by confirmation, archiving and dispatch.
 type runMatrix struct {
 	definition   workersup.Definition
 	tests        map[string]workersup.ManifestTest
@@ -28,7 +31,7 @@ func (o *Orchestrator) planMatrix(w contracts.Workspace, request RunRequest, def
 		definition:   definition,
 		tests:        make(map[string]workersup.ManifestTest, len(definition.Manifest)),
 		batches:      make(map[string][]*queuedCell, len(devices)),
-		confirmation: contracts.RunConfirmation{WorkspaceID: w.WorkspaceID, App: request.App, Scene: request.Scene, Cells: []contracts.RunCellInput{}},
+		confirmation: contracts.RunConfirmation{WorkspaceID: w.WorkspaceID, App: request.App, Cells: []contracts.RunCellInput{}},
 	}
 	project, err := definitionProject(definition)
 	if err != nil {
@@ -117,8 +120,20 @@ func validateCellScope(current WorkspaceSnapshot, project *contracts.AuthorProje
 	return nil
 }
 
-func (m *runMatrix) planCapture(ctx context.Context, scene []netplane.Rule) {
+func (m *runMatrix) planCapture(ctx context.Context, scene netplane.ScenePreview) error {
+	m.confirmation.Scene = scene.ID
+	// Only send the comparison value to the caller. Header overrides and
+	// mock bodies stay inside the Engine. Rule order matters, host order does not.
+	frozen := definitionWorkspaceSnapshot(m.definition)
+	hosts := slices.Clone(frozen.CaptureHosts)
+	slices.Sort(hosts)
+	scope, err := json.Marshal([]any{hosts, scene.Rules})
+	if err != nil {
+		return err
+	}
+	scopeDigest := digest.Hash(scope)
 	captures := map[string]cellCapture{}
+	review := map[string]string{}
 	for _, batch := range m.batches {
 		for _, cell := range batch {
 			if !cell.applicable {
@@ -127,12 +142,23 @@ func (m *runMatrix) planCapture(ctx context.Context, scene []netplane.Rule) {
 			key := cell.caseItem.CaseID
 			capture, ok := captures[key]
 			if !ok {
-				capture = planCellCapture(ctx, m.definition, cell.test, scene)
+				capture = planCellCapture(ctx, m.definition, cell.test, scene.Rules)
 				captures[key] = capture
+				input, err := json.Marshal([]any{scopeDigest, frozen.networkFor(cell.test), capture.rules, capture.required, capture.requiresDeviceCA})
+				if err != nil {
+					return err
+				}
+				review[key] = digest.Hash(input)
 			}
 			cell.capture = capture
 		}
 	}
+	for i, cell := range m.confirmation.Cells {
+		if cell.Applicable {
+			m.confirmation.Cells[i].CaptureDigest = review[cell.CaseID]
+		}
+	}
+	return nil
 }
 
 // Confirmation is an expectation supplied by the caller, never a source of
@@ -150,6 +176,9 @@ func (m *runMatrix) confirm(reviewed *contracts.RunConfirmation) error {
 	}
 	for i, cell := range current.Cells {
 		old := reviewed.Cells[i]
+		if old.CaptureDigest != cell.CaptureDigest {
+			return fmt.Errorf("RUN_PREFLIGHT_CHANGED: %s / %s network capture or mock rules", cell.CaseID, cell.DeviceID)
+		}
 		before := runanalysis.Providers(old.Capabilities, reviewed.Providers)
 		after := runanalysis.Providers(cell.Capabilities, current.Providers)
 		if changes := runanalysis.Differences(before, after); len(changes) > 0 {

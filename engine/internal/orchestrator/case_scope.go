@@ -19,6 +19,7 @@ import (
 	"github.com/vilox-io/vilox-device/executiontrace"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
+	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/recording"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
@@ -873,7 +874,9 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	if planned.provider == nil {
 		return errors.New("PROVIDER_UNAVAILABLE")
 	}
-	matrix.planCapture(ctx, nil)
+	if err := matrix.planCapture(ctx, netplane.ScenePreview{}); err != nil {
+		return err
+	}
 	if planned.capture.err != nil {
 		return planned.capture.err
 	}

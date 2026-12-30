@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
@@ -70,7 +71,11 @@ test.each(rows)('check $name', {id: 'example.rows'}, async ctx => {
 		t.Fatal(err)
 	}
 	defer run.Finish(rundir.StatusCancelled)
-	if err := archiveRunInputs(ctx, root, run, []string{entry}, def); err != nil {
+	scene, err := netplane.InspectRunScene(ctx, root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := archiveRunInputs(scene, root, run, []string{entry}, def); err != nil {
 		t.Fatal(err)
 	}
 
@@ -229,7 +234,11 @@ projects:[
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := archiveRunInputs(ctx, root, run, []string{entry}, def); err != nil {
+	scene, err := netplane.InspectRunScene(ctx, root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := archiveRunInputs(scene, root, run, []string{entry}, def); err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range cases {

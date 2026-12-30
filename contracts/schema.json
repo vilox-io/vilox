@@ -18654,6 +18654,10 @@
     "applicable": {
      "type": "boolean"
     },
+    "captureDigest": {
+     "type": "string",
+     "description": "Opaque comparison of the reviewed capture targets, network settings and effective rules. Return it with the cell on run.start."
+    },
     "capabilities": {
      "type": "array",
      "items": {

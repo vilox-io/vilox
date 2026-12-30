@@ -424,6 +424,13 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 	if err != nil {
 		return "", err
 	}
+	scene, err := netplane.InspectRunScene(ctx, collectRoot, request.Scene)
+	if err != nil {
+		return "", err
+	}
+	if err := matrix.planCapture(ctx, scene); err != nil {
+		return "", err
+	}
 	if err := matrix.confirm(request.Confirmation); err != nil {
 		return "", err
 	}
@@ -552,12 +559,8 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		if reproduce {
 			err = os.Rename(filepath.Join(replayStage, rundir.InputsDir), filepath.Join(run.Dir(), rundir.InputsDir))
 		} else {
-			err = archiveRunInputs(ctx, w.Root, run, entries, definition)
+			err = archiveRunInputs(scene, w.Root, run, entries, definition)
 		}
-	}
-	var scene []netplane.Rule
-	if err == nil {
-		scene, err = netplane.CompileScene(rundir.InputsWorkspaceRoot(run.Dir()))
 	}
 	if err != nil {
 		_ = state.finish(rundir.StatusFailed)
@@ -568,9 +571,6 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		seed = *run.Plan().Seed
 	}
 
-	// Compile selected inputs once before any device queue starts. Devices
-	// can dequeue far apart, even after the original CA files change.
-	matrix.planCapture(ctx, scene)
 	batches := matrix.batches
 	count := len(matrix.confirmation.Cells)
 	for _, device := range devices {
@@ -1346,13 +1346,12 @@ func stageInputFiles(dir string, files []rundir.InputsFile) error {
 	return rundir.StageInputsWorkspace(dir)
 }
 
-func archiveRunInputs(ctx context.Context, root string, run *rundir.Run, entries []string, definition workersup.Definition) error {
+func archiveRunInputs(scene netplane.ScenePreview, root string, run *rundir.Run, entries []string, definition workersup.Definition) error {
 	collection, err := collectRunInputs(root, entries, definition)
 	if err != nil {
 		return err
 	}
-	sceneName, _ := run.Plan().Scene["name"].(string)
-	sceneFiles, err := netplane.RunSceneInputs(ctx, root, sceneName)
+	sceneFiles, err := scene.Inputs()
 	if err != nil {
 		return err
 	}

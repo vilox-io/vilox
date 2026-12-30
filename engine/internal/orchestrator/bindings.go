@@ -252,16 +252,26 @@ func (o *Orchestrator) replayBindings(ctx context.Context, workspace string, run
 			enabled[workspaceEntryKey(entry.Entry)] = true
 		}
 	}
+	// Loose scripts archive every enabled business plugin. A new replay can
+	// only bind the intersection with today's grants. An unavailable action
+	// then fails at its own call site, without blocking an unrelated UI cell.
+	authorized := bindings.Plugins[:0]
 	for _, binding := range bindings.Plugins {
 		if !enabled[workspaceEntryKey(binding)] {
-			missing = append(missing, "plugin:"+binding.EntryID+"@"+binding.Version+":not-authorized")
+			continue
+		}
+		if binding.PackageDigest == "" {
+			missing = append(missing, "plugin:"+binding.EntryID+"@"+binding.Version+":missing-digest")
 			continue
 		}
 		runtime.ExpectedPackageDigest = binding.PackageDigest
 		if _, err := runtime.VerifiedVersion(binding.EntryID, binding.Version); err != nil {
 			missing = append(missing, "plugin:"+binding.EntryID+"@"+binding.Version)
+			continue
 		}
+		authorized = append(authorized, binding)
 	}
+	bindings.Plugins = authorized
 	for _, binding := range bindings.Resources {
 		if o.Protocol == nil || o.Protocol.Resources == nil || !o.Protocol.Resources.HasLocked(ctx, workspace, binding) {
 			missing = append(missing, "resource:"+binding.EntryRef.EntryID+"@"+binding.ResolvedRevision)

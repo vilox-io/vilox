@@ -154,11 +154,13 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 	if err := checkRunDependencies(ctx, manager, selection, w.Root, entries, cases, definition, request.App, &result); err != nil {
 		return result, err
 	}
-	scene, err := netplane.PreviewRunScene(ctx, w.Root, request.Scene)
+	scene, err := netplane.InspectRunScene(ctx, w.Root, request.Scene)
 	if err != nil {
 		add(blockedReason(err, "MOCK_SCENE_COMPILE_FAILED"), "blocked", "请检查工作区 Mock 场景配置", "", "")
 	}
-	matrix.planCapture(ctx, scene)
+	if err := matrix.planCapture(ctx, scene); err != nil {
+		return result, err
+	}
 	artifacts := map[string]error{}
 	for _, device := range online {
 		id := device.DeviceID
