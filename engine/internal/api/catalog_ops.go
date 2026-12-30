@@ -106,21 +106,30 @@ func (s *workspaceCatalog) catalogPlan(ctx context.Context, r contracts.APIReque
 	return plan, nil
 }
 
+func (s *workspaceCatalog) authorizeCatalogApply(plan contracts.CatalogPlan) error {
+	if s.caller.IsOperator() {
+		return nil
+	}
+	for _, item := range plan.Items {
+		if item.Action == "publish" || item.Entry.Kind == "plugin" && (item.Action == "install" || item.Action == "upgrade") {
+			return errors.New("HUMAN_REQUIRED")
+		}
+	}
+	return nil
+}
+
 func (s *workspaceCatalog) catalogApply(ctx context.Context, r contracts.APIRequest) (any, error) {
 	requested, publishing, err := requestedCatalogPlan(r.Params)
 	if err != nil {
 		return nil, err
 	}
-	if publishing {
-		if !s.caller.IsOperator() {
-			return nil, errors.New("HUMAN_REQUIRED")
-		}
-		return s.applyPublish(ctx, r.WorkspaceID, requested)
+	// Reject explicit writes before reading sources. CatalogApply also checks
+	// the effective actions after resolving the current workspace selection.
+	if err := s.authorizeCatalogApply(requested); err != nil {
+		return nil, err
 	}
-	for _, item := range requested.Items {
-		if item.Entry.Kind == "plugin" && (item.Action == "install" || item.Action == "upgrade") && !s.caller.IsOperator() {
-			return nil, errors.New("HUMAN_REQUIRED")
-		}
+	if publishing {
+		return s.applyPublish(ctx, r.WorkspaceID, requested)
 	}
 	m, input, err := s.workspaceCatalogInput(ctx, r.WorkspaceID, &requested, true)
 	if err != nil {
@@ -131,7 +140,7 @@ func (s *workspaceCatalog) catalogApply(ctx context.Context, r contracts.APIRequ
 			"type": "catalog.install.progress", "workspaceId": r.WorkspaceID, "entryId": entryID, "phase": phase, "detail": detail,
 		})
 	}
-	plan, err := m.CatalogApply(ctx, requested, input)
+	plan, err := m.CatalogApply(ctx, requested, input, s.authorizeCatalogApply)
 	if err != nil {
 		return nil, err
 	}

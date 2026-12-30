@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -378,6 +379,9 @@ func (m Manager) CatalogPlan(ctx context.Context, requested contracts.CatalogPla
 	if err != nil {
 		return contracts.CatalogPlan{}, err
 	}
+	if err := m.compareCatalogPlugins(ctx, plan.Items, input); err != nil {
+		return contracts.CatalogPlan{}, err
+	}
 	install, remove, err := input.caseChanges(plan)
 	if err != nil {
 		return contracts.CatalogPlan{}, err
@@ -501,28 +505,17 @@ func (m Manager) catalogPlan(ctx context.Context, requested contracts.CatalogPla
 				return contracts.CatalogPlan{}, installedErr
 			}
 			if installedFound {
-				matches, err := m.matchesInstalledPlugin(ctx, installed, workspacePackage)
-				if err != nil {
-					return contracts.CatalogPlan{}, err
-				}
-				if matches {
-					item.Entry.PackageDigest = installed.PackageDigest
-				} else {
-					item.Conflicts = append(item.Conflicts, planConflict("plugin-version-content-conflict", "该版本已安装且成品与发布源不同，请使用新版本号", []contracts.CatalogEntryRef{requestedItem.Entry}))
-				}
+				item.Entry.PackageDigest = installed.PackageDigest
 			}
-			if exists {
-				if catalogPackageMatches(current, workspacePackage) {
-					item.Action = "mount"
-				} else {
-					item.Action = "upgrade"
-				}
+			if exists && !catalogPackageMatches(current, workspacePackage) {
+				item.Action = "upgrade"
 			} else if installedFound {
 				item.Action = "mount"
 			} else {
+				// A workspace selection can outlive its installed package.
 				item.Action = "install"
 			}
-			if !installedFound && (workspacePackage.Source == "") && (item.Action == "install" || item.Action == "upgrade") {
+			if !installedFound && workspacePackage.Source == "" {
 				item.Conflicts = append(item.Conflicts, planConflict("package-source-missing", "目标版本未安装且没有可验证的包来源", []contracts.CatalogEntryRef{requestedItem.Entry}))
 			}
 		case "resource", "case":
@@ -700,10 +693,28 @@ func (m Manager) prepareCatalogPlugin(ctx context.Context, value WorkspaceCatalo
 	return pkg, nil
 }
 
-func (m Manager) matchesInstalledPlugin(ctx context.Context, installed Installed, value WorkspaceCatalogPackage) (bool, error) {
-	if err := verifyPackageIntegrity(installed.Directory, installed.PackageDigest); err != nil {
-		return false, err
+// Comparing a cached package can itself build or fetch an artifact. Defer it
+// until all actions are known and the entire apply plan has been authorized.
+func (m Manager) compareCatalogPlugins(ctx context.Context, items []contracts.CatalogPlanItem, input WorkspaceCatalogInput) error {
+	for i := range items {
+		item := &items[i]
+		if item.Entry.Kind != "plugin" || item.Action == "remove" || item.Action == "publish" || item.Entry.PackageDigest == "" {
+			continue
+		}
+		value := input.Packages[workspaceCatalogPackageKey(item.Entry)]
+		matches, err := m.matchesInstalledPlugin(ctx, item.Entry.PackageDigest, value)
+		if err != nil {
+			return err
+		}
+		if !matches {
+			item.Entry.PackageDigest = ""
+			item.Conflicts = append(item.Conflicts, planConflict("plugin-version-content-conflict", "该版本已安装且成品与发布源不同，请使用新版本号", []contracts.CatalogEntryRef{item.Entry}))
+		}
 	}
+	return nil
+}
+
+func (m Manager) matchesInstalledPlugin(ctx context.Context, installedDigest string, value WorkspaceCatalogPackage) (bool, error) {
 	// Older catalog builds could compile untracked files even when the
 	// recorded source digest matched. Compare the actual packages in both
 	// directions, reusing the Go build cache for unchanged inputs.
@@ -717,7 +728,7 @@ func (m Manager) matchesInstalledPlugin(ctx context.Context, installed Installed
 		return false, err
 	}
 	digest, err := packageHash(pkg)
-	return digest == installed.PackageDigest, err
+	return digest == installedDigest, err
 }
 
 func entryPluginID(value WorkspaceCatalogPackage, current WorkspaceEntry, ref contracts.CatalogEntryRef) string {
@@ -764,6 +775,11 @@ func workspaceEntryByPluginID(selection WorkspaceSelection, pluginID string) (Wo
 
 func (m Manager) selectedInstalled(pluginID, version string) (Installed, bool, error) {
 	if pluginID == "" || version == "" {
+		return Installed{}, false, nil
+	}
+	// Planning an initial install must not create the registry directory
+	// or its lock before the caller is authorized to install anything.
+	if _, err := os.Stat(filepath.Join(m.directory(), "installed.json")); errors.Is(err, os.ErrNotExist) {
 		return Installed{}, false, nil
 	}
 	plugin, err := m.VerifiedVersion(pluginID, version)
@@ -862,29 +878,42 @@ func addBindingConflict(plan *contracts.CatalogPlan, binding contracts.ResourceB
 	}
 }
 
-func (m Manager) CatalogApply(ctx context.Context, requested contracts.CatalogPlan, input WorkspaceCatalogInput) (contracts.CatalogPlan, error) {
+func checkCatalogApplyItems(items []contracts.CatalogPlanItem) error {
+	for _, item := range items {
+		if len(item.Conflicts) != 0 {
+			return errors.New("CATALOG_PLAN_CONFLICT")
+		}
+		if len(item.MissingPermissions) != 0 {
+			return errors.New("CATALOG_PLAN_PERMISSION_MISSING")
+		}
+	}
+	return nil
+}
+
+func (m Manager) CatalogApply(ctx context.Context, requested contracts.CatalogPlan, input WorkspaceCatalogInput, authorize func(contracts.CatalogPlan) error) (contracts.CatalogPlan, error) {
 	if err := ctx.Err(); err != nil {
 		return contracts.CatalogPlan{}, err
 	}
-	for _, item := range requested.Items {
-		if len(item.Conflicts) != 0 {
-			return contracts.CatalogPlan{}, errors.New("CATALOG_PLAN_CONFLICT")
-		}
-		if len(item.MissingPermissions) != 0 {
-			return contracts.CatalogPlan{}, errors.New("CATALOG_PLAN_PERMISSION_MISSING")
-		}
+	if err := checkCatalogApplyItems(requested.Items); err != nil {
+		return contracts.CatalogPlan{}, err
 	}
 	workspace, revision, selection := input.workspace, input.revision, input.selection
 	plan, err := m.catalogPlan(ctx, requested, input)
 	if err != nil {
 		return contracts.CatalogPlan{}, err
 	}
+	if err := authorize(plan); err != nil {
+		return contracts.CatalogPlan{}, err
+	}
+	if err := checkCatalogApplyItems(plan.Items); err != nil {
+		return contracts.CatalogPlan{}, err
+	}
+	if err := m.compareCatalogPlugins(ctx, plan.Items, input); err != nil {
+		return contracts.CatalogPlan{}, err
+	}
 	for _, item := range plan.Items {
-		if len(item.Conflicts) != 0 || len(item.MissingPermissions) != 0 {
-			if len(item.Conflicts) != 0 {
-				return contracts.CatalogPlan{}, errors.New("CATALOG_PLAN_CONFLICT")
-			}
-			return contracts.CatalogPlan{}, errors.New("CATALOG_PLAN_PERMISSION_MISSING")
+		if len(item.Conflicts) != 0 {
+			return contracts.CatalogPlan{}, errors.New("CATALOG_PLAN_CONFLICT")
 		}
 	}
 	packageMap := input.Packages

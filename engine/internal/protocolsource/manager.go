@@ -353,6 +353,14 @@ func (m *Manager) Search(ctx context.Context, workspace, query string, kinds, so
 	commit = redact.RedactText(commit)
 	selected := map[string]bool{}
 	for _, plugin := range plugins {
+		if plugin.Problem != "" {
+			// Explicit source IDs are accounted for below, even when a
+			// damaged package cannot supply its source declarations.
+			if len(sources) == 0 {
+				result.Failures = append(result.Failures, SearchFailure{Source: plugin.ID, Error: "PLUGIN_PACKAGE_UNAVAILABLE"})
+			}
+			continue
+		}
 		if plugin.Context == nil {
 			continue
 		}
@@ -417,7 +425,20 @@ func (m *Manager) contextProvider(ctx context.Context, workspace, id string, pub
 	}
 	var selected extensions.Installed
 	for _, plugin := range plugins {
-		if plugin.Context == nil || (id != "" && plugin.ID != id) {
+		if id != "" && plugin.ID != id {
+			continue
+		}
+		if plugin.Problem != "" {
+			if id != "" {
+				return extensions.Installed{}, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
+			}
+			// A missing or unreadable publisher cannot silently redirect a write.
+			if publish {
+				return extensions.Installed{}, errors.New("CONTEXT_PLUGIN_AMBIGUOUS")
+			}
+			continue
+		}
+		if plugin.Context == nil {
 			continue
 		}
 		if publish && (plugin.Context.Publish == "" || !hasKind(plugin.Sources, "knowledge")) {
