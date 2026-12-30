@@ -108,7 +108,7 @@ export function SidebarSessions({ controller, floating, onSelect }: {
   function startNew() {
     if (agentDisabled) return;
     studio.navigate("overview");
-    controller.startNew();
+    controller.clearSession();
     onSelect();
   }
 

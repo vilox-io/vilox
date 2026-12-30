@@ -1,5 +1,5 @@
 import { PreflightReport } from "./PreflightReport";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { call } from "../bridge";
 import type {
@@ -9,8 +9,7 @@ import type {
   RunDeviceSnapshot,
   RunImpact,
 } from "../generated/protocol";
-import { useStudio } from "../StudioContext";
-import { deviceName, runInputsChanged, useRunSubmission } from "../run-submission";
+import { deviceName, useRunSubmission } from "../run-submission";
 import {
   Badge,
   type BadgeTone,
@@ -240,9 +239,38 @@ export function RunImpactDialog({
   const [impactState, setImpactState] = useState<{ scope: boolean; value: RunImpact } | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [startError, setStartError] = useState("");
   const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const { subscribeEngineEvents } = useStudio();
   const impactRequest = useRef(0);
+
+  const refresh = useCallback((failure?: string) => {
+    if (!workspaceId || !runId) return;
+    const request = ++impactRequest.current;
+    // The submission hook clears its error when the refreshed plan replaces its input.
+    if (failure) setStartError(failure);
+    setImpactState(null);
+    setOverrides(new Map());
+    setLoading(true);
+    setLoadError("");
+    call("run.impact", workspaceId, { runId, includeWorkspace })
+      .then(value => {
+        if (impactRequest.current !== request) return;
+        setImpactState({ scope: includeWorkspace, value });
+      })
+      .catch(reason => {
+        if (impactRequest.current !== request) return;
+        setLoadError(reason instanceof Error ? reason.message : "分析运行影响失败");
+      })
+      .finally(() => {
+        if (impactRequest.current === request) setLoading(false);
+      });
+  }, [includeWorkspace, workspaceId, runId]);
+
+  useEffect(() => {
+    setStartError("");
+    refresh();
+    return () => { impactRequest.current++; };
+  }, [refresh]);
 
   const impact = impactState?.scope === includeWorkspace ? impactState.value : null;
   const params = useMemo(
@@ -252,41 +280,11 @@ export function RunImpactDialog({
   const submission = useRunSubmission(workspaceId, params, id => {
     onClose();
     onStarted(workspaceId, id);
-  });
-  const { preflight, planChanged, readyCount, submit, starting, checking, error } = submission;
+  }, refresh);
+  const { preflight, planChanged, readyCount, submit, starting, checking } = submission;
+  const error = submission.error || startError;
   const selectableItems = impact?.items.filter(item => item.selected) ?? [];
   const excludedItems = impact?.items.filter(item => !item.selected) ?? [];
-
-  useEffect(() => {
-    if (!workspaceId || !runId) return;
-    function refresh() {
-      const request = ++impactRequest.current;
-      setImpactState(null);
-      setOverrides(new Map());
-      setLoading(true);
-      setLoadError("");
-      call("run.impact", workspaceId, { runId, includeWorkspace })
-        .then(value => {
-          if (impactRequest.current !== request) return;
-          setImpactState({ scope: includeWorkspace, value });
-        })
-        .catch(reason => {
-          if (impactRequest.current !== request) return;
-          setLoadError(reason instanceof Error ? reason.message : "分析运行影响失败");
-        })
-        .finally(() => {
-          if (impactRequest.current === request) setLoading(false);
-        });
-    }
-    const unsubscribe = subscribeEngineEvents(event => {
-      if (runInputsChanged(event, workspaceId)) refresh();
-    });
-    refresh();
-    return () => {
-      impactRequest.current++;
-      unsubscribe();
-    };
-  }, [includeWorkspace, workspaceId, runId, subscribeEngineEvents]);
 
   const startDisabledReason = starting
     ? "正在提交"
@@ -321,7 +319,10 @@ export function RunImpactDialog({
             disabledReason={checking
               ? "正在检查"
               : loading || !params?.cells.length ? "没有可预检的选中项" : undefined}
-            onClick={() => void submit("check")}
+            onClick={() => {
+              setStartError("");
+              void submit("check");
+            }}
           >
             {checking ? "检查中…" : "运行前检查"}
           </Button>

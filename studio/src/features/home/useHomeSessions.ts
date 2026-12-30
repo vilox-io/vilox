@@ -176,7 +176,7 @@ export interface HomeSessionsController {
   setMainConnectionId: (id: string) => void;
   setSessionMainConnection: (sessionId: string, workspaceId: string, connectionId: string) => void;
   refreshList: () => void;
-  startNew: () => void;
+  clearSession: () => void;
   setOpeningId: (id: string) => void;
   setQuery: (query: string) => void;
   setStatusFilter: (filter: SessionStatusFilter) => void;
@@ -800,9 +800,8 @@ export function useHomeSessions(): HomeSessionsController {
       return { ...previous, mainConnectionId: connectionId, mainConnectionLoaded: true };
     }),
     refreshList,
-    startNew: () => {
-      if (agentDisabled) return;
-      forgetRememberedSession(workspace);
+    clearSession: () => {
+      forgetRememberedSession(sessionWorkspaceId || workspace);
       updateWith(previous => {
         const patch: Partial<GlobalSessionState> = {
           sessionId: "",

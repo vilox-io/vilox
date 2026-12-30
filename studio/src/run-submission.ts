@@ -364,18 +364,24 @@ export function useRunSubmission(
   workspace: string,
   input: StudioRunInput | null,
   onStarted: (runId: string, qualification: boolean) => void,
+  onInputsChanged?: (startError?: string) => void,
 ) {
   const key = input ? JSON.stringify([workspace, preflightInput(input)]) : "";
   const [build, setBuild] = useState<{ by: "commit" | "build"; value: string }>();
   const [inspection, setInspection] = useState<{ report: RunPreflight; includeCA: boolean } | "stale">();
   const [phase, setPhase] = useState<"checking" | "starting">();
   const [error, setError] = useState("");
-  const current = useRef<{ submitted?: boolean } | null>(null);
+  const current = useRef<{ submitted: boolean; invalidated: boolean } | null>(null);
   const { subscribeEngineEvents } = useStudio();
   useLayoutEffect(() => {
-    if (!key) return;
+    if (!key && !onInputsChanged) return;
     return subscribeEngineEvents(event => {
-      if (!runInputsChanged(event, workspace) || current.current?.submitted) return;
+      if (!runInputsChanged(event, workspace)) return;
+      if (current.current?.submitted) {
+        // Refreshing the impact plan would clear the key that owns the start receipt.
+        current.current.invalidated = true;
+        return;
+      }
       if (current.current) {
         current.current = null;
         setPhase(undefined);
@@ -383,8 +389,9 @@ export function useRunSubmission(
       } else {
         setInspection(previous => previous && "stale");
       }
+      onInputsChanged?.();
     });
-  }, [key, subscribeEngineEvents, workspace]);
+  }, [key, onInputsChanged, subscribeEngineEvents, workspace]);
 
   useLayoutEffect(() => {
     setInspection(previous => previous && key ? "stale" : undefined);
@@ -411,7 +418,7 @@ export function useRunSubmission(
     const params = build?.value.trim()
       ? { ...input, app: { ...input.app, [build.by]: build.value.trim() } }
       : input;
-    const request = { submitted: false };
+    const request = { submitted: false, invalidated: false };
     current.current = request;
     setError("");
     try {
@@ -453,12 +460,12 @@ export function useRunSubmission(
     } catch (reason) {
       if (current.current === request) {
         const message = reason instanceof Error ? reason.message : "检查或启动运行失败";
-        if (message.includes("RUN_PREFLIGHT_CHANGED")) {
-          setInspection("stale");
-          setError("运行输入已变化，请重新检查。" + message);
-        } else {
-          setError(message);
-        }
+        const changed = message.includes("RUN_PREFLIGHT_CHANGED");
+        const failure = changed ? "运行输入已变化，请重新检查。" + message : message;
+        const refresh = request.invalidated && onInputsChanged;
+        if (changed || refresh) setInspection("stale");
+        if (refresh) refresh(failure);
+        else setError(failure);
       }
     } finally {
       if (current.current === request) {

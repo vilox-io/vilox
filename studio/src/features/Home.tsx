@@ -608,8 +608,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   });
   const empty = entries.length === 0;
   const showChat = Boolean(sessionId)
-    || !empty
-    || (!agentDisabled && (Boolean(pendingStart) || pendingAskActive));
+    || (!agentDisabled && (!empty || Boolean(pendingStart) || pendingAskActive));
   const showFirstRun = guideOpen
     && Boolean(exampleCase)
     && !sessionId
@@ -807,6 +806,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     setUnread(false);
     if (!sessionId) {
       setEntries([]);
+      setSnapshot(undefined);
       setError("");
       return;
     }
@@ -1718,6 +1718,11 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         title="首页"
         actions={
           <div className="home-header-actions">
+            {agentDisabled && sessionId && (
+              <Button size="sm" variant="ghost" icon={<ArrowLeft size={14} />} onClick={controller.clearSession}>
+                返回首页
+              </Button>
+            )}
             {targetAppName && (
               <Badge
                 tone="muted"

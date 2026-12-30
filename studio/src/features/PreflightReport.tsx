@@ -3,6 +3,7 @@ import { ShieldCheck } from "lucide-react";
 import type { RunPreflight } from "../generated/protocol";
 import { caseFileName, cellKey, deviceName, formatSize, type useRunSubmission } from "../run-submission";
 import { Button, Field, Input, Select, SegmentedControl, StatusDot, Switch } from "../ui";
+import "./PreflightReport.css";
 
 const READINESS_ROW_LIMIT = 200;
 
