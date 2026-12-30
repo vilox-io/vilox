@@ -70,9 +70,11 @@ Before a candidate is uploaded, CI and the release runner verify both Go
 modules with `GOWORK=off`, `go mod tidy -diff`, `go mod verify`,
 `go build ./...`, and `go vet ./...`. The independent SDK consumer check
 derives the candidate file set from `git ls-files`, excludes nested modules,
-rejects private material, resolves the candidate through a temporary file proxy with
-an isolated module cache, and builds an author sample from `vendor` with
-`GOPROXY=off`.
+rejects private material and resolves the candidate through a temporary file proxy
+with an isolated module cache. The author sample imports the SDK libraries and
+declares the commands under `sdk/plugin/examples/` as Go tools. The check compares
+vendored SDK sources with the candidate byte for byte and builds both the sample
+and the commands from `vendor` with `GOPROXY=off`.
 
 The candidate source manifest includes the root `go.mod`, `go.sum`, `sdk/`,
 Engine, and the remaining product sources. `packaging/sbom.py` collects the
@@ -104,11 +106,10 @@ proxy and checksum database, using the local checkout only for the verification
 script.
 
 It verifies the exact resolved version, downloaded module checksum, and
-isolated module cache, then compiles and invokes every published package under
-`sdk/` through an independent author sample. It confirms that `sdk/plugin`
-depends only on `sdk/types` and the standard library and rejects any Engine
-import. Finally, it vendors the module, checks the pinned version, builds
-offline with `GOPROXY=off`, and invokes the sample's `echo` command.
+isolated module cache. It confirms that `sdk/plugin` depends only on `sdk/types`
+and the standard library and rejects Engine imports from the sample or example
+commands. Finally, it vendors the module, checks the pinned version, builds the
+sample and example commands offline and invokes the sample's `echo` command.
 
 If the job fails, its summary and error annotation report
 `Application published; SDK verification pending`. The GitHub release and tag
