@@ -15,7 +15,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/client"
 )
 
-var buildVersion = "0.7.0"
+var buildVersion = "0.7.1"
 
 func main() { os.Exit(run()) }
 
