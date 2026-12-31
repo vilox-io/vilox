@@ -63,6 +63,7 @@ function VersionRow({
   version: QualityVersion;
   onOpenRun?: (workspaceId: string, runId: string) => void;
 }) {
+  const providers = version.providers ?? [];
   return (
     <article className="rt-row">
       <div className="rt-row-head">
@@ -109,6 +110,24 @@ function VersionRow({
           )}
         </span>
       </div>
+      {(providers.length > 0 || version.unverifiedInputs) && (
+        <div className="rt-diagnostics">
+          {providers.length > 0 && (
+            <span
+              className="s4-preflight-context"
+              title={providers.join("\n")}
+              style={{ minWidth: 0, overflowWrap: "anywhere" }}
+            >
+              提供者：{providers.join("；")}
+            </span>
+          )}
+          {version.unverifiedInputs && (
+            <Badge tone="warn" title="无法从归档核实该版本使用的输入或提供者">
+              输入无法核实
+            </Badge>
+          )}
+        </div>
+      )}
     </article>
   );
 }

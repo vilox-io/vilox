@@ -5,12 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/store"
 )
 
 const sessionKind = "agent_session"
+const sessionCleanupTimeout = 10 * time.Second
+
+var ErrAgentDisabled = errors.New("AGENT_DISABLED")
 
 type Caller func(ctx context.Context, workspace, method string, params map[string]any) (any, error)
 type Model func(ctx context.Context, workspace, owner, system, prompt string, schema map[string]any) ([]byte, error)
@@ -81,6 +85,7 @@ type Service struct {
 	ValidateApplication func(ctx context.Context, workspace string, target Target) error
 	DescribeScreen      func(ctx context.Context, workspace, owner, evidenceID, question string) (string, error)
 	Store               *store.Store
+	Workspace           func(context.Context, string) (contracts.Workspace, error)
 	Evidence            EvidenceSink
 	Call                Caller
 	Generate            Model
@@ -118,12 +123,53 @@ func cloneMap(value map[string]any) map[string]any {
 }
 
 func (s *Service) SessionOwner(ctx context.Context, id string) (string, error) {
-	return s.Store.Owner(ctx, sessionKind, id)
+	workspace, err := s.Store.Owner(ctx, sessionKind, id)
+	if err != nil {
+		return "", err
+	}
+	// An implicit RPC owner must still name a registered workspace.
+	_, err = s.Store.Owner(ctx, "workspace", workspace)
+	return workspace, err
+}
+
+func (s *Service) RequireAgentEnabled(ctx context.Context, workspace string) error {
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	var project contracts.Workspace
+	var err error
+	if s.Workspace != nil {
+		project, err = s.Workspace(ctx, workspace)
+	} else if s.Store != nil {
+		// Standalone services can run without a workspace registry.
+		_, err = s.Store.Get(ctx, "workspace", workspace, &project)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if project.AgentDisabled {
+		return ErrAgentDisabled
+	}
+	return context.Cause(ctx)
 }
 
 func (s *Service) beginTurn(ctx context.Context, workspace, id string) (context.Context, func(), error) {
 	ctx, finish, err := s.Activities.Begin(ctx, workspace, id)
 	if err != nil {
+		return nil, nil, err
+	}
+	// Register before reading the switch so a concurrent disable either
+	// cancels this writer or is visible when we read the workspace.
+	if err := s.RequireAgentEnabled(ctx, workspace); err != nil {
+		defer finish()
+		if errors.Is(err, ErrAgentDisabled) {
+			if cancelErr := s.cancelDisabled(ctx, workspace, id); cancelErr != nil {
+				return nil, nil, cancelErr
+			}
+		}
 		return nil, nil, err
 	}
 	return ctx, func() {
@@ -132,16 +178,61 @@ func (s *Service) beginTurn(ctx context.Context, workspace, id string) (context.
 	}, nil
 }
 
+func (s *Service) cancelDisabled(ctx context.Context, workspace, id string) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCleanupTimeout)
+	defer cancel()
+	_, err := s.cancelStored(cleanup, workspace, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil // Creation was cancelled before its first save.
+	}
+	return err
+}
+
+// StopWorkspace reserves the old sessions under the workspace mutation lock.
+// Run the returned cleanup after unlocking so a tool can finish a mutation.
+func (s *Service) StopWorkspace(ctx context.Context, workspace string) func() error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCleanupTimeout)
+	rows, err := s.Store.List(cleanup, sessionKind, workspace)
+	var saved []string
+	for _, raw := range rows {
+		var entry struct{ ID, Status string }
+		if decodeErr := json.Unmarshal(raw, &entry); decodeErr != nil {
+			err = errors.Join(err, decodeErr)
+		} else if !terminal(entry.Status) {
+			saved = append(saved, entry.ID)
+		}
+	}
+	parked, pending := s.Activities.stopWorkspace(cleanup, workspace, saved, func(id string) error {
+		// A live writer may finish after the switch request has timed out.
+		return s.cancelDisabled(ctx, workspace, id)
+	})
+	return func() error {
+		defer cancel()
+		for _, release := range parked {
+			release()
+		}
+		for _, writer := range pending {
+			select {
+			case <-writer.done:
+				if writer.closeErr != nil {
+					err = errors.Join(err, writer.closeErr)
+				}
+			case <-cleanup.Done():
+				return errors.Join(err, cleanup.Err())
+			}
+		}
+		return err
+	}
+}
+
 // A canceled turn must leave a terminal record and release its resources even
 // after the request context that started it has gone away.
 func (s *Service) finalizeCancelled(ctx context.Context, workspace, id string) {
-	if ctx.Err() == nil {
+	if ctx.Err() == nil || errors.Is(context.Cause(ctx), ErrAgentDisabled) || !s.Activities.started(workspace, id) {
 		return
 	}
-	if s.Activities == nil || !s.Activities.started(workspace, id) {
-		return
-	}
-	cleanup := context.WithoutCancel(ctx)
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCleanupTimeout)
+	defer cancel()
 	session, _, err := s.get(cleanup, workspace, id)
 	if err != nil || terminal(session.Status) || session.Status == StatusWaitingUser {
 		return
@@ -170,22 +261,21 @@ func (s *Service) get(ctx context.Context, workspace, id string) (Session, int64
 
 func (s *Service) put(ctx context.Context, session *Session, event string, data map[string]any) error {
 	retainWeb := session.Status == StatusWaitingUser && webApprovalRetained(session.Pending)
-	if session.WebOwner != "" && !retainWeb && (terminal(session.Status) || session.Status == StatusWaitingUser) && s.ReleaseWeb != nil {
-		if err := s.ReleaseWeb(context.WithoutCancel(ctx), session.WorkspaceID, session.WebOwner, session.Target.DeviceID); err != nil {
-			session.Status = StatusFailed
-			session.Error = "AGENT_WEB_RELEASE_FAILED"
-			session.Pending = nil
-			s.appendMessage(session, MessageSystem, "网页调试连接释放失败。", map[string]any{"error": err.Error()})
+	if session.WebOwner != "" && !retainWeb && (terminal(session.Status) || session.Status == StatusWaitingUser) {
+		if err := s.releaseWebBinding(ctx, session); err != nil {
 			event = "agent.session.failed"
 		}
-		session.WebOwner = ""
-		session.WebPort = 0
-		session.Web = nil
+		// Persist the release even when cancellation arrived during cleanup.
+		// Otherwise the next writer would close the same stored owner twice.
+		ctx = context.WithoutCancel(ctx)
 	}
 	if terminal(session.Status) && event != "agent.session.updated" && s.ReleaseCapture != nil {
 		for _, call := range session.Calls {
 			if call.Method == "capture.start" {
-				if err := s.ReleaseCapture(context.WithoutCancel(ctx), session.WorkspaceID, session.ID); err != nil {
+				ctx = context.WithoutCancel(ctx)
+				cleanup, cancel := context.WithTimeout(ctx, sessionCleanupTimeout)
+				defer cancel()
+				if err := s.ReleaseCapture(cleanup, session.WorkspaceID, session.ID); err != nil {
 					session.Status = StatusFailed
 					session.Error = "AGENT_CAPTURE_RELEASE_FAILED: " + err.Error()
 					s.appendMessage(session, MessageSystem, "抓包未能正常释放，请检查设备代理。", map[string]any{"error": session.Error})
@@ -222,7 +312,9 @@ func (s *Service) put(ctx context.Context, session *Session, event string, data 
 	if s.Activities != nil {
 		s.Activities.markStarted(session.WorkspaceID, session.ID)
 	}
-	s.confirmStarted(*session)
+	if event != "agent.session.cancelled" {
+		s.confirmStarted(*session)
+	}
 	return nil
 }
 
@@ -235,21 +327,19 @@ func webApprovalRetained(pending *Approval) bool {
 		(pending.Method == "web.click" || pending.Method == "web.fill")
 }
 
-// releaseWebBinding drops the live debugger binding of a session outside the
-// persistence path. A failed release fails the session because a half-owned
+// A failed release fails the session because a half-owned
 // binding would let later input target a document nobody re-verified.
 func (s *Service) releaseWebBinding(ctx context.Context, session *Session) error {
-	if session.WebOwner == "" || s.ReleaseWeb == nil {
-		session.WebOwner = ""
-		session.WebPort = 0
-		session.Web = nil
-		return nil
-	}
 	owner := session.WebOwner
 	session.WebOwner = ""
 	session.WebPort = 0
 	session.Web = nil
-	if err := s.ReleaseWeb(context.WithoutCancel(ctx), session.WorkspaceID, owner, session.Target.DeviceID); err != nil {
+	if owner == "" || s.ReleaseWeb == nil {
+		return nil
+	}
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), sessionCleanupTimeout)
+	defer cancel()
+	if err := s.ReleaseWeb(cleanup, session.WorkspaceID, owner, session.Target.DeviceID); err != nil {
 		session.Status = StatusFailed
 		session.Error = "AGENT_WEB_RELEASE_FAILED"
 		session.Pending = nil

@@ -116,15 +116,6 @@ func (g *Gateway) Configuration(ctx context.Context, workspace string) (Settings
 	return result, nil
 }
 
-func supports(protocol, capability string) bool {
-	switch protocol {
-	case "openai-responses", "chat-completions", "anthropic-messages":
-		return capability == GenerateCapability || capability == DecideCapability || capability == VisionCapability
-	default:
-		return false
-	}
-}
-
 // Configure replaces the settings document atomically, including its capability
 // assignments. The stored revision is the compare-and-swap value; there is no
 // partial save-then-bind state.
@@ -142,13 +133,7 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, expected int6
 		if !supports(connection.Protocol, GenerateCapability) {
 			return Settings{}, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
 		}
-		if connection.OutputTokenLimit != 0 && connection.Protocol != "anthropic-messages" {
-			return Settings{}, errors.New("MODEL_OUTPUT_TOKEN_LIMIT_UNSUPPORTED")
-		}
-		if err := validateHeaders(connection.Headers); err != nil {
-			return Settings{}, err
-		}
-		u, local, err := validateEndpoint(*connection)
+		_, u, local, err := validateConnection(*connection)
 		if err != nil {
 			return Settings{}, err
 		}
@@ -159,11 +144,8 @@ func (g *Gateway) Configure(ctx context.Context, workspace string, expected int6
 		}
 		connections[connection.ConnectionID] = *connection
 	}
-	for capability, id := range bindings {
-		connection, found := connections[id]
-		if !found || !supports(connection.Protocol, capability) {
-			return Settings{}, errors.New("MODEL_CAPABILITY_BINDING_INVALID")
-		}
+	if err := validateCapabilityBindings(connections, bindings); err != nil {
+		return Settings{}, err
 	}
 	data := settingsData{WorkspaceID: workspace, Connections: values, Bindings: bindings}
 	doc := store.Doc{Kind: "model_settings", ID: workspace, Workspace: workspace, Value: data, Expected: &expected}
@@ -346,11 +328,11 @@ func capabilityBindings(connection Config) map[string]string {
 func providerProtocol(provider string) (string, bool) {
 	switch provider {
 	case "openai":
-		return "openai-responses", true
+		return protocolOpenAIResponses, true
 	case "anthropic":
-		return "anthropic-messages", true
+		return protocolAnthropicMessages, true
 	case "local":
-		return "chat-completions", true
+		return protocolChatCompletions, true
 	default:
 		return "", false
 	}
@@ -368,7 +350,7 @@ func WithMainConnection(ctx context.Context, id string) context.Context {
 }
 
 func (g *Gateway) Start(ctx context.Context, workspace, capability string) (Config, error) {
-	if capability != GenerateCapability && capability != DecideCapability && capability != VisionCapability {
+	if !validCapability(capability) {
 		return Config{}, errors.New("MODEL_CAPABILITY_INVALID")
 	}
 	settings, err := g.Configuration(ctx, workspace)
@@ -389,6 +371,9 @@ func (g *Gateway) Start(ctx context.Context, workspace, capability string) (Conf
 
 // ConnectionID resolves the workspace role with the current session override.
 func (settings Settings) ConnectionID(ctx context.Context, capability string) string {
+	if !validCapability(capability) {
+		return ""
+	}
 	id, _ := ctx.Value(mainConnectionKey{}).(string)
 	if id == "" {
 		id = settings.Bindings[GenerateCapability]

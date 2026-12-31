@@ -20,7 +20,7 @@ import (
 // Verify the staged host payload before publishing an immutable version.
 // Every file in the package, including bundled libraries and model weights,
 // is subsequently covered by the installation digest.
-func (m Manager) checkIsolation(ctx context.Context, p Installed) (string, error) {
+func checkIsolation(ctx context.Context, pluginDir string, p Installed) (string, error) {
 	spec := p.Isolation
 	if spec.Host != runtime.GOOS+"-"+runtime.GOARCH {
 		return "", errors.New("PLUGIN_HOST_UNSUPPORTED")
@@ -36,7 +36,7 @@ func (m Manager) checkIsolation(ctx context.Context, p Installed) (string, error
 		if err := os.Mkdir(target, 0700); err != nil {
 			return "", errors.New("PLUGIN_RESOURCE_DIRECTORY_CONFLICT")
 		}
-		archive, err := m.artifactArchive(ctx, *resource.archive, p.Directory)
+		archive, err := artifactArchive(ctx, pluginDir, *resource.archive, p.Directory)
 		if err != nil {
 			return "", err
 		}
@@ -69,17 +69,8 @@ func (m Manager) checkIsolation(ctx context.Context, p Installed) (string, error
 	if err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
-	data, err := m.execute(ctx, p, strings.Fields(spec.SelfCheck), []byte("{}"), commandCodes)
-	if err != nil {
+	if err := runSelfCheck(ctx, p); err != nil {
 		return "", err
-	}
-	var result struct {
-		OK bool `json:"ok"`
-	}
-	if contracts.DecodeJSON(data, &result) != nil || !result.OK {
-		return "", errors.New("PLUGIN_SELF_CHECK_FAILED")
 	}
 	after, err := packageHash(p.Directory)
 	if err != nil {
@@ -89,6 +80,31 @@ func (m Manager) checkIsolation(ctx context.Context, p Installed) (string, error
 		return "", errors.New("PLUGIN_SELF_CHECK_MUTATED_PACKAGE")
 	}
 	return after, nil
+}
+
+// Staged code has no workspace authorization. Give each check an empty home
+// outside the payload and keep the installed runtime's state private.
+func runSelfCheck(ctx context.Context, p Installed) error {
+	home, err := os.MkdirTemp("", "vilox-plugin-check-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(home)
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	env := append(isolatedEnvironment(home), "VILOX_PLUGIN_ROOT="+p.Directory)
+	proc := newPluginProcess(ctx, p, strings.Fields(p.Isolation.SelfCheck), env, commandCodes)
+	data, err := proc.run(ctx, []byte("{}"))
+	if err != nil {
+		return err
+	}
+	var result struct {
+		OK bool `json:"ok"`
+	}
+	if contracts.DecodeJSON(data, &result) != nil || !result.OK {
+		return errors.New("PLUGIN_SELF_CHECK_FAILED")
+	}
+	return nil
 }
 
 // The model identity is independent of archive compression, filesystem modes

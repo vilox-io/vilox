@@ -64,6 +64,7 @@ func Collect(request CollectRequest) (Collection, error) {
 	visited := map[string]bool{}
 	sources := map[string]bool{}
 	inputRefs := slices.Clone(request.InputRefs)
+	imports := map[string][]string{}
 	mockResponses := map[string][]string{}
 	confirmations := []AuthorConfirmation{}
 
@@ -96,6 +97,7 @@ func Collect(request CollectRequest) (Collection, error) {
 				return Collection{}, fmt.Errorf("CASE_IMPORT_NOT_FOUND: %s imports %s", relative, spec)
 			}
 			queue = append(queue, resolved)
+			imports[relative] = append(imports[relative], resolved)
 		}
 		for _, line := range inputs.DynamicImports {
 			confirmations = append(confirmations, AuthorConfirmation{
@@ -256,10 +258,39 @@ func Collect(request CollectRequest) (Collection, error) {
 		Dependencies: cloneDependencies(request.Dependencies),
 		Files:        files, AuthorConfirmations: confirmations,
 	}
+	if len(mockResponses) > 0 && request.ReplayInputs != nil {
+		collection.MocksByEntry = reachableMocks(entrySet, imports, request.ReplayInputs)
+	}
 	if err := ValidateManifest(collection.Manifest()); err != nil {
 		return Collection{}, err
 	}
 	return collection, nil
+}
+
+// Use the edges already resolved during collection. A ready-only launch can
+// drop other entry files without changing the reviewed inputs of this one.
+func reachableMocks(entries map[string]bool, imports map[string][]string, inputs map[string]contracts.ReplayInputs) map[string]map[string][]string {
+	result := make(map[string]map[string][]string)
+	for entry := range entries {
+		seen := map[string]bool{}
+		queue := []string{entry}
+		for len(queue) > 0 {
+			file := queue[0]
+			queue = queue[1:]
+			if seen[file] {
+				continue
+			}
+			seen[file] = true
+			queue = append(queue, imports[file]...)
+			for _, mock := range inputs[file].Mocks {
+				if result[entry] == nil {
+					result[entry] = map[string][]string{}
+				}
+				result[entry][mock.Name] = append(result[entry][mock.Name], mock.Response)
+			}
+		}
+	}
+	return result
 }
 
 func workspaceRelative(root, name string) (string, error) {

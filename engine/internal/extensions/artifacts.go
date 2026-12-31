@@ -19,13 +19,13 @@ import (
 
 // A catalog revision pins each host archive. The archive must expose the
 // same public manifest as the catalog, including permissions and actions.
-func (m Manager) prepareArtifact(ctx context.Context, snapshot string, declared Manifest) (string, error) {
+func prepareArtifact(ctx context.Context, pluginDir, snapshot string, declared Manifest) (string, error) {
 	host := runtime.GOOS + "-" + runtime.GOARCH
 	artifact, ok := declared.Artifacts[host]
 	if !ok {
 		return "", errors.New("PLUGIN_HOST_UNSUPPORTED")
 	}
-	archive, err := m.artifactArchive(ctx, artifact, "")
+	archive, err := artifactArchive(ctx, pluginDir, artifact, "")
 	if err != nil {
 		return "", err
 	}
@@ -53,11 +53,11 @@ func (m Manager) prepareArtifact(ctx context.Context, snapshot string, declared 
 
 // Offline ZIPs carry the exact same resources as the catalog. Move verified
 // copies out of staging so online and offline installs share a package digest.
-func (m Manager) artifactArchive(ctx context.Context, artifact contracts.PluginArtifact, stage string) (string, error) {
+func artifactArchive(ctx context.Context, pluginDir string, artifact contracts.PluginArtifact, stage string) (string, error) {
 	if !sha256Pattern.MatchString(artifact.Sha256) {
 		return "", errors.New("PLUGIN_ARTIFACT_DIGEST_INVALID")
 	}
-	dir := filepath.Join(m.directory(), ".artifacts")
+	dir := filepath.Join(pluginDir, ".artifacts")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}

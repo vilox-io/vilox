@@ -4,30 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	uiselect "github.com/vilox-io/vilox/engine/internal/selector"
 )
-
-// Read consumers need a complete answer. Unknown native facts must not become
-// an empty match set or a passing negative assertion. When the resolution is
-// incomplete the evaluator's own reasons ride on the sentinel so callers keep
-// errors.Is(uiselect.ErrFactsUnavailable) while the operator sees why.
-func resolveCapturedSelector(observation contracts.Observation, selector any) ([]contracts.UINode, error) {
-	resolved, err := uiselect.Resolve(observation, selector)
-	if err != nil {
-		return nil, err
-	}
-	if !resolved.Complete {
-		if len(resolved.UnavailableReasons) == 0 {
-			return nil, uiselect.ErrFactsUnavailable
-		}
-		return nil, fmt.Errorf("%w: %s", uiselect.ErrFactsUnavailable, strings.Join(resolved.UnavailableReasons, ","))
-	}
-	return resolved.Nodes, nil
-}
 
 // resolveSelectors answers queries against one observation captured earlier in
 // this same cell. It never captures another frame.

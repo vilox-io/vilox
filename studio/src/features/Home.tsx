@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AppWindow,
   ArrowLeft,
@@ -19,7 +19,6 @@ import { runStatus, type DeviceView, type RunSummary, type WorkspaceView } from 
 import { Badge, Button, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError, type LocalInputControls } from "./home/Conversation";
 import { PluginActions } from "./plugins/PluginActions";
-import { DraftReview } from "./home/DraftReview";
 import type { AgentSession } from "./home/agentAdapter";
 import { SessionActions } from "./home/SessionActions";
 import { FirstRun } from "./home/FirstRun";
@@ -40,6 +39,9 @@ import type { HomeSessionsController } from "./home/useHomeSessions";
 import "../styles/home.css";
 import "./home/ai-conversation.css";
 import "./home/app-home.css";
+
+const DraftReview = lazy(() => import("./home/DraftReview")
+  .then(module => ({ default: module.DraftReview })));
 
 /* 能力入口。这是 vilox 的"写文档/做表格/截图识别":一句话告诉第一次
    用的人这个产品能干什么,点击即带出一句话到输入框。图标不是装饰,
@@ -359,6 +361,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     setOpeningId,
   } = controller;
   const selectedWorkspace = sessionId ? (sessionWorkspaceId || workspace) : workspace;
+  const selectedWorkspaceInfo = selectedWorkspace === workspace
+    ? workspaceInfo
+    : studio.workspaces.find(item => item.workspaceId === selectedWorkspace);
+  const agentDisabled = selectedWorkspaceInfo?.agentDisabled === true;
   const [chatOpen, setChatOpen] = useState(false);
   const [deviceId, setDeviceId] = useState(route.deviceId);
   const [text, setText] = useState("");
@@ -405,6 +411,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
       sessionStorage.removeItem(key);
       return;
     }
+    if (agentDisabled) {
+      sessionStorage.removeItem(key);
+      return;
+    }
     setPendingAsk({
       id: ++pendingAskSequence.current,
       workspaceId: workspace,
@@ -417,6 +427,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     if (!selectedWorkspace) return;
     const stored = sessionStorage.getItem(draftKey) ?? "";
     if (pendingAskActive) {
+      if (agentDisabled) return;
       if (pendingAskWaiting && pendingAsk) {
         setText(appendDraft(stored, pendingAsk.text));
         setChatOpen(true);
@@ -428,7 +439,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }, [draftKey, pendingAsk, pendingAskActive, pendingAskWaiting, selectedWorkspace]);
 
   useLayoutEffect(() => {
-    if (!pendingAsk || !pendingAskActive || pendingAskWaiting) return;
+    if (agentDisabled || !pendingAsk || !pendingAskActive || pendingAskWaiting) return;
     const stored = sessionStorage.getItem(draftKey) ?? "";
     const applied = appliedAsk.current;
     let next = stored;
@@ -459,10 +470,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }, [draftKey, pendingAsk, pendingAskActive, pendingAskWaiting]);
 
   useEffect(() => {
-    if (!pendingAskActive || pendingAskId <= 0 || sessionId || checkedAskId === pendingAskId) return;
+    if (agentDisabled || !pendingAskActive || pendingAskId <= 0 || sessionId || checkedAskId === pendingAskId) return;
     if (!online || listState !== "ready") return;
     setCheckedAskId(pendingAskId);
-  }, [checkedAskId, pendingAskActive, pendingAskId, sessionId, online, listState]);
+  }, [agentDisabled, checkedAskId, pendingAskActive, pendingAskId, sessionId, online, listState]);
 
   useLayoutEffect(() => {
     const pending = pendingStartRef.current;
@@ -542,7 +553,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   function selectLocalInputNode(observationId: string, nodeRef: number) {
     if (
-      !online
+      agentDisabled
+      || !online
       || !selectedWorkspace
       || !sessionId
       || sending
@@ -574,9 +586,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const duplicateNames = duplicateAppNames(apps);
   const exampleCase = workspaceInfo?.exampleCase;
   const sampleApp = findSampleApp(apps) ?? (exampleCase ? workspaceInfo : undefined);
-  const selectedWorkspaceInfo = selectedWorkspace === workspace
-    ? workspaceInfo
-    : studio.workspaces.find(item => item.workspaceId === selectedWorkspace);
   const selectedApps = workspaceApps(selectedWorkspaceInfo, selectedWorkspace);
   const targetAppId = typeof progress?.target?.appId === "string" ? progress.target.appId.trim() : "";
   const targetPackage = typeof progress?.target?.app === "string" ? progress.target.app.trim() : "";
@@ -598,7 +607,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     status: modelStatus,
   });
   const empty = entries.length === 0;
-  const showChat = Boolean(sessionId) || !empty || Boolean(pendingStart) || pendingAskActive;
+  const showChat = Boolean(sessionId)
+    || (!agentDisabled && (!empty || Boolean(pendingStart) || pendingAskActive));
   const showFirstRun = guideOpen
     && Boolean(exampleCase)
     && !sessionId
@@ -615,6 +625,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     && !localInputSubmitting
     && !pendingStart
     && !pendingAskWaiting
+    && !agentDisabled
     && !modelBlocker;
 
   useEffect(() => {
@@ -640,6 +651,30 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }, [selectedWorkspace, sessionId]);
 
   useEffect(() => {
+    if (!agentDisabled || !pendingAsk) return;
+    sessionStorage.removeItem(`vilox:ask:${pendingAsk.workspaceId}`);
+    setPendingAsk(undefined);
+  }, [agentDisabled, pendingAsk]);
+
+  useEffect(() => {
+    if (!agentDisabled) return;
+    setChoice(undefined);
+    setReviewOpen(false);
+    setDemonstrating("");
+    setDemonstration(undefined);
+    setLocalInputSubmitting("");
+    clearLocalInputDraft();
+    localInputPending.current = undefined;
+    const pending = pendingStartRef.current;
+    if (!pending) return;
+    updatePendingStart(undefined);
+    if (pending.workspaceId !== selectedWorkspace) return;
+    const stored = sessionStorage.getItem(draftKey) ?? "";
+    if (!stored.trim()) sessionStorage.setItem(draftKey, pending.text);
+    setText(current => current.trim() ? current : pending.text);
+  }, [agentDisabled, draftKey, selectedWorkspace]);
+
+  useEffect(() => {
     setLocalInputText("");
     setLocalInputTarget(undefined);
     setLocalInputReplace(true);
@@ -663,10 +698,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   useEffect(() => {
     if (!pendingStart || pendingStart.workspaceId !== selectedWorkspace || sessionId) return;
-    if (!online || sending || modelBlocker) return;
+    if (!online || sending || modelBlocker || agentDisabled) return;
     void sendPendingStart(pendingStart);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingStart, selectedWorkspace, online, adapter, sending, sessionId, modelBlocker]);
+  }, [pendingStart, selectedWorkspace, online, adapter, sending, sessionId, modelBlocker, agentDisabled]);
 
   function subscribeTo(
     id: string,
@@ -771,6 +806,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     setUnread(false);
     if (!sessionId) {
       setEntries([]);
+      setSnapshot(undefined);
       setError("");
       return;
     }
@@ -803,7 +839,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }, [sessionId, adapter, selectedWorkspace, online]);
 
   function fillExample(value: string) {
-    if (pendingStart) return;
+    if (agentDisabled || pendingStart) return;
     setChoice(undefined);
     setError("");
     setGuideOpen(false);
@@ -816,7 +852,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   async function send() {
     const value = text.trim();
     if (
-      !online
+      agentDisabled
+      || !online
       || !value
       || sending
       || confirming
@@ -890,7 +927,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }
 
   async function sendExisting(value: string) {
-    if (!sessionId || !selectedWorkspace || localInputSubmitting) return;
+    if (agentDisabled || !sessionId || !selectedWorkspace || localInputSubmitting) return;
     setSending(true);
     setDemonstration(undefined);
     clearLocalInputDraft();
@@ -921,7 +958,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }
 
   function queueAppStart(app: WorkspaceView, value: string, intent: "explore" | "task") {
-    if (!workspace || sessionId || pendingStart) return false;
+    if (agentDisabled || !workspace || sessionId || pendingStart) return false;
     const targetDevice = devices.find(item => item.deviceId === deviceId);
     if (deviceId && !targetDevice) {
       setError("目标设备离线，请重新选择或清空设备。");
@@ -964,7 +1001,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }
 
   function queueLibraryStart(value: string) {
-    if (!workspace || sessionId || pendingStart) return;
+    if (agentDisabled || !workspace || sessionId || pendingStart) return;
     setChoice(undefined);
     setGuideOpen(false);
     setChatOpen(true);
@@ -979,6 +1016,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }
 
   async function sendPendingStart(pending: PendingStart) {
+    if (agentDisabled) return;
     if (pendingSend.current === pending.token) return;
     if (!isCurrentSelection("", pending.workspaceId) || sessionId || selectedWorkspace !== pending.workspaceId) return;
     const selectedMainConnectionId = mainConnectionId || modelStatus?.defaultConnectionId || "";
@@ -1069,7 +1107,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   }
 
   async function choose(entryId: string, optionId: string) {
-    if (!online || !sessionId || sending || confirming || demonstrating || localInputSubmitting) return;
+    if (agentDisabled || !online || !sessionId || sending || confirming || demonstrating || localInputSubmitting) return;
     setConfirming(entryId);
     clearLocalInputDraft();
     setError("");
@@ -1093,7 +1131,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     action: HomeDemonstrateAction,
   ) {
     if (
-      !online
+      agentDisabled
+      || !online
       || !selectedWorkspace
       || !sessionId
       || sending
@@ -1147,7 +1186,8 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     nodeRef: number,
   ) {
     if (
-      !online
+      agentDisabled
+      || !online
       || !selectedWorkspace
       || !sessionId
       || sending
@@ -1233,6 +1273,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         key={`${workspace}:${exampleCase}`}
         exampleCase={exampleCase}
         onOpenChat={() => {
+          if (agentDisabled) return;
           setGuideOpen(false);
           setChatOpen(true);
         }}
@@ -1246,17 +1287,19 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const attention = allRuns.find(runNeedsAttention);
   const activeDemoKey = attachmentKey(selectedWorkspace, sessionId);
   const selectedDeviceId = sessionId ? progress?.target?.deviceId ?? "" : deviceId;
-  const conversationDisabledReason = !online
-    ? "引擎未连接"
-    : sending
-      ? "正在发送消息"
-      : confirming
-        ? "正在提交确认"
-        : demonstrating
-          ? "正在执行示范"
-          : localInputSubmitting
-            ? "正在提交本机输入"
-            : undefined;
+  const conversationDisabledReason = agentDisabled
+    ? "当前工作区已关闭首页 Agent"
+    : !online
+      ? "引擎未连接"
+      : sending
+        ? "正在发送消息"
+        : confirming
+          ? "正在提交确认"
+          : demonstrating
+            ? "正在执行示范"
+            : localInputSubmitting
+              ? "正在提交本机输入"
+              : undefined;
   const localInputControls: LocalInputControls = {
     observationId: effectiveLocalInputTarget?.observationId,
     nodeRef: effectiveLocalInputTarget?.nodeRef,
@@ -1301,6 +1344,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         key={entry.id}
         entry={entry}
         confirming={confirming === entry.id}
+        readOnly={agentDisabled}
         demonstration={active}
         demonstrating={demonstrating === entry.id}
         demoDisabledReason={conversationDisabledReason}
@@ -1315,8 +1359,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
 
   const composerBlock = (
     <div className="home-composer">
-      {reviewOpen && sessionId && (
-        <DraftReview workspace={selectedWorkspace} sessionId={sessionId} onClose={() => setReviewOpen(false)} />
+      {!agentDisabled && reviewOpen && sessionId && (
+        <Suspense fallback={null}>
+          <DraftReview workspace={selectedWorkspace} sessionId={sessionId} onClose={() => setReviewOpen(false)} />
+        </Suspense>
       )}
       {returnHash && (
         <Button size="sm" variant="ghost" icon={<ArrowLeft size={14} />}
@@ -1351,7 +1397,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
           </Button>
         </div>
       )}
-      {choice && !sessionId && apps.length > 0 && (
+      {!agentDisabled && choice && !sessionId && apps.length > 0 && (
         <div className="home-app-choice" role="group" aria-label="选择应用">
           <div className="home-app-choice-head">
             <div className="home-app-choice-title">
@@ -1387,85 +1433,104 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
           </div>
         </div>
       )}
-      <div className="home-input-dock">
-        <textarea
-          ref={composer}
-          className="home-composer-input"
-          rows={2}
-          autoFocus={chatOpen}
-          disabled={Boolean(pendingStart)}
-          value={text}
-          placeholder={busy ? "补充这次任务的要求…" : sessionId ? "继续追问，或交代下一项任务…" : "描述测试目标、查历史，或调整设置…"}
-          onChange={event => {
-            if (choice) setChoice(undefined);
-            setText(event.target.value);
-            sessionStorage.setItem(draftKey, event.target.value);
-            if (pendingAskWaiting && pendingAsk) {
-              sessionStorage.removeItem(`vilox:ask:${pendingAsk.workspaceId}`);
-              appliedAsk.current = {
-                id: pendingAsk.id,
-                key: draftKey,
-                base: event.target.value,
-                value: event.target.value,
-              };
-            }
-          }}
-          onKeyDown={event => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing && !event.shiftKey && canSend) {
-              event.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <div className="home-composer-bar">
-          <div className="home-context">
-            <ModelSwitcher
-              workspace={selectedWorkspace}
-              disabled={Boolean(pendingStart)}
-              sessionId={sessionId}
-              mainConnectionId={mainConnectionId}
-              mainConnectionLoaded={mainConnectionLoaded}
-              onSelect={setMainConnectionId}
-              onStatusChange={setModelSwitcherStatus}
-            />
-            <span className="home-context-chip">
-              <Smartphone size={14} strokeWidth={1.75} aria-hidden="true" />
-              <Select
-                aria-label="设备"
-                value={selectedDeviceId}
-                disabled={!online || Boolean(sessionId) || Boolean(pendingStart)}
-                onChange={event => setDeviceId(event.target.value)}
+      {agentDisabled ? (
+        <p className="home-loop-note" role="status">
+          当前工作区已关闭首页 Agent，历史会话仍可只读查看。可在
+          {" "}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => studio.navigate("settings", {
+              workspaceId: selectedWorkspace || workspace,
+              settingsTab: "workspace",
+            })}
+          >
+            工作区设置
+          </Button>
+          {" "}
+          中重新启用。
+        </p>
+      ) : (
+        <div className="home-input-dock">
+          <textarea
+            ref={composer}
+            className="home-composer-input"
+            rows={2}
+            autoFocus={chatOpen}
+            disabled={Boolean(pendingStart)}
+            value={text}
+            placeholder={busy ? "补充这次任务的要求…" : sessionId ? "继续追问，或交代下一项任务…" : "描述测试目标、查历史，或调整设置…"}
+            onChange={event => {
+              if (choice) setChoice(undefined);
+              setText(event.target.value);
+              sessionStorage.setItem(draftKey, event.target.value);
+              if (pendingAskWaiting && pendingAsk) {
+                sessionStorage.removeItem(`vilox:ask:${pendingAsk.workspaceId}`);
+                appliedAsk.current = {
+                  id: pendingAsk.id,
+                  key: draftKey,
+                  base: event.target.value,
+                  value: event.target.value,
+                };
+              }
+            }}
+            onKeyDown={event => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing && !event.shiftKey && canSend) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <div className="home-composer-bar">
+            <div className="home-context">
+              <ModelSwitcher
+                workspace={selectedWorkspace}
+                disabled={Boolean(pendingStart)}
+                sessionId={sessionId}
+                mainConnectionId={mainConnectionId}
+                mainConnectionLoaded={mainConnectionLoaded}
+                onSelect={setMainConnectionId}
+                onStatusChange={setModelSwitcherStatus}
+              />
+              <span className="home-context-chip">
+                <Smartphone size={14} strokeWidth={1.75} aria-hidden="true" />
+                <Select
+                  aria-label="设备"
+                  value={selectedDeviceId}
+                  disabled={!online || Boolean(sessionId) || Boolean(pendingStart)}
+                  onChange={event => setDeviceId(event.target.value)}
+                >
+                  <option value="">{sessionId ? "未指定设备" : "选择设备"}</option>
+                  {selectedDeviceId && !devices.some(item => item.deviceId === selectedDeviceId) && (
+                    <option value={selectedDeviceId}>目标设备离线</option>
+                  )}
+                  {devices.map(item => (
+                    <option key={item.deviceId} value={item.deviceId}>{deviceLabel(item)}</option>
+                  ))}
+                </Select>
+              </span>
+            </div>
+            <div className="home-composer-actions">
+              <button
+                type="button"
+                className="home-send"
+                aria-label="发送"
+                disabled={!canSend}
+                title={modelBlocker || (sending ? "正在发送" : localInputSubmitting ? "正在提交本机输入" : "发送")}
+                onClick={() => void send()}
               >
-                <option value="">{sessionId ? "未指定设备" : "选择设备"}</option>
-                {selectedDeviceId && !devices.some(item => item.deviceId === selectedDeviceId) && (
-                  <option value={selectedDeviceId}>目标设备离线</option>
-                )}
-                {devices.map(item => (
-                  <option key={item.deviceId} value={item.deviceId}>{deviceLabel(item)}</option>
-                ))}
-              </Select>
-            </span>
-          </div>
-          <div className="home-composer-actions">
-            <button
-              type="button"
-              className="home-send"
-              aria-label="发送"
-              disabled={!canSend}
-              title={modelBlocker || (sending ? "正在发送" : localInputSubmitting ? "正在提交本机输入" : "发送")}
-              onClick={() => void send()}
-            >
-              {sending
-                ? <LoaderCircle className="home-send-spinner" size={16} strokeWidth={1.75} />
-                : <ArrowUp size={16} strokeWidth={2} />}
-            </button>
+                {sending
+                  ? <LoaderCircle className="home-send-spinner" size={16} strokeWidth={1.75} />
+                  : <ArrowUp size={16} strokeWidth={2} />}
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
       {!online && (
         <p className="home-loop-note">Engine 未连接，恢复连接后才能在这个会话里执行。</p>
       )}
-      {online && modelBlocker && (
+      {!agentDisabled && online && modelBlocker && (
         <p className="home-loop-note">{modelBlocker}</p>
       )}
     </div>
@@ -1506,19 +1571,21 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
             <h2 className="home-hero-title">
               <span className="home-hero-title-accent">嗨，</span>今天想测点什么？
             </h2>
-            <div className="home-capabilities" role="group" aria-label="能力">
-              {CAPABILITIES.map(capability => (
-                <button
-                  key={capability.label}
-                  type="button"
-                  className="home-capability"
-                  onClick={() => fillExample(capability.prompt)}
-                >
-                  <capability.icon size={15} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{capability.label}</span>
-                </button>
-              ))}
-            </div>
+            {!agentDisabled && (
+              <div className="home-capabilities" role="group" aria-label="能力">
+                {CAPABILITIES.map(capability => (
+                  <button
+                    key={capability.label}
+                    type="button"
+                    className="home-capability"
+                    onClick={() => fillExample(capability.prompt)}
+                  >
+                    <capability.icon size={15} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{capability.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {composerBlock}
             {error && <ConversationError message={error} />}
             <section className="home-apps" aria-labelledby="home-apps-heading">
@@ -1616,15 +1683,17 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
                 </button>
               </div>
             )}
-            <div className="home-try" aria-label="试试这样问">
-              <span className="home-try-label">试试这样问</span>
-              {EXAMPLES.map(example => (
-                <button type="button" key={example} className="home-try-row" onClick={() => fillExample(example)}>
-                  <span>{example}</span>
-                  <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              ))}
-            </div>
+            {!agentDisabled && (
+              <div className="home-try" aria-label="试试这样问">
+                <span className="home-try-label">试试这样问</span>
+                {EXAMPLES.map(example => (
+                  <button type="button" key={example} className="home-try-row" onClick={() => fillExample(example)}>
+                    <span>{example}</span>
+                    <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1649,6 +1718,11 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
         title="首页"
         actions={
           <div className="home-header-actions">
+            {agentDisabled && sessionId && (
+              <Button size="sm" variant="ghost" icon={<ArrowLeft size={14} />} onClick={controller.clearSession}>
+                返回首页
+              </Button>
+            )}
             {targetAppName && (
               <Badge
                 tone="muted"
@@ -1688,7 +1762,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
               }
               return renderEntry(block);
             })}
-            {pendingStart && (
+            {!agentDisabled && pendingStart && (
               <div className="home-pending">
                 <div className="home-message home-message--user">
                   <div className="home-user-bubble">{pendingStart.text}</div>
@@ -1711,12 +1785,17 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
               </div>
             )}
           </div>
-          {sessionId && !busy && <div className="home-plugin-actions"><PluginActions placement="conversation" /></div>}
+          {sessionId && !busy && !agentDisabled && (
+            <div className="home-plugin-actions"><PluginActions placement="conversation" /></div>
+          )}
           {error && <ConversationError message={error} />}
         </div>
         {sessionId && (
           <SessionActions workspace={selectedWorkspace} calls={progress?.calls} draft={progress?.draftAvailability}
-            onReview={() => setReviewOpen(true)} />
+            agentDisabled={agentDisabled}
+            onReview={() => {
+              if (!agentDisabled) setReviewOpen(true);
+            }} />
         )}
         {composerBlock}
         </div>

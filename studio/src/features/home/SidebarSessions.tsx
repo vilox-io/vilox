@@ -59,6 +59,7 @@ export function SidebarSessions({ controller, floating, onSelect }: {
   onSelect: () => void;
 }) {
   const studio = useStudio();
+  const agentDisabled = studio.agentDisabled;
   const {
     sessions,
     resultState,
@@ -89,6 +90,12 @@ export function SidebarSessions({ controller, floating, onSelect }: {
     }
   }, [editing, sessions]);
 
+  useEffect(() => {
+    if (!agentDisabled || !editing) return;
+    setEditing(null);
+    setDraftTitle("");
+  }, [agentDisabled, editing]);
+
   function openSession(session: HomeSessionListItem) {
     if (openingId) return;
     // Route to the session's owning storage scope so Home loads detail with
@@ -99,13 +106,14 @@ export function SidebarSessions({ controller, floating, onSelect }: {
   }
 
   function startNew() {
+    if (agentDisabled) return;
     studio.navigate("overview");
-    controller.startNew();
+    controller.clearSession();
     onSelect();
   }
 
   function beginRename(session: HomeSessionListItem) {
-    if (busySessionKey) return;
+    if (agentDisabled || busySessionKey) return;
     setEditing({
       key: homeSessionKey(session),
       id: session.id,
@@ -120,13 +128,13 @@ export function SidebarSessions({ controller, floating, onSelect }: {
   }
 
   async function submitRename() {
-    if (!editing || busySessionKey) return;
+    if (agentDisabled || !editing || busySessionKey) return;
     const saved = await controller.renameSession(editing.id, draftTitle, editing.workspaceId);
     if (saved) cancelRename();
   }
 
   async function toggleArchive(session: HomeSessionListItem) {
-    if (busySessionKey) return;
+    if (agentDisabled || busySessionKey) return;
     await controller.archiveSession(session.id, !showArchived, session.workspaceId);
   }
 
@@ -182,7 +190,7 @@ export function SidebarSessions({ controller, floating, onSelect }: {
   function renderSession(session: HomeSessionListItem) {
     const key = homeSessionKey(session);
     const busy = busySessionKey === key;
-    if (editing?.key === key) {
+    if (editing?.key === key && !agentDisabled) {
       return (
         <form
           key={key}
@@ -278,32 +286,34 @@ export function SidebarSessions({ controller, floating, onSelect }: {
           </span>
           {snippet && <span className="sidebar-session-snippet">{snippet}</span>}
         </button>
-        <div className="sidebar-session-actions">
-          <button
-            type="button"
-            className="sidebar-session-icon"
-            disabled={Boolean(busySessionKey)}
-            title="重命名"
-            aria-label={`重命名会话 ${session.title}${ownership ? `（${ownership}）` : ""}`}
-            onClick={() => beginRename(session)}
-          >
-            <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="sidebar-session-icon"
-            disabled={Boolean(busySessionKey)}
-            title={showArchived ? "恢复到当前会话" : "归档"}
-            aria-label={`${showArchived ? "恢复" : "归档"}会话 ${session.title}${ownership ? `（${ownership}）` : ""}`}
-            onClick={() => void toggleArchive(session)}
-          >
-            {busy
-              ? <LoaderCircle className="sidebar-session-spin" size={12} strokeWidth={1.75} aria-hidden="true" />
-              : showArchived
-                ? <RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />
-                : <Archive size={12} strokeWidth={1.75} aria-hidden="true" />}
-          </button>
-        </div>
+        {!agentDisabled && (
+          <div className="sidebar-session-actions">
+            <button
+              type="button"
+              className="sidebar-session-icon"
+              disabled={Boolean(busySessionKey)}
+              title="重命名"
+              aria-label={`重命名会话 ${session.title}${ownership ? `（${ownership}）` : ""}`}
+              onClick={() => beginRename(session)}
+            >
+              <Pencil size={12} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="sidebar-session-icon"
+              disabled={Boolean(busySessionKey)}
+              title={showArchived ? "恢复到当前会话" : "归档"}
+              aria-label={`${showArchived ? "恢复" : "归档"}会话 ${session.title}${ownership ? `（${ownership}）` : ""}`}
+              onClick={() => void toggleArchive(session)}
+            >
+              {busy
+                ? <LoaderCircle className="sidebar-session-spin" size={12} strokeWidth={1.75} aria-hidden="true" />
+                : showArchived
+                  ? <RotateCcw size={12} strokeWidth={1.75} aria-hidden="true" />
+                  : <Archive size={12} strokeWidth={1.75} aria-hidden="true" />}
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -325,16 +335,18 @@ export function SidebarSessions({ controller, floating, onSelect }: {
           }}>
           {filtersOpen ? <X size={14} /> : <Search size={14} />}
         </button>
-        <button
-          type="button"
-          className="sidebar-new-session"
-          onClick={startNew}
-          title="新会话"
-          aria-label="新会话"
-        >
-          <SquarePen size={14} strokeWidth={1.75} aria-hidden="true" />
+        {!agentDisabled && (
+          <button
+            type="button"
+            className="sidebar-new-session"
+            onClick={startNew}
+            title="新会话"
+            aria-label="新会话"
+          >
+            <SquarePen size={14} strokeWidth={1.75} aria-hidden="true" />
 
-        </button>
+          </button>
+        )}
       </div>
 
       {filtersOpen && <div className="sidebar-session-tools">

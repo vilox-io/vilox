@@ -61,7 +61,7 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 	var definition workersup.Definition
 	var cases []rundir.Case
 	if len(entries) > 0 {
-		definition, err = o.Collect(ctx, workspace, entries, nil, request.Project)
+		definition, err = o.collectTypeScript(ctx, w, entries, nil, nil, request.Project)
 		if err != nil {
 			return result, err
 		}
@@ -74,14 +74,12 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 	if err := validateRunCells(request, append(cases, invalidCases...), false); err != nil {
 		return result, err
 	}
-	selected := selectedCellSet(request.Cells)
-	for _, item := range invalidCases {
-		for _, id := range request.DeviceIDs {
-			if selected.includes(item.CaseID, id) {
-				result.Readiness = append(result.Readiness, contracts.RunReadiness{
-					CaseID: item.CaseID, Title: item.Title, DeviceID: id, Status: "blocked", Reasons: []string{"CASE_DIAGNOSTICS"},
-				})
-			}
+	invalid := casesByDevice(invalidCases, request)
+	for _, id := range request.DeviceIDs {
+		for _, item := range invalid[id] {
+			result.Readiness = append(result.Readiness, contracts.RunReadiness{
+				CaseID: item.CaseID, Title: item.Title, DeviceID: id, Status: "blocked", Reasons: []string{"CASE_DIAGNOSTICS"},
+			})
 		}
 	}
 	if len(entries) == 0 {
@@ -89,51 +87,21 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 		return result, nil
 	}
 
-	tests := make(map[string]workersup.ManifestTest, len(definition.Manifest))
-	for _, test := range definition.Manifest {
-		tests[test.TestID] = test
-	}
 	pairs := []rundir.CellRef{}
 	add := func(code, level, message, deviceID, caseID string) {
 		result.Checks = append(result.Checks, contracts.RunPreflightCheck{
 			Code: code, Level: level, Message: message, DeviceID: deviceID, CaseID: caseID,
 		})
 	}
-	// Build source resolution enumerates every enabled workspace plugin
-	// before dispatch. Verify the installed packages without running commands.
-	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
-	if _, err := manager.WorkspacePlugins(ctx, workspace); err != nil {
-		level := "warning"
-		if o.Protocol != nil && (request.App.Build != "" || request.App.Commit != "") {
-			level = "blocked"
-		}
-		add(blockedReason(err, "PLUGIN_CHECK_FAILED"), level, "请核对工作区已启用的插件版本和本机安装状态", "", "")
-	}
-	if err := checkRunDependencies(ctx, manager, workspace, w.Root, entries, cases, definition, request.App, &result); err != nil {
-		return result, err
-	}
-	scene, err := netplane.PreviewRunScene(ctx, w.Root, request.Scene)
-	if err != nil {
-		add(blockedReason(err, "MOCK_SCENE_COMPILE_FAILED"), "blocked", "请检查工作区 Mock 场景配置", "", "")
-	}
-	selection, err := manager.WorkspaceSelection(ctx, workspace)
-	if err != nil {
-		return result, err
-	}
-	capabilities, err := newCapabilityPlan(manager, selection, definition)
-	if err != nil {
-		return result, err
-	}
-	plans := map[string]cellCapture{}
+	online := make([]contracts.Device, 0, len(request.DeviceIDs))
+	var unavailable []string
 	devices := map[string]contracts.Device{}
 	for _, id := range request.DeviceIDs {
 		device, err := o.Authority.LiveDevice(ctx, id)
 		if err != nil || device.Kind == "unknown" {
-			for _, item := range cases {
-				if selected.includes(item.CaseID, id) {
-					pairs = append(pairs, rundir.CellRef{CaseID: item.CaseID, DeviceID: id})
-				}
-			}
+			unavailable = append(unavailable, id)
+		} else {
+			online = append(online, device)
 		}
 		devices[id] = device
 		switch {
@@ -159,56 +127,79 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 		if o.Authority.OccupiedBy(id) != "" {
 			add("DEVICE_BUSY", "warning", "设备正在使用，实际开始时间取决于队列", id, "")
 		}
+	}
+	if len(unavailable) > 0 {
+		selected := casesByDevice(cases, request)
+		for _, id := range unavailable {
+			for _, item := range selected[id] {
+				pairs = append(pairs, rundir.CellRef{CaseID: item.CaseID, DeviceID: id})
+			}
+		}
+	}
+	matrix, err := o.planMatrix(w, request, definition, cases, online, false)
+	if err != nil {
+		return result, err
+	}
+	result.Confirmation = &matrix.confirmation
+	// Build source resolution enumerates every enabled workspace plugin
+	// before dispatch. Verify the installed packages without running commands.
+	manager, selection := matrix.providers.manager, matrix.providers.selection
+	if _, err := manager.SelectedPlugins(selection, false); err != nil {
+		level := "warning"
+		if o.Protocol != nil && (request.App.Build != "" || request.App.Commit != "") {
+			level = "blocked"
+		}
+		add(blockedReason(err, "PLUGIN_CHECK_FAILED"), level, "请核对工作区已启用的插件版本和本机安装状态", "", "")
+	}
+	inputs, err := checkRunDependencies(ctx, manager, selection, w.Root, entries, cases, definition, request.App, &result)
+	if err != nil {
+		return result, err
+	}
+	scene, err := netplane.InspectRunScene(ctx, w.Root, request.Scene)
+	if err != nil {
+		add(blockedReason(err, "MOCK_SCENE_COMPILE_FAILED"), "blocked", "请检查工作区 Mock 场景配置", "", "")
+	}
+	if err := matrix.planCapture(ctx, scene, inputs.MocksByEntry); err != nil {
+		return result, err
+	}
+	artifacts := map[string]error{}
+	for _, device := range online {
+		id := device.DeviceID
 		var batch []*queuedCell
-		targets := planDeviceTargets(definition, device, request.App.Path)
-		checkedApps := map[[2]string]*contracts.RunPreflightCheck{}
-		for _, item := range cases {
-			pair := rundir.CellRef{CaseID: item.CaseID, DeviceID: id}
-			if !selected.includes(item.CaseID, id) {
-				continue
-			}
-			test, ok := tests[item.TestID]
-			if !ok {
+		for _, cell := range matrix.batches[id] {
+			caseID := cell.caseItem.CaseID
+			pair := rundir.CellRef{CaseID: caseID, DeviceID: id}
+			if !cell.collected {
 				pairs = append(pairs, pair)
-				add("RUN_CASE_NOT_COLLECTED", "blocked", "用例未注册，请检查用例选择", id, item.CaseID)
+				add("RUN_CASE_NOT_COLLECTED", "blocked", "用例未注册，请检查用例选择", id, caseID)
 				continue
 			}
-			if !runTestApplies(test, device) {
+			if !cell.applicable {
+				add("PLATFORM_NOT_APPLICABLE", "warning", "用例不适用于此平台或设备类型", id, caseID)
 				continue
 			}
-			capabilities.include(test, device.Platform)
-			checkCapabilities(capabilities.snapshots, test, device.Platform, func(capability, code, level string) {
-				add(code, level, capability+" 请核对工作区提供者和项目锁定配置", id, item.CaseID)
+			checkCapabilities(matrix.providers.snapshots, cell.test, device.Platform, func(capability, code, level string) {
+				add(code, level, capability+" 请核对工作区提供者和项目锁定配置", id, caseID)
 			})
 			result.Cells += request.Repeat
 			pairs = append(pairs, pair)
-			plan, planned := plans[test.TestID]
-			if !planned {
-				plan = planCellCapture(ctx, definition, test, scene)
-				if plan.err != nil {
-					add(blockedReason(plan.err, "NETWORK_CAPTURE_INVALID"), "blocked", "请检查用例的网络环境、抓包目标和 Mock 规则", "", item.CaseID)
-				}
-				plans[test.TestID] = plan
+			batch = append(batch, cell)
+			if cell.capture.err != nil {
+				add(blockedReason(cell.capture.err, "NETWORK_CAPTURE_INVALID"), "blocked", "请检查用例的网络环境、抓包目标和 Mock 规则", id, caseID)
 			}
-			batch = append(batch, &queuedCell{capture: plan, caseItem: item})
-			reset := test.Options.Reset[device.Platform]
-			key := [2]string{item.AppID, reset}
-			problem, checked := checkedApps[key]
-			if !checked {
-				target, err := targets.resolveCellTarget(item.AppID, reset)
-				if err != nil && operationFailure(err) == "REINSTALL_ARTIFACT_REQUIRED" {
-					problem = &contracts.RunPreflightCheck{Code: "REINSTALL_ARTIFACT_REQUIRED", Message: "重装前请为此应用和设备类型声明安装包"}
-				} else if err != nil {
-					problem = &contracts.RunPreflightCheck{Code: blockedReason(err, "APP_UNRESOLVED"), Message: "请检查应用与当前平台的包名绑定"}
-				} else if artifact := target.installPath(w.Root); artifact != "" {
-					if _, err := os.Stat(artifact); err != nil {
-						problem = &contracts.RunPreflightCheck{Code: "APP_ARTIFACT_UNAVAILABLE", Message: "请确认工作区配置的应用安装包可访问"}
-					}
+			if err := cell.targetErr; err != nil {
+				message := "请检查应用与当前平台的包名绑定"
+				if operationFailure(err) == "REINSTALL_ARTIFACT_REQUIRED" {
+					message = "重装前请为此应用和设备类型声明安装包"
 				}
-				checkedApps[key] = problem
-			}
-			if problem != nil {
-				add(problem.Code, "blocked", problem.Message, id, item.CaseID)
+				add(blockedReason(err, "APP_UNRESOLVED"), "blocked", message, id, caseID)
+			} else if artifact := cell.target.installPath(w.Root); artifact != "" {
+				if _, checked := artifacts[artifact]; !checked {
+					_, artifacts[artifact] = os.Stat(artifact)
+				}
+				if artifacts[artifact] != nil {
+					add("APP_ARTIFACT_UNAVAILABLE", "blocked", "请确认工作区配置的应用安装包可访问", id, caseID)
+				}
 			}
 		}
 		if len(batch) == 0 {
@@ -217,7 +208,7 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 		}
 		o.preflightCapture(ctx, device, batch, &result)
 	}
-	o.preflightVisual(ctx, workspace, w.Root, request, cases, devices, pairs, tests, &result)
+	o.preflightVisual(ctx, workspace, w.Root, request, cases, devices, pairs, matrix.tests, &result)
 	result.Checks = append(result.Checks, o.storageChecks(ctx, w.Root, pairs, request.Repeat)...)
 	summarizeReadiness(&result, cases, pairs)
 	return result, ctx.Err()
@@ -225,7 +216,7 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 
 // A binding conflict may require two valid packages. Only split the
 // selection if the combined check failed, then validate the healthy subset.
-func checkRunDependencies(ctx context.Context, manager extensions.Manager, workspace, root string, entries []string, cases []rundir.Case, definition workersup.Definition, app contracts.RunApp, result *contracts.RunPreflight) error {
+func checkRunDependencies(ctx context.Context, manager extensions.Manager, selection extensions.WorkspaceSelection, root string, entries []string, cases []rundir.Case, definition workersup.Definition, app contracts.RunApp, result *contracts.RunPreflight) (casepkg.Collection, error) {
 	// Some resolvers accept a platform alone. Preflight never executes them,
 	// so it cannot treat an inferred device platform as a verified build.
 	missingSelector := errors.New("BUILD_INPUT_UNCONFIRMED")
@@ -241,15 +232,12 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, works
 		result.Checks = append(result.Checks, row)
 	}
 	check := func(selected []string) (casepkg.Collection, error) {
-		dependencies, err := collectCaseDependencies(ctx, manager, workspace, root, selected)
+		dependencies, err := collectCaseDependencies(manager, selection, root, selected)
 		if err != nil {
 			return casepkg.Collection{}, err
 		}
-		if _, err := resolveBindingPlugins(manager, dependencies.pluginEntries); err != nil {
-			return casepkg.Collection{}, err
-		}
 		if len(dependencies.resources) > 0 {
-			if err := buildInput(workspace, app).Validate(); err != nil {
+			if err := buildInput(selection.WorkspaceID, app).Validate(); err != nil {
 				return casepkg.Collection{}, err
 			}
 			if app.Build == "" && app.Commit == "" && app.Source == "" {
@@ -269,7 +257,7 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, works
 		valid := make([]string, 0, len(entries))
 		for _, entry := range entries {
 			if err := ctx.Err(); err != nil {
-				return err
+				return casepkg.Collection{}, err
 			}
 			single, problem := check([]string{entry})
 			if problem != nil {
@@ -293,7 +281,7 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, works
 	}
 	if err != nil {
 		report("", err)
-		return ctx.Err()
+		return casepkg.Collection{}, ctx.Err()
 	}
 	// A dynamic operation in the test itself is unresolved. Shared
 	// fixture loaders can also receive literal paths from their callers.
@@ -325,7 +313,7 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, works
 			}
 		}
 	}
-	return ctx.Err()
+	return inputs, ctx.Err()
 }
 
 // The proxy endpoint needs a host key, including for HTTP. Only routes

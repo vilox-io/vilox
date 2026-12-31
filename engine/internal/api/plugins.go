@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/envvars"
@@ -72,40 +73,39 @@ func (s *Server) pluginRPC(ctx context.Context, r contracts.APIRequest) (any, er
 // declared output schema. The CLI <platform> projection is a thin argv
 // rewrite onto this method.
 func (s *Server) pluginInvoke(ctx context.Context, m extensions.Manager, workspaceID string, x map[string]any) (any, error) {
-	plugins, err := m.ListForScope(ctx, workspaceID)
+	if strings.TrimSpace(workspaceID) == "" {
+		return nil, errors.New("WORKSPACE_REQUIRED")
+	}
+	selection, err := m.WorkspaceSelection(ctx, workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	pluginID, actionID := str(x, "pluginId"), str(x, "action")
-	for _, plugin := range plugins {
-		if plugin.ID != pluginID {
-			continue
-		}
-		if plugin.Problem != "" {
-			return nil, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
-		}
-		if !plugin.Enabled {
-			return nil, errors.New("PLUGIN_DISABLED")
-		}
-		for _, action := range plugin.Actions {
-			if action.ID != actionID {
-				continue
-			}
-			return s.invokeAction(ctx, m, workspaceID, plugin, action, x)
-		}
-		return nil, errors.New("PLUGIN_ACTION_NOT_FOUND")
+	plugin, err := m.SelectedPlugin(selection, str(x, "pluginId"))
+	if err != nil {
+		return nil, err
 	}
-	return nil, errors.New("PLUGIN_NOT_FOUND")
+	if !plugin.Enabled {
+		return nil, errors.New("PLUGIN_DISABLED")
+	}
+	for _, action := range plugin.Actions {
+		if action.ID == str(x, "action") {
+			return s.invokeAction(ctx, m.Executor(), workspaceID, selection, plugin, action, x)
+		}
+	}
+	return nil, errors.New("PLUGIN_ACTION_NOT_FOUND")
 }
 
 // invokeAction runs one action with schema validation on both sides,
 // using the same resource binding rules as case execution.
-func (s *Server) invokeAction(ctx context.Context, m extensions.Manager, workspaceID string, plugin extensions.Installed, action extensions.Action, params map[string]any) (any, error) {
+func (s *Server) invokeAction(ctx context.Context, runtime extensions.Executor, workspaceID string, selection extensions.WorkspaceSelection, plugin extensions.Installed, action extensions.Action, params map[string]any) (any, error) {
 	if expected := str(params, "expectedVersion"); expected != "" && expected != plugin.Version {
 		return nil, errors.New("PLUGIN_ACTION_VERSION_CHANGED")
 	}
 	if err := action.CheckGuard(boolean(params, "confirm")); err != nil {
 		return nil, err
+	}
+	if action.Guard == "confirm" && str(params, "expectedVersion") == "" {
+		return nil, errors.New("PLUGIN_ACTION_VERSION_REQUIRED")
 	}
 	input := map[string]any{}
 	if params["input"] != nil {
@@ -157,7 +157,15 @@ func (s *Server) invokeAction(ctx context.Context, m extensions.Manager, workspa
 			}
 		}
 	}
-	return s.Orchestrator.InvokePluginAction(ctx, m, plugin, action, input, device, appID, nil, app)
+	var bindings *contracts.RunBindings
+	if len(action.ResourceInputs) > 0 {
+		prepared, err := s.Orchestrator.PrepareActionResourceBindings(ctx, workspaceID, selection, app, plugin, action, input)
+		if err != nil {
+			return nil, err
+		}
+		bindings = &prepared
+	}
+	return s.Orchestrator.InvokePluginAction(ctx, runtime, plugin, action, input, device, appID, bindings)
 }
 
 func (s *Server) pluginInstall(ctx context.Context, m extensions.Manager, x map[string]any) (any, error) {

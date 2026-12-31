@@ -23,9 +23,9 @@ GOWORK=off go -C engine list -m -f '{{.Version}} {{.Dir}}' github.com/vilox-io/v
 - `contracts/schema.json` 的 `RunInput` 同时定义预检和普通启动。`studio/src/run-submission.ts` 的 `useRunSubmission` 负责新建运行、精准回归、用例和草稿的检查、失效和提交。保留 Engine 提供的用例、设备顺序和准确配对。`case.qualify` 以整文件和指定设备提交两次确定性执行。
 - `run_files.go` 的 `selectedCases` 解析测试与逻辑应用，`scope.go` 的 `resolveCellTarget` 统一解析当前设备的实际应用、安装包和重置方式。`checkRunDependencies` 检查本地依赖，跟随构建的资源缺少明确来源时报告 `BUILD_INPUT_UNCONFIRMED`。插件解析和锁定修订在启动时完成。
 - `orchestrator/run_pause.go` 在设备队列与暂停列表之间移交未派发格，`rundir.MoveBatch` 记录阶段数量。当前格完成、设备清理后才可继续。进程中断按归档中的执行记录和尝试目录区分已派发与未派发。
-- `diagnosis.go` 按症状和证据分组，`trace_facts.go` 提供核对建议。`trace_difference.go` 在相同应用、用例和设备的 20 条历史候选中核对绑定与输入。`Runs.tsx` 对顶部复跑和组复验共用设备映射与提交。`currentRunInput` 让本机 `current` 和 `run.impact` 沿用原项目、显式场景和构建选择，解析当前源码、资源与安装包。`reproduce` 读取归档。`ImportedOrigin` 追溯导入来源，`run_replay_artifact.go` 校验目标应用的本地安装包。验证结果按文件和逻辑应用归属。
+- `trace_facts.go` 读取尝试证据，`runanalysis.FailureFacts` 解释症状，`runanalysis.Groups` 负责分组和排序。`trace_difference.go` 在相同应用、用例和设备的 20 条历史候选中核对绑定与输入。`Runs.tsx` 对顶部复跑和组复验共用设备映射与提交。`currentRunInput` 让本机 `current` 和 `run.impact` 沿用原项目、显式场景和构建选择，解析当前源码、资源与安装包。`reproduce` 读取归档。`ImportedOrigin` 追溯导入来源，`run_replay_artifact.go` 校验目标应用的本地安装包。验证结果按文件和逻辑应用归属。
 - `api/rpc.go` 在工作区快照前读取游标，`store/store.go` 在事件事务中裁剪窗口。`api/events.go` 处理全局与工作区游标。`StudioContext.tsx` 收到缺口后刷新订阅及相关查询，手动抓包连接独立，录制前缀用 `case.record.get` 查询。
-- `netplane/capture_forward.go` 在 CONNECT 首字节确认协议后匹配解密范围。`CaptureRoute` 与 `CaptureRules` 根据编译后的拦截目标判断证书需求。`planCellCapture` 将结果与动态 HTTPS 声明 `network.requiresTls` 一起交给预检和执行。普通队列和录制前缀共用 `batchCapture` 申请及释放代理。`attempt_execution.go` 按格挂载路由，首次挂载前读取流量返回 `NETWORK_CAPTURE_NOT_STARTED`。
+- `netplane/capture_forward.go` 在 CONNECT 首字节确认协议后匹配解密范围。`CaptureRoute` 与 `CaptureRules` 根据编译后的拦截目标判断证书需求。`planCellCapture` 将结果与动态 HTTPS 声明 `network.requiresTls` 一起交给预检和执行。普通队列和录制前缀共用 `batchCapture` 申请及释放代理。`attempt_execution.go` 按尝试挂载路由，首次挂载前读取流量返回 `NETWORK_CAPTURE_NOT_STARTED`。
 - `packaging/plugin.py` 将同一份 `skills/vilox` 打入 Runtime，`cmd/vilox/skill.go` 通过 CLI 帮助与 MCP 资源公开。用空状态的安装包核对发现、写入、单次调试和双次验证。
 - `rundir.RerunStatus` 从运行记录和结果推导 `remainingCells`。`run.rerun` 在工作区归档锁内重查剩余格并创建子运行。`rerun_resolution.go` 的关联关系也用于 `retention.go`。自动清理按整组最近的完成时间和总大小选择，收藏保护整组。手动删除须明确选全，独立复审落盘与清理互斥。
 - `rundir.Run.FinishQueued` 将同一批次在派发前做出的阻塞、跳过或取消决定一次落盘。已进入执行的尝试仍由 `Cell.BeginExecution` 和 `Cell.Finish` 分别持久化。并发验证要同时检查取消、暂停、磁盘失败与跨设备独立收尾。
@@ -64,19 +64,30 @@ flowchart TD
 | --- | --- | --- |
 | 新方法、参数或权限 | 根目录 `contracts/schema.json` → `contracts/generate.py` → `api/rpc.go`、`api/dispatch.go`、业务 handler → CLI 的 `catalog.go`、`mcpserver/catalog.go`、`agentloop/policy.go`、Studio `bridge.ts` | 发现列表、直接调用、授权、工作区解析及结果类型分别验证，模型工具还有独立的能力范围 |
 | 首跑、工作区、应用 | `features/home/FirstRunSetup.tsx`、`StudioContext.tsx` → `api/workspace.go`、`api/app_library.go` → `orchestrator/project.go` 的 `resolveRunApp` | 多应用、包级声明、设备类型、显式与默认配置冲突；授权要核对最终目标 |
-| 用例、录制与补录 | `features/Cases.tsx`、`features/cases/RecordingDrawer.tsx` → `api/recording.go` → `orchestrator/case_scope.go` 的 `ExecuteRecordingPrefix`、`recording/` → Worker `outline.ts` | 前缀在原路径用 `recordingPrefixCase` 复用 `selectedCases`，再把逻辑应用传给 `CellJob.CaseAppID`。用主 A、副 B 检查重置与启动目标 |
+| 用例、录制与补录 | `features/Cases.tsx`、`features/cases/RecordingDrawer.tsx` → `api/recording.go` → `orchestrator/case_scope.go` 的 `ExecuteRecordingPrefix`、`recording/` → Worker `outline.ts` | 录制前缀从原文件和用例包解析逻辑应用，`planMatrix` 选择实际目标，`CellJob.Target` 携带包名、制品和重置策略。运行绑定随临时运行目录释放 |
 | 收集、动态资源、重放 | `orchestrator/collect.go` → `workersup/supervisor.go` → Worker `runner-collect.ts`、`project.ts`、`author.ts` → `casepkg/collect.go`、`archiveRunInputs`、`rundir/inputs.go` | 注册时动态引用、运行时字面量和场景有不同来源。核实现场文件变化后归档仍能独立执行 |
-| 计划、精准回归与预检 | `features/RunImpact.tsx`、`RunLauncher.tsx` → `api/test.go` → `orchestrator/impact.go`、`preflight.go`、`run_files.go` | `cells` 省略表示展开矩阵；明确传空必须拒绝。用三用例、三设备只选三格验证预检和派发一致，核对项目、平台和既有同文件测试 |
+| 计划、精准回归与预检 | `features/RunImpact.tsx`、`RunLauncher.tsx` → `api/test.go` → `orchestrator/impact.go`、`preflight.go`、`run_matrix.go`、`run_files.go` | `cells` 省略表示展开矩阵；明确传空必须拒绝。用三用例、三设备只选三格验证预检和派发一致，核对项目、平台和既有同文件测试 |
 | 启动、取消、复跑 | `StartFiles`、`RerunFileRun`、`rerunSelection`、`run_remap.go` → `run_queue.go` 的 `executeDeviceBatch` → `attempt_execution.go` 的 `ExecuteCell` | 区分使用原始输入的 reproduce 与当前输入的 current。检查排队中取消、设备重映射、并发复现和清理报告 |
 | 设备准备、动作与预览 | `Preview.tsx`、`geometry.ts`、`features/Devices.tsx` → `api/device.go`、`authority/`、`devicestream/`、`orchestrator/ops.go` → Device 仓的 `session.go`、`providers/`、`device/` | 验证源设备、观测帧、旋转、缩放、目标应用和输入结果。手动控制与运行中动作的占用入口不同 |
 | Worker 与执行器 | `workersup/lane.go` → Worker `worker-lane.ts`、`runner-attempt.ts`、`runtime.ts`、`operation.ts` → `attempt.op` → `orchestrator/ops.go` | 设备槽与 JS 进程生命周期不同；检查上一次的监听器、回调、取消及未决写入 |
-| 抓包与 Mock | `features/Network.tsx`、`features/mock/` → `api/capture.go`、`netplane/capture.go`、`capture_forward.go`、`macproxy.go`；运行看 `orchestrator/scope.go`、`network_ops.go` | 手动与批次的持有者、请求归属、打开与终止边界、HTTPS 信任和代理恢复分别核实。关闭后的观察记录应可重复核查 |
+| 抓包与 Mock | `features/Network.tsx`、`features/mock/` → `api/capture.go`、`netplane/capture.go`、`capture_forward.go`、`macproxy.go`；运行看 `orchestrator/scope.go`、`network_ops.go`、`flowmatch/` | 手动与批次的持有者、请求归属、打开与终止边界、HTTPS 信任和代理恢复分别核实。关闭后的观察记录应可重复核查 |
 | 视觉验证与参考图 | `worker/src/agent.ts` → `orchestrator/agent_check.go` → `model/visual_review.go`。参考图收集、写入由 `casepkg/reference*.go` 管理，历史入口为 `orchestrator/run_review.go` 和 `features/RunStepReview.tsx` | 核对原步骤的图与树、参考图版本、各项判断、保护范围与未验证原因。首图建立和独立回归分别留证。 |
-| 诊断、趋势、资产 | `rundir.Matrix`、`rundir.ApplyRerunResolutions` → `orchestrator/trace_facts.go`、`trace_difference.go`、`diagnosis*.go`、`quality*.go` → `features/RunIssues.tsx`、`RunTrends.tsx`、`RunQuality.tsx` | 单次尝试与汇总的区别、版本标识来源、缺证和清理失败、复跑目标与被恢复格的对应 |
+| 诊断、趋势、资产 | `rundir.Matrix`、`rundir.ApplyRerunResolutions` → `orchestrator/trace_facts.go`、`trace_difference.go`、`history_inputs.go`、`runanalysis/` → `features/RunIssues.tsx`、`RunTrends.tsx`、`RunQuality.tsx` | 单次尝试与汇总的区别、版本标识来源、缺证和清理失败、复跑目标与被恢复格的对应 |
 | Agent、模型、任务 | `features/home/` → `api/agent.go` → `agentloop/loop.go` 的 `performTool`、`executeApproved`，`policy.go`、`model/`、`task/` | 预览参数、最终调用、操作者身份、模型输入、取消后回执和草稿引用同一动作 |
 | 插件、资源、仓库 | `features/settings/CatalogSources.tsx`、`features/plugins/` → `api/catalog.go`、`catalog_ops.go` → `extensions/`、`resources/`、`publish/`、根目录 `sdk/plugin/` | 来源预览、安装计划、发布与卸载分别核对版本、实际目标、凭据归属、挂载和回滚 |
 | 运行存储与清理 | `api/storage.go`、`api/run_manage.go` → `rundir/retention.go`；定时与手动清理共用 `Server.CleanupStorage` | 读策略失败、取消、固定、运行中、目录与 ID 不符、低空间。用临时归档演练 |
 | 安装、更新和发布 | `runtimecontrol/`、`selfupdate/`、`handoff/` → 根目录 `packaging/plugin.py`、`device_runtime.py`、`release.py`、`acceptance.py` | 源码树、Device 模块、已安装文件、正在运行的 Engine、候选原包逐层核对。见[发布流程](../releasing.md) |
+
+### 按调用者定位运行事实
+
+| 需要回答的问题 | 生产者与消费者 | 复验方式 |
+| --- | --- | --- |
+| A、B · 为什么这一格被选中 | `planMatrix` 和 `impact.go` 共享 `currentProviders`。`runanalysis.Providers` 按平台提取声明，`Differences` 用于启动确认和影响分析，`Executed` 再结合实际步骤。`rundir.ReadAttemptSteps` 统一读取归档尝试 | 三台模拟器分别跑 OCR、模板、普通 UI。切换一种模型后分别检查 3/6、3/9、稀疏 1/3，随后检查 `run.triage` 和 `run.get --include-comparisons` 的原始原因 |
+| C · 谁解释结果 | `layout.EvaluateRules`、`layout.EvaluateSnapshot` 消费同一帧。`flowmatch.InspectFlow` 判断请求，`Tracer` 保留匹配、未知与排除证据。`runanalysis` 计算分组、差异、版本与资产，资产清单由调用者提供 | 对照同一归档的分组顺序、尝试、证据缺口、独立复核、参考图版本 |
+| D · 谁可以运行插件 | `extensions.Manager.PreparePlugin` 的实现位于 `plugin_source.go`，调用构建或制品准备。安装自检用空的临时目录。`extensions.Executor` 执行已绑定版本，`InvokePluginAction` 统一参数校验与端点收尾 | 切换工作区，分别损坏历史版本和活动包，核对安装自检没有工作区密钥、排队请求使用前校验、进程串行和关闭 |
+| E · 取消时还剩什么 | `run_queue.go` 管理设备占用和 `batchCapture`，`ExecuteCell` 等待已派发动作，`EndCaptureAttempt` 冻结未决流量。`rundir` 保存最终结果与写入缺口 | 检查部分建立、其他程序接管、未决请求、取消中写入未知、相邻尝试回放和清理错误 |
+| F、G · 如何关闭交互会话 | `workspace.update` 的 `agentDisabled` 受操作员约束，`agentloop.Service.StopWorkspace` 收尾。`model/protocols.go` 处理调用协议，`ProjectWebviewPort` 单独读取配置。`App.tsx` 和 `PluginActions.tsx` 按需加载 | 关闭后复查历史、直接 CLI 与 MCP、预检陈旧响应、显式授权的模型断言和同帧定位 |
+| H · 报告能读什么 | `exportRun` 共享归档和选格规则。`rundir.Report` 输出 `sdk/types.RunReport`，`sdk/plugin/examples/` 提供 JUnit 和回环通知。发布经 `publish.Publish` 复核远端基线 | 旧归档导入往返、同名与多尝试、缺证、错误优先级、回执丢失和拒绝写入次数 |
 
 ### 检查受影响的格
 

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +41,7 @@ type mockLibraryState struct {
 	Library    contracts.MockLibrary
 	RuleFiles  map[string]string
 	RuleHashes map[string]string
+	RuleBytes  map[string][]byte
 	ScenesPath string
 }
 
@@ -125,6 +127,7 @@ func readMockLibrary(root string) (*mockLibraryState, error) {
 		Library:    emptyMockLibrary(),
 		RuleFiles:  map[string]string{},
 		RuleHashes: map[string]string{},
+		RuleBytes:  make(map[string][]byte),
 		ScenesPath: filepath.Join(root, mockScenesFileName),
 	}
 	dir := filepath.Base(root)
@@ -151,6 +154,7 @@ func readMockLibrary(root string) (*mockLibraryState, error) {
 		state.Library.Rules = append(state.Library.Rules, rule)
 		state.RuleFiles[rule.RuleID] = filePath
 		state.RuleHashes[rule.RuleID] = rule.Hash
+		state.RuleBytes[rule.RuleID] = raw
 		return nil
 	}); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -198,7 +202,8 @@ func (n *Netplane) loadMockLibrary(ctx context.Context, workspace string) (*mock
 // CompileScene compiles the selected responses of the workspace's current
 // scene into proxy rules. workspaceRoot contains vilox.config.ts, cases/ and mocks/.
 func CompileScene(workspaceRoot string) ([]Rule, error) {
-	return PreviewRunScene(context.Background(), workspaceRoot, "")
+	preview, err := InspectRunScene(context.Background(), workspaceRoot, "")
+	return preview.Rules, err
 }
 
 func selectedRunScene(ctx context.Context, root, name string) (*mockLibraryState, *contracts.MockScene, error) {
@@ -230,18 +235,16 @@ func selectedRunScene(ctx context.Context, root, name string) (*mockLibraryState
 	return state, chosen, nil
 }
 
-// PreviewRunScene compiles the same selection RunSceneInputs would freeze
-// without activating it in the workspace.
-func PreviewRunScene(ctx context.Context, root, name string) ([]Rule, error) {
-	preview, err := InspectRunScene(ctx, root, name)
-	return preview.Rules, err
-}
-
 // ScenePreview retains the provenance of the actual rules installed by the
 // proxy. Paused rules and other responses can still be used by named mocks.
 type ScenePreview struct {
-	Rules   []Rule
-	Sources map[string]SceneSource
+	ID       string
+	Rules    []Rule
+	Sources  map[string]SceneSource
+	root     string
+	state    *mockLibraryState
+	chosen   *contracts.MockScene
+	explicit bool
 }
 
 type SceneSource struct {
@@ -258,7 +261,10 @@ func InspectRunScene(ctx context.Context, root, name string) (ScenePreview, erro
 	if err != nil {
 		return ScenePreview{}, err
 	}
-	preview := ScenePreview{Rules: rules, Sources: make(map[string]SceneSource, len(rules))}
+	preview := ScenePreview{
+		ID: scene.SceneID, Rules: rules, Sources: make(map[string]SceneSource, len(rules)),
+		root: root, state: state, chosen: scene, explicit: name != "",
+	}
 	for _, rule := range rules {
 		relative, err := filepath.Rel(root, state.RuleFiles[rule.ID])
 		if err != nil {
@@ -269,37 +275,52 @@ func InspectRunScene(ctx context.Context, root, name string) (ScenePreview, erro
 	return preview, nil
 }
 
-// RunSceneInputs freezes just the selected scene and its referenced rules.
-// CompileScene reads the staged copy, so a later change to the live workspace
-// cannot alter this run or its reproductions.
-func RunSceneInputs(ctx context.Context, root, name string) (map[string][]byte, error) {
-	state, chosen, err := selectedRunScene(ctx, root, name)
-	if err != nil {
-		return nil, err
+// NamedRules selects the responses reachable by name from one entry, including
+// those outside the active scene. A computed response can select any variant.
+func (preview ScenePreview) NamedRules(used map[string][]string) []contracts.MockRule {
+	if preview.state == nil || len(used) == 0 {
+		return nil
 	}
-	files := make(map[string][]byte)
-	if !chosen.Paused && len(chosen.Selections) == 0 && name == "" {
-		return files, nil
-	}
-	raw, err := json.Marshal(mockScenesDocument{Scenes: []contracts.MockScene{*chosen}, ActiveSceneID: chosen.SceneID})
-	if err != nil {
-		return nil, err
-	}
-	files["mocks/"+mockScenesFileName] = raw
-	for _, rule := range state.Library.Rules {
-		if _, selected := chosen.Selections[rule.RuleID]; !selected {
+	var rules []contracts.MockRule
+	for _, rule := range preview.state.Library.Rules {
+		names, ok := used[rule.Name]
+		if !ok {
 			continue
 		}
-		relative, err := filepath.Rel(root, state.RuleFiles[rule.RuleID])
+		item := contracts.MockRule{RuleID: rule.RuleID, Name: rule.Name, Match: rule.Match}
+		for _, response := range rule.Responses {
+			if slices.Contains(names, "") || slices.Contains(names, response.Name) {
+				item.Responses = append(item.Responses, response)
+			}
+		}
+		sort.Slice(item.Responses, func(i, j int) bool { return item.Responses[i].Name < item.Responses[j].Name })
+		rules = append(rules, item)
+	}
+	return rules
+}
+
+// Inputs freezes the reviewed scene and the named rules from the same read.
+func (preview ScenePreview) Inputs(named map[string]bool) (map[string][]byte, error) {
+	state, chosen := preview.state, preview.chosen
+	files := make(map[string][]byte)
+	if chosen.Paused || len(chosen.Selections) > 0 || preview.explicit {
+		raw, err := json.Marshal(mockScenesDocument{Scenes: []contracts.MockScene{*chosen}, ActiveSceneID: chosen.SceneID})
 		if err != nil {
 			return nil, err
 		}
-		rule.Hash = ""
-		raw, err := json.Marshal(rule)
+		files["mocks/"+mockScenesFileName] = raw
+	}
+	for _, rule := range state.Library.Rules {
+		if _, selected := chosen.Selections[rule.RuleID]; !selected && !named[rule.Name] {
+			continue
+		}
+		relative, err := filepath.Rel(preview.root, state.RuleFiles[rule.RuleID])
 		if err != nil {
 			return nil, err
 		}
-		files[filepath.ToSlash(relative)] = raw
+		// Archive the exact source bytes read for this selection. Decoding
+		// removes formatting and editor metadata used by input provenance.
+		files[filepath.ToSlash(relative)] = state.RuleBytes[rule.RuleID]
 	}
 	return files, nil
 }

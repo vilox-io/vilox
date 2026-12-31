@@ -218,6 +218,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
     workspaceInfo,
     online,
     busy: studioBusy,
+    agentDisabled,
     setError: setStudioError,
     devices,
     devicesStatus,
@@ -593,9 +594,11 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
                 返回应用
               </Button>
             )}
-            <Button variant="ghost" icon={<MessageSquare size={15} />} onClick={onOpenChat}>
-              进入 AI 会话
-            </Button>
+            {!agentDisabled && (
+              <Button variant="ghost" icon={<MessageSquare size={15} />} onClick={onOpenChat}>
+                进入 AI 会话
+              </Button>
+            )}
           </>
         }
       />

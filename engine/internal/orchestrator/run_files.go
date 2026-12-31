@@ -2,7 +2,6 @@ package orchestrator
 
 import (
 	"archive/zip"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -32,6 +31,7 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/hoststorage"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/occupy"
+	"github.com/vilox-io/vilox/engine/internal/redact"
 	"github.com/vilox-io/vilox/engine/internal/resources"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
@@ -207,6 +207,9 @@ func (o *Orchestrator) SetProviders(values []providers.Provider) {
 }
 
 func (request *RunRequest) normalize() error {
+	if request.Cells != nil && len(request.Cells) == 0 {
+		return errors.New("RUN_SELECTION_EMPTY")
+	}
 	if len(request.Cases) == 0 || len(request.DeviceIDs) == 0 {
 		return errors.New("RUN_CASES_AND_DEVICES_REQUIRED")
 	}
@@ -262,6 +265,10 @@ func (request RunRequest) selectedCases(collectRoot, workspaceName string, defin
 		return nil, err
 	}
 	frozen := definitionWorkspaceSnapshot(definition)
+	project, err := definitionProject(definition)
+	if err != nil {
+		return nil, err
+	}
 	for index := range cases {
 		item := &cases[index]
 		if original := archivedApps[item.CaseID]; original != "" {
@@ -277,7 +284,10 @@ func (request RunRequest) selectedCases(collectRoot, workspaceName string, defin
 			item.AppID = request.AppID
 		}
 		if item.AppID == "" {
-			item.AppID = frozen.AppID
+			item.AppID, err = frozen.projectDefault(project)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if item.AppName == "" {
 			item.AppName = applicationName(frozen.Applications, item.AppID, workspaceName)
@@ -358,7 +368,7 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		}
 		definition, err = o.Workers.AdoptSnapshot(archivedSnapshot, values)
 	} else {
-		definition, err = o.Collect(ctx, workspace, entries, nil, request.Project)
+		definition, err = o.collectTypeScript(ctx, w, entries, nil, nil, request.Project)
 	}
 	if err != nil {
 		return "", err
@@ -370,7 +380,7 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		}
 	}()
 	if reproduce {
-		if err := freezeLegacyCaptureHosts(&definition, w.CaptureHosts); err != nil {
+		if err := scopeReplay(&definition, w); err != nil {
 			return "", err
 		}
 		// Archive the exact adopted definition, including any newly bound hosts.
@@ -410,8 +420,29 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 			app.Platform = device.Platform
 		}
 	}
+	matrix, err := o.planMatrix(w, request, definition, cases, devices, reproduce)
+	if err != nil {
+		return "", err
+	}
+	var inputs casepkg.Collection
+	if !reproduce {
+		inputs, err = collectRunInputs(collectRoot, entries, definition)
+		if err != nil {
+			return "", err
+		}
+	}
+	scene, err := netplane.InspectRunScene(ctx, collectRoot, request.Scene)
+	if err != nil {
+		return "", err
+	}
+	if err := matrix.planCapture(ctx, scene, inputs.MocksByEntry); err != nil {
+		return "", err
+	}
+	if err := matrix.confirm(request.Confirmation); err != nil {
+		return "", err
+	}
 	if imported && reproduce {
-		if err := validateReplayArtifacts(w.Root, definition, devices, cases, request.Cells); err != nil {
+		if err := validateReplayArtifacts(w.Root, matrix); err != nil {
 			return "", err
 		}
 	}
@@ -431,10 +462,6 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 			}
 		}
 	}
-	tests := map[string]workersup.ManifestTest{}
-	for _, test := range definition.Manifest {
-		tests[test.TestID] = test
-	}
 	var bindings contracts.RunBindings
 	var sceneInput map[string]any
 	if reproduce {
@@ -445,9 +472,7 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		if request.Scene != "" {
 			sceneInput = map[string]any{"name": request.Scene}
 		}
-		bindings, err = o.resolveRunBindings(ctx, workspace, entries, app, capabilityMatrix{
-			definition: definition, tests: tests, cases: cases, devices: devices, selected: selectedCellSet(request.Cells),
-		})
+		bindings, err = o.resolveRunBindings(ctx, w, entries, app, matrix)
 	}
 	if err != nil {
 		return "", err
@@ -511,6 +536,13 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 			o.runMu.Unlock()
 			return "", admitErr
 		}
+		for i, live := range admitted {
+			if live.Platform != devices[i].Platform || live.Kind != devices[i].Kind {
+				claims.release()
+				o.runMu.Unlock()
+				return "", errors.New("DEVICE_TARGET_CHANGED")
+			}
+		}
 		devices = admitted
 		deviceAdmission = claims
 		plan.Snapshot = o.runSnapshot(devices)
@@ -534,12 +566,8 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		if reproduce {
 			err = os.Rename(filepath.Join(replayStage, rundir.InputsDir), filepath.Join(run.Dir(), rundir.InputsDir))
 		} else {
-			err = archiveRunInputs(ctx, w.Root, run, entries, definition)
+			err = archiveRunInputs(scene, w.Root, run, inputs, definition)
 		}
-	}
-	var scene []netplane.Rule
-	if err == nil {
-		scene, err = netplane.CompileScene(rundir.InputsWorkspaceRoot(run.Dir()))
 	}
 	if err != nil {
 		_ = state.finish(rundir.StatusFailed)
@@ -550,32 +578,14 @@ func (o *Orchestrator) startFiles(ctx context.Context, workspace string, request
 		seed = *run.Plan().Seed
 	}
 
-	// Compile selected inputs once before any device queue starts. Devices
-	// can dequeue far apart, even after the original CA files change.
-	captures := map[string]cellCapture{}
-	batches := map[string][]*queuedCell{}
-	selected := selectedCellSet(run.Plan().Cells)
-	count := 0
+	batches := matrix.batches
+	count := len(matrix.confirmation.Cells)
 	for _, device := range devices {
-		provider := o.Providers[device.Platform]
-		for _, item := range cases {
-			if !selected.includes(item.CaseID, device.DeviceID) {
-				continue
+		for _, item := range batches[device.DeviceID] {
+			item.state = state
+			if item.applicable {
+				item.capabilityProblem = checkCapabilities(bindings.Providers, item.test, device.Platform, nil)
 			}
-			test, collected := tests[item.TestID]
-			applicable := collected && runTestApplies(test, device)
-			capture, planned := captures[item.TestID]
-			if applicable && !planned {
-				capture = planCellCapture(ctx, definition, test, scene)
-				captures[item.TestID] = capture
-			}
-			batches[device.DeviceID] = append(batches[device.DeviceID], &queuedCell{
-				state: state, caseItem: item, test: test,
-				capabilityProblem: checkCapabilities(bindings.Providers, test, device.Platform, nil),
-				provider:          provider, deviceID: device.DeviceID,
-				collected: collected, applicable: applicable, capture: capture,
-			})
-			count++
 		}
 	}
 	if order == "random" {
@@ -698,20 +708,6 @@ func (o *Orchestrator) finishUnstartedCells(run *rundir.Run, reason string) {
 	if err := run.FinishQueued(decisions); err != nil {
 		slog.Error("cancel unstarted run", "runId", run.ID(), "error", err)
 	}
-}
-
-type cellSet map[rundir.CellRef]bool
-
-func selectedCellSet(cells []rundir.CellRef) cellSet {
-	selected := make(cellSet, len(cells))
-	for _, cell := range cells {
-		selected[cell] = true
-	}
-	return selected
-}
-
-func (selected cellSet) includes(caseID, deviceID string) bool {
-	return len(selected) == 0 || selected[rundir.CellRef{CaseID: caseID, DeviceID: deviceID}]
 }
 
 func validateRunCells(request RunRequest, cases []rundir.Case, rerun bool) error {
@@ -920,7 +916,7 @@ func runCasesForManifest(root string, manifest []workersup.ManifestTest, selecti
 }
 
 // FileRun returns completed and active attempts, including runs in a shared workspace.
-func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (map[string]any, error) {
+func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string, includeComparisons bool) (map[string]any, error) {
 	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -981,7 +977,10 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 	bindings, bindingsErr := rundir.ReadBindings(w.Root, runID)
 	if bindingsErr == nil {
 		details["bindings"] = bindings
+		sortRunBindings(bindings)
+		history.bindings[runID] = &bindings
 	} else {
+		history.bindings[runID] = nil
 		code := errs.CodeOf(bindingsErr)
 		switch code {
 		case "RUN_BINDINGS_NOT_FOUND", "RUN_BINDINGS_INVALID":
@@ -989,6 +988,14 @@ func (o *Orchestrator) FileRun(ctx context.Context, workspace, runID string) (ma
 		default:
 			details["bindingsError"] = "RUN_BINDINGS_READ_FAILED"
 		}
+	}
+	if includeComparisons && rundir.Terminal(record.Status) {
+		comparisons, err := history.comparisons(ctx, run, matrix, cells)
+		if err != nil {
+			return nil, err
+		}
+		deviceComparisonSegments(deviceStats, comparisons, record.Repeat)
+		details["comparisons"] = comparisons
 	}
 	if fromDisk && !rundir.Terminal(record.Status) {
 		details["externalExecution"] = true
@@ -1047,7 +1054,7 @@ func scanRunAttachments(run *rundir.Run, rows []rundir.CellResult) (map[string][
 		if err != nil {
 			return nil, err
 		}
-		steps, err := readSteps(filepath.Join(cellDir, "steps.jsonl"))
+		steps, err := rundir.ReadAttemptSteps(run, cell)
 		if err != nil {
 			return nil, err
 		}
@@ -1346,13 +1353,14 @@ func stageInputFiles(dir string, files []rundir.InputsFile) error {
 	return rundir.StageInputsWorkspace(dir)
 }
 
-func archiveRunInputs(ctx context.Context, root string, run *rundir.Run, entries []string, definition workersup.Definition) error {
-	collection, err := collectRunInputs(root, entries, definition)
-	if err != nil {
-		return err
+func archiveRunInputs(scene netplane.ScenePreview, root string, run *rundir.Run, collection casepkg.Collection, definition workersup.Definition) error {
+	named := map[string]bool{}
+	for _, selections := range collection.MocksByEntry {
+		for name := range selections {
+			named[name] = true
+		}
 	}
-	sceneName, _ := run.Plan().Scene["name"].(string)
-	sceneFiles, err := netplane.RunSceneInputs(ctx, root, sceneName)
+	sceneFiles, err := scene.Inputs(named)
 	if err != nil {
 		return err
 	}
@@ -1374,6 +1382,9 @@ func archiveRunInputs(ctx context.Context, root string, run *rundir.Run, entries
 		}
 		if _, selected := sceneFiles[name]; selected || name == "mocks/scenes.json" {
 			continue
+		}
+		if len(item.MockResponses) > 0 {
+			return fmt.Errorf("MOCK_RULE_NOT_FOUND: %s", name)
 		}
 		data, err := os.ReadFile(item.Source)
 		if err != nil {
@@ -1439,46 +1450,59 @@ func splitCellID(cellID string) (string, string) {
 	return cellID[:index], cellID[index+1:]
 }
 
-func readSteps(file string) ([]rundir.Step, error) {
-	raw, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return []rundir.Step{}, nil
-	}
+// Select the same permitted pairs and every matching attempt for both
+// consumers, including planned cells that were never dispatched.
+func (o *Orchestrator) exportRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (*rundir.Run, rundir.Record, []rundir.CellResult, error) {
+	w, err := o.Workspace(ctx, workspace)
 	if err != nil {
-		return nil, err
+		return nil, rundir.Record{}, nil, err
 	}
-	return decodeSteps(raw)
+	run, err := rundir.Open(w.Root, runID)
+	if err != nil {
+		return nil, rundir.Record{}, nil, err
+	}
+	record := run.Record()
+	if !rundir.Terminal(record.Status) {
+		return nil, rundir.Record{}, nil, errors.New("RUN_NOT_FINISHED")
+	}
+	results := run.Results()
+	if len(cells) > 0 {
+		record.Cases, record.Devices, record.Cells, err = exportSelection(record.Plan, cells)
+		if err != nil {
+			return nil, rundir.Record{}, nil, err
+		}
+		included := record.CellMatcher()
+		results = slices.DeleteFunc(results, func(row rundir.CellResult) bool { return !included(row.CaseID, row.DeviceID) })
+		record.CleanupErrors = filterCleanupErrors(record.CleanupErrors, record.Devices)
+		record.Status = record.Verdict(rundir.Matrix(record, results))
+		record.EvidenceIncomplete = record.ArchiveError != ""
+	}
+	record.EvidenceIncomplete = record.EvidenceIncomplete || slices.ContainsFunc(results, func(row rundir.CellResult) bool {
+		return row.EvidenceIncomplete
+	})
+	return run, record, results, nil
 }
 
-func decodeSteps(raw []byte) ([]rundir.Step, error) {
-	steps := []rundir.Step{}
-	for _, line := range bytes.Split(raw, []byte("\n")) {
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
-		var step rundir.Step
-		if err := json.Unmarshal(line, &step); err != nil {
-			return nil, err
-		}
-		steps = append(steps, step)
+func (o *Orchestrator) ReportFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (contracts.RunReport, error) {
+	run, record, results, err := o.exportRun(ctx, workspace, runID, cells)
+	if errors.Is(err, fs.ErrNotExist) {
+		return contracts.RunReport{}, errors.New("RUN_NOT_FOUND")
 	}
-	return steps, nil
+	var fileError *os.PathError
+	if errors.As(err, &fileError) {
+		return contracts.RunReport{}, errors.New("RUN_REPORT_UNAVAILABLE")
+	}
+	if err != nil {
+		return contracts.RunReport{}, err
+	}
+	return rundir.Report(ctx, run, record, results)
 }
 
 // ExportFileRun writes a separate reproduction bundle for each export.
 func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID string, cells []RunCellRef) (string, error) {
-	w, err := o.Workspace(ctx, workspace)
+	run, record, results, err := o.exportRun(ctx, workspace, runID, cells)
 	if err != nil {
 		return "", err
-	}
-	run, err := rundir.Open(w.Root, runID)
-	if err != nil {
-		return "", err
-	}
-	// Finish publishes run.json last, after the final attempts and timings.
-	record := run.Record()
-	if !rundir.Terminal(record.Status) {
-		return "", errors.New("RUN_NOT_FINISHED")
 	}
 	files := map[string][]byte{}
 	bindingsRaw, err := os.ReadFile(filepath.Join(run.Dir(), rundir.BindingsFile))
@@ -1507,25 +1531,21 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 		}
 		inline[binding.Input] = value
 	}
-	plan := run.Plan()
-	results, err := filteredResults(run, cells)
-	if err != nil {
-		return "", err
-	}
-	selectedCases, selectedDevices, selectedCells, err := exportSelection(plan, cells)
-	if err != nil {
-		return "", err
-	}
-	record.Cases, record.Devices, record.Cells = selectedCases, selectedDevices, selectedCells
-	if len(cells) > 0 {
-		record.Status = record.Verdict(rundir.Matrix(record, results))
-		record.CleanupErrors = filterCleanupErrors(record.CleanupErrors, selectedDevices)
-		record.EvidenceIncomplete = record.ArchiveError != ""
-	}
-	record.EvidenceIncomplete = record.EvidenceIncomplete || slices.ContainsFunc(results, func(row rundir.CellResult) bool {
-		return row.EvidenceIncomplete
-	})
+	// Export portable diagnostics without embedding host paths, request
+	// bodies or credentials from the original failure messages.
 	record.App.Path = ""
+	record.Cases = slices.Clone(record.Cases)
+	record.CleanupErrors = slices.Clone(record.CleanupErrors)
+	for i := range record.Cases {
+		record.Cases[i].Title = redact.RedactText(record.Cases[i].Title)
+	}
+	for i := range record.CleanupErrors {
+		record.CleanupErrors[i].Code = rundir.ReportCode(record.CleanupErrors[i].Code)
+	}
+	for i := range results {
+		results[i].Title = redact.RedactText(results[i].Title)
+		results[i].Reason = rundir.ReportCode(results[i].Reason)
+	}
 	bundle := runBundle{Record: record, Inline: inline}
 	raw, err := json.MarshalIndent(bundle, "", "  ")
 	if err != nil {
@@ -1585,9 +1605,9 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 	}
 	scope := "all"
 	if len(cells) > 0 {
-		scope = fmt.Sprintf("%d-cells", len(selectedCells))
-		if len(selectedCells) == 1 {
-			cell := selectedCells[0]
+		scope = fmt.Sprintf("%d-cells", len(record.Cells))
+		if len(record.Cells) == 1 {
+			cell := record.Cells[0]
 			caseName := strings.ReplaceAll(path.Base(cell.CaseID), ".vilox.ts#", "-")
 			scope = fmt.Sprintf("cell-%.32s-%.16s", caseName, strings.TrimPrefix(cell.DeviceID, "device_"))
 		}
@@ -1599,7 +1619,7 @@ func (o *Orchestrator) ExportFileRun(ctx context.Context, workspace, runID strin
 		}
 		return char
 	}, name)
-	target := filepath.Join(w.Root, ".vilox", "exports", name)
+	target := filepath.Join(run.Root(), ".vilox", "exports", name)
 	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 		return "", err
 	}
@@ -1619,42 +1639,17 @@ func filterCleanupErrors(values []contracts.RunCleanupError, devices []string) [
 	return filtered
 }
 
-func filteredResults(run *rundir.Run, cells []RunCellRef) ([]rundir.CellResult, error) {
-	results := run.Results()
-	if len(cells) > 0 {
-		byCase := map[string]bool{}
-		for _, item := range run.Plan().Cases {
-			byCase[item.CaseID] = true
-		}
-		devices := map[string]bool{}
-		for _, device := range run.Plan().Devices {
-			devices[device] = true
-		}
-		wanted := map[string]bool{}
-		for _, cell := range cells {
-			if cell.DeviceID == "" || !byCase[cell.CaseID] || !devices[cell.DeviceID] {
-				return nil, errors.New("RUN_CELL_NOT_FOUND")
-			}
-			wanted[cell.CaseID+"\x00"+cell.DeviceID] = true
-		}
-		filtered := []rundir.CellResult{}
-		for _, result := range results {
-			if wanted[result.CaseID+"\x00"+result.DeviceID] {
-				filtered = append(filtered, result)
-			}
-		}
-		results = filtered
-	}
-	return results, nil
-}
-
 func exportSelection(plan rundir.Plan, cells []RunCellRef) ([]rundir.Case, []string, []rundir.CellRef, error) {
 	if len(cells) == 0 {
 		return plan.Cases, plan.Devices, plan.Cells, nil
 	}
 	wantedCases, wantedDevices := map[string]bool{}, map[string]bool{}
 	wantedCells := make(map[rundir.CellRef]bool, len(cells))
+	hasCell := plan.CellMatcher()
 	for _, cell := range cells {
+		if !hasCell(cell.CaseID, cell.DeviceID) {
+			return nil, nil, nil, errors.New("RUN_CELL_NOT_FOUND")
+		}
 		wantedCases[cell.CaseID] = true
 		wantedDevices[cell.DeviceID] = true
 		wantedCells[rundir.CellRef(cell)] = true

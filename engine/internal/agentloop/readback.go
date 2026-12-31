@@ -21,7 +21,7 @@ func (s *Service) verifySetting(ctx context.Context, workspace, method string, p
 	default:
 		return nil, nil
 	}
-	raw, err := s.Call(ctx, workspace, query, map[string]any{})
+	raw, err := s.dispatch(ctx, workspace, query, map[string]any{})
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (s *Service) verifyLabInstall(ctx context.Context, workspace string, result
 	if workspaceID == "" || workspaceID != workspace || strings.TrimSpace(stringValue(installed["exampleCase"])) == "" {
 		return mismatch
 	}
-	raw, err := s.Call(ctx, workspace, "workspace.list", map[string]any{})
+	raw, err := s.dispatch(ctx, workspace, "workspace.list", map[string]any{})
 	if err != nil {
 		return err
 	}

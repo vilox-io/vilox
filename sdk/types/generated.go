@@ -163,6 +163,28 @@ type ProtoPatch struct {
 	Op    string          `json:"op"`
 	Value json.RawMessage `json:"value,omitempty,omitzero"`
 }
+type ReportAttempt struct {
+	Attempt            int64    `json:"attempt"`
+	Status             string   `json:"status"`
+	DurationMs         int64    `json:"durationMs"`
+	ErrorCode          string   `json:"errorCode,omitempty,omitzero"`
+	EvidenceIncomplete bool     `json:"evidenceIncomplete,omitempty,omitzero"`
+	Evidence           []string `json:"evidence"`
+}
+type ReportCell struct {
+	CaseID             string          `json:"caseId"`
+	TestID             string          `json:"testId,omitempty,omitzero"`
+	Title              string          `json:"title,omitempty,omitzero"`
+	AppID              string          `json:"appId,omitempty,omitzero"`
+	Platform           string          `json:"platform,omitempty,omitzero"`
+	DeviceID           string          `json:"deviceId"`
+	Status             string          `json:"status"`
+	DurationMs         int64           `json:"durationMs"`
+	ErrorCode          string          `json:"errorCode,omitempty,omitzero"`
+	EvidenceIncomplete bool            `json:"evidenceIncomplete,omitempty,omitzero"`
+	CleanupErrors      []string        `json:"cleanupErrors,omitempty,omitzero"`
+	Attempts           []ReportAttempt `json:"attempts"`
+}
 type RequestBodyArrayMatch struct {
 	Path     string          `json:"path"`
 	MinItems int64           `json:"minItems"`
@@ -172,4 +194,10 @@ type RequestBodyMatch struct {
 	MessageType string                  `json:"messageType,omitempty,omitzero"`
 	Fields      json.RawMessage         `json:"fields,omitempty,omitzero"`
 	Arrays      []RequestBodyArrayMatch `json:"arrays,omitempty,omitzero"`
+}
+type RunReport struct {
+	Version     int64        `json:"version"`
+	RunID       string       `json:"runId"`
+	SourceRunID string       `json:"sourceRunId,omitempty,omitzero"`
+	Cells       []ReportCell `json:"cells"`
 }

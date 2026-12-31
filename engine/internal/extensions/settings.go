@@ -79,24 +79,14 @@ func (m Manager) declaredPlugin(ctx context.Context, workspaceID, id string) (In
 	if !identifier.MatchString(id) {
 		return Installed{}, errors.New("PLUGIN_NOT_FOUND")
 	}
-	plugins, err := m.ListForScope(ctx, workspaceID)
+	if strings.TrimSpace(workspaceID) == "" {
+		return Installed{}, errors.New("WORKSPACE_REQUIRED")
+	}
+	selection, err := m.WorkspaceSelection(ctx, workspaceID)
 	if err != nil {
 		return Installed{}, err
 	}
-	return findDeclaredPlugin(plugins, id)
-}
-
-func findDeclaredPlugin(plugins []Installed, id string) (Installed, error) {
-	for _, plugin := range plugins {
-		if plugin.ID != id {
-			continue
-		}
-		if plugin.Problem != "" {
-			return Installed{}, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
-		}
-		return plugin, nil
-	}
-	return Installed{}, errors.New("PLUGIN_NOT_FOUND")
+	return m.SelectedPlugin(selection, id)
 }
 
 const pluginSettingsKind = "plugin_settings"

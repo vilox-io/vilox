@@ -109,9 +109,9 @@ Engine 会递归展开依赖，支持版本约束、必需动作、资源别名�
 
 调用方只需把目标用例交给 `catalog.plan`。返回的计划会列出需要安装、挂载、升级或移除的每个条目，以及资源绑定、冲突和缺少的权限。对 `lab-dataset-login` 发起安装计划时，计划会自动加入 `sample-users` 及其绑定。
 
-所有 `catalog.*` 动作都在工作区中执行。`catalog.plan` 在当前工作区展开依赖并生成计划。`catalog.apply` 校验计划后，把安装、挂载和选用状态写入当前工作区。不匹配的用例包不会出现在 `catalog.list` 的结果中。对不匹配条目调用 `catalog.get`、`catalog.plan` 或发布时，Engine 返回 `CATALOG_CASE_APP_MISMATCH`。CLI 用 `--workspace WORKSPACE_ID`（或 `VILOX_WORKSPACE`）选择工作区。MCP 在单次调用顶层传 `workspaceId`，也可用 `application` 解析所属工作区。只有一个可访问工作区时，Engine 会自动选中它。
+所有 `catalog.*` 动作都在工作区中执行。`catalog.plan` 在当前工作区展开依赖并生成计划。`catalog.apply` 校验计划后，把安装、挂载和选用状态写入当前工作区；发布，或安装、升级 `kind=plugin` 的可执行插件时，`catalog.apply` 只接受本机操作员，MCP 和其他非操作员调用返回 `HUMAN_REQUIRED`。不匹配的用例包不会出现在 `catalog.list` 的结果中。对不匹配条目调用 `catalog.get`、`catalog.plan` 或发布时，Engine 返回 `CATALOG_CASE_APP_MISMATCH`。CLI 用 `--workspace WORKSPACE_ID`（或 `VILOX_WORKSPACE`）选择工作区。MCP 在单次调用顶层传 `workspaceId`，也可用 `application` 解析所属工作区。只有一个可访问工作区时，Engine 会自动选中它。
 
-`catalog.apply` 接受刚才返回的完整计划，并在写入前按当前工作区的选用状态重新校验。工作区选用状态或源发生变化导致计划过期或不完整时，Engine 会拒绝应用，需要重新生成计划。Studio、CLI 和 MCP 使用同一个规划和应用流程。
+`catalog.apply` 接受刚才返回的完整计划，并在写入前按当前工作区的选用状态重新校验。工作区选用状态或源发生变化导致计划过期或不完整时，Engine 会拒绝应用，需要重新生成计划。Studio、CLI 和 MCP 使用同一个规划和应用流程；发布与可执行插件的安装、升级须由 Studio 或本机 CLI 的操作员提交。
 
 ## 默认发布目标
 
@@ -141,7 +141,7 @@ vilox catalog case-source set --workspace WORKSPACE_ID --source-id ""
 
 ## CLI 与 MCP
 
-CLI 命令输出 JSON。MCP 通过同一个 `vilox_catalog` 工具提供对应动作，动作参数放在 `params` 中。`catalog.*` 都需要工作区上下文。CLI 用 `--workspace WORKSPACE_ID` 或 `VILOX_WORKSPACE` 选择工作区，MCP 在每次调用的顶层传 `workspaceId`。`--application`（MCP 顶层 `application`）可按唯一匹配的逻辑 `appId`、名称或包名解析所属工作区，来源配置和安装状态仍属于该工作区。MCP 的选择只作用于当前调用，不会沿用到下一次请求。只有一个可访问工作区时，Engine 会自动选中它。
+CLI 命令输出 JSON。MCP 通过同一个 `vilox_catalog` 工具提供对应动作，动作参数放在 `params` 中；工具和动作只来自契约的 MCP 公开映射。`catalog.*` 都需要工作区上下文。CLI 用 `--workspace WORKSPACE_ID` 或 `VILOX_WORKSPACE` 选择工作区，MCP 在每次调用的顶层传 `workspaceId`。`--application`（MCP 顶层 `application`）可按唯一匹配的逻辑 `appId`、名称或包名解析所属工作区，来源配置和安装状态仍属于该工作区。MCP 的选择只作用于当前调用，不会沿用到下一次请求。只有一个可访问工作区时，Engine 会自动选中它。
 
 | 操作 | CLI | `vilox_catalog` action |
 | --- | --- | --- |
@@ -234,6 +234,8 @@ MCP 的 `source.add` 调用参数如下。
 
 `list`、`get`、`check`、`plan`、`apply` 的 `params` 与对应 CLI 的 JSON 参数一致。例如 `plan` 传 `items` 和 `bindings`，然后把返回计划中的完整对象作为 `params.plan` 传给 `apply`。所有调用仍作用于本次选择的工作区。
 
+计划包含发布动作，或包含可执行插件的安装、升级时，`apply` 只接受本机操作员；MCP 调用返回 `HUMAN_REQUIRED`，须在 Studio 或本机 CLI 提交。
+
 ## 发布用例、插件和资源
 
 发布需要三步准备：源的 `publish` 设为 `gitlab` 或 `gitlab-mr` 且仓库使用 HTTPS；按[私有仓库与发布权限](#私有仓库与发布权限)配置 `GITLAB_TOKEN`；生成只含一个 `publish` 动作的计划。首发和更新使用同一个流程，Engine 按 `entryId` 和文件路径判断每个文件是新增、更新还是删除。
@@ -260,7 +262,7 @@ Go 插件在本地构建、首发和市场安装时都离线编译根目录的�
 
 省略 `publishTargetSourceId` 时，用例取默认发布目标，目录插件和资源取条目所在源。本机插件或资源首发需指定目标及 `publishLocalPath` 绝对路径。预览列出实际项目、写入者、目标分支、提交分支、直推或 MR、分支基线、文件原提交及待发字节的 SHA-256。若有 `authorConfirmations`，请按文件和行号处理代码与清单后重新预览。
 
-把完整返回值放入 `catalog.apply` 的 `plan` 字段，首发路径已在预览内。Engine 复核后提交同一批内容。更新或删除文件时将原 `lastCommitId` 交给 GitLab 校验，新增文件要求路径仍为空。预览后目标分支被他人提交更新，或同一 `entryId` 由多人并发发布时，后续计划会因分支基线变化返回 `PUBLISH_PLAN_STALE` 或 `PUBLISH_COMMIT_CONFLICT`，重新生成计划即可。返回的 `plan.publishPreview` 标识实际目标，`publishResult` 记录已写分支、提交和已创建的 MR 编号。
+把完整返回值放入 `catalog.apply` 的 `plan` 字段，首发路径已在预览内。发布由本机操作员发起，MCP 提交带发布的计划会返回 `HUMAN_REQUIRED`。Engine 复核后提交同一批内容。更新或删除文件时将原 `lastCommitId` 交给 GitLab 校验，新增文件要求路径仍为空。预览后目标分支被他人提交更新，或同一 `entryId` 由多人并发发布时，后续计划会因分支基线变化返回 `PUBLISH_PLAN_STALE` 或 `PUBLISH_COMMIT_CONFLICT`，重新生成计划即可。返回的 `plan.publishPreview` 标识实际目标，`publishResult` 记录已写分支、提交和已创建的 MR 编号。
 
 在「用例」的「视觉检查」中核对实际引用的共享图或平台图。进入发布向导，选好目标源后点击「检查所有用例包的参考图变更」。目录刷新一次，按本地包列出新增、修改、本地缺失和需要核对的问题。切换目标源后重新检查。选中有差异的包再生成发布预览，最终以预览中的文件动作为准。
 
@@ -270,7 +272,7 @@ CLI 使用 `vilox --workspace WORKSPACE_ID catalog reference-changes --source-id
 
 在 Studio 发布向导的目标源下展开「查询发布状态」。可输入合并请求编号或完整提交 SHA，当前标签页会记住上次提交的编号。CLI 使用 `vilox --workspace WORKSPACE_ID catalog publish-status --source-id SOURCE_ID --merge-request 123`，也可以将最后一个选项替换为 `--commit FULL_SHA`。MCP 使用 `vilox_catalog` 的 `publishStatus` 动作。结果中的 `draft` 表示尚未合入目标分支，`merged` 表示已合入，`closed` 表示合并请求已关闭。
 
-收到 `publishResult.status = partial` 时，按 `branch` 与已有的 `commit` 到仓库核对。`failedAction` 表示未确认完成的步骤，`error` 说明原因。若提交已成功、创建 MR 失败，请从现有分支继续处理。Studio 显示回执，Engine 不会自动重发。
+收到 `publishResult.status = partial` 时，按 `branch` 与已有的 `commit` 到仓库核对。`failedAction` 表示未确认完成的步骤，`error` 说明原因。若提交已成功、创建 MR 失败，请从现有分支继续处理。状态为 `unknown` 表示写入已到达传输但未取得可信回执，`branch` 是接收提交的分支，提交已确认成功时带 `commit`；先到仓库核查实际状态再决定下一步。`partial` 与 `unknown` 都保留回执事实，Studio 只显示回执，Engine 不会自动重发。
 
 ## 私有仓库与发布权限
 

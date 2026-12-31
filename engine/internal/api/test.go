@@ -149,8 +149,8 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 	case "run.list":
 		return s.Orchestrator.FileRuns(ctx, ws)
 	case "run.get":
-		return s.Orchestrator.FileRun(ctx, ws, str(x, "runId"))
-	case "run.export":
+		return s.Orchestrator.FileRun(ctx, ws, str(x, "runId"), boolean(x, "includeComparisons"))
+	case "run.export", "run.report":
 		var cells []orchestrator.RunCellRef
 		if value, exists := x["cells"]; exists {
 			decoded, err := decodeRunCells(value)
@@ -161,6 +161,9 @@ func (s *Server) testOperation(ctx context.Context, p authz.Principal, r contrac
 				return nil, errors.New("RUN_CELLS_EMPTY")
 			}
 			cells = decoded
+		}
+		if r.Method == "run.report" {
+			return s.Orchestrator.ReportFileRun(ctx, ws, str(x, "runId"), cells)
 		}
 		file, err := s.Orchestrator.ExportFileRun(ctx, ws, str(x, "runId"), cells)
 		if err != nil {

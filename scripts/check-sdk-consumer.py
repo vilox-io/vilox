@@ -318,9 +318,9 @@ def run(command, cwd, env, input_text=None):
     return result.stdout
 
 
-def nonstandard_deps(author, package, env):
+def nonstandard_deps(author, env, *packages):
     output = run(
-        ['go', 'list', '-deps', '-f', '{{if not .Standard}}{{.ImportPath}}{{end}}', package],
+        ['go', 'list', '-deps', '-f', '{{if not .Standard}}{{.ImportPath}}{{end}}', *packages],
         author,
         env,
     )
@@ -368,14 +368,28 @@ def verify_author(author, work, module, tag, sdk_packages, resolve_env, *, expec
     if not resolved_dir.is_relative_to(Path(resolve_env['GOMODCACHE']).resolve()):
         raise SystemExit('Author module did not consume the isolated module cache')
 
-    minimal_deps = nonstandard_deps(author, module + '/sdk/plugin', resolve_env)
+    minimal_deps = nonstandard_deps(author, resolve_env, module + '/sdk/plugin')
     allowed_minimal = {module + '/sdk/plugin', module + '/sdk/types'}
     unexpected_minimal = sorted(dep for dep in minimal_deps if dep not in allowed_minimal)
     if unexpected_minimal:
         raise SystemExit('sdk/plugin must depend only on the standard library and sdk/types: ' +
                          ', '.join(unexpected_minimal))
 
-    imports = nonstandard_deps(author, '.', resolve_env)
+    # Go commands cannot be imported by the author sample. Register them as
+    # tools so go mod vendor includes their sources in the same byte checks.
+    examples = run(
+        ['go', 'list', '-mod=readonly', '-f', '{{if eq .Name "main"}}{{.ImportPath}}{{end}}',
+         module + '/sdk/plugin/examples/...'],
+        author,
+        resolve_env,
+    ).split()
+    example_deps = []
+    if examples:
+        tools = [f'-tool={name}' for name in examples]
+        run(['go', 'mod', 'edit', *tools], author, resolve_env)
+        example_deps = nonstandard_deps(author, resolve_env, *examples)
+
+    imports = nonstandard_deps(author, resolve_env, '.')
     sdk_imports = sorted(name for name in imports if name.startswith(module + '/sdk/'))
     missing_sdk = sorted(
         f'{module}/{package}' for package in sdk_packages
@@ -384,7 +398,7 @@ def verify_author(author, work, module, tag, sdk_packages, resolve_env, *, expec
     if missing_sdk:
         raise SystemExit('Author SDK dependency graph is missing: ' + ', '.join(missing_sdk))
     engine_path = module + '/engine'
-    if any(name == engine_path or name.startswith(engine_path + '/') for name in imports):
+    if any(name == engine_path or name.startswith(engine_path + '/') for name in imports + example_deps):
         raise SystemExit('Author SDK dependency graph includes the Engine module')
     run(['go', 'mod', 'vendor'], author, resolve_env)
 
@@ -405,11 +419,12 @@ def verify_author(author, work, module, tag, sdk_packages, resolve_env, *, expec
 
     offline_env = go_env(work, 'offline-cache', offline=True)
     binary = work / 'author-sample'
-    run(
-        ['go', 'build', '-mod=vendor', '-trimpath', '-buildvcs=false', '-o', str(binary), '.'],
-        author,
-        offline_env,
-    )
+    build = ['go', 'build', '-mod=vendor', '-trimpath', '-buildvcs=false']
+    run([*build, '-o', str(binary), '.'], author, offline_env)
+    if examples:
+        commands = work / 'example-tools'
+        commands.mkdir()
+        run([*build, '-o', str(commands), *examples], author, offline_env)
     vendored = json.loads(run(['go', 'list', '-mod=vendor', '-m', '-json', module], author, offline_env))
     if vendored.get('Version') != tag or vendored.get('Replace'):
         raise SystemExit('Offline vendor metadata resolved a different SDK version or replacement')
@@ -421,6 +436,7 @@ def verify_author(author, work, module, tag, sdk_packages, resolve_env, *, expec
     return {
         'minimalSdkDeps': minimal_deps,
         'sdkImports': sdk_imports,
+        'exampleTools': examples,
         'vendorBuild': 'offline',
         'invocation': 'passed',
     }

@@ -17,35 +17,24 @@ import (
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
-func (o *Orchestrator) resolveRunBindings(ctx context.Context, workspace string, caseEntries []string, app contracts.RunApp, matrix capabilityMatrix) (contracts.RunBindings, error) {
-	w, err := o.Workspace(ctx, workspace)
-	if err != nil {
-		return contracts.RunBindings{}, err
-	}
-	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
+func (o *Orchestrator) resolveRunBindings(ctx context.Context, w contracts.Workspace, caseEntries []string, app contracts.RunApp, plan *runMatrix) (contracts.RunBindings, error) {
+	manager := plan.providers.manager
 	bound := contracts.RunBindings{
 		Plugins: []contracts.CatalogEntryRef{}, Resources: []contracts.ResourceBinding{}, Cases: []contracts.CatalogEntryRef{},
 	}
-	dependencies, err := collectCaseDependencies(ctx, manager, workspace, w.Root, caseEntries)
+	dependencies, err := collectCaseDependencies(manager, plan.providers.selection, w.Root, caseEntries)
 	if err != nil {
 		return contracts.RunBindings{}, err
 	}
-	plugins, err := resolveBindingPlugins(manager, dependencies.pluginEntries)
-	if err != nil {
-		return contracts.RunBindings{}, err
-	}
-	resourcesBound, err := o.resolveBindingResources(ctx, workspace, app, dependencies.resources)
+	resourcesBound, err := o.resolveBindingResources(ctx, w.WorkspaceID, app, dependencies.resources)
 	if err != nil {
 		return contracts.RunBindings{}, err
 	}
 	for _, entry := range sortedCaseEntries(dependencies.cases) {
 		bound.Cases = append(bound.Cases, entry)
 	}
-	bound.Providers, err = matrix.freeze(manager, dependencies.selection)
-	if err != nil {
-		return contracts.RunBindings{}, err
-	}
-	bound.Plugins = plugins
+	bound.Providers = plan.providers.snapshots
+	bound.Plugins = append(bound.Plugins, dependencies.plugins...)
 	bound.Resources = resourcesBound
 	sortRunBindings(bound)
 	return bound, nil
@@ -68,11 +57,7 @@ func sortRunBindings(bound contracts.RunBindings) {
 
 // Expand the local dependency graph identically for preflight and dispatch.
 // Resolving a build or fetching remote content belongs to dispatch.
-func collectCaseDependencies(ctx context.Context, manager extensions.Manager, workspace, root string, caseEntries []string) (*caseDependencyWalker, error) {
-	selection, err := manager.WorkspaceSelection(ctx, workspace)
-	if err != nil {
-		return nil, err
-	}
+func collectCaseDependencies(manager extensions.Manager, selection extensions.WorkspaceSelection, root string, caseEntries []string) (*caseDependencyWalker, error) {
 	pluginEntries := map[string]extensions.WorkspaceEntry{}
 	resourceBindings := map[string]contracts.ResourceBinding{}
 	caseEntriesByID := map[string]contracts.CatalogEntryRef{}
@@ -218,52 +203,6 @@ func dependencyCaseEntry(selection extensions.WorkspaceSelection, dependency con
 	return extensions.WorkspaceEntry{}, fmt.Errorf("RUN_BINDING_CASE_NOT_SELECTED: %s", dependency.EntryID)
 }
 
-func resolveBindingPlugins(manager extensions.Manager, entries map[string]extensions.WorkspaceEntry) ([]contracts.CatalogEntryRef, error) {
-	pluginIDs := map[string]bool{}
-	result := make([]contracts.CatalogEntryRef, 0, len(entries))
-	for _, entry := range entries {
-		pluginID := entry.PluginID
-		if pluginID == "" {
-			pluginID = entry.Entry.EntryID
-		}
-		if pluginID == "" || entry.Entry.Version == "" {
-			return nil, errors.New("RUN_BINDING_PLUGIN_VERSION_REQUIRED")
-		}
-		if pluginIDs[pluginID] {
-			return nil, errors.New("RUN_BINDING_CONFLICT")
-		}
-		pluginIDs[pluginID] = true
-		versions, err := manager.Versions(pluginID)
-		if err != nil {
-			return nil, err
-		}
-		var installed *extensions.Installed
-		for index := range versions {
-			if versions[index].Version == entry.Entry.Version {
-				installed = &versions[index]
-				break
-			}
-		}
-		if installed == nil {
-			return nil, fmt.Errorf("PLUGIN_VERSION_NOT_INSTALLED: %s@%s", pluginID, entry.Entry.Version)
-		}
-		if !extensions.ProtocolCompatible(contracts.ProtocolVersion, installed.MinProtocol) {
-			return nil, errors.New("PLUGIN_PROTOCOL_INCOMPATIBLE")
-		}
-		ref := entry.Entry
-		if ref.PackageDigest != "" && ref.PackageDigest != installed.PackageDigest {
-			return nil, fmt.Errorf("PLUGIN_PACKAGE_DIGEST_MISMATCH: %s", pluginID)
-		}
-		ref.PackageDigest = installed.PackageDigest
-		ref.Version = installed.Version
-		if ref.DisplayName == "" {
-			ref.DisplayName = installed.Name
-		}
-		result = append(result, ref)
-	}
-	return result, nil
-}
-
 func buildInput(workspace string, app contracts.RunApp) resources.BuildInput {
 	return resources.BuildInput{
 		Workspace: workspace, Platform: app.Platform, Source: app.Source, Build: app.Build, Commit: app.Commit,
@@ -290,33 +229,49 @@ func (o *Orchestrator) replayBindings(ctx context.Context, workspace string, run
 	if err != nil {
 		return contracts.RunBindings{}, err
 	}
-	manager := extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
+	manager := extensions.Manager{Root: o.Store.Root, WorkspaceID: workspace, WorkspaceStore: o.Store, Kind: "cli"}
+	selection, err := manager.WorkspaceSelection(ctx, workspace)
+	if err != nil {
+		return contracts.RunBindings{}, err
+	}
+	runtime := manager.Executor()
 	var missing []string
 	for i, p := range bindings.Providers {
 		if p.Problem == "" {
-			if _, _, err := manager.VerifyProvider(p); err != nil {
+			if _, _, err := runtime.VerifyProvider(p); err != nil {
 				bindings.Providers[i].Problem = "PROVIDER_REPLAY_UNAVAILABLE"
 			}
 		}
 	}
-	for _, binding := range bindings.Plugins {
-		pluginID := binding.EntryID
-		versions, err := manager.Versions(pluginID)
-		if err != nil {
-			missing = append(missing, "plugin:"+pluginID+"@"+binding.Version)
-			continue
-		}
-		found := false
-		for _, installed := range versions {
-			if installed.Version == binding.Version && installed.PackageDigest == binding.PackageDigest {
-				found = true
-				break
-			}
-		}
-		if !found {
-			missing = append(missing, "plugin:"+pluginID+"@"+binding.Version)
+	// An archived business action may consume this workspace's environment
+	// and private settings. A cached executable is not an execution grant.
+	// Credential-free standard providers above use their immutable package.
+	enabled := make(map[string]bool)
+	for _, entry := range selection.Entries {
+		if entry.Entry.Kind == "plugin" && entry.Enabled {
+			enabled[workspaceEntryKey(entry.Entry)] = true
 		}
 	}
+	// Loose scripts archive every enabled business plugin. A new replay can
+	// only bind the intersection with today's grants. An unavailable action
+	// then fails at its own call site, without blocking an unrelated UI cell.
+	authorized := bindings.Plugins[:0]
+	for _, binding := range bindings.Plugins {
+		if !enabled[workspaceEntryKey(binding)] {
+			continue
+		}
+		if binding.PackageDigest == "" {
+			missing = append(missing, "plugin:"+binding.EntryID+"@"+binding.Version+":missing-digest")
+			continue
+		}
+		runtime.ExpectedPackageDigest = binding.PackageDigest
+		if _, err := runtime.VerifiedVersion(binding.EntryID, binding.Version); err != nil {
+			missing = append(missing, "plugin:"+binding.EntryID+"@"+binding.Version)
+			continue
+		}
+		authorized = append(authorized, binding)
+	}
+	bindings.Plugins = authorized
 	for _, binding := range bindings.Resources {
 		if o.Protocol == nil || o.Protocol.Resources == nil || !o.Protocol.Resources.HasLocked(ctx, workspace, binding) {
 			missing = append(missing, "resource:"+binding.EntryRef.EntryID+"@"+binding.ResolvedRevision)
@@ -358,10 +313,6 @@ func boundResourceInput(bindings []contracts.ResourceBinding, pluginID, actionID
 	return contracts.ResourceBinding{}, false
 }
 
-func bindingKey(binding contracts.ResourceBinding) string {
-	return binding.Input + "\x00" + workspaceEntryKey(binding.EntryRef)
-}
-
 func workspaceEntryKey(entry contracts.CatalogEntryRef) string {
 	return entry.SourceID + "\x00" + entry.Kind + "\x00" + entry.EntryID
 }
@@ -381,11 +332,11 @@ func missingBindingText(missing []string) string {
 	return strings.Join(missing, ", ")
 }
 
-// injectActionResources uses the frozen bindings of an attempt when present.
-// A direct invocation resolves only its own declared workspace inputs.
-func (o *Orchestrator) injectActionResources(ctx context.Context, manager extensions.Manager,
-	plugin extensions.Installed, action extensions.Action, input map[string]any, frozen *contracts.RunBindings, app contracts.RunApp) (map[string]any, error) {
-	workspace := manager.WorkspaceID
+// injectActionResources uses the bindings resolved for one invocation: frozen
+// bindings for a case attempt and prepared workspace bindings for a direct
+// call. Both paths share the same action resource injection.
+func (o *Orchestrator) injectActionResources(ctx context.Context, workspace string,
+	plugin extensions.Installed, action extensions.Action, input map[string]any, bindings *contracts.RunBindings) (map[string]any, error) {
 	if len(action.ResourceInputs) == 0 {
 		return input, nil
 	}
@@ -394,38 +345,23 @@ func (o *Orchestrator) injectActionResources(ctx context.Context, manager extens
 			return nil, err
 		}
 	}
-	if frozen == nil {
-		active := contracts.RunBindings{}
-		if workspace != "" {
-			selection, err := manager.WorkspaceSelection(ctx, workspace)
-			if err != nil {
-				return nil, err
-			}
-			selected, err := actionResourceBindings(selection, plugin.ID, action)
-			if err != nil {
-				return nil, err
-			}
-			active.Resources, err = o.resolveBindingResources(ctx, workspace, app, selected)
-			if err != nil {
-				return nil, err
-			}
-		}
-		frozen = &active
+	var bound []contracts.ResourceBinding
+	if bindings != nil {
+		bound = bindings.Resources
 	}
 	for _, resource := range action.ResourceInputs {
-		binding, found := boundResourceInput(frozen.Resources, plugin.ID, action.ID, resource.Name)
+		binding, found := boundResourceInput(bound, plugin.ID, action.ID, resource.Name)
 		if !found {
 			if resource.Required {
 				return nil, fmt.Errorf("PLUGIN_ACTION_RESOURCE_INPUT_UNBOUND: %s", resource.Name)
 			}
 			continue
 		}
+		var err error
 		if o.Protocol == nil || o.Protocol.Resources == nil {
 			return nil, errors.New("RESOURCE_MANAGER_UNAVAILABLE")
 		}
-		injector := resourceinjection.Manager{Resources: o.Protocol.Resources}
-		var err error
-		input, err = injector.Inject(ctx, workspace, action, resource, binding, input)
+		input, err = (resourceinjection.Manager{Resources: o.Protocol.Resources}).Inject(ctx, workspace, action, resource, binding, input)
 		if err != nil {
 			return nil, err
 		}

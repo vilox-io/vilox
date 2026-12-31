@@ -4,39 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"image/png"
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
-	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
-
-type capabilityMatrix struct {
-	definition workersup.Definition
-	tests      map[string]workersup.ManifestTest
-	cases      []rundir.Case
-	devices    []contracts.Device
-	selected   cellSet
-}
-
-func (matrix capabilityMatrix) freeze(manager extensions.Manager, selection extensions.WorkspaceSelection) ([]contracts.ProviderSnapshot, error) {
-	plan, err := newCapabilityPlan(manager, selection, matrix.definition)
-	if err != nil {
-		return nil, err
-	}
-	for _, device := range matrix.devices {
-		for _, item := range matrix.cases {
-			test, ok := matrix.tests[item.TestID]
-			if ok && matrix.selected.includes(item.CaseID, device.DeviceID) && runTestApplies(test, device) {
-				plan.include(test, device.Platform)
-			}
-		}
-	}
-	return plan.snapshots, nil
-}
 
 // Resolve once for each capability actually reachable in the selected matrix.
 // Optional branches also freeze missing providers so later installs cannot
@@ -48,27 +22,20 @@ type capabilityPlan struct {
 	snapshots []contracts.ProviderSnapshot
 }
 
-func newCapabilityPlan(manager extensions.Manager, selection extensions.WorkspaceSelection, definition workersup.Definition) (*capabilityPlan, error) {
-	plan := &capabilityPlan{manager: manager, selection: selection}
-	if selected := definition.Config["selectedProject"]; selected != nil {
-		raw, err := json.Marshal(selected)
-		if err != nil {
-			return nil, err
-		}
-		var project contracts.AuthorProject
-		if err = json.Unmarshal(raw, &project); err != nil {
-			return nil, err
-		}
+func (o *Orchestrator) currentProviders(w contracts.Workspace, project *contracts.AuthorProject) (capabilityPlan, error) {
+	selection, err := extensions.SelectionFor(w)
+	plan := capabilityPlan{
+		manager:   extensions.Manager{Root: o.Store.Root, WorkspaceStore: o.Store, WorkspaceID: w.WorkspaceID, Kind: "cli"},
+		selection: selection,
+	}
+	if project != nil {
 		plan.projects = project.Providers
 	}
-	return plan, nil
+	return plan, err
 }
 
-func (plan *capabilityPlan) include(test workersup.ManifestTest, platform string) {
-	for _, need := range test.Capabilities {
-		if need.Platform != "" && need.Platform != platform {
-			continue
-		}
+func (plan *capabilityPlan) include(requirements []contracts.CapabilityRequirement) {
+	for _, need := range requirements {
 		if _, found := snapshotFor(plan.snapshots, need.ID); found {
 			continue
 		}
@@ -145,7 +112,7 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 	}
 	declared := false
 	for _, need := range c.test.Capabilities {
-		if need.ID == request.ID && need.Version == request.Version && (need.Platform == "" || need.Platform == c.device.Platform) {
+		if need.ID == request.ID && need.Version == request.Version && (!request.MatchRange || need.MatchRange) && (need.Platform == "" || need.Platform == c.device.Platform) {
 			declared = true
 			break
 		}
@@ -167,7 +134,7 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 	out.CapabilityPixels = pixels
 	out.CapabilityFacts["width"] = size.Width
 	out.CapabilityFacts["height"] = size.Height
-	bindings, err := rundir.ReadBindings(c.workspace.Root, c.runID)
+	bindings, err := c.runBindings()
 	if err != nil {
 		out.Err = err
 		return out
@@ -180,8 +147,8 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 	}
 	p, _ := snapshotFor(bindings.Providers, request.ID)
 	out.Target = request.ID + " · " + p.PluginID + "@" + p.Entry.Version + "/" + p.Action
-	manager := extensions.Manager{WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli", ExpectedPackageDigest: p.Entry.PackageDigest}
-	plugin, action, err := manager.VerifyProvider(p)
+	runtime := extensions.Executor{WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli", ExpectedPackageDigest: p.Entry.PackageDigest}
+	plugin, action, err := runtime.VerifyProvider(p)
 	if err != nil {
 		out.CapabilityBlocked = true
 		out.Err = err
@@ -196,7 +163,7 @@ func (o *Orchestrator) capabilityCall(ctx context.Context, c *cellRun, params ma
 	out.CapabilityFacts["pluginId"] = p.PluginID
 	out.CapabilityFacts["packageDigest"] = p.Entry.PackageDigest
 	out.CapabilityFacts["modelDigest"] = p.ModelDigest
-	out.Value, out.Err = o.InvokePluginAction(ctx, manager, plugin, action, input, c.device, c.appID, &bindings, contracts.RunApp{})
+	out.Value, out.Err = o.InvokePluginAction(ctx, runtime, plugin, action, input, c.device, c.appID, &bindings)
 	if out.Err != nil {
 		return out
 	}

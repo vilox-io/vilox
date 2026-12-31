@@ -247,20 +247,6 @@ type DeviceTimingRow = {
   reason: string;
 };
 
-function caseSetKey(
-  detail: RunGet | undefined,
-  summary: RunSummary | undefined,
-  deviceId: string,
-  apps: readonly RunAppOption[],
-) {
-  const scopes = caseAppScopes(detail, summary, apps);
-  const ids = (detail?.matrix ?? [])
-    .filter(cell => cell.deviceId === deviceId)
-    .map(cell => `${scopes(cell).scope}\u0000${cell.testId || cell.caseId}`)
-    .sort();
-  return ids.join("\u0000");
-}
-
 function deviceWallStats(detail: RunGet | undefined) {
   if (!detail) return new Map<string, DeviceRunStats>();
   const map = new Map<string, DeviceRunStats>();
@@ -270,40 +256,17 @@ function deviceWallStats(detail: RunGet | undefined) {
   return map;
 }
 
-function deviceTimingRows(
-  left: RunGet | undefined,
-  right: RunGet | undefined,
-  runs: RunSummary[],
-  apps: readonly RunAppOption[],
-): DeviceTimingRow[] {
+function deviceTimingRows(left: RunGet, right: RunGet): DeviceTimingRow[] {
   const leftStats = deviceWallStats(left);
   const rightStats = deviceWallStats(right);
-  const leftSummary = left ? runs.find(run => run.runId === left.run.runId) : undefined;
-  const rightSummary = right ? runs.find(run => run.runId === right.run.runId) : undefined;
   const deviceIds = [...new Set([...leftStats.keys(), ...rightStats.keys()])].sort();
-  const leftRepeat = left?.run.repeat ?? 1;
-  const rightRepeat = right?.run.repeat ?? 1;
   return deviceIds.map(deviceId => {
     const l = leftStats.get(deviceId);
     const r = rightStats.get(deviceId);
-    let comparable = true;
-    let reason = "";
-    if (!l || !r) {
-      comparable = false;
-      reason = l ? "仅 A 有该设备" : "仅 B 有该设备";
-    } else if (l.hasBatch !== r.hasBatch) {
-      comparable = false;
-      reason = "仅一侧记录了准备与收尾耗时";
-    } else if (leftRepeat !== rightRepeat) {
-      comparable = false;
-      reason = `重复次数不同 · A ${leftRepeat} 次 / B ${rightRepeat} 次`;
-    } else if (caseSetKey(left, leftSummary, deviceId, apps) !== caseSetKey(right, rightSummary, deviceId, apps)) {
-      comparable = false;
-      reason = "用例集不同";
-    } else if (l.wallMs === undefined || r.wallMs === undefined) {
-      comparable = false;
-      reason = "缺少计时数据";
-    }
+    const comparable = Boolean(l?.comparisonSegment && l.comparisonSegment === r?.comparisonSegment);
+    const reason = !l || !r
+      ? (l ? "仅 A 有该设备" : "仅 B 有该设备")
+      : l.comparisonReason || r.comparisonReason || "用例、输入或计时口径不同";
     return { deviceId, left: l, right: r, comparable, reason };
   });
 }
@@ -326,15 +289,13 @@ function timingDeltaLabel(delta: number, base: number) {
 }
 
 function DeviceTimingComparison({
-  left, right, devices, runs, appOptions,
+  left, right, devices,
 }: {
   left: RunGet;
   right: RunGet;
   devices: Parameters<typeof deviceName>[1];
-  runs: RunSummary[];
-  appOptions: readonly RunAppOption[];
 }) {
-  const rows = deviceTimingRows(left, right, runs, appOptions);
+  const rows = deviceTimingRows(left, right);
   if (!rows.length) return null;
   const maxWall = Math.max(
     ...rows.flatMap(row => [row.left?.wallMs ?? 0, row.right?.wallMs ?? 0]),
@@ -428,7 +389,7 @@ export function RunComparison({ onClose, workspace, runs, currentRunId, appOptio
     if (!leftId || !rightId) return;
     let live = true;
     setErrorState(undefined);
-    void Promise.all([getRun(workspace, leftId), getRun(workspace, rightId)])
+    void Promise.all([getRun(workspace, leftId, true), getRun(workspace, rightId, true)])
       .then(values => {
         if (live) setPair({ workspaceId: workspace, left: values[0], right: values[1] });
       })
@@ -516,7 +477,7 @@ export function RunComparison({ onClose, workspace, runs, currentRunId, appOptio
             <Summary side="B" detail={right} />
           </div>
           <CleanupChanges left={left} right={right} devices={devices} />
-          <DeviceTimingComparison left={left} right={right} devices={devices} runs={uniqueRuns} appOptions={appOptions} />
+          <DeviceTimingComparison left={left} right={right} devices={devices} />
           <div className="rc-toolbar">
             <span>{rows.length} 格 · {count} 格变化</span>
             <Switch checked={onlyChanged} onChange={setOnlyChanged} label="仅看变化" />

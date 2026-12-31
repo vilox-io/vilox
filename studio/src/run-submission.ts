@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { call } from "./bridge";
+import { call, type EngineEvent } from "./bridge";
+import { useStudio } from "./StudioContext";
 import type {
   MethodParams,
   RunInput,
@@ -301,8 +302,8 @@ export async function listCases(workspace: string, options?: { collect?: boolean
   return value;
 }
 
-export async function getRun(workspace: string, runId: string) {
-  const value = await call("run.get", workspace, { runId });
+export async function getRun(workspace: string, runId: string, includeComparisons = false) {
+  const value = await call("run.get", workspace, { runId, includeComparisons });
   if (!value?.run?.runId) throw new Error("运行详情格式无效");
   return value;
 }
@@ -351,19 +352,46 @@ export async function importRun(workspace: string, file: string) {
   return value;
 }
 
+export function runInputsChanged(event: EngineEvent, workspace: string) {
+  if (event.workspaceId && event.workspaceId !== workspace) return false;
+  return event.kind === "workspace.extensions.updated" || event.kind === "workspace.updated"
+    || event.kind === "workspace.removed" || event.kind === "engine.events.gap";
+}
+
 // The Engine returns a complete, ordered selection for each trust choice.
 // A fresh intent or recheck must not inherit either the report or its consent.
 export function useRunSubmission(
   workspace: string,
   input: StudioRunInput | null,
   onStarted: (runId: string, qualification: boolean) => void,
+  onInputsChanged?: (startError?: string) => void,
 ) {
   const key = input ? JSON.stringify([workspace, preflightInput(input)]) : "";
   const [build, setBuild] = useState<{ by: "commit" | "build"; value: string }>();
   const [inspection, setInspection] = useState<{ report: RunPreflight; includeCA: boolean } | "stale">();
   const [phase, setPhase] = useState<"checking" | "starting">();
   const [error, setError] = useState("");
-  const current = useRef<object | null>(null);
+  const current = useRef<{ submitted: boolean; invalidated: boolean } | null>(null);
+  const { subscribeEngineEvents } = useStudio();
+  useLayoutEffect(() => {
+    if (!key && !onInputsChanged) return;
+    return subscribeEngineEvents(event => {
+      if (!runInputsChanged(event, workspace)) return;
+      if (current.current?.submitted) {
+        // Refreshing the impact plan would clear the key that owns the start receipt.
+        current.current.invalidated = true;
+        return;
+      }
+      if (current.current) {
+        current.current = null;
+        setPhase(undefined);
+        setInspection("stale");
+      } else {
+        setInspection(previous => previous && "stale");
+      }
+      onInputsChanged?.();
+    });
+  }, [key, onInputsChanged, subscribeEngineEvents, workspace]);
 
   useLayoutEffect(() => {
     setInspection(previous => previous && key ? "stale" : undefined);
@@ -390,11 +418,12 @@ export function useRunSubmission(
     const params = build?.value.trim()
       ? { ...input, app: { ...input.app, [build.by]: build.value.trim() } }
       : input;
-    const request = {};
+    const request = { submitted: false, invalidated: false };
     current.current = request;
     setError("");
     try {
       let selected = selection;
+      let confirmation = preflight?.confirmation;
       if (!preflight || action === "check") {
         setInspection(undefined);
         setPhase("checking");
@@ -405,23 +434,38 @@ export function useRunSubmission(
         }
         setInspection({ report, includeCA: false });
         selected = report.ready;
+        confirmation = report.confirmation;
         // One-click starts are safe only if the entire applicable plan is ready.
         if (action === "check" || selected.cells.length !== report.readiness.length) return;
       }
       if (action !== "original" && !selected?.cells.length) return;
       if (action === "qualify" && preflight && readyCount !== preflight.readiness.length) return;
+      if (confirmation && action === "ready" && selected) {
+        const chosen = new Set(selected.cells.map(cell => cellKey(cell.caseId, cell.deviceId)));
+        confirmation = {
+          ...confirmation,
+          cells: confirmation.cells.filter(cell => chosen.has(cellKey(cell.caseId, cell.deviceId))),
+        };
+      }
+      request.submitted = true;
       setPhase("starting");
       const result = action === "qualify"
         ? await call("case.qualify", workspace, {
-            path: params.cases[0], deviceIds: params.deviceIds, appId: params.appId, app: params.app,
+            confirmation, path: params.cases[0], deviceIds: params.deviceIds, appId: params.appId, app: params.app,
             project: params.project, scene: params.scene, requireDevicesIdle: params.requireDevicesIdle,
           })
-        : await startRun(workspace, action === "original" ? params : { ...params, ...selected });
+        : await startRun(workspace, { ...params, ...(action === "original" ? {} : selected), confirmation });
       if (!result?.runId) throw new Error("运行未返回 runId");
       if (current.current === request) onStarted(result.runId, action === "qualify");
     } catch (reason) {
       if (current.current === request) {
-        setError(reason instanceof Error ? reason.message : "检查或启动运行失败");
+        const message = reason instanceof Error ? reason.message : "检查或启动运行失败";
+        const changed = message.includes("RUN_PREFLIGHT_CHANGED");
+        const failure = changed ? "运行输入已变化，请重新检查。" + message : message;
+        const refresh = request.invalidated && onInputsChanged;
+        if (changed || refresh) setInspection("stale");
+        if (refresh) refresh(failure);
+        else setError(failure);
       }
     } finally {
       if (current.current === request) {

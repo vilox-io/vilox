@@ -583,11 +583,13 @@ export function SessionActions({
   workspace,
   calls = NO_CALLS,
   draft,
+  agentDisabled = false,
   onReview,
 }: {
   workspace: string;
   calls?: AgentCall[];
   draft?: AgentDraftAvailability;
+  agentDisabled?: boolean;
   onReview: () => void;
 }) {
   const { navigate, workspaceInfo, workspaces, devices } = useStudio();
@@ -601,7 +603,7 @@ export function SessionActions({
   // draftAvailability is the single source: Engine rebuilds the recorded
   // action sequence for the viewed session, so the client does not infer
   // replayability from raw calls. Absent or unavailable means no entry.
-  const canReview = draft?.available === true;
+  const canReview = !agentDisabled && draft?.available === true;
   if (!actions.length && !canReview) return null;
 
   return (

@@ -10,8 +10,8 @@ import (
 
 // RunCommand executes one command declared by a CLI plugin and returns its JSON
 // object result. The selected registry version covers the process.
-func (m Manager) RunCommand(ctx context.Context, id, version, command string, input []byte) (Installed, map[string]any, error) {
-	p, stdout, err := m.RunDeclared(ctx, id, version, command, nil, input)
+func (e Executor) RunCommand(ctx context.Context, id, version, command string, input []byte) (Installed, map[string]any, error) {
+	p, stdout, err := e.RunDeclared(ctx, id, version, command, nil, input)
 	if err != nil {
 		return p, nil, err
 	}
@@ -25,11 +25,11 @@ func (m Manager) RunCommand(ctx context.Context, id, version, command string, in
 // RunDeclared executes one declared command with optional argv arguments and
 // returns raw stdout. Callers construct arguments from validated values; stdin
 // remains the JSON contract shared with RunCommand.
-func (m Manager) RunDeclared(ctx context.Context, id, version, command string, args []string, input []byte) (Installed, []byte, error) {
+func (e Executor) RunDeclared(ctx context.Context, id, version, command string, args []string, input []byte) (Installed, []byte, error) {
 	if len(input) > contracts.RPCRequestBytes {
 		return Installed{}, nil, errors.New("PLUGIN_COMMAND_INPUT_TOO_LARGE")
 	}
-	p, err := m.VerifiedVersion(id, version)
+	p, err := e.VerifiedVersion(id, version)
 	if err != nil {
 		return Installed{}, nil, err
 	}
@@ -43,11 +43,11 @@ func (m Manager) RunDeclared(ctx context.Context, id, version, command string, a
 	if declared == nil {
 		return p, nil, errors.New("PLUGIN_COMMAND_NOT_DECLARED")
 	}
-	if declared.Stdio && m.Processes != nil && len(args) == 0 {
-		output, err := m.Processes.call(ctx, m, p, command, input)
+	if declared.Stdio && e.Processes != nil && len(args) == 0 {
+		output, err := e.Processes.call(ctx, e, p, command, input)
 		return p, output, err
 	}
-	output, err := m.execute(ctx, p, append(strings.Fields(command), args...), input, commandCodes)
+	output, err := e.execute(ctx, p, append(strings.Fields(command), args...), input, commandCodes)
 	if err != nil {
 		return p, nil, err
 	}

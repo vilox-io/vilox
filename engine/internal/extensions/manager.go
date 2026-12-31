@@ -45,7 +45,7 @@ type versionRegistration struct {
 	Command       string `json:"command,omitempty"`
 }
 
-func (m Manager) directory() string { return filepath.Join(m.Root, "plugins") }
+func (m Manager) directory() string { return pluginsDirectory(m.Root) }
 func (m Manager) lock() (*os.File, error) {
 	if err := os.MkdirAll(m.directory(), 0700); err != nil {
 		return nil, err
@@ -74,7 +74,23 @@ func (m Manager) registry() (map[string]registration, error) {
 	if err = json.Unmarshal(b, &values); err != nil {
 		return nil, err
 	}
+	if values == nil {
+		return nil, errors.New("PLUGIN_REGISTRY_INVALID")
+	}
 	return values, nil
+}
+
+func (m Manager) lockedRegistry() (map[string]registration, *os.File, error) {
+	lock, err := m.lock()
+	if err != nil {
+		return nil, nil, err
+	}
+	values, err := m.registry()
+	if err != nil {
+		unlock(lock)
+		return nil, nil, err
+	}
+	return values, lock, nil
 }
 
 func (m Manager) save(values map[string]registration) error {
@@ -95,10 +111,6 @@ func (m Manager) save(values map[string]registration) error {
 		return err
 	}
 	return os.Rename(f.Name(), filepath.Join(m.directory(), "installed.json"))
-}
-
-func (m Manager) installed(id string, r registration) (Installed, error) {
-	return m.installedVersion(id, r, r.Version)
 }
 
 func (m Manager) installedVersion(id string, r registration, selected string) (Installed, error) {
@@ -127,44 +139,43 @@ func (m Manager) installedVersion(id string, r registration, selected string) (I
 	return installed, nil
 }
 
+// A failed package contributes only its registered identity and diagnosis.
+// In particular, callers cannot discover actions or settings from its files.
+func (m Manager) listedVersion(values map[string]registration, id, selected string) Installed {
+	verifier := Executor{Root: m.Root, Kind: m.Kind}
+	p, err := verifier.verifiedVersion(values, id, selected)
+	if err == nil {
+		return p
+	}
+	r := values[id]
+	command := r.Versions[selected].Command
+	if selected == r.Version {
+		command = r.Command
+	}
+	return Installed{
+		Manifest: Manifest{ID: id, Name: id, Version: selected, Kind: "cli", Command: command},
+		Enabled:  selected == r.Version && r.Enabled,
+		Problem:  err.Error(),
+	}
+}
+
 func (m Manager) List() ([]Installed, error) {
 	if _, err := os.Stat(m.directory()); errors.Is(err, os.ErrNotExist) {
 		return []Installed{}, nil
 	} else if err != nil {
 		return nil, err
 	}
-	lock, err := m.lock()
+	values, lock, err := m.lockedRegistry()
 	if err != nil {
 		return nil, err
 	}
 	defer unlock(lock)
-	values, err := m.registry()
-	if err != nil {
-		return nil, err
-	}
 	result := []Installed{}
 	for id, r := range values {
 		if m.Kind != "" && r.Kind != m.Kind {
 			continue
 		}
-		p, err := m.installed(id, r)
-		if err != nil {
-			if !identifier.MatchString(id) || !version.MatchString(r.Version) || r.Kind != "cli" {
-				return nil, errors.New("PLUGIN_REGISTRY_INVALID")
-			}
-			v := r.Versions[r.Version]
-			p = Installed{
-				Manifest:      Manifest{ID: id, Name: id, Version: r.Version, Kind: r.Kind, Command: r.Command},
-				SourceDigest:  v.SourceDigest,
-				PackageDigest: v.PackageDigest,
-				Enabled:       r.Enabled,
-				Directory:     filepath.Join(m.directory(), "packages", id, r.Version),
-				Problem:       err.Error(),
-			}
-		}
-		if m.Kind == "" || p.Kind == m.Kind {
-			result = append(result, p)
-		}
+		result = append(result, m.listedVersion(values, id, r.Version))
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result, nil
@@ -229,7 +240,7 @@ func (m Manager) install(ctx context.Context, source string, reserved []string, 
 	}
 	var packageDigest string
 	if p.Isolation != nil {
-		packageDigest, err = m.checkIsolation(ctx, Installed{Manifest: p, Directory: temp})
+		packageDigest, err = checkIsolation(ctx, m.directory(), Installed{Manifest: p, Directory: temp})
 	} else {
 		packageDigest, err = packageHash(temp)
 	}
@@ -337,20 +348,16 @@ func (m Manager) install(ctx context.Context, source string, reserved []string, 
 }
 
 func (m Manager) Enable(id string, enabled bool) (Installed, error) {
-	lock, err := m.lock()
+	values, lock, err := m.lockedRegistry()
 	if err != nil {
 		return Installed{}, err
 	}
 	defer unlock(lock)
-	values, err := m.registry()
-	if err != nil {
-		return Installed{}, err
-	}
 	r, ok := values[id]
 	if !ok {
 		return Installed{}, errors.New("PLUGIN_NOT_INSTALLED")
 	}
-	p, err := m.installed(id, r)
+	p, err := m.installedVersion(id, r, r.Version)
 	if err != nil {
 		return Installed{}, err
 	}
@@ -367,26 +374,18 @@ func (m Manager) Enable(id string, enabled bool) (Installed, error) {
 }
 
 func (m Manager) Versions(id string) ([]Installed, error) {
-	lock, err := m.lock()
+	values, lock, err := m.lockedRegistry()
 	if err != nil {
 		return nil, err
 	}
 	defer unlock(lock)
-	values, err := m.registry()
-	if err != nil {
-		return nil, err
-	}
 	r, ok := values[id]
 	if !ok {
 		return nil, errors.New("PLUGIN_NOT_INSTALLED")
 	}
 	result := make([]Installed, 0, len(r.Versions))
 	for selected := range r.Versions {
-		installed, err := m.installedVersion(id, r, selected)
-		if err != nil {
-			return nil, fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s@%s: %w", id, selected, err)
-		}
-		result = append(result, installed)
+		result = append(result, m.listedVersion(values, id, selected))
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Version < result[j].Version })
 	return result, nil
@@ -396,42 +395,7 @@ func (m Manager) Versions(id string) ([]Installed, error) {
 // before its declarations are used and again at the process boundary.
 // Only unversioned commands use the registry's active selection.
 func (m Manager) VerifiedVersion(id, selected string) (Installed, error) {
-	lock, err := m.lock()
-	if err != nil {
-		return Installed{}, err
-	}
-	defer unlock(lock)
-	values, err := m.registry()
-	if err != nil {
-		return Installed{}, err
-	}
-	r, ok := values[id]
-	if !ok {
-		return Installed{}, errors.New("PLUGIN_NOT_INSTALLED")
-	}
-	if m.Kind != "" && r.Kind != m.Kind {
-		return Installed{}, errors.New("PLUGIN_KIND_NOT_ALLOWED")
-	}
-	if selected == "" {
-		if !r.Enabled {
-			return Installed{}, errors.New("PLUGIN_DISABLED")
-		}
-		selected = r.Version
-	}
-	p, err := m.installedVersion(id, r, selected)
-	if err != nil {
-		return Installed{}, errors.New("PLUGIN_PACKAGE_UNAVAILABLE")
-	}
-	if m.ExpectedPackageDigest != "" && p.PackageDigest != m.ExpectedPackageDigest {
-		return Installed{}, errors.New("PLUGIN_PACKAGE_DIGEST_MISMATCH")
-	}
-	if !ProtocolCompatible(contracts.ProtocolVersion, p.MinProtocol) {
-		return Installed{}, errors.New("PLUGIN_PROTOCOL_INCOMPATIBLE")
-	}
-	if err = verifyPackageIntegrity(p.Directory, p.PackageDigest); err != nil {
-		return Installed{}, err
-	}
-	return p, nil
+	return m.Executor().VerifiedVersion(id, selected)
 }
 
 const packageBytes = 512 << 20

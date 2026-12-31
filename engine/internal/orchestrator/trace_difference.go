@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/runanalysis"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 )
 
@@ -18,6 +19,7 @@ type traceHistory struct {
 	candidates    func() (map[string][]traceCandidate, error)
 	runs          map[string]*rundir.Run
 	inputs        map[string]map[string]string
+	entries       map[entryKey]map[string]string
 	registrations map[string]*registrationIndex
 	apps          map[string]map[string]string
 	bindings      map[string]*contracts.RunBindings
@@ -79,6 +81,7 @@ func newTraceHistory(run *rundir.Run) *traceHistory {
 		candidates:    sync.OnceValues(func() (map[string][]traceCandidate, error) { return previousTraces(run) }),
 		runs:          make(map[string]*rundir.Run),
 		inputs:        make(map[string]map[string]string),
+		entries:       make(map[entryKey]map[string]string),
 		registrations: make(map[string]*registrationIndex),
 		apps:          make(map[string]map[string]string),
 		bindings:      make(map[string]*contracts.RunBindings),
@@ -110,6 +113,7 @@ func (h *traceHistory) frozenInputs(run *rundir.Run) map[string]string {
 	if inputs, ok := h.inputs[run.ID()]; ok {
 		return inputs
 	}
+	h.inputs[run.ID()] = nil
 	manifest, err := rundir.ReadInputsManifest(run.Dir())
 	if err != nil || len(manifest.Files) == 0 {
 		return nil
@@ -192,8 +196,8 @@ func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult,
 		if reason != "" {
 			return unavailable(reason)
 		}
-		inputs := h.frozenInputs(current)
-		if inputs[cell.CasePath] == "" || !maps.Equal(inputs, h.frozenInputs(candidate)) {
+		inputs := h.cellFiles(current, cell)
+		if inputs[cell.CasePath] == "" || !maps.Equal(inputs, h.cellFiles(candidate, row)) {
 			return unavailable("两次运行的归档输入清单不同或缺失，无法确认用例版本一致")
 		}
 		currentBindings := h.archivedBindings(current)
@@ -208,11 +212,31 @@ func (h *traceHistory) compareTrace(current *rundir.Run, cell rundir.CellResult,
 		case !slices.EqualFunc(currentBindings.Cases, referenceBindings.Cases, sameCatalogEntry):
 			return unavailable("用例包绑定或版本不同")
 		}
-		previous, err := readAttemptSteps(candidate, row)
-		if err != nil || !continuousTrace(previous) {
-			return unavailable("参照通过记录的步骤不完整")
+		actual, gap := h.executedProviders(current, cell, steps)
+		if gap != "" {
+			return unavailable("当前尝试" + gap)
 		}
-		return diffSteps(candidate, row, steps, previous)
+		var previous []rundir.Step
+		for _, attempt := range candidate.Results() {
+			if attempt.CaseID != row.CaseID || attempt.DeviceID != row.DeviceID {
+				continue
+			}
+			trace, err := rundir.ReadAttemptSteps(candidate, attempt)
+			if err != nil || !continuousTrace(trace) {
+				return unavailable("参照通过记录的步骤不完整")
+			}
+			expected, gap := h.executedProviders(candidate, attempt, trace)
+			if gap != "" {
+				return unavailable("参照尝试" + gap)
+			}
+			if changes := runanalysis.Differences(expected, actual); len(changes) > 0 {
+				return unavailable(runanalysis.DescribeChanges(changes))
+			}
+			if attempt.Attempt == row.Attempt {
+				previous = trace
+			}
+		}
+		return runanalysis.DiffSteps(candidate.ID(), row, steps, previous)
 	}
 	if requested != "" {
 		return inspect(requested)
@@ -257,6 +281,11 @@ func (h *traceHistory) comparableCell(current, candidate *rundir.Run, cell rundi
 	}
 	if record.EvidenceIncomplete || record.ArchiveError != "" {
 		return rundir.CellResult{}, "记录证据不完整"
+	}
+	for _, issue := range record.CleanupErrors {
+		if issue.DeviceID == cell.DeviceID || issue.DeviceID == "" {
+			return rundir.CellResult{}, "参照记录清理失败"
+		}
 	}
 	plan, currentPlan := candidate.Plan(), current.Plan()
 
@@ -339,18 +368,23 @@ func snapshotDevice(plan rundir.Plan, deviceID string) (contracts.RunDeviceSnaps
 	return contracts.RunDeviceSnapshot{}, false
 }
 
+type runtimeIdentity struct{ Version, Schema, Build string }
+
+func runtimeFor(plan rundir.Plan) (runtimeIdentity, bool) {
+	if plan.Snapshot == nil {
+		return runtimeIdentity{}, false
+	}
+	meta := plan.Snapshot.Runtime
+	version, _ := meta["version"].(string)
+	schema, _ := meta["schemaHash"].(string)
+	build, _ := meta["buildId"].(string)
+	return runtimeIdentity{version, schema, build}, version != "" && schema != "" && build != ""
+}
+
 func runtimeEqual(left, right rundir.Plan) bool {
-	if left.Snapshot == nil || right.Snapshot == nil {
-		return false
-	}
-	for _, key := range []string{"version", "schemaHash", "buildId"} {
-		leftValue, leftOK := left.Snapshot.Runtime[key].(string)
-		rightValue, rightOK := right.Snapshot.Runtime[key].(string)
-		if !leftOK || !rightOK || leftValue == "" || leftValue != rightValue {
-			return false
-		}
-	}
-	return true
+	a, first := runtimeFor(left)
+	b, second := runtimeFor(right)
+	return first && second && a == b
 }
 
 func continuousTrace(steps []rundir.Step) bool {
@@ -363,102 +397,4 @@ func continuousTrace(steps []rundir.Step) bool {
 		}
 	}
 	return true
-}
-
-// diffSteps reports the first step whose observable shape diverged. Only enum
-// values — action names, statuses and assertion kinds — are disclosed in
-// before/after; expected and actual values may carry author data, so their
-// difference is reported without the text.
-func diffSteps(candidate *rundir.Run, row rundir.CellResult, steps, previous []rundir.Step) contracts.TraceDifference {
-	out := contracts.TraceDifference{
-		Status:  "different",
-		RunID:   candidate.ID(),
-		Attempt: int64(row.Attempt),
-	}
-	count := min(len(steps), len(previous))
-	for i := 0; i < count; i++ {
-		now, then := steps[i], previous[i]
-		out.Step, out.PreviousStep = int64(now.Index), int64(then.Index)
-		switch {
-		case now.Action != then.Action:
-			out.Field, out.Before, out.After = "action", then.Action, now.Action
-		case now.NativeAction != then.NativeAction:
-			out.Field, out.Before, out.After = "nativeAction", then.NativeAction, now.NativeAction
-		case now.Status != then.Status:
-			out.Field, out.Before, out.After = "status", then.Status, now.Status
-		case now.Network != nil && then.Network != nil && now.Network.Complete && then.Network.Complete && now.Network.Matched != then.Network.Matched:
-			out.Field = "network.matched"
-			out.Before, out.After = fmt.Sprint(then.Network.Matched), fmt.Sprint(now.Network.Matched)
-			out.Reason = fmt.Sprintf("第 %d 步匹配请求数由 %d 变为 %d", out.Step, then.Network.Matched, now.Network.Matched)
-			return out
-		default:
-			if field, different := assertionField(now.Assertion, then.Assertion); different {
-				out.Field = field
-				if field == "assertion.kind" {
-					out.Before, out.After = assertionKind(then.Assertion), assertionKind(now.Assertion)
-				}
-			} else {
-				continue
-			}
-		}
-		if !traceToken.MatchString(out.Before) || !traceToken.MatchString(out.After) {
-			out.Before, out.After = "", ""
-		}
-		out.Reason = differenceReason(out)
-		return out
-	}
-	if len(steps) != len(previous) {
-		out.Field = "step"
-		if len(steps) > len(previous) {
-			out.Step, out.PreviousStep = int64(steps[len(previous)].Index), 0
-			out.Reason = fmt.Sprintf("当前轨迹比参照通过记录多出第 %d 步", steps[len(previous)].Index)
-		} else {
-			out.Step, out.PreviousStep = 0, int64(previous[len(steps)].Index)
-			out.Reason = fmt.Sprintf("当前轨迹缺少参照通过记录中的第 %d 步", previous[len(steps)].Index)
-		}
-		return out
-	}
-	out.Status = "same"
-	out.Step, out.PreviousStep = 0, 0
-	out.Reason = "步骤操作、状态和断言值一致"
-	return out
-}
-
-// assertionField names the first diverging assertion dimension. Obligation
-// IDs are allocation-order artifacts and never count as a difference.
-func assertionField(now, then *rundir.Assertion) (string, bool) {
-	if (now == nil) != (then == nil) {
-		return "assertion.kind", true
-	}
-	if now == nil {
-		return "", false
-	}
-	switch {
-	case now.Kind != then.Kind:
-		return "assertion.kind", true
-	case now.Expected != then.Expected:
-		return "assertion.expected", true
-	case now.Actual != then.Actual:
-		return "assertion.actual", true
-	}
-	return "", false
-}
-
-func assertionKind(a *rundir.Assertion) string {
-	if a == nil {
-		return "none"
-	}
-	return a.Kind
-}
-
-func differenceReason(out contracts.TraceDifference) string {
-	if out.Field == "assertion.expected" || out.Field == "assertion.actual" {
-		return fmt.Sprintf("第 %d 步的%s值有变化（内容不披露）", out.Step, map[string]string{
-			"assertion.expected": "断言期望", "assertion.actual": "断言实际",
-		}[out.Field])
-	}
-	if out.Before == "" || out.After == "" {
-		return fmt.Sprintf("第 %d 步的 %s 有变化", out.Step, out.Field)
-	}
-	return fmt.Sprintf("第 %d 步的 %s 由 %s 变为 %s", out.Step, out.Field, out.Before, out.After)
 }

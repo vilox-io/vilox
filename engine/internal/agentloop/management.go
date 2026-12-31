@@ -15,6 +15,9 @@ func (s *Service) Update(ctx context.Context, workspace string, params map[strin
 		return Session{}, err
 	}
 	defer finish()
+	if err := s.RequireAgentEnabled(ctx, workspace); err != nil {
+		return Session{}, err
+	}
 	session, _, err := s.get(ctx, workspace, id)
 	if err != nil {
 		return Session{}, err

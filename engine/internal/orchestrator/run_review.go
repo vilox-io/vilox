@@ -175,13 +175,7 @@ func reviewAttempt(workspaceRoot string, frame contracts.RunReviewFrame) (*os.Ro
 	if err != nil {
 		return nil, rundir.CellResult{}, err
 	}
-	dir := rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
-	root, err := os.OpenRoot(workspaceRoot)
-	if err != nil {
-		return nil, rundir.CellResult{}, err
-	}
-	defer root.Close()
-	attempt, err := root.OpenRoot(filepath.Join("runs", frame.RunID, dir))
+	attempt, err := rundir.OpenAttempt(run, cell)
 	if err != nil {
 		return nil, rundir.CellResult{}, err
 	}
@@ -196,16 +190,12 @@ func archivedReviewFrame(workspaceRoot string, frame contracts.RunReviewFrame, i
 	}
 	dir := rundir.AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
 	defer attempt.Close()
-	raw, err := attempt.ReadFile("steps.jsonl")
-	if err != nil {
-		return empty, err
-	}
-	steps, err := decodeSteps(raw)
+	steps, err := rundir.AttemptSteps(attempt, cell.Attempt)
 	if err != nil {
 		return empty, err
 	}
 	for _, step := range steps {
-		if step.Attempt != cell.Attempt || int64(step.Index) != frame.Step {
+		if int64(step.Index) != frame.Step {
 			continue
 		}
 		imageName := fmt.Sprintf("step-%03d.jpg", step.Index)

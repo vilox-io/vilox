@@ -27,14 +27,20 @@ func (s *Server) dispatch(ctx context.Context, p authz.Principal, r contracts.AP
 	domain, _, _ := strings.Cut(r.Method, ".")
 	switch domain {
 	case "plugin":
+		if !p.IsOperator() && (r.Method == "plugin.install" || r.Method == "plugin.invoke" && boolean(r.Params, "confirm")) {
+			return nil, errors.New("HUMAN_REQUIRED")
+		}
 		result, err := s.pluginRPC(ctx, r)
 		if err == nil && (r.Method == "plugin.select" || r.Method == "plugin.enable" || r.Method == "plugin.install" || r.Method == "plugin.remove") {
 			_ = s.Store.Append(context.WithoutCancel(ctx), r.WorkspaceID, "plugin.inventory.changed", str(r.Params, "pluginId"), nil)
 		}
 		return result, err
 	case "catalog":
-		return s.catalogOperation(ctx, r)
+		return s.catalogOperation(ctx, p, r)
 	case "context":
+		if r.Method == "context.publish" && !p.IsOperator() {
+			return nil, errors.New("HUMAN_REQUIRED")
+		}
 		return s.contextOperation(ctx, r)
 	case "env":
 		if strings.HasPrefix(r.Method, "env.vars.") {

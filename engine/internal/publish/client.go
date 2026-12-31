@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/vilox-io/vilox/engine/internal/redact"
 )
 
 type gitLabClient struct {
@@ -83,6 +85,12 @@ func prepareConfig(ctx context.Context, config Config) (Config, error) {
 	return config, nil
 }
 
+// Once a write has reached the transport a lost response cannot establish
+// whether the server applied it. Preserve that distinction through Publish.
+type uncertainWrite struct{ code string }
+
+func (e uncertainWrite) Error() string { return e.code }
+
 func (c *gitLabClient) do(ctx context.Context, method, endpoint string, query url.Values, body any, out any) error {
 	if c.token == "" {
 		return ErrCredentialMissing
@@ -108,30 +116,45 @@ func (c *gitLabClient) do(ctx context.Context, method, endpoint string, query ur
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	unreadable := func(code string) error {
+		if method == http.MethodPost {
+			return uncertainWrite{code}
+		}
+		return errors.New(code)
+	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("PUBLISH_GITLAB_UNREACHABLE: %w", err)
+		if method == http.MethodGet && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return unreadable("PUBLISH_GITLAB_UNREACHABLE")
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20+1))
 	if err != nil {
-		return err
+		return unreadable("PUBLISH_GITLAB_RESPONSE_INCOMPLETE")
 	}
 	if len(raw) > 32<<20 {
-		return errors.New("PUBLISH_GITLAB_RESPONSE_TOO_LARGE")
+		return unreadable("PUBLISH_GITLAB_RESPONSE_TOO_LARGE")
+	}
+	if method == http.MethodPost && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout || resp.StatusCode == http.StatusServiceUnavailable) {
+		return uncertainWrite{"PUBLISH_GITLAB_RECEIPT_UNAVAILABLE"}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return gitLabErrorResponse(resp.StatusCode, raw)
+		return c.gitLabErrorResponse(resp.StatusCode, raw)
 	}
 	if out != nil {
 		if err := json.Unmarshal(raw, out); err != nil {
-			return fmt.Errorf("PUBLISH_GITLAB_RESPONSE_INVALID: %w", err)
+			return unreadable("PUBLISH_GITLAB_RESPONSE_INVALID")
 		}
 	}
 	return nil
 }
 
-func gitLabErrorResponse(status int, raw []byte) error {
+func (c *gitLabClient) gitLabErrorResponse(status int, raw []byte) error {
 	var response errorResponse
 	_ = json.Unmarshal(raw, &response)
 	detail := strings.TrimSpace(response.Error)
@@ -143,6 +166,7 @@ func gitLabErrorResponse(status int, raw []byte) error {
 			detail = string(response.Message)
 		}
 	}
+	detail = redact.BoundString(redact.RedactText(strings.ReplaceAll(detail, c.token, redact.Redacted)), 512)
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return &gitLabError{Status: status, Code: "PUBLISH_GITLAB_AUTH_FAILED"}
@@ -231,7 +255,11 @@ func (c *gitLabClient) commit(ctx context.Context, request commitRequest) (commi
 
 func (c *gitLabClient) createBranch(ctx context.Context, name, ref string) error {
 	body := map[string]string{"branch": name, "ref": ref}
-	err := c.do(ctx, http.MethodPost, "/projects/"+c.projectPath+"/repository/branches", nil, body, nil)
+	var receipt branch
+	err := c.do(ctx, http.MethodPost, "/projects/"+c.projectPath+"/repository/branches", nil, body, &receipt)
+	if err == nil && (receipt.Name != name || receipt.Commit.ID != ref) {
+		return uncertainWrite{"PUBLISH_BRANCH_RECEIPT_MISSING"}
+	}
 	var remote *gitLabError
 	if errors.As(err, &remote) && remote.Status == http.StatusBadRequest && strings.Contains(strings.ToLower(remote.Detail), "exist") {
 		return &gitLabError{Status: remote.Status, Code: "PUBLISH_BRANCH_CONFLICT", Detail: remote.Detail}

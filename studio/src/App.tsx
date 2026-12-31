@@ -1,19 +1,11 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Check, ChevronDown, FolderSearch, PanelsTopLeft, MessageSquare, PackageOpen, Puzzle, Unplug, X } from "lucide-react";
 import { StudioProvider, useStudio } from "./StudioContext";
 import { PRIMARY_PAGES, SECONDARY_PAGES, type Page } from "./navigation";
-import { Home } from "./features/Home";
-import { FirstRunSetup } from "./features/home/FirstRunSetup";
 import { useHomeSessions } from "./features/home/useHomeSessions";
 import { SidebarSessions } from "./features/home/SidebarSessions";
 import { AskVilox } from "./features/home/AskVilox";
-import { Devices } from "./features/Devices";
-import { Cases } from "./features/Cases";
-import { Runs } from "./features/Runs";
-import { Network } from "./features/Network";
 import { PluginUIProvider, usePinnedPluginPages } from "./features/plugins/PluginActions";
-import { Extensions } from "./features/Extensions";
-import { Settings } from "./features/Settings";
 import {
   Button,
   Dialog,
@@ -23,8 +15,20 @@ import {
   Menu,
   SegmentedControl,
   Sidebar,
+  Skeleton,
   Toaster,
 } from "./ui";
+
+const Home = lazy(() => import("./features/Home").then(module => ({ default: module.Home })));
+const FirstRunSetup = lazy(() => import("./features/home/FirstRunSetup")
+  .then(module => ({ default: module.FirstRunSetup })));
+const Devices = lazy(() => import("./features/Devices").then(module => ({ default: module.Devices })));
+const Cases = lazy(() => import("./features/Cases").then(module => ({ default: module.Cases })));
+const Runs = lazy(() => import("./features/Runs").then(module => ({ default: module.Runs })));
+const Network = lazy(() => import("./features/Network").then(module => ({ default: module.Network })));
+const Extensions = lazy(() => import("./features/Extensions")
+  .then(module => ({ default: module.Extensions })));
+const Settings = lazy(() => import("./features/Settings").then(module => ({ default: module.Settings })));
 
 type WorkspaceCreateMode = "managed" | "directory";
 
@@ -305,7 +309,11 @@ function StudioShell() {
                 </div>
               )}
             </div>
-            <div className="shell-page">{content()}</div>
+            <div className="shell-page">
+              <Suspense fallback={<Skeleton lines={4} />}>
+                {content()}
+              </Suspense>
+            </div>
           </div>
         </main>
         <AskVilox controller={homeSessions} />
@@ -420,18 +428,20 @@ function StudioShell() {
           setLabDialogOpen(false);
         }}
       >
-        <FirstRunSetup
-          variant="dialog"
-          onCancel={() => {
-            if (studio.busy) return;
-            studio.setError("");
-            setLabDialogOpen(false);
-          }}
-          onInstalled={result => {
-            setLabDialogOpen(false);
-            studio.navigate("overview", { workspaceId: result.workspace.workspaceId });
-          }}
-        />
+        <Suspense fallback={<Skeleton lines={4} />}>
+          <FirstRunSetup
+            variant="dialog"
+            onCancel={() => {
+              if (studio.busy) return;
+              studio.setError("");
+              setLabDialogOpen(false);
+            }}
+            onInstalled={result => {
+              setLabDialogOpen(false);
+              studio.navigate("overview", { workspaceId: result.workspace.workspaceId });
+            }}
+          />
+        </Suspense>
       </Dialog>
       <Toaster />
     </div>

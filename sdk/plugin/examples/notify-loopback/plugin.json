@@ -1,0 +1,325 @@
+{
+  "schemaVersion": 2,
+  "id": "example.notify-loopback",
+  "name": "Loopback Notification Example",
+  "version": "1.0.0",
+  "kind": "cli",
+  "description": "A controlled notification example that only talks to an explicit local loopback test double.",
+  "command": "notify-loopback",
+  "entrypoint": "notify-loopback",
+  "minProtocol": "2.0.0",
+  "commands": [
+    {
+      "name": "preview",
+      "description": "Read the current loopback target and build a reviewed delivery plan without sending."
+    },
+    {
+      "name": "send",
+      "description": "Recheck the reviewed loopback target and deliver each planned recipient at most once."
+    }
+  ],
+  "requires": {
+    "env": [
+      {
+        "key": "NOTIFY_LOOPBACK_CREDENTIAL",
+        "secret": true,
+        "required": true,
+        "description": "JSON secret with origin and token for one loopback test double."
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "notify.preview",
+      "name": "Preview loopback notification",
+      "description": "Fetch the local target snapshot and preview the exact recipients and content. This action performs no delivery.",
+      "effect": "read",
+      "command": "preview",
+      "input": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 2048,
+            "description": "Explicit literal loopback HTTP origin, for example http://127.0.0.1:4318."
+          },
+          "content": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16384
+          }
+        },
+        "required": [
+          "target",
+          "content"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer",
+                "const": 1
+              },
+              "target": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 2048
+              },
+              "targetId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "targetRevision": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "recipients": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "contentDigest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "version",
+              "target",
+              "targetId",
+              "targetRevision",
+              "recipients",
+              "content",
+              "contentDigest"
+            ],
+            "additionalProperties": false
+          },
+          "preview": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "plan",
+          "preview"
+        ],
+        "additionalProperties": false
+      },
+      "ui": {
+        "placements": [
+          "page"
+        ],
+        "fields": [
+          {
+            "key": "target",
+            "label": "Loopback target",
+            "control": "text",
+            "placeholder": "http://127.0.0.1:4318"
+          },
+          {
+            "key": "content",
+            "label": "Content",
+            "control": "textarea"
+          }
+        ],
+        "submitLabel": "Preview notification",
+        "resultKey": "preview"
+      }
+    },
+    {
+      "id": "notify.send",
+      "name": "Send reviewed loopback notification",
+      "description": "Reject target drift, then send the exact reviewed plan to the local loopback test double once per recipient. Partial outcomes and unknown receipts are reported without retrying.",
+      "effect": "execute",
+      "guard": "confirm",
+      "command": "send",
+      "input": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer",
+                "const": 1
+              },
+              "target": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 2048
+              },
+              "targetId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "targetRevision": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "recipients": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 16384
+              },
+              "contentDigest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            },
+            "required": [
+              "version",
+              "target",
+              "targetId",
+              "targetRevision",
+              "recipients",
+              "content",
+              "contentDigest"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "plan"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "sent",
+              "partial",
+              "failed",
+              "unknown"
+            ]
+          },
+          "confirmed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "recipient": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "receipt": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "recipient",
+                "receipt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "recipient": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "code": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 96
+                }
+              },
+              "required": [
+                "recipient",
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "unknown": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "recipient": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "code": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 96
+                }
+              },
+              "required": [
+                "recipient",
+                "code"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "status",
+          "confirmed",
+          "failed",
+          "unknown",
+          "summary"
+        ],
+        "additionalProperties": false
+      },
+      "ui": {
+        "placements": [
+          "page"
+        ],
+        "fields": [
+          {
+            "key": "plan",
+            "label": "Reviewed plan",
+            "control": "json"
+          }
+        ],
+        "submitLabel": "Send after approval",
+        "resultKey": "summary"
+      }
+    }
+  ]
+}

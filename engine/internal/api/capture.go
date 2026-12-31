@@ -51,10 +51,6 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 			if deviceID != "" && flow.DeviceID != deviceID {
 				continue
 			}
-			if index, exists := byID[flow.FlowID]; exists {
-				flows[index].RunCell = flow.RunCell
-				continue
-			}
 			if needle != "" && !strings.Contains(strings.ToLower(flow.URL), needle) && !strings.Contains(strings.ToLower(flow.URLPreview), needle) {
 				cell := *flow.RunCell
 				raw, err := rundir.ReadFlowArtifact(workspace.Root, cell, flow.FlowID)
@@ -71,6 +67,12 @@ func (s *Server) captureOperation(ctx context.Context, r contracts.APIRequest) (
 				if !strings.Contains(strings.ToLower(detail.RequestBody), needle) && !strings.Contains(strings.ToLower(detail.ResponseBody), needle) {
 					continue
 				}
+			}
+			if index, exists := byID[flow.FlowID]; exists {
+				// A late live response can differ from the archived attempt.
+				// Keep the summary and its detail pointer from the same source.
+				flows[index] = flow
+				continue
 			}
 			byID[flow.FlowID] = len(flows)
 			flows = append(flows, flow)

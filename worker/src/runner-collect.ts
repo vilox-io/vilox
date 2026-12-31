@@ -16,7 +16,7 @@ import {
 } from "./index.js";
 import { checkedJSONValue, parseJSON } from "./json.js";
 import type { ManifestTest, Snapshot } from "./runner-types.js";
-import type { VisualCheckScan, VisualSites, VisualSite } from "./visual-checks.js";
+import type { VisualCheckScan, VisualSite, CallbackSources } from "./visual-checks.js";
 import { authorRuntimeSpecifier } from "./author-loader.js";
 import { selectProject, applyProjectDefaults } from "./project.js";
 async function readJSON(path: string) {
@@ -81,100 +81,30 @@ function checkedConfigurationValue(key: string, value: unknown): unknown {
   return checkedJSONValue(key, value);
 }
 
-// Reuse the bundler's resolved graph. An imported helper may be conditional,
-// so report its unbound sites as unknown only to its own importers.
-function assignVisualChecks(
+// Use the actual registered functions, including hooks and rows produced by
+// wrappers. A title or a file cannot identify a particular callback.
+async function assignVisualChecks(
   tests: Registration[],
   scans: Record<string, VisualCheckScan>,
   inputs: Metafile["inputs"],
-): Map<Registration, VisualSite[]> {
-  const assigned = new Map<Registration, VisualSite[]>();
-  const files = new Map<string, Registration[]>();
-  for (const test of tests) {
-    if (!files.has(test.file)) files.set(test.file, []);
-    files.get(test.file)!.push(test);
-  }
-  const parents = new Map<string, Set<string>>();
+  sources: CallbackSources,
+): Promise<Map<Registration, VisualSite[]>> {
+  const { collectVisualSites } = await import("./visual-checks.js");
+  const imports = new Map<string, Map<string, VisualCheckScan>>();
   for (const [file, input] of Object.entries(inputs)) {
+    const edges = new Map<string, VisualCheckScan>();
+    imports.set(file, edges);
     for (const dependency of input.imports) {
-      if (dependency.external) continue;
-      if (!parents.has(dependency.path)) parents.set(dependency.path, new Set());
-      parents.get(dependency.path)!.add(file);
-    }
-  }
-  function dependency(file: string, specifier: string) {
-    return inputs[file]?.imports.find(edge => !edge.external && edge.original === specifier)?.path;
-  }
-
-  function exportedHelper(file: string | undefined, name: string, seen = new Set<string>()):
-    { file: string; body: VisualSites } | undefined {
-    if (!file || !scans[file]) return;
-    const key = file + "\0" + name;
-    if (seen.has(key)) return;
-    seen.add(key);
-    const scan = scans[file];
-    const binding = scan.exports.get(name);
-    if (binding?.module) return exportedHelper(dependency(file, binding.module), binding.name, seen);
-    const body = binding && scan.helpers.get(binding.name);
-    if (body) return { file, body };
-    if (binding || name === "default") return;
-    for (const module of scan.exportStars) {
-      const helper = exportedHelper(dependency(file, module), name, seen);
-      if (helper) return helper;
-    }
-  }
-
-  function resolveCalls(file: string, body: VisualSites, visiting = new Set<VisualSites>()): VisualSite[] {
-    if (!body.calls.length || visiting.has(body)) return body.checks;
-    visiting.add(body);
-    const result = [...body.checks];
-    for (const call of body.calls) {
-      const helper = call.module
-        ? exportedHelper(dependency(file, call.module), call.name)
-        : { file, body: scans[file].helpers.get(call.name) };
-      if (!helper?.body || visiting.has(helper.body)) continue;
-      for (const check of resolveCalls(helper.file, helper.body, visiting)) {
-        if (call.platform && check.platform && check.platform !== call.platform) continue;
-        const forwarded = { ...check, line: call.line, dynamic: call.dynamic || check.dynamic || undefined };
-        if (call.platform) forwarded.platform = call.platform;
-        result.push(forwarded);
+      if (!dependency.external && dependency.original && scans[dependency.path]) {
+        edges.set(dependency.original, scans[dependency.path]);
       }
     }
-    visiting.delete(body);
-    return result;
   }
-  function attach(test: Registration, checks: VisualSite[]) {
-    if (!checks.length) return;
-    if (!assigned.has(test)) assigned.set(test, []);
-    assigned.get(test)!.push(...checks);
-  }
-  for (const [file, scan] of Object.entries(scans)) {
-    const registered = files.get(file) ?? [];
-    const shared = [...scan.file];
-    const hooks = resolveCalls(file, scan.hooks);
-    for (const test of registered) attach(test, hooks);
-    for (const node of scan.tests) {
-      const checks = resolveCalls(file, node);
-      if (!checks.length) continue;
-      let matched = false;
-      for (const test of registered) {
-        const title = test.row
-          ? node.title?.replace(/\$(\w+)/g, (_, key: string) => test.row![key] ?? "")
-          : node.title;
-        const matches = node.id && test.options.id ? node.id === test.options.id : title === test.title;
-        if (matches) {
-          matched = true;
-          attach(test, checks);
-        }
-      }
-      if (!matched) shared.push(...checks.map(check => ({ ...check, dynamic: true })));
-    }
-    if (!shared.length) continue;
-    const users = new Set([file]);
-    for (const name of users) {
-      for (const test of files.get(name) ?? []) attach(test, shared);
-      for (const importer of parents.get(name) ?? []) users.add(importer);
-    }
+  const assigned = new Map<Registration, VisualSite[]>();
+  const dependency = (file: string, specifier: string) => imports.get(file)?.get(specifier);
+  for (const test of tests) {
+    const sites = collectVisualSites(test, sources, scans, dependency);
+    if (sites.length) assigned.set(test, sites);
   }
   return assigned;
 }
@@ -203,14 +133,19 @@ async function loadAuthorModules(
   const modulePath = out + ".collect.mjs";
   const replays: NonNullable<Snapshot["replayInputs"]> = {};
   const visualScans: Record<string, VisualCheckScan> = {};
+  const sources: CallbackSources = new WeakMap();
+  const authorRuntime = "globalThis[Symbol.for('dev.vilox.author.runtime')]";
   async function inspectSource(file: string, text: string) {
     const { parseAuthoredSource, replayInputs } = await import("./replay-inputs.js");
     const parsed = parseAuthoredSource(file, text);
     replays[file] = replayInputs(parsed);
     const { scanVisualChecks } = await import("./visual-checks.js");
-    visualScans[file] = scanVisualChecks(parsed);
+    const scan = scanVisualChecks(parsed, authorRuntime);
+    visualScans[file] = scan;
+    return scan.source;
   }
-  const r: Runtime = {
+  type CollectCallback = (file: string, index: number, ...args: unknown[]) => (value: unknown) => unknown;
+  const r: Runtime & { collectCallback?: CollectCallback } = {
     mode: "collect",
     root,
     tests: [],
@@ -226,8 +161,8 @@ async function loadAuthorModules(
   const inlineFile = "__vilox_draft__.vilox.ts";
   if (input.source !== undefined) {
     if (entries.length > 0) throw new Error("COLLECTION_SOURCE_AMBIGUOUS");
-    imports = `globalThis[Symbol.for('dev.vilox.author.runtime')].currentFile=${JSON.stringify(inlineFile)};\n${input.source}`;
-    await inspectSource(inlineFile, input.source);
+    const source = await inspectSource(inlineFile, input.source);
+    imports = `${authorRuntime}.currentFile=${JSON.stringify(inlineFile)};\n${source}`;
   }
   if (configurationOnly) {
     const configPath = resolve(root, "vilox.config.ts");
@@ -246,7 +181,7 @@ async function loadAuthorModules(
       stdin: {
         contents: imports,
         resolveDir: root,
-        sourcefile: "vilox-collection-entry.ts",
+        sourcefile: input.source === undefined ? "vilox-collection-entry.ts" : inlineFile,
         loader: "ts",
       },
       outfile: modulePath,
@@ -282,9 +217,9 @@ async function loadAuthorModules(
                     "PROJECT_CONFIG_TEST_IMPORT_FORBIDDEN",
                   );
               }
-              const text = await readFile(args.path, "utf8");
               const file = relative(root, args.path);
-              if (!configurationOnly) await inspectSource(file, text);
+              const text = await readFile(args.path, "utf8");
+              const source = configurationOnly ? text : await inspectSource(file, text);
               const loader: Loader = /\.tsx$/.test(args.path)
                 ? "tsx"
                 : /\.jsx$/.test(args.path)
@@ -293,9 +228,7 @@ async function loadAuthorModules(
                     ? "ts"
                     : "js";
               return {
-                contents:
-                  `globalThis[Symbol.for('dev.vilox.author.runtime')].currentFile=${JSON.stringify(file)};\n` +
-                  text,
+                contents: `${authorRuntime}.currentFile=${JSON.stringify(file)};\n${source}`,
                 loader,
               };
             });
@@ -322,13 +255,27 @@ async function loadAuthorModules(
   const bytes = result.outputFiles.find((f) => f.path === modulePath)?.contents;
   if (!bytes) throw new WorkerInfrastructureError(new Error("Bundle missing"));
   await workerIO(() => writeFile(modulePath, bytes, { mode: 0o600 }));
-  await import(pathToFileURL(modulePath).href);
+  if (!configurationOnly) {
+    r.collectCallback = (file, index, ...args) => value => {
+      const site = visualScans[file].callbacks[index];
+      const fn = site.property ? Object.getOwnPropertyDescriptor(value, site.property)?.value : value;
+      // A hoisted function can pass through a helper before we reach its declaration.
+      if (typeof fn === "function" && (site.definition || !sources.has(fn))) sources.set(fn, { site, args });
+      return value;
+    };
+  }
+  try {
+    await import(pathToFileURL(modulePath).href);
+  } finally {
+    delete r.collectCallback;
+  }
   return {
     out,
     r,
     bytes,
     replays,
     visualScans,
+    sources,
     inputs: result.metafile.inputs,
   };
 }
@@ -397,7 +344,7 @@ async function collectAuthored(
   frozenConfig = JSON.parse(
     JSON.stringify(frozenConfig, checkedConfigurationValue),
   );
-  const { out, r, bytes, replays, visualScans, inputs } = await loadAuthorModules(
+  const { out, r, bytes, replays, visualScans, inputs, sources } = await loadAuthorModules(
     input,
     outputPath,
     signal,
@@ -405,7 +352,7 @@ async function collectAuthored(
   );
   applyProjectDefaults(frozenConfig, r.tests);
   finalizeRegistrations(frozenConfig);
-  const visualAssignments = assignVisualChecks(r.tests, visualScans, inputs);
+  const visualAssignments = await assignVisualChecks(r.tests, visualScans, inputs, sources);
   const scopes = frozenConfig.mockScopes as Record<string, unknown> | undefined;
   for (const test of r.tests) {
     const scope = test.options.network?.scope;

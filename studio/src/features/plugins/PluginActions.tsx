@@ -1,5 +1,7 @@
 import {
   createContext,
+  lazy,
+  Suspense,
   useContext,
   useEffect,
   useState,
@@ -15,7 +17,8 @@ import type {
 } from "../../generated/protocol";
 import { Button, EmptyState, Menu, Skeleton } from "../../ui";
 import pkg from "../../../package.json";
-import { PluginActionForm } from "./PluginActionForm";
+const PluginActionForm = lazy(() => import("./PluginActionForm")
+  .then(module => ({ default: module.PluginActionForm })));
 
 type Placement = PluginActionUI["placements"][number];
 type Entry = { id: string; plugin: InstalledPlugin; action: PluginAction };
@@ -60,7 +63,7 @@ function readPins(key: string): string[] {
 }
 
 export function PluginUIProvider({ children }: { children: ReactNode }) {
-  const { workspace, online, subscribeEngineEvents } = useStudio();
+  const { workspace, online, page, agentDisabled, subscribeEngineEvents } = useStudio();
   const pinKey = "vilox:plugin-pages:" + workspace;
   const [pinned, setPinned] = useState(() => ({
     key: pinKey,
@@ -74,10 +77,12 @@ export function PluginUIProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(pinKey, JSON.stringify(next));
     setPinned({ key: pinKey, ids: next });
   }
+  const needsInventory = ids.length > 0 || page === "extensions" || page === "settings" ||
+    page === "network" || page === "runs" || (page === "overview" && !agentDisabled);
   const [inventory, setInventory] = useState<Inventory>();
   useEffect(() => {
     setInventory(undefined);
-    if (!workspace || !online) return;
+    if (!workspace || !online || !needsInventory) return;
     let generation = 0;
     async function refresh() {
       const request = ++generation;
@@ -117,7 +122,7 @@ export function PluginUIProvider({ children }: { children: ReactNode }) {
       generation++;
       unsubscribe();
     };
-  }, [workspace, online, subscribeEngineEvents]);
+  }, [workspace, online, needsInventory, subscribeEngineEvents]);
   const current =
     online && inventory?.workspace === workspace ? inventory : undefined;
   return (
@@ -161,7 +166,7 @@ export function PluginActions({
     setOpened((current) =>
       current
       && current.workspace === workspace
-      && inventory?.entries.some((entry) => entry.id === current.entry.id)
+      && inventory?.entries.some((entry) => entry.id === current.entry.id && entry.plugin.version === current.entry.plugin.version)
         ? current
         : undefined
     );
@@ -182,7 +187,7 @@ export function PluginActions({
     });
   }
   const active =
-    opened && entries.some((entry) => entry.id === opened.entry.id)
+    opened && opened.workspace === workspace && entries.some((entry) => entry.id === opened.entry.id && entry.plugin.version === opened.entry.plugin.version)
       ? opened
       : undefined;
   return (
@@ -207,14 +212,16 @@ export function PluginActions({
         />
       )}
       {active && (
-        <PluginActionForm
-          workspace={workspace}
-          workspaceName={workspaceInfo?.name || "当前工作区"}
-          plugin={active.entry.plugin}
-          action={active.entry.action}
-          context={active.data}
-          onClose={() => setOpened(undefined)}
-        />
+        <Suspense fallback={<Skeleton lines={3} />}>
+          <PluginActionForm
+            workspace={workspace}
+            workspaceName={workspaceInfo?.name || "当前工作区"}
+            plugin={active.entry.plugin}
+            action={active.entry.action}
+            context={active.data}
+            onClose={() => setOpened(undefined)}
+          />
+        </Suspense>
       )}
     </>
   );
@@ -260,16 +267,18 @@ export function PluginPage({ id }: { id: string }) {
       </header>
       <div className="document-page-body">
         {entry ? (
-          <PluginActionForm
-            key={entry.id + entry.plugin.version + workspace}
-            embedded
-            workspace={workspace}
-            workspaceName={workspaceInfo?.name || "当前工作区"}
-            plugin={entry.plugin}
-            action={entry.action}
-            context={{ version: pkg.version }}
-            onClose={close}
-          />
+          <Suspense fallback={<Skeleton lines={4} />}>
+            <PluginActionForm
+              key={entry.id + entry.plugin.version + workspace}
+              embedded
+              workspace={workspace}
+              workspaceName={workspaceInfo?.name || "当前工作区"}
+              plugin={entry.plugin}
+              action={entry.action}
+              context={{ version: pkg.version }}
+              onClose={close}
+            />
+          </Suspense>
         ) : online && workspace && !inventory ? (
           <Skeleton lines={4} />
         ) : (

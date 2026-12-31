@@ -194,12 +194,13 @@ func TestExecuteDeviceBatchCancelsUndispatchedCells(t *testing.T) {
 	logs.onFinishOnce = func() { state.cancel(context.Canceled) }
 	o.StartBatchLogs = func(context.Context, string, func(error)) BatchLogSession { return logs }
 
-	batch := make([]*queuedCell, 0, len(cases))
-	for _, item := range cases {
-		batch = append(batch, &queuedCell{
-			state: state, caseItem: item, test: test,
-			provider: provider, deviceID: deviceID, collected: true, applicable: true,
-		})
+	matrix, err := o.planMatrix(workspace, RunRequest{DeviceIDs: []string{deviceID}}, definition, cases, []contracts.Device{provider.device}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := matrix.batches[deviceID]
+	for _, cell := range batch {
+		cell.state = state
 	}
 	o.executeDeviceBatch(deviceID, batch)
 

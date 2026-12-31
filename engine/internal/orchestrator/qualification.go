@@ -32,7 +32,7 @@ func (o *Orchestrator) QualifyCase(ctx context.Context, workspace string, input 
 		return "", err
 	}
 	return o.StartFiles(ctx, workspace, RunRequest{
-		AppID: input.AppID, App: input.App,
+		AppID: input.AppID, App: input.App, Confirmation: input.Confirmation,
 		Project: input.Project, Scene: input.Scene,
 		Cases:     []string{filepath.Join(w.Root, filepath.FromSlash(name))},
 		DeviceIDs: input.DeviceIDs, RequireDevicesIdle: input.RequireDevicesIdle,

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/redact"
 	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
@@ -33,6 +34,16 @@ func definitionProject(def workersup.Definition) (*contracts.AuthorProject, erro
 // The worker binds the selected project into the definition snapshot; the
 // engine only verifies the app stays inside the workspace's declared scope.
 func validateProjectScope(def workersup.Definition, snapshot WorkspaceSnapshot) error {
+	// Project definitions, including unselected projects, travel with the
+	// worker snapshot. Credentials must be supplied by the plugin account.
+	if projects, ok := def.Config["projects"].([]any); ok {
+		for _, raw := range projects {
+			value, _ := raw.(map[string]any)
+			if redact.SensitiveValue(value["providers"], nil) {
+				return errors.New("PROVIDER_PARAMETERS_SENSITIVE")
+			}
+		}
+	}
 	project, err := definitionProject(def)
 	if err != nil {
 		return err
@@ -46,6 +57,42 @@ func validateProjectScope(def workersup.Definition, snapshot WorkspaceSnapshot) 
 		}
 	}
 	return nil
+}
+
+// A project supplies a package default for an unbound test. Resolve its
+// logical owner without changing the workspace's primary mapping.
+func (snapshot WorkspaceSnapshot) projectDefault(project *contracts.AuthorProject) (string, error) {
+	if project == nil {
+		return snapshot.AppID, nil
+	}
+	pkg, _ := project.Use["app"].(string)
+	if pkg == "" {
+		return snapshot.AppID, nil
+	}
+	matches := func(targets map[string]string) bool {
+		for key, target := range targets {
+			if target == pkg && targetKeyMatchesPlatform(key, project.Platform, "") {
+				return true
+			}
+		}
+		return false
+	}
+	if matches(snapshot.Apps) {
+		return snapshot.AppID, nil
+	}
+	var found string
+	for _, app := range snapshot.Applications {
+		if matches(app.Targets) {
+			if found != "" && found != app.ID {
+				return "", errors.New("CASE_APPLICATION_CONFLICT")
+			}
+			found = app.ID
+		}
+	}
+	if found == "" {
+		return "", errors.New("PROJECT_APP_NOT_AUTHORIZED")
+	}
+	return found, nil
 }
 
 func targetKeyMatchesPlatform(key, platform, kind string) bool {

@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
 	"github.com/vilox-io/vilox/engine/internal/extensions"
+	"github.com/vilox-io/vilox/engine/internal/flowmatch"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
 	"github.com/vilox-io/vilox/engine/internal/store"
@@ -107,14 +107,14 @@ func (o *Orchestrator) networkRecordStop(c *cellRun, params map[string]any) step
 				window = append(window, flow)
 			}
 		}
-		trace := newNetworkTracer(recording.match)
-		scan := scanNetworkFlowsTraced(context.Background(), window, recording.match, c.rawAttemptFlow, trace, nil)
-		recording.members = scan.verified
-		recording.count = int64(len(scan.verified))
+		trace := flowmatch.NewTracer(recording.match)
+		scan := flowmatch.ScanNetworkFlowsTraced(context.Background(), window, recording.match, c.rawAttemptFlow, trace, nil)
+		recording.members = scan.Verified
+		recording.count = int64(len(scan.Verified))
 		recording.state = "complete"
-		if len(scan.unverifiable) != 0 || scan.windowIncomplete {
+		if len(scan.Unverifiable) != 0 || scan.WindowIncomplete {
 			recording.state = "incomplete"
-			for _, flow := range scan.unverifiable {
+			for _, flow := range scan.Unverifiable {
 				flow.Incomplete = true
 				recording.members = append(recording.members, flow)
 			}
@@ -122,83 +122,9 @@ func (o *Orchestrator) networkRecordStop(c *cellRun, params map[string]any) step
 		slices.SortFunc(recording.members, func(a, b netplane.FlowSummary) int {
 			return cmp.Compare(a.FirstSeq, b.FirstSeq)
 		})
-		recording.trace = trace.finalize(recording.afterSeq, recording.throughSeq, recording.state == "complete", recording.startedAt, recording.stoppedAt)
+		recording.trace = trace.Finalize(recording.afterSeq, recording.throughSeq, recording.state == "complete", recording.startedAt, recording.stoppedAt)
 	}
 	return stepOutcome{Value: networkRecordingValue(c, recording), Network: recording.trace}
-}
-
-type networkFlowScan struct {
-	verified     []netplane.FlowSummary
-	unverifiable []netplane.FlowSummary
-	// windowIncomplete records evidence loss in the capture range itself,
-	// distinct from one flow's Incomplete or Truncated state. The current
-	// capture plane exposes that loss when a published flow summary can no
-	// longer be reread as its immutable detail; unknown raw transports are
-	// outside the facts available to this layer.
-	windowIncomplete bool
-}
-
-// scanNetworkFlows classifies summary-matched terminal flows before any
-// assertion counts them. A flow is verified only when every authored match
-// dimension could be evaluated against complete request evidence. Truncated
-// or interrupted captures, and flows whose archived detail cannot be read,
-// remain candidates: they are neither positive evidence nor definite
-// nonmatches, so absence and exact-count assertions must treat them as an
-// evidence gap instead of silently dropping them.
-func scanNetworkFlows(ctx context.Context, flows []netplane.FlowSummary, match map[string]any, detail func(string) (netplane.Flow, error)) networkFlowScan {
-	return scanNetworkFlowsTraced(ctx, flows, match, detail, nil, nil)
-}
-
-// scanNetworkFlowsTraced is scanNetworkFlows plus an optional decision
-// recorder. The trace only observes the branch each flow actually took; it
-// adds no reads, decodes, or retries, and changes no outcome.
-func scanNetworkFlowsTraced(ctx context.Context, flows []netplane.FlowSummary, match map[string]any, detail func(string) (netplane.Flow, error), trace *networkTracer, collect func(netplane.FlowSummary, netplane.Flow)) networkFlowScan {
-	scan := networkFlowScan{verified: []netplane.FlowSummary{}, unverifiable: []netplane.FlowSummary{}}
-	for _, flow := range flows {
-		captured, certainty, dimension := inspectFlow(ctx, flow, match, detail)
-		switch certainty {
-		case flowDetailNonmatch:
-			trace.decide(flow, "rejected", dimension)
-			continue
-		case flowDetailUncertain:
-			scan.windowIncomplete = scan.windowIncomplete || dimension == "detail"
-			scan.unverifiable = append(scan.unverifiable, flow)
-			trace.decide(flow, "uncertain", dimension)
-			continue
-		}
-		if flow.Incomplete || flow.Truncated {
-			scan.unverifiable = append(scan.unverifiable, flow)
-			trace.decide(flow, "uncertain", "capture")
-			continue
-		}
-		scan.verified = append(scan.verified, flow)
-		trace.decide(flow, "matched", "")
-		if collect != nil {
-			collect(flow, captured)
-		}
-	}
-	return scan
-}
-
-func inspectFlow(ctx context.Context, flow netplane.FlowSummary, match map[string]any, detail func(string) (netplane.Flow, error)) (netplane.Flow, flowDetailCertainty, string) {
-	if dimension := flowRejectDimension(flow, match); dimension != "" {
-		return netplane.Flow{}, flowDetailNonmatch, dimension
-	}
-	if flow.Lifecycle == "open" {
-		return netplane.Flow{}, flowDetailUncertain, "capture"
-	}
-	if detail == nil {
-		if needsFlowDetail(match) {
-			return netplane.Flow{}, flowDetailUncertain, "detail"
-		}
-		return netplane.Flow{}, flowDetailMatch, ""
-	}
-	captured, err := detail(flow.FlowID)
-	if err != nil {
-		return netplane.Flow{}, flowDetailUncertain, "detail"
-	}
-	certainty, dimension := classifyFlowDetail(ctx, captured, match)
-	return captured, certainty, dimension
 }
 
 // networkPositiveOutcome implements the live minimum-count assertion. The
@@ -206,14 +132,14 @@ func inspectFlow(ctx context.Context, flow netplane.FlowSummary, match map[strin
 // enough of those exist, extra unverifiable candidates cannot retract that
 // proof. Before the threshold they matter because one of them may be the
 // missing request, so a timeout is unverified rather than a false absence.
-func networkPositiveOutcome(assertion *rundir.Assertion, result map[string]any, scan networkFlowScan, times int) stepOutcome {
+func networkPositiveOutcome(assertion *rundir.Assertion, result map[string]any, scan flowmatch.Scan, times int) stepOutcome {
 	assertion.Expected = fmt.Sprintf("at least %d matching request(s)", times)
-	assertion.Actual = fmt.Sprintf("%d matching request(s)", len(scan.verified))
-	if len(scan.verified) >= times {
+	assertion.Actual = fmt.Sprintf("%d matching request(s)", len(scan.Verified))
+	if len(scan.Verified) >= times {
 		result["check"] = networkRequestCheck(assertion, "pass")
 		return stepOutcome{Assertion: assertion, Value: result}
 	}
-	if len(scan.unverifiable) != 0 || scan.windowIncomplete {
+	if len(scan.Unverifiable) != 0 || scan.WindowIncomplete {
 		result["check"] = networkRequestCheck(assertion, "unverified")
 		return stepOutcome{Assertion: assertion, Value: result, Unverified: "ASSERTION_UNVERIFIED: capture window captured incomplete matching request(s)"}
 	}
@@ -225,16 +151,16 @@ func networkPositiveOutcome(assertion *rundir.Assertion, result map[string]any, 
 // one closed recording. Unlike a live minimum count, extra unverifiable
 // candidates always change what the exact count could be, including the zero
 // count used for absence, so they must be decided before any pass/fail.
-func networkRecordingOutcome(assertion *rundir.Assertion, result map[string]any, scan networkFlowScan, times int) stepOutcome {
+func networkRecordingOutcome(assertion *rundir.Assertion, result map[string]any, scan flowmatch.Scan, times int) stepOutcome {
 	assertion.Expected = fmt.Sprintf("exactly %d matching request(s) in recording", times)
-	assertion.Actual = fmt.Sprintf("%d matching request(s)", len(scan.verified))
-	if len(scan.unverifiable) != 0 || scan.windowIncomplete {
+	assertion.Actual = fmt.Sprintf("%d matching request(s)", len(scan.Verified))
+	if len(scan.Unverifiable) != 0 || scan.WindowIncomplete {
 		result["check"] = networkRequestCheck(assertion, "unverified")
 		return stepOutcome{Assertion: assertion, Value: result, Unverified: "ASSERTION_UNVERIFIED: recording window captured incomplete matching request(s)"}
 	}
-	if len(scan.verified) != times {
+	if len(scan.Verified) != times {
 		result["check"] = networkRequestCheck(assertion, "fail")
-		return stepOutcome{Assertion: assertion, Value: result, Err: fmt.Errorf("ASSERTION_FAILED: expected exactly %d matching request(s), got %d", times, len(scan.verified))}
+		return stepOutcome{Assertion: assertion, Value: result, Err: fmt.Errorf("ASSERTION_FAILED: expected exactly %d matching request(s), got %d", times, len(scan.Verified))}
 	}
 	result["check"] = networkRequestCheck(assertion, "pass")
 	return stepOutcome{Assertion: assertion, Value: result}
@@ -275,7 +201,7 @@ func (o *Orchestrator) networkFlows(c *cellRun, params map[string]any) stepOutco
 	}
 	facts := []contracts.NetworkFlowFact{}
 	matches := func(flow netplane.FlowSummary) bool {
-		return (host == "" || flowMatchesHost(flow.URL, host)) &&
+		return (host == "" || flowmatch.MatchesHost(flow.URL, host)) &&
 			(path == "" || strings.Contains(flow.URL, path)) &&
 			(method == "" || flow.Method == method)
 	}
@@ -393,19 +319,19 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 		return stepOutcome{Err: err}
 	}
 	after := start
-	trace := newNetworkTracer(match)
-	var scan networkFlowScan
+	trace := flowmatch.NewTracer(match)
+	var scan flowmatch.Scan
 	requests := []contracts.NetworkCapturedRequest{}
 	collect := c.collectRequests(&requests)
 	for {
 		fresh, pending := o.Net.AttemptFlows(c.device.DeviceID, after)
-		batch := scanNetworkFlowsTraced(ctx, fresh, match, c.rawAttemptFlow, trace, collect)
-		scan.verified = append(scan.verified, batch.verified...)
-		scan.unverifiable = append(scan.unverifiable, batch.unverifiable...)
-		scan.windowIncomplete = scan.windowIncomplete || batch.windowIncomplete
-		if len(scan.verified) >= times || time.Now().After(deadline) {
-			open := scanNetworkFlowsTraced(ctx, pending, match, c.rawAttemptFlow, trace, nil)
-			scan.unverifiable = append(scan.unverifiable, open.unverifiable...)
+		batch := flowmatch.ScanNetworkFlowsTraced(ctx, fresh, match, c.rawAttemptFlow, trace, collect)
+		scan.Verified = append(scan.Verified, batch.Verified...)
+		scan.Unverifiable = append(scan.Unverifiable, batch.Unverifiable...)
+		scan.WindowIncomplete = scan.WindowIncomplete || batch.WindowIncomplete
+		if len(scan.Verified) >= times || time.Now().After(deadline) {
+			open := flowmatch.ScanNetworkFlowsTraced(ctx, pending, match, c.rawAttemptFlow, trace, nil)
+			scan.Unverifiable = append(scan.Unverifiable, open.Unverifiable...)
 			break
 		}
 		after = max(after, lastFlowSeq(fresh))
@@ -415,12 +341,12 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
-	complete := len(scan.unverifiable) == 0 && !scan.windowIncomplete
-	outcomeNetwork := trace.finalize(start, -1, complete, "", "")
+	complete := len(scan.Unverifiable) == 0 && !scan.WindowIncomplete
+	outcomeNetwork := trace.Finalize(start, -1, complete, "", "")
 	result := map[string]any{
 		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
 		"requests": requests,
-		"count":    len(scan.verified),
+		"count":    len(scan.Verified),
 		"complete": complete,
 	}
 	if obligationID == "" {
@@ -448,9 +374,9 @@ func (o *Orchestrator) networkRequestRecording(ctx context.Context, c *cellRun, 
 	if value, ok := contracts.JSONInteger(params["times"]); ok {
 		times = int(value)
 	}
-	trace := newNetworkTracer(match)
+	trace := flowmatch.NewTracer(match)
 	requests := []contracts.NetworkCapturedRequest{}
-	scan := scanNetworkFlowsTraced(ctx, recording.members, match, c.rawAttemptFlow, trace, c.collectRequests(&requests))
+	scan := flowmatch.ScanNetworkFlowsTraced(ctx, recording.members, match, c.rawAttemptFlow, trace, c.collectRequests(&requests))
 	evidenceRefs := []string{}
 	seenEvidence := map[string]bool{}
 	for _, request := range requests {
@@ -462,11 +388,11 @@ func (o *Orchestrator) networkRequestRecording(ctx context.Context, c *cellRun, 
 			evidenceRefs = append(evidenceRefs, ref)
 		}
 	}
-	complete := len(scan.unverifiable) == 0 && !scan.windowIncomplete
+	complete := len(scan.Unverifiable) == 0 && !scan.WindowIncomplete
 	result := map[string]any{
 		"readAt":   time.Now().UTC().Format(time.RFC3339Nano),
 		"requests": requests,
-		"count":    len(scan.verified),
+		"count":    len(scan.Verified),
 		"complete": complete,
 		"window": map[string]any{
 			"recordingId":  recording.id,
@@ -476,7 +402,7 @@ func (o *Orchestrator) networkRequestRecording(ctx context.Context, c *cellRun, 
 			"evidenceRefs": evidenceRefs,
 		},
 	}
-	outcomeNetwork := trace.finalize(recording.afterSeq, recording.throughSeq, complete, recording.startedAt, recording.stoppedAt)
+	outcomeNetwork := trace.Finalize(recording.afterSeq, recording.throughSeq, complete, recording.startedAt, recording.stoppedAt)
 	obligationID := getString(params, "obligationId")
 	if obligationID == "" {
 		return stepOutcome{Value: result, Network: outcomeNetwork}
@@ -516,7 +442,7 @@ func (o *Orchestrator) networkObserve(ctx context.Context, c *cellRun, params ma
 	for {
 		batch, trace := o.readNetworkObservation(ctx, c, after, match)
 		if len(batch.Requests) != 0 || !wait || time.Now().After(deadline) {
-			return stepOutcome{Value: batch, Network: trace.finalize(after, batch.AfterSeq, batch.Complete, "", "")}
+			return stepOutcome{Value: batch, Network: trace.Finalize(after, batch.AfterSeq, batch.Complete, "", "")}
 		}
 		select {
 		case <-ctx.Done():
@@ -534,7 +460,7 @@ func operationDeadline(params map[string]any) (time.Time, bool) {
 	return time.Now().Add(time.Duration(value) * time.Millisecond), true
 }
 
-func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, after int64, match map[string]any) (contracts.NetworkRequestObservation, *networkTracer) {
+func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, after int64, match map[string]any) (contracts.NetworkRequestObservation, *flowmatch.Tracer) {
 	terminal, pending := o.Net.AttemptFlows(c.device.DeviceID, after)
 	batch := contracts.NetworkRequestObservation{
 		ReadAt:          time.Now().UTC().Format(time.RFC3339Nano),
@@ -544,22 +470,22 @@ func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, a
 		PendingFlowIDs:  []string{},
 		ResolvedFlowIDs: flowIDs(terminal),
 	}
-	trace := newNetworkTracer(match)
+	trace := flowmatch.NewTracer(match)
 	for _, flow := range pending {
-		if flow.Seq > after && flowRejectDimension(flow, match) == "" {
+		if flow.Seq > after && flowmatch.RejectDimension(flow, match) == "" {
 			batch.PendingFlowIDs = append(batch.PendingFlowIDs, flow.FlowID)
 		}
 	}
 	for _, flow := range terminal {
-		detail, certainty, dimension := inspectFlow(ctx, flow, match, c.rawAttemptFlow)
+		detail, certainty, dimension := flowmatch.InspectFlow(ctx, flow, match, c.rawAttemptFlow)
 		switch certainty {
-		case flowDetailNonmatch:
-			trace.decide(flow, "rejected", dimension)
-		case flowDetailUncertain:
-			trace.decide(flow, "uncertain", dimension)
+		case flowmatch.Nonmatch:
+			trace.Decide(flow, "rejected", dimension)
+		case flowmatch.Uncertain:
+			trace.Decide(flow, "uncertain", dimension)
 			batch.Complete = false
-		case flowDetailMatch:
-			trace.decide(flow, "matched", "")
+		case flowmatch.Match:
+			trace.Decide(flow, "matched", "")
 			batch.Requests = append(batch.Requests, c.capturedRequest(flow, detail, nil))
 			if flow.Incomplete || flow.Truncated {
 				batch.Complete = false
@@ -780,23 +706,23 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 		return stepOutcome{Err: err}
 	}
 	after := start
-	trace := newNetworkTracer(match)
+	trace := flowmatch.NewTracer(match)
 	for {
 		terminal, pending := o.Net.AttemptFlows(c.device.DeviceID, after)
 		for _, flow := range terminal {
-			detail, certainty, dimension := inspectFlow(ctx, flow, match, c.rawAttemptFlow)
+			detail, certainty, dimension := flowmatch.InspectFlow(ctx, flow, match, c.rawAttemptFlow)
 			after = flow.Seq
 			switch certainty {
-			case flowDetailNonmatch:
-				trace.decide(flow, "rejected", dimension)
+			case flowmatch.Nonmatch:
+				trace.Decide(flow, "rejected", dimension)
 				continue
-			case flowDetailUncertain:
-				trace.decide(flow, "uncertain", dimension)
+			case flowmatch.Uncertain:
+				trace.Decide(flow, "uncertain", dimension)
 				continue
 			}
-			trace.decide(flow, "matched", "")
-			complete := trace.uncertain == 0 && !flow.Incomplete && !flow.Truncated
-			network := trace.finalize(start, after, complete, "", "")
+			trace.Decide(flow, "matched", "")
+			complete := trace.Certain() && !flow.Incomplete && !flow.Truncated
+			network := trace.Finalize(start, after, complete, "", "")
 			var decoded any
 			if decode != nil {
 				var err error
@@ -808,8 +734,8 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 			return stepOutcome{Value: c.capturedRequest(flow, detail, decoded), Target: flow.URL, Network: network}
 		}
 		if time.Now().After(deadline) {
-			scanNetworkFlowsTraced(ctx, pending, match, c.rawAttemptFlow, trace, nil)
-			return stepOutcome{Err: errors.New("NETWORK_CAPTURE_TIMEOUT"), Network: trace.finalize(start, -1, trace.uncertain == 0, "", "")}
+			flowmatch.ScanNetworkFlowsTraced(ctx, pending, match, c.rawAttemptFlow, trace, nil)
+			return stepOutcome{Err: errors.New("NETWORK_CAPTURE_TIMEOUT"), Network: trace.Finalize(start, -1, trace.Certain(), "", "")}
 		}
 		select {
 		case <-ctx.Done():
@@ -875,11 +801,11 @@ func (o *Orchestrator) networkDecode(ctx context.Context, c *cellRun, params map
 	if err := decodeOperationParams(params, &query); err != nil {
 		return stepOutcome{Err: err}
 	}
-	bindings, err := rundir.ReadBindings(c.workspace.Root, c.runID)
+	bindings, err := c.runBindings()
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	manager := extensions.Manager{WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
+	manager := extensions.Executor{WorkspaceID: c.workspaceID, Root: o.Store.Root, WorkspaceStore: o.Store, Kind: "cli"}
 	bound, found := boundPluginRef(bindings, query.PluginID)
 	if !found {
 		return stepOutcome{Err: errors.New("PLUGIN_NOT_BOUND")}
@@ -1120,7 +1046,7 @@ func (c *cellRun) capturedRequest(summary netplane.FlowSummary, detail netplane.
 // decode to the already captured request body. It does not change matching or
 // stored evidence; protobuf output uses the same schema loader as body matching.
 func decodeCapturedRequestBody(flow netplane.Flow, decode *contracts.NetworkCaptureDecode) (any, error) {
-	body, err := capturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
+	body, err := flowmatch.CapturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
 	if err != nil {
 		return nil, err
 	}
@@ -1187,204 +1113,6 @@ func flowIDs(flows []netplane.FlowSummary) []string {
 	return ids
 }
 
-// The exact URL is available on first publication, so a query mismatch
-// can exclude even a still pending request. The trace records only names.
-func flowRejectDimension(flow netplane.FlowSummary, match map[string]any) string {
-	if host := getString(match, "host"); host != "" && !flowMatchesHost(flow.URL, host) {
-		return "host"
-	}
-	if hosts, ok := match["hosts"].([]any); ok && len(hosts) > 0 {
-		allowed := false
-		for _, raw := range hosts {
-			host, _ := raw.(string)
-			if host != "" && flowMatchesHost(flow.URL, host) {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return "hosts"
-		}
-	}
-	if method := getString(match, "method"); method != "" && !strings.EqualFold(flow.Method, method) {
-		return "method"
-	}
-	parsed, err := url.Parse(flow.URL)
-	if err != nil {
-		return "url"
-	}
-	if path := getString(match, "path"); path != "" && parsed.Path != path {
-		return "path"
-	}
-	if pattern := getString(match, "pathRegex"); pattern != "" {
-		compiled, err := regexp.Compile(pattern)
-		if err != nil || !compiled.MatchString(parsed.Path) {
-			return "pathRegex"
-		}
-	}
-	if query, ok := match["query"].(map[string]any); ok {
-		values := parsed.Query()
-		for key, raw := range query {
-			want, _ := raw.(string)
-			if !slices.Contains(values[key], want) {
-				return "query"
-			}
-		}
-	}
-	return ""
-}
-
-func needsFlowDetail(match map[string]any) bool {
-	return match["headers"] != nil || match["body"] != nil
-}
-
-type flowDetailCertainty int
-
-const (
-	flowDetailNonmatch flowDetailCertainty = iota
-	flowDetailMatch
-	flowDetailUncertain
-)
-
-// classifyFlowDetail preserves definite negative evidence while keeping
-// unreadable body evidence distinct. Query and header fields are complete
-// request-head facts even when a response body was later truncated, so their
-// mismatch still excludes the flow. A body shape can only decide on complete,
-// decodable request bytes; truncation, interruption, decode failure or a body
-// matcher error leaves the flow as a possible match rather than absent
-// evidence. The returned string names the dimension that decided a nonmatch
-// or left the flow uncertain; it is "" for a definite match.
-func classifyFlowDetail(ctx context.Context, flow netplane.Flow, match map[string]any) (flowDetailCertainty, string) {
-	if dimension := flowHeadRejectDimension(flow, match); dimension != "" {
-		return flowDetailNonmatch, dimension
-	}
-	if body, ok := match["body"].(map[string]any); ok {
-		matched, uncertain, err := requestBodyMatchEvidence(ctx, flow, body, match)
-		if err != nil || uncertain {
-			return flowDetailUncertain, "body"
-		}
-		if !matched {
-			return flowDetailNonmatch, "body"
-		}
-	}
-	return flowDetailMatch, ""
-}
-
-func flowHeadRejectDimension(flow netplane.Flow, match map[string]any) string {
-	if headers, ok := match["headers"].(map[string]any); ok {
-		for key, raw := range headers {
-			want, _ := raw.(string)
-			matched := false
-			for name, value := range flow.RequestHeaders {
-				if strings.EqualFold(name, key) && value == want {
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				return "headers"
-			}
-		}
-	}
-	return ""
-}
-
-// requestBodyMatchEvidence applies one authored body shape to a captured request.
-// Match the same HTTP content or unary payload the proxy used for mocks.
-func requestBodyMatchEvidence(ctx context.Context, flow netplane.Flow, shape map[string]any, match map[string]any) (bool, bool, error) {
-	if flow.RequestBody == "" {
-		return false, flow.Truncated || flow.Incomplete, nil
-	}
-	encoded, err := json.Marshal(shape)
-	if err != nil {
-		return false, false, err
-	}
-	var spec contracts.RequestBodyMatch
-	if err := json.Unmarshal(encoded, &spec); err != nil {
-		return false, false, err
-	}
-	if flow.Truncated || flow.Incomplete {
-		return false, true, nil
-	}
-	if flow.Grpc && flow.RequestDecoded {
-		matched, err := decodedRequestBodyMatches(ctx, flow.RequestBody, &spec, match)
-		if err != nil {
-			return false, true, err
-		}
-		return matched, false, nil
-	}
-	content, err := capturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
-	if err != nil {
-		return false, true, err
-	}
-	payload, err := flow.RequestPayload(content, nil)
-	if err != nil {
-		return false, true, err
-	}
-	matched, err := netplane.MatchBodyShape(ctx, &spec, stringMap(match["schemaSources"]), stringList(match["schemaRoots"]), getString(match, "schemaDescriptorBase64"), payload)
-	if err != nil {
-		return false, true, err
-	}
-	return matched, false, nil
-}
-
-// decodedRequestBodyMatches matches a proto shape against a request body the
-// capture plane already decoded into its protojson frame array. Those bytes
-// are not wire data, so the unary wire reduction cannot apply; the single
-// frame is converted back to its proto payload through the declared schema and
-// matched with the exact same MatchBodyShape semantics as a wire capture.
-func decodedRequestBodyMatches(ctx context.Context, body string, spec *contracts.RequestBodyMatch, match map[string]any) (bool, error) {
-	var frames []json.RawMessage
-	if err := json.Unmarshal([]byte(body), &frames); err != nil || len(frames) != 1 {
-		return false, err
-	}
-	schemas, err := netplane.LoadProto(ctx, stringMap(match["schemaSources"]), stringList(match["schemaRoots"]), getString(match, "schemaDescriptorBase64"))
-	if err != nil {
-		return false, err
-	}
-	payload, err := schemas.FromJSON(spec.MessageType, frames[0])
-	if err != nil {
-		return false, err
-	}
-	return netplane.MatchBodyShape(ctx, spec, stringMap(match["schemaSources"]), stringList(match["schemaRoots"]), getString(match, "schemaDescriptorBase64"), payload)
-}
-
-func capturedBodyBytes(body string, encoded bool) ([]byte, error) {
-	if body == "" {
-		return nil, nil
-	}
-	if !encoded {
-		return []byte(body), nil
-	}
-	return base64.StdEncoding.DecodeString(body)
-}
-
-func stringMap(raw any) map[string]string {
-	object, ok := raw.(map[string]any)
-	if !ok {
-		return nil
-	}
-	values := make(map[string]string, len(object))
-	for key, value := range object {
-		text, _ := value.(string)
-		values[key] = text
-	}
-	return values
-}
-
-func stringList(raw any) []string {
-	items, ok := raw.([]any)
-	if !ok {
-		return nil
-	}
-	values := make([]string, 0, len(items))
-	for _, item := range items {
-		text, _ := item.(string)
-		values = append(values, text)
-	}
-	return values
-}
-
 // networkFieldDocument builds the document net.fields paths query. Without a
 // messageType the captured body parses as before, unboxing a single decoded
 // gRPC frame. A declared messageType decodes the unary proto payload against
@@ -1443,7 +1171,7 @@ func networkFieldDocument(ctx context.Context, flow netplane.Flow, part, body st
 		return fieldDocument(body, true), nil
 	}
 	encodedBody := part == "request" && flow.RequestBodyBase64 || part != "request" && flow.ResponseBodyBase64
-	wire, err := capturedBodyBytes(body, encodedBody)
+	wire, err := flowmatch.CapturedBodyBytes(body, encodedBody)
 	if err != nil {
 		return nil, err
 	}
@@ -1456,7 +1184,7 @@ func networkFieldDocument(ctx context.Context, flow netplane.Flow, part, body st
 	if err != nil {
 		return nil, err
 	}
-	schemas, err := netplane.LoadProto(ctx, stringMap(params["schemaSources"]), stringList(params["schemaRoots"]), getString(params, "schemaDescriptorBase64"))
+	schemas, err := flowmatch.LoadProto(ctx, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1480,19 +1208,11 @@ func decodeHeaderProtoValue(ctx context.Context, value string, params map[string
 	if err != nil {
 		return nil, errors.New("NETWORK_HEADER_VALUE_INVALID: header value is not valid base64")
 	}
-	schemas, err := netplane.LoadProto(ctx, stringMap(params["schemaSources"]), stringList(params["schemaRoots"]), getString(params, "schemaDescriptorBase64"))
+	schemas, err := flowmatch.LoadProto(ctx, params)
 	if err != nil {
 		return nil, err
 	}
 	return schemas.ToJSON(getString(params, "messageType"), data)
-}
-
-func flowMatchesHost(raw, host string) bool {
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	return strings.EqualFold(parsed.Hostname(), host)
 }
 
 func queryJSON(raw string) string {

@@ -971,7 +971,7 @@ func (c *Cell) Finish(status, reason string, failedStep int) error {
 	c.run.mu.Lock()
 	defer c.run.mu.Unlock()
 	c.finishLocked(status, reason, failedStep)
-	return c.run.writeResult()
+	return c.run.persistFinishedLocked(1)
 }
 
 // QueueDecision settles a slot that never entered the attempt loop.
@@ -1003,7 +1003,23 @@ func (r *Run) FinishQueued(decisions []QueueDecision) error {
 	for i, d := range decisions {
 		cells[i].finishLocked(d.Status, d.Reason, 0)
 	}
-	return r.writeResult()
+	return r.persistFinishedLocked(len(cells))
+}
+
+// A failed write leaves the verdict in memory for final run publication.
+// Attribute the evidence gap to the affected attempts before releasing mu.
+func (r *Run) persistFinishedLocked(count int) error {
+	err := r.writeResult()
+	if err != nil {
+		// A result write can stop a repeat before its remaining attempts.
+		// Keep the recorded verdicts, but never publish a successful run.
+		r.record.ArchiveError = "RUN_RESULT_WRITE_FAILED"
+		r.record.EvidenceIncomplete = true
+		for i := len(r.cells) - count; i < len(r.cells); i++ {
+			r.cells[i].EvidenceIncomplete = true
+		}
+	}
+	return err
 }
 
 func (c *Cell) finishLocked(status, reason string, failedStep int) {
@@ -1111,16 +1127,31 @@ func Matrix(record Record, rows []CellResult) []CellResult {
 	for _, cell := range AggregateCells(rows) {
 		indexed[CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}] = cell
 	}
-	selected := make(map[CellRef]bool, len(record.Cells))
-	for _, ref := range record.Cells {
-		selected[ref] = true
+	// Preserve the original case and device ordering even when callers
+	// supply sparse pairs in a different order.
+	byCase := make(map[string][]string)
+	if len(record.Cells) != 0 {
+		order := make(map[string]int, len(record.Devices))
+		for i, id := range record.Devices {
+			order[id] = i
+		}
+		for _, ref := range record.Cells {
+			if _, ok := order[ref.DeviceID]; ok {
+				byCase[ref.CaseID] = append(byCase[ref.CaseID], ref.DeviceID)
+			}
+		}
+		for id, devices := range byCase {
+			sort.Slice(devices, func(i, j int) bool { return order[devices[i]] < order[devices[j]] })
+			byCase[id] = slices.Compact(devices)
+		}
 	}
 	cells := make([]CellResult, 0, len(indexed))
 	for _, item := range record.Cases {
-		for _, device := range record.Devices {
-			if len(selected) > 0 && !selected[CellRef{CaseID: item.CaseID, DeviceID: device}] {
-				continue
-			}
+		devices := record.Devices
+		if len(record.Cells) != 0 {
+			devices = byCase[item.CaseID]
+		}
+		for _, device := range devices {
 			cell, found := indexed[CellRef{CaseID: item.CaseID, DeviceID: device}]
 			if !found {
 				status := StatusQueued

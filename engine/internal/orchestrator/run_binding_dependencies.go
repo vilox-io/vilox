@@ -26,7 +26,8 @@ type caseDependencyWalker struct {
 	cases         map[string]contracts.CatalogEntryRef
 	visiting      map[string]bool
 	completed     map[string]contracts.CatalogEntryRef
-	versions      map[string][]extensions.Installed
+	installed     map[string]extensions.Installed
+	plugins       []contracts.CatalogEntryRef
 }
 
 func newCaseDependencyWalker(
@@ -47,7 +48,7 @@ func newCaseDependencyWalker(
 		cases:         cases,
 		visiting:      map[string]bool{},
 		completed:     map[string]contracts.CatalogEntryRef{},
-		versions:      map[string][]extensions.Installed{},
+		installed:     map[string]extensions.Installed{},
 	}
 }
 
@@ -184,7 +185,7 @@ func (walker *caseDependencyWalker) bindRequirement(requirement casepkg.Dependen
 		if err != nil {
 			return err
 		}
-		if err := walker.addPlugin(plugin); err != nil {
+		if err := walker.addPlugin(plugin, true); err != nil {
 			return err
 		}
 		return walker.requirePluginActions(plugin, requirement.Actions)
@@ -249,7 +250,7 @@ func (walker *caseDependencyWalker) loadCaseManifest(caseID string) (casepkg.Man
 	return manifest, nil
 }
 
-func (walker *caseDependencyWalker) addPlugin(entry extensions.WorkspaceEntry) error {
+func (walker *caseDependencyWalker) addPlugin(entry extensions.WorkspaceEntry, explicit bool) error {
 	if entry.Entry.Kind != "plugin" || entry.Entry.SourceID == "" || entry.Entry.EntryID == "" || entry.Entry.Revision == "" {
 		return errors.New("RUN_BINDING_DEPENDENCY_INVALID")
 	}
@@ -270,6 +271,24 @@ func (walker *caseDependencyWalker) addPlugin(entry extensions.WorkspaceEntry) e
 		}
 		return nil
 	}
+	ref := entry.Entry
+	// Package dependencies are traversed first. Loose scripts can call
+	// any enabled action, so freeze the remaining immutable identities
+	// without opening unrelated packages. Usage always verifies the bytes.
+	if explicit || ref.PackageDigest == "" {
+		runtime := walker.manager.Executor()
+		runtime.ExpectedPackageDigest = ref.PackageDigest
+		installed, err := runtime.VerifiedVersion(pluginID, ref.Version)
+		if err != nil {
+			return fmt.Errorf("%w: %s@%s", err, pluginID, ref.Version)
+		}
+		ref.PackageDigest = installed.PackageDigest
+		if ref.DisplayName == "" {
+			ref.DisplayName = installed.Name
+		}
+		walker.installed[pluginID] = installed
+	}
+	walker.plugins = append(walker.plugins, ref)
 	walker.pluginEntries[key] = entry
 	walker.pluginKeys[pluginID] = key
 	return nil
@@ -280,28 +299,7 @@ func (walker *caseDependencyWalker) requirePluginActions(entry extensions.Worksp
 	if pluginID == "" {
 		pluginID = entry.Entry.EntryID
 	}
-	versions, ok := walker.versions[pluginID]
-	if !ok {
-		values, err := walker.manager.Versions(pluginID)
-		if err != nil {
-			if err.Error() == "PLUGIN_NOT_INSTALLED" {
-				return fmt.Errorf("PLUGIN_VERSION_NOT_INSTALLED: %s@%s", pluginID, entry.Entry.Version)
-			}
-			return fmt.Errorf("PLUGIN_PACKAGE_UNAVAILABLE: %s@%s: %w", pluginID, entry.Entry.Version, err)
-		}
-		versions = values
-		walker.versions[pluginID] = versions
-	}
-	var installed *extensions.Installed
-	for index := range versions {
-		if versions[index].Version == entry.Entry.Version {
-			installed = &versions[index]
-			break
-		}
-	}
-	if installed == nil {
-		return fmt.Errorf("PLUGIN_VERSION_NOT_INSTALLED: %s@%s", pluginID, entry.Entry.Version)
-	}
+	installed := walker.installed[pluginID]
 	available := make(map[string]extensions.Action, len(installed.Actions))
 	for _, action := range installed.Actions {
 		available[action.ID] = action
@@ -442,7 +440,7 @@ func (walker *caseDependencyWalker) mergeResource(binding contracts.ResourceBind
 func (walker *caseDependencyWalker) addLocalCaseWorkspace() error {
 	for _, entry := range walker.selection.Entries {
 		if entry.Entry.Kind == "plugin" && entry.Enabled && !entry.CapabilityOnly {
-			if err := walker.addPlugin(entry); err != nil {
+			if err := walker.addPlugin(entry, false); err != nil {
 				return err
 			}
 		}

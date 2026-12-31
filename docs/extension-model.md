@@ -178,12 +178,19 @@ compatibility, and installs immutable plugin packages. It then stages case
 file writes and deletions, prepares inline resource content and mounts, and
 saves the new workspace selection.
 
-Publication uses a separate one-item plan with empty bindings. Engine checks
-the credential's HTTPS origin before collecting files. On apply it compares
-the resolved project, branches, policy, writer, effective mode, file actions,
-content digests and original remote commits with the reviewed preview.
-Publication skips workspace selection writes. A partial receipt identifies the
-remote branch and any completed commit so the author can continue there.
+Publishing, or installing or upgrading an executable `plugin` entry through
+`catalog.apply`, requires the local operator; MCP callers receive
+`HUMAN_REQUIRED` for those plans. Publication uses a separate one-item plan
+with empty bindings. Engine checks the credential's HTTPS origin before
+collecting files. On apply it compares the resolved project, branches, policy,
+writer, effective mode, file actions, content digests and original remote
+commits with the reviewed preview. Publication skips workspace selection
+writes. A partial receipt records the confirmed writes and the failed step,
+including the remote branch and any completed commit so the author can
+continue there. An unknown receipt means a write reached the transport without
+a verifiable receipt; its branch and any confirmed commit are recorded, and the
+remote repository state must be checked before any further action. Neither
+partial nor unknown results are retried automatically.
 See [Review and submit](catalog-sources.en.md#review-and-submit).
 
 If staging a case or resource change fails, the previous case files and
@@ -374,6 +381,18 @@ does not install plugins or start a rerun. Plugin installation, test
 execution, and proxy changes remain explicit later actions. The returned
 `runId` can be passed to `run.rerun`.
 
+`run.report` returns the versioned `RunReport` (`version: 1`) for a terminal
+run. Omitting `cells` reports every planned pair; supplying exact
+`{caseId, deviceId}` pairs reports all attempts for those cells. Each cell
+keeps its original status, duration, sanitized `errorCode`,
+`evidenceIncomplete`, `cleanupErrors`, and attempts; each attempt carries only
+attempt-relative evidence references. The view exposes no workspace root,
+assertion body, or file handle and never writes or triggers notifications. The
+standalone [JUnit example](../sdk/plugin/examples/junit/README.md) reads only
+this JSON and writes JUnit XML. `run.get` with `includeComparisons: true` adds
+per-cell `comparisons` (`segment`, `reason`, `providers`, `stable`) and device
+comparison segments for terminal runs; live details omit them.
+
 Project transfer uses a separate archive. `workspace.export` and
 `workspace.import` carry portable project files, cases, Mocks, applications,
 `captureHosts`, `backendOrigins`, and the portable system-dialog policy. Plugin
@@ -405,11 +424,23 @@ schema file to exist. See the [plugin reference](plugins.md) for the complete
 manifest field list.
 
 A non-read action may set `guard` to `confirm`. After reviewing a specific
-call, pass `confirm: true` at the top level of `plugin.invoke` or use
-`--confirm` on the projected CLI command. Pass `expectedVersion` to bind
-the review to the selected version. The Engine rejects a missing confirmation
-before invoking the command. Cases cannot approve guarded actions.
-`context.publish` always requires explicit confirmation.
+call, the local operator passes `confirm: true` at the top level of
+`plugin.invoke` or uses `--confirm` on the projected CLI command. Guarded
+actions also require `expectedVersion` to pin the reviewed plugin version; the
+projected CLI command supplies the listed plugin version unless
+`--expected-version` overrides it. The Engine rejects a missing confirmation
+with `PLUGIN_ACTION_CONFIRMATION_REQUIRED`, a missing `expectedVersion` with
+`PLUGIN_ACTION_VERSION_REQUIRED`, and a changed version with
+`PLUGIN_ACTION_VERSION_CHANGED` before invoking the command. Only the local
+operator can approve `confirm: true`; MCP callers receive `HUMAN_REQUIRED`.
+Cases cannot approve guarded actions. `plugin.install` and `context.publish`
+also require the local operator; `context.publish` requires `confirm: true`
+and validates `expectedVersion` when supplied. MCP projects only the methods
+and actions present in the public contract mapping, so `plugin.install` and
+`context.publish` are not exposed there. The [loopback notification
+example](../sdk/plugin/examples/notify-loopback/README.md) shows a guarded
+action with an explicit preview, operator confirmation and partial or unknown
+receipts that are not retried.
 
 `requires.env` declares the environment variables a plugin needs. During
 invocation, the engine adds only declared workspace variables to the process

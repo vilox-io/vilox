@@ -1078,7 +1078,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
 
   async function askVilox() {
     if (
-      !selectedWorkspace
+      studio.agentDisabled || !selectedWorkspace
       || !detail
       || detail.path !== selectedPath
       || !summary
@@ -1541,14 +1541,16 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
               disabledReason={runDisabledReason || (hasVisualChecks ? "文件含视觉审查，请使用普通运行" : undefined)}
               onClick={() => void openModal("qualify")}
             >验证</Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              icon={<Sparkles size={15} strokeWidth={1.75} />}
-              disabled={!canAsk}
-              disabledReason={askDisabledReason}
-              onClick={() => void askVilox()}
-            >问 Vilox</Button>
+            {!studio.agentDisabled && (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={<Sparkles size={15} strokeWidth={1.75} />}
+                disabled={!canAsk}
+                disabledReason={askDisabledReason}
+                onClick={() => void askVilox()}
+              >问 Vilox</Button>
+            )}
             <Menu
               ariaLabel="更多用例操作"
               trigger={<span className="case-more-trigger"><Ellipsis size={16} strokeWidth={1.75} />更多</span>}

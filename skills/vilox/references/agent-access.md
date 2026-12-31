@@ -4,7 +4,7 @@ Codex、Pi 等宿主负责理解需求、阅读或修改项目代码。需要验
 
 Vilox 自己的首页会话是移动验证任务 loop，不是通用 coding agent；它和外部宿主共用同一套 method contract。会话中的高风险动作（安装/卸载 App、安装证书、准备设备、覆盖用例、安装或更新插件）必须先由用户确认。
 
-业务平台能力通过插件提供。先用 `plugin.list` 查看已安装插件，用 `plugin.invoke`（或 CLI 的 `vilox <namespace> <action>`）调用声明过的 action；插件凭据由 manifest 的 `requires.env` 声明并从工作区环境变量注入，不要在每次调用时要求用户重复输入。
+业务平台能力通过插件提供。先用 `plugin.list` 查看已安装插件，用 `plugin.invoke`（或 CLI 的 `vilox <namespace> <action>`）调用声明过的 action；插件凭据由 manifest 的 `requires.env` 声明并从工作区环境变量注入，不要在每次调用时要求用户重复输入。声明 `guard: "confirm"` 的动作必须由本机操作员传 `confirm: true` 与 `expectedVersion`，MCP 调用带 `confirm: true` 会得到 `HUMAN_REQUIRED`；`plugin.install` 与 `context.publish` 只接受本机操作员，MCP 不提供。
 
 ## 调用方法
 
@@ -16,7 +16,7 @@ MCP 服务 `vilox` 通过 stdio 运行 `vilox mcp`。在支持资源的宿主中
 {"action":"list","workspaceId":"WORKSPACE_ID","params":{}}
 ```
 
-选择工作区时，`workspaceId` 或 `application` 与 `action`、`params` 同级，只对本次调用生效。例如 `vilox_app` 的调用参数为 `{"action":"list","application":"lab","params":{"deviceId":"DEVICE_ID"}}`。审批和可重置数据授权经 Studio 或本机 CLI 完成，会话代填在 Studio 完成。MCP 不提供 `agent.approve`、`agent.localInput` 或 `workspace.setDataScope`。`engine.events` 通过 CLI 或 SSE 提供事件，MCP 调用者用 `run.get` 查询运行状态。
+选择工作区时，`workspaceId` 或 `application` 与 `action`、`params` 同级，只对本次调用生效。例如 `vilox_app` 的调用参数为 `{"action":"list","application":"lab","params":{"deviceId":"DEVICE_ID"}}`。审批和可重置数据授权经 Studio 或本机 CLI 完成，会话代填在 Studio 完成。MCP 的工具和动作来自契约公开映射，只投影带 MCP 映射的方法，不提供 `agent.approve`、`agent.localInput`、`workspace.setDataScope`、`plugin.install` 或 `context.publish`；发布或安装/升级可执行插件的 `catalog.apply`、带 `confirm: true` 的 `plugin.invoke`，以及修改 `workspace.update` 的 `agentDisabled` 只接受本机操作员，关闭首页 Agent 不影响显式模型断言与只读运行证据。`engine.events` 通过 CLI 或 SSE 提供事件，MCP 调用者用 `run.get` 查询运行状态，用 `run.report` 读取版本化报告。
 
 ## 模型、任务与知识
 
@@ -38,5 +38,5 @@ MCP 服务 `vilox` 通过 stdio 运行 `vilox mcp`。在支持资源的宿主中
 - `task.plan` 接受 `text`、`issue`、`mr` 文本输入起草测试任务；`issue`/`mr` 当前只是文本输入，不会读取需求单或 MR，`task.start --task-id` 启动
   (计划引入新用例或新 Mock 规则时要求 `confirm: true`),`task.get/list` 查看。按 `pointId` 提交 `confirmations`，为缺少依据或依据为 user 的新点填写 `expected`，将每个 suggested 检查恰好一次列入 `acceptedChecks` 或 `rejectedChecks`。
 - `context.sources` 列出已声明的协议、代码和知识来源;`context.search` 搜索,
-  `context.read --ref` 读具体引用;`context.publish` 把测试结论发布为知识条目。
+  `context.read --ref` 读具体引用;`context.publish` 把测试结论发布为知识条目（只接受本机操作员，需 `confirm: true`，MCP 不提供）。
 - `engine.status` 读 Engine 状态;`engine.stop` 停止 Engine。

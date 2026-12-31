@@ -1,9 +1,10 @@
 import { PreflightReport } from "./PreflightReport";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { call } from "../bridge";
 import type {
   ImpactItem,
+  InputDifference,
   MethodParamsByName,
   RunDeviceSnapshot,
   RunImpact,
@@ -54,10 +55,162 @@ const REASON_TONES: Record<ImpactReason, BadgeTone> = {
   unchanged: "muted",
 };
 
+const DIFFERENCE_DIMENSION_LABELS: Record<string, string> = {
+  requirement: "能力要求",
+  matchRange: "子能力（词框）",
+  provider: "提供者",
+  version: "版本",
+  artifact: "制品",
+  action: "动作",
+  model: "模型",
+  parameters: "参数",
+  availability: "可用性",
+  unverified: "无法判定",
+};
+
 type ImpactRunParams = MethodParamsByName["run.preflight"] & Pick<RunImpact, "cells">;
 
 function itemKey(item: Pick<ImpactItem, "caseId" | "deviceId">) {
   return JSON.stringify([item.caseId, item.deviceId]);
+}
+
+function capabilityLabel(id: string) {
+  if (id === "vision.ocr") return "文字识别 vision.ocr";
+  if (id === "vision.template") return "模板匹配 vision.template";
+  return id || "运行输入";
+}
+
+function differenceDimensionLabel(dimension: string) {
+  return DIFFERENCE_DIMENSION_LABELS[dimension] ?? (dimension || "其他");
+}
+
+function differenceValue(value: string) {
+  return value.trim() ? value : "—";
+}
+
+function differenceDetail(difference: InputDifference) {
+  return [
+    capabilityLabel(difference.capabilityId),
+    differenceDimensionLabel(difference.dimension),
+    difference.conditional ? "按条件" : "",
+  ].filter(Boolean).join(" · ")
+    + "：" + differenceValue(difference.before) + " → " + differenceValue(difference.after);
+}
+
+function differenceSummary(differences: readonly InputDifference[]) {
+  return differences.map(difference => [
+    capabilityLabel(difference.capabilityId),
+    differenceDimensionLabel(difference.dimension),
+    difference.conditional ? "按条件" : "",
+  ].filter(Boolean).join(" · ")).join("；");
+}
+
+function ImpactListItem({
+  item,
+  devices,
+  checked,
+  disabled = false,
+  onChange,
+}: {
+  item: ImpactItem;
+  devices: readonly RunDeviceSnapshot[];
+  checked?: boolean;
+  disabled?: boolean;
+  onChange?: (checked: boolean) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const differences = item.differences ?? [];
+  const hasDifferences = differences.length > 0;
+  const detailTitle = differences.map(differenceDetail).join("\n");
+  const copy = (
+    <span className="s4-pick-copy">
+      <strong>{item.title || item.caseId}</strong>
+      <small>
+        {item.caseId} · {deviceName(item.deviceId, devices)}
+      </small>
+      {item.paths.length > 0 && (
+        <small className="s4-impact-paths" title={item.paths.join("\n")}>
+          {item.paths.join(" · ")}
+        </small>
+      )}
+      {hasDifferences && (
+        <>
+          <small className="s4-preflight-context" title={detailTitle}>
+            输入差异：{differenceSummary(differences)}
+          </small>
+          {expanded && (
+            <span
+              className="s4-preflight-context"
+              style={{ display: "grid", gap: 2, minWidth: 0, whiteSpace: "normal", overflowWrap: "anywhere" }}
+              onClick={event => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+            >
+              {differences.map((difference, index) => (
+                <span
+                  key={`${difference.capabilityId}\u0000${difference.dimension}\u0000${index}`}
+                  title={differenceDetail(difference)}
+                  style={{ minWidth: 0 }}
+                >
+                  {capabilityLabel(difference.capabilityId)} · {differenceDimensionLabel(difference.dimension)}
+                  {difference.conditional && (
+                    <> <Badge tone="muted" title="仅在条件分支或动态能力需要时生效">按条件</Badge></>
+                  )}
+                  {"："}
+                  <span title={difference.before}>{differenceValue(difference.before)}</span>
+                  {" → "}
+                  <span title={difference.after}>{differenceValue(difference.after)}</span>
+                </span>
+              ))}
+            </span>
+          )}
+        </>
+      )}
+    </span>
+  );
+  const reasons = (
+    <span className="s4-impact-reasons">
+      {hasDifferences && (
+        <button
+          type="button"
+          className="s4-readiness-more"
+          aria-expanded={expanded}
+          title={detailTitle}
+          onClick={event => {
+            event.preventDefault();
+            event.stopPropagation();
+            setExpanded(value => !value);
+          }}
+        >
+          {expanded ? "收起差异" : `输入差异 ${differences.length} 项`}
+        </button>
+      )}
+      {item.reasons.map(reason => (
+        <Badge key={reason} tone={REASON_TONES[reason]}>{REASON_LABELS[reason]}</Badge>
+      ))}
+    </span>
+  );
+  if (onChange) {
+    return (
+      <label className="s4-pick-row">
+        <input
+          type="checkbox"
+          checked={checked ?? false}
+          disabled={disabled}
+          onChange={event => onChange(event.target.checked)}
+        />
+        {copy}
+        {reasons}
+      </label>
+    );
+  }
+  return (
+    <div className="s4-pick-row is-disabled">
+      {copy}
+      {reasons}
+    </div>
+  );
 }
 
 function impactRunParams(impact: RunImpact, overrides: ReadonlyMap<string, boolean>): ImpactRunParams {
@@ -86,25 +239,15 @@ export function RunImpactDialog({
   const [impactState, setImpactState] = useState<{ scope: boolean; value: RunImpact } | null>(null);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [startError, setStartError] = useState("");
   const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(new Map());
   const impactRequest = useRef(0);
 
-  const impact = impactState?.scope === includeWorkspace ? impactState.value : null;
-  const params = useMemo(
-    () => impact ? impactRunParams(impact, overrides) : null,
-    [impact, overrides],
-  );
-  const submission = useRunSubmission(workspaceId, params, id => {
-    onClose();
-    onStarted(workspaceId, id);
-  });
-  const { preflight, planChanged, readyCount, submit, starting, checking, error } = submission;
-  const selectableItems = impact?.items.filter(item => item.selected) ?? [];
-  const excludedItems = impact?.items.filter(item => !item.selected) ?? [];
-
-  useEffect(() => {
+  const refresh = useCallback((failure?: string) => {
     if (!workspaceId || !runId) return;
     const request = ++impactRequest.current;
+    // The submission hook clears its error when the refreshed plan replaces its input.
+    if (failure) setStartError(failure);
     setImpactState(null);
     setOverrides(new Map());
     setLoading(true);
@@ -121,8 +264,27 @@ export function RunImpactDialog({
       .finally(() => {
         if (impactRequest.current === request) setLoading(false);
       });
-    return () => { impactRequest.current++; };
   }, [includeWorkspace, workspaceId, runId]);
+
+  useEffect(() => {
+    setStartError("");
+    refresh();
+    return () => { impactRequest.current++; };
+  }, [refresh]);
+
+  const impact = impactState?.scope === includeWorkspace ? impactState.value : null;
+  const params = useMemo(
+    () => impact ? impactRunParams(impact, overrides) : null,
+    [impact, overrides],
+  );
+  const submission = useRunSubmission(workspaceId, params, id => {
+    onClose();
+    onStarted(workspaceId, id);
+  }, refresh);
+  const { preflight, planChanged, readyCount, submit, starting, checking } = submission;
+  const error = submission.error || startError;
+  const selectableItems = impact?.items.filter(item => item.selected) ?? [];
+  const excludedItems = impact?.items.filter(item => !item.selected) ?? [];
 
   const startDisabledReason = starting
     ? "正在提交"
@@ -157,7 +319,10 @@ export function RunImpactDialog({
             disabledReason={checking
               ? "正在检查"
               : loading || !params?.cells.length ? "没有可预检的选中项" : undefined}
-            onClick={() => void submit("check")}
+            onClick={() => {
+              setStartError("");
+              void submit("check");
+            }}
           >
             {checking ? "检查中…" : "运行前检查"}
           </Button>
@@ -210,36 +375,19 @@ export function RunImpactDialog({
                 <div className="s4-pick-list">
                   {selectableItems.map(item => {
                     const key = itemKey(item);
-                    const checked = overrides.get(key) ?? item.selected;
                     return (
-                      <label className="s4-pick-row" key={key}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          disabled={starting}
-                          onChange={event => {
-                            const next = new Map(overrides);
-                            next.set(key, event.target.checked);
-                            setOverrides(next);
-                          }}
-                        />
-                        <span className="s4-pick-copy">
-                          <strong>{item.title || item.caseId}</strong>
-                          <small>
-                            {item.caseId} · {deviceName(item.deviceId, devices)}
-                          </small>
-                          {item.paths.length > 0 && (
-                            <small className="s4-impact-paths" title={item.paths.join("\n")}>
-                              {item.paths.join(" · ")}
-                            </small>
-                          )}
-                        </span>
-                        <span className="s4-impact-reasons">
-                          {item.reasons.map(reason => (
-                            <Badge key={reason} tone={REASON_TONES[reason]}>{REASON_LABELS[reason]}</Badge>
-                          ))}
-                        </span>
-                      </label>
+                      <ImpactListItem
+                        key={key}
+                        item={item}
+                        devices={devices}
+                        checked={overrides.get(key) ?? item.selected}
+                        disabled={starting}
+                        onChange={checked => {
+                          const next = new Map(overrides);
+                          next.set(key, checked);
+                          setOverrides(next);
+                        }}
+                      />
                     );
                   })}
                 </div>
@@ -257,19 +405,7 @@ export function RunImpactDialog({
                   </div>
                   <div className="s4-pick-list">
                     {excludedItems.map(item => (
-                      <div className="s4-pick-row is-disabled" key={itemKey(item)}>
-                        <span className="s4-pick-copy">
-                          <strong>{item.title || item.caseId}</strong>
-                          <small>
-                            {item.caseId} · {deviceName(item.deviceId, devices)}
-                          </small>
-                        </span>
-                        <span className="s4-impact-reasons">
-                          {item.reasons.map(reason => (
-                            <Badge key={reason} tone={REASON_TONES[reason]}>{REASON_LABELS[reason]}</Badge>
-                          ))}
-                        </span>
-                      </div>
+                      <ImpactListItem key={itemKey(item)} item={item} devices={devices} />
                     ))}
                   </div>
                 </>

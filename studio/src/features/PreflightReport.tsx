@@ -1,8 +1,9 @@
 import { useMemo, useState, type Ref } from "react";
 import { ShieldCheck } from "lucide-react";
 import type { RunPreflight } from "../generated/protocol";
-import { caseFileName, deviceName, formatSize, type useRunSubmission } from "../run-submission";
+import { caseFileName, cellKey, deviceName, formatSize, type useRunSubmission } from "../run-submission";
 import { Button, Field, Input, Select, SegmentedControl, StatusDot, Switch } from "../ui";
+import "./PreflightReport.css";
 
 const READINESS_ROW_LIMIT = 200;
 
@@ -74,9 +75,23 @@ function ReadinessRows({
   const readiness = preflight.readiness;
   const { messages, shared } = useMemo(() => {
     const messages = new Map<string, string[]>();
+    const providers = new Map(preflight.confirmation?.providers?.map(p => [p.id, p]));
+    for (const cell of preflight.confirmation?.cells ?? []) {
+      if (!cell.applicable) continue;
+      const description = cell.packageId ? [cell.packageId] : [];
+      for (const need of cell.capabilities ?? []) {
+        const provider = providers.get(need.id);
+        const version = provider?.entry?.version;
+        const name = provider?.pluginId ?? "未选择";
+        const label = [need.id, need.matchRange && "词框", need.dynamic && "按条件", version ? name + "@" + version : name, provider?.problem]
+          .filter(Boolean).join(" ");
+        if (!description.includes(label)) description.push(label);
+      }
+      messages.set(cellKey(cell.caseId, cell.deviceId), description);
+    }
     const shared = preflight.checks.filter(check => {
-      if (!check.caseId || !readiness.length) return true;
-      const key = JSON.stringify([check.caseId, check.deviceId ?? ""]);
+      if (!check.caseId || !readiness.length || check.code === "PLATFORM_NOT_APPLICABLE") return true;
+      const key = cellKey(check.caseId, check.deviceId ?? "");
       if (!messages.has(key)) messages.set(key, []);
       messages.get(key)!.push(check.message);
       return false;
@@ -154,8 +169,8 @@ function ReadinessRows({
                       <small className="s4-preflight-context">
                         {[
                           detail,
-                          ...(messages.get(JSON.stringify([entry.caseId, ""])) ?? []),
-                          ...(messages.get(JSON.stringify([entry.caseId, entry.deviceId])) ?? []),
+                          ...(messages.get(cellKey(entry.caseId, "")) ?? []),
+                          ...(messages.get(cellKey(entry.caseId, entry.deviceId)) ?? []),
                         ].filter(Boolean).join(" · ")}
                       </small>
                     </span>

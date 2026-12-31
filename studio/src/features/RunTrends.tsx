@@ -14,6 +14,7 @@ import {
 } from "../run-submission";
 import { relativeTime } from "../studio-state";
 import type { ApplicationRun } from "../StudioContext";
+import type { RunCellComparison } from "../generated/protocol";
 import { deviceSummaryLine } from "../device-display";
 import { Badge, Button, Dialog, EmptyState, SegmentedControl, Skeleton } from "../ui";
 import { RunStatusBadge } from "./LiveRun";
@@ -38,8 +39,18 @@ type TrendCell = {
   appName: string;
   cleanup: string[];
   attempts: TrendAttempt[];
-  environmentKey: string;
   environmentLabel: string;
+  comparison?: RunCellComparison;
+  serverSegment: string;
+  comparisonKey: string;
+  stable: boolean;
+};
+
+type TrendSegment = {
+  key: string;
+  comparisonKey: string;
+  serverSegment: string;
+  cells: TrendCell[];
 };
 
 type TrendRow = {
@@ -49,7 +60,7 @@ type TrendRow = {
   casePath: string;
   deviceId: string;
   title: string;
-  segments: TrendCell[][];
+  segments: TrendSegment[];
 };
 
 type ReasonGroup = {
@@ -133,9 +144,15 @@ function failureGroups(items: TrendCell[]) {
     right.count - left.count || left.label.localeCompare(right.label, "zh-Hans-CN"));
 }
 
+function stablePass(item: TrendCell) {
+  return Boolean(item.serverSegment) && item.stable && item.cell.status === "passed";
+}
+
 function durationRegression(segment: TrendCell[]): DurationRegression | undefined {
-  const [latest, baselineCell] = segment.filter(item => item.cell.status === "passed");
-  if (!latest || !baselineCell || segment[0] !== latest) return undefined;
+  const latest = segment[0];
+  if (!latest || !stablePass(latest)) return undefined;
+  const baselineCell = segment.slice(1).find(stablePass);
+  if (!baselineCell) return undefined;
   const baseline = latestDuration(baselineCell);
   const current = latestDuration(latest);
   if (!Number.isFinite(current) || !Number.isFinite(baseline) || baseline <= 0 || current <= baseline) return undefined;
@@ -187,6 +204,33 @@ function representativeRunId(segment: TrendCell[]) {
   return segment.map(item => item.run.runId).join("\u0000");
 }
 
+function segmentReasons(segment: TrendSegment) {
+  const reasons = new Set<string>();
+  for (const item of segment.cells) {
+    const reason = item.comparison?.reason?.trim();
+    if (reason) reasons.add(reason);
+  }
+  return [...reasons];
+}
+
+function segmentProviders(segment: TrendSegment) {
+  const providers = new Set<string>();
+  for (const item of segment.cells) {
+    for (const provider of item.comparison?.providers ?? []) {
+      if (provider.trim()) providers.add(provider);
+    }
+  }
+  return [...providers];
+}
+
+function comparisonMap(detail: RunGet) {
+  const comparisons = new Map<string, RunCellComparison>();
+  for (const comparison of detail.comparisons ?? []) {
+    comparisons.set(cellKey(comparison.caseId, comparison.deviceId), comparison);
+  }
+  return comparisons;
+}
+
 function appEnvironment(detail: RunGet, cell: RunCell) {
   const device = detail.run.snapshot?.devices.find(item => item.deviceId === cell.deviceId);
   return {
@@ -212,12 +256,12 @@ function environmentLabel(facts: ReturnType<typeof appEnvironment>) {
     facts.app.commit && `提交 ${facts.app.commit.slice(0, 8)}`,
     facts.runtime?.buildId && `Engine ${facts.runtime.buildId.slice(0, 8)}`,
   ].filter(Boolean);
-  return parts.join(" · ") || "未记录可比环境";
+  return parts.join(" · ") || "未记录环境";
 }
 
 function rowFacts(row: TrendRow) {
-  const current = row.segments[0]?.[0];
-  const cells = row.segments[0] ?? [];
+  const cells = row.segments[0]?.cells ?? [];
+  const current = cells[0];
   const rounds = cells.length;
   const failures = cells.filter(item => item.cell.status === "failed").length;
   const unverified = cells.filter(item => item.cell.status === "unverified").length;
@@ -240,7 +284,7 @@ function rowFacts(row: TrendRow) {
 }
 
 function isAttentionRow(row: TrendRow) {
-  return Boolean(durationRegression(row.segments[0] ?? [])) || row.segments.some(segment => segment.some(item =>
+  return Boolean(durationRegression(row.segments[0]?.cells ?? [])) || row.segments.some(segment => segment.cells.some(item =>
     needsRerun(item.cell.status) || item.cell.evidenceIncomplete || item.cleanup.length));
 }
 
@@ -254,6 +298,7 @@ function trendRows(details: Record<string, Detail>, runs: ApplicationRun[], appO
     const detail = details[runKeyOf(run)];
     if (!detail || !("value" in detail)) continue;
     const { value } = detail;
+    const comparisons = comparisonMap(value);
     const appForCell = caseAppScopes(value, run, appOptions);
     const attemptsByCell = new Map<string, RunCell[]>();
     for (const attempt of value.result?.cells ?? []) {
@@ -265,6 +310,9 @@ function trendRows(details: Record<string, Detail>, runs: ApplicationRun[], appO
     for (const cell of value.matrix) {
       const { scope: appScope, name: appName } = appForCell(cell);
       const facts = appEnvironment(value, cell);
+      const comparison = comparisons.get(cellKey(cell.caseId, cell.deviceId));
+      const rawSegment = comparison?.segment ?? "";
+      const serverSegment = rawSegment.trim() ? rawSegment : "";
       const key = trendIdentity(run.workspaceId, appScope, cell);
       const items = grouped.get(key) ?? [];
       items.push({
@@ -273,27 +321,39 @@ function trendRows(details: Record<string, Detail>, runs: ApplicationRun[], appO
         appScope,
         appName,
         attempts: executionAttempts(attemptsByCell.get(cellKey(cell.caseId, cell.deviceId)) ?? []),
-        environmentKey: facts.platform && facts.packageId ? JSON.stringify(facts) : run.runId,
         environmentLabel: environmentLabel(facts),
+        comparison,
+        serverSegment,
+        comparisonKey: serverSegment
+          ? `segment:${serverSegment}`
+          : `unknown:${runKeyOf(run)}\u0000${cellKey(cell.caseId, cell.deviceId)}`,
+        stable: comparison?.stable === true,
         cleanup: value.run.cleanupErrors?.filter(issue => issue.deviceId === cell.deviceId).map(issue => issue.code) ?? [],
       });
       grouped.set(key, items);
     }
   }
   return [...grouped.entries()].map(([key, items]) => {
-    // Preserve the order of the runs, including blocked cells without timestamps.
-    const segments: TrendCell[][] = [];
+    // Group consecutive runs with the same server-provided segment. A missing
+    // segment is unique to its cell, so unknown runs stay independent.
+    const segments: TrendSegment[] = [];
     for (const item of items) {
       const current = segments[segments.length - 1];
-      if (current && current[0].environmentKey === item.environmentKey) {
-        current.push(item);
+      if (current && current.comparisonKey === item.comparisonKey) {
+        current.cells.push(item);
       } else {
-        segments.push([item]);
+        segments.push({
+          key: "",
+          comparisonKey: item.comparisonKey,
+          serverSegment: item.serverSegment,
+          cells: [item],
+        });
       }
     }
     for (const segment of segments) {
-      segment.sort((left, right) =>
+      segment.cells.sort((left, right) =>
         Date.parse(runStartedAt(right.run) || right.run.createdAt) - Date.parse(runStartedAt(left.run) || left.run.createdAt));
+      segment.key = `${segment.comparisonKey}\u0001${representativeRunId(segment.cells)}`;
     }
     const first = items[0];
     return {
@@ -312,7 +372,17 @@ type OpenTrendCell = (workspaceId: string, runId: string, cell: RunCell) => void
 
 function TrendMarker({ item, onOpen }: { item: TrendCell; onOpen: OpenTrendCell }) {
   const origin = item.run.rerunOf ? "复跑" : "首跑";
-  const title = `${item.appName} · ${item.run.runId} · ${origin} · ${item.environmentLabel}`;
+  const comparisonReason = item.comparison?.reason?.trim();
+  const providers = (item.comparison?.providers ?? []).filter(provider => provider.trim());
+  const title = [
+    item.appName,
+    item.run.runId,
+    origin,
+    item.environmentLabel,
+    !item.serverSegment && "输入未知",
+    comparisonReason,
+    providers.length > 0 && `提供者 ${providers.join("；")}`,
+  ].filter(Boolean).join(" · ");
   return (
     <button
       type="button"
@@ -342,7 +412,7 @@ function TrendReasonGroups({ row, onOpen }: {
   row: TrendRow;
   onOpen: OpenTrendCell;
 }) {
-  const groups = failureGroups(row.segments.flat());
+  const groups = failureGroups(row.segments.flatMap(segment => segment.cells));
   if (!groups.length) return null;
   return (
     <section className="rt-failure-groups" aria-label={`${row.title} 失败原因聚类`}>
@@ -377,11 +447,11 @@ function TrendDiagnostics({ row, onOpen }: {
   row: TrendRow;
   onOpen: OpenTrendCell;
 }) {
-  const items = row.segments.flat();
-  const regression = durationRegression(row.segments[0] ?? []);
+  const items = row.segments.flatMap(segment => segment.cells);
+  const regression = durationRegression(row.segments[0]?.cells ?? []);
   const recovered = recoveredReruns(items);
   const facts: string[] = [];
-  const segment = row.segments[0] ?? [];
+  const segment = row.segments[0]?.cells ?? [];
   const mix = verdictMix(segment);
   const attempts = segment.map(item => attemptMix([item])).find(result => result.mixed);
   if (mix.mixed) facts.push(`同格结果在 ${mix.labels.join("、")} 间波动`);
@@ -401,7 +471,7 @@ function TrendDiagnostics({ row, onOpen }: {
         <button
           type="button"
           className="rt-diagnostic-link"
-          title={`最新 ${compactDuration(latestDuration(regression.cell))}，上次通过 ${compactDuration(latestDuration(regression.baselineCell))}`}
+          title={`最新 ${compactDuration(latestDuration(regression.cell))}，上次稳定通过 ${compactDuration(latestDuration(regression.baselineCell))}`}
           onClick={() => onOpen(regression.cell.run.workspaceId, regression.cell.run.runId, regression.cell.cell)}
         >
           耗时回退 +{formatDuration(Math.round(regression.increase))} · {regression.ratio.toFixed(1)}×
@@ -434,7 +504,7 @@ function TrendRowView({
   const [expanded, setExpanded] = useState(false);
   const facts = rowFacts(row);
   const latest = facts.current;
-  const regression = durationRegression(row.segments[0] ?? []);
+  const regression = durationRegression(row.segments[0]?.cells ?? []);
   if (!latest) return null;
   const visibleSegments = expanded ? row.segments : row.segments.slice(0, 1);
   return (
@@ -471,18 +541,48 @@ function TrendRowView({
       <TrendDiagnostics row={row} onOpen={onOpen} />
       <TrendReasonGroups row={row} onOpen={onOpen} />
       {visibleSegments.map((segment, index) => {
-        const representative = segment[0];
+        const environments = [...new Set(segment.cells.map(item => item.environmentLabel))];
+        const reasons = segmentReasons(segment);
+        const providers = segmentProviders(segment);
+        const unknown = !segment.serverSegment;
         return (
-          <section className="rt-segment" key={representativeRunId(segment)}>
+          <section className="rt-segment" key={segment.key}>
             <div className="rt-segment-head">
-              <span title={representative.environmentLabel}>{representative.environmentLabel}</span>
-              {index > 0 && <Badge tone="muted">环境已变化</Badge>}
+              <span title={environments.join("\n")}>{environments.join(" / ")}</span>
+              {unknown && (
+                <Badge tone="warn" title={reasons.join("；") || "服务端未给出对照分段，该次运行独立显示"}>
+                  输入未知
+                </Badge>
+              )}
+              {!unknown && index > 0 && <Badge tone="muted">历史分段</Badge>}
               {index === 0 && regression && (
-                <Badge tone="warn" title="同环境下相比上次通过增加至少 1 秒且增幅达到 20%">耗时回退</Badge>
+                <Badge tone="warn" title="同分段相比上次稳定通过增加至少 1 秒且增幅达到 20%">耗时回退</Badge>
               )}
             </div>
+            {(reasons.length > 0 || providers.length > 0) && (
+              <div className="rq-note" style={{ alignItems: "flex-start" }}>
+                {reasons.length > 0 && (
+                  <span
+                    className="s4-preflight-context"
+                    title={reasons.join("\n")}
+                    style={{ minWidth: 0, overflowWrap: "anywhere" }}
+                  >
+                    原因：{reasons.join("；")}
+                  </span>
+                )}
+                {providers.length > 0 && (
+                  <span
+                    className="s4-preflight-context"
+                    title={providers.join("\n")}
+                    style={{ minWidth: 0, overflowWrap: "anywhere" }}
+                  >
+                    提供者：{providers.join("；")}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="rt-timeline" aria-label={`${row.title} 最近趋势`}>
-              {segment.map(item => (
+              {segment.cells.map(item => (
                 <span className="rt-timeline-item" key={item.run.runId}>
                   <TrendMarker item={item} onOpen={onOpen} />
                   <small>{relativeTime(runStartedAt(item.run) || item.run.createdAt)}</small>
@@ -495,7 +595,7 @@ function TrendRowView({
       })}
       {row.segments.length > 1 && (
         <button type="button" className="rt-segment-toggle" onClick={() => setExpanded(value => !value)}>
-          {expanded ? "收起历史环境" : `展开 ${row.segments.length - 1} 段历史环境`}
+          {expanded ? "收起历史分段" : `展开 ${row.segments.length - 1} 段历史分段`}
         </button>
       )}
     </article>
@@ -556,7 +656,7 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell, onOpenRun, wo
       const workspaceId = id.slice(0, separator);
       const runId = id.slice(separator + 1);
       try {
-        return [id, { value: await getRun(workspaceId, runId) }];
+        return [id, { value: await getRun(workspaceId, runId, true) }];
       } catch (reason) {
         return [id, { error: reason instanceof Error ? reason.message : "运行详情读取失败" }];
       }
@@ -576,9 +676,9 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell, onOpenRun, wo
     return selectedApp ? values.filter(row => trendRowMatchesApp(row, selectedApp)) : values;
   }, [details, page, selectedApp, appOptions]);
   const attention = rows.filter(isAttentionRow);
-  const groups = useMemo(() => failureGroups(rows.flatMap(row => row.segments.flat())), [rows]);
+  const groups = useMemo(() => failureGroups(rows.flatMap(row => row.segments.flatMap(segment => segment.cells))), [rows]);
   const filtered = (mode === "attention" ? attention : rows).filter(row => !reason ||
-    row.segments.some(segment => segment.some(item => isFailureStatus(item.cell.status) && reasonLabel(item.cell.reason) === reason)));
+    row.segments.some(segment => segment.cells.some(item => isFailureStatus(item.cell.status) && reasonLabel(item.cell.reason) === reason)));
   const devices = scoped.flatMap(entry => "value" in entry ? entry.value.run.snapshot?.devices ?? [] : []);
   const workspaceOptions = useMemo(() => {
     const seen = new Set(workspaces.map(item => item.workspaceId));
@@ -631,7 +731,7 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell, onOpenRun, wo
               </select>
             )}
           </div>
-          <small>最近 {page.length} 次已结束运行 · 按环境分段</small>
+          <small>最近 {page.length} 次已结束运行 · 按输入对照分段</small>
         </div>
         {groups.length > 0 && (
           <label className="rt-reason-filter">按失败原因筛选

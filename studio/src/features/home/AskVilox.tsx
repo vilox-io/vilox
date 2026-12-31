@@ -37,10 +37,14 @@ function runHasCase(run: RunSummary, caseId: string) {
 }
 
 export function AskVilox({ controller }: { controller: HomeSessionsController }) {
-  const { route, workspace, workspaceInfo, devices, runs, navigate } = useStudio();
+  const { route, workspace, workspaceInfo, devices, runs, navigate, agentDisabled } = useStudio();
   const pinnedPages = usePinnedPluginPages();
+  const hasConversation = Boolean(
+    controller.sessionId && controller.sessionWorkspaceId === workspace,
+  );
 
   if (route.page === "overview" || !workspace) return null;
+  if (agentDisabled && !hasConversation) return null;
 
   const pageLabel = PAGES.find(item => item.id === route.page)?.label ?? "当前";
   const workspaceName = workspaceInfo?.name.trim() ?? "";
@@ -95,14 +99,12 @@ export function AskVilox({ controller }: { controller: HomeSessionsController })
   const askText = references.length
     ? `帮我看看${location}，引用对象：${references.join("、")}`
     : `帮我看看${location}`;
-  const hasConversation = Boolean(
-    controller.sessionId && controller.sessionWorkspaceId === workspace,
-  );
   const dedicatedCaseAsk = route.page === "cases" && (route.casesTab ?? "mine") === "mine";
 
   if (dedicatedCaseAsk && !hasConversation) return null;
 
   function ask() {
+    if (agentDisabled) return;
     const returnHash = window.location.hash;
     try {
       window.sessionStorage.setItem(`vilox:ask:${workspace}`, JSON.stringify({
@@ -138,7 +140,7 @@ export function AskVilox({ controller }: { controller: HomeSessionsController })
             <span>只返回原对话</span>
           </button>
         )}
-        {!dedicatedCaseAsk && (
+        {!agentDisabled && !dedicatedCaseAsk && (
           <button
             type="button"
             className="ask-vilox-trigger"

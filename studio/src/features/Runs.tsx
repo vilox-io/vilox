@@ -153,6 +153,12 @@ function relativeWhen(value?: string) {
   return formatWhen(value);
 }
 
+const archiveErrorMessage: Record<NonNullable<RunSummary["archiveError"]>, string> = {
+  RUN_DISK_FULL: "归档磁盘已满，已停止派发。请检查宿主机空间与证据完整性。",
+  RUN_DISK_QUOTA_EXCEEDED: "归档磁盘配额已用尽，已停止派发。请检查宿主机空间与证据完整性。",
+  RUN_RESULT_WRITE_FAILED: "运行结果写入失败，部分尝试可能未完成。请核对尝试记录和归档文件。",
+};
+
 function recoveredRerunLabel(run: RunSummary) {
   const resolution = run.rerunResolution;
   if (!resolution || resolution.recoveredFailures === 0
@@ -1182,7 +1188,8 @@ function RunDetail({
   onOpenDevice: (deviceId: string) => void;
   open?: boolean;
 }) {
-  const { online, navigate } = useStudio();
+  const { online, navigate, workspaces } = useStudio();
+  const agentDisabled = workspaces.find(item => item.workspaceId === workspace)?.agentDisabled;
   const [tab, setTab] = useState<DetailTab>("steps");
   const [bindingsOpen, setBindingsOpen] = useState(false);
   const [selectedStepIndex, setSelectedStepIndex] = useState(-1);
@@ -1253,7 +1260,7 @@ function RunDetail({
     setTab("flows");
   }
   function askVilox() {
-    if (!selectedStep) return;
+    if (agentDisabled || !selectedStep) return;
     const payload = {
       text: askViloxPrompt(workspace, appName, run.runId, cell, selectedStep),
       returnHash: routeHash("runs", {
@@ -1310,16 +1317,18 @@ function RunDetail({
               >
                 导出此格
               </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={<MessageCircleQuestion size={16} strokeWidth={1.75} />}
-                disabled={!selectedStep}
-                disabledReason={!selectedStep ? "先选择一个步骤" : undefined}
-                onClick={askVilox}
-              >
-                问 Vilox
-              </Button>
+              {!agentDisabled && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={<MessageCircleQuestion size={16} strokeWidth={1.75} />}
+                  disabled={!selectedStep}
+                  disabledReason={!selectedStep ? "先选择一个步骤" : undefined}
+                  onClick={askVilox}
+                >
+                  问 Vilox
+                </Button>
+              )}
               <PluginActions
                 placement={pluginPlacement}
                 context={{
@@ -2733,9 +2742,7 @@ export default function RunsPage() {
                   <span>{counts.queued} 排队中</span>
                 </div>
                 {selectedRun.archiveError && (
-                  <Banner tone="warn">
-                    {selectedRun.archiveError === "RUN_DISK_FULL" ? "归档磁盘已满" : "归档磁盘配额已用尽"}，已停止派发。请检查宿主机空间与证据完整性。
-                  </Banner>
+                  <Banner tone="warn">{archiveErrorMessage[selectedRun.archiveError]}</Banner>
                 )}
                 <RunIssues
                   key={detailWorkspace + "\n" + selectedRunId}

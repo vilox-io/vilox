@@ -16,7 +16,7 @@ import (
 // DecodeStream runs one decoder stream process using the SDK JSONL protocol.
 // The returned map is the aggregated FlowDecodeOutput. Callers wrap it as the
 // output field of their declared network result.
-func (m Manager) DecodeStream(ctx context.Context, id, version, decoderID string, flow json.RawMessage, chunks []stream.DecoderStreamChunk, complete bool, configuration []byte) (Installed, map[string]any, error) {
+func (m Executor) DecodeStream(ctx context.Context, id, version, decoderID string, flow json.RawMessage, chunks []stream.DecoderStreamChunk, complete bool, configuration []byte) (Installed, map[string]any, error) {
 	flowID, err := decoderStreamFlowID(flow)
 	if err != nil {
 		return Installed{}, nil, err

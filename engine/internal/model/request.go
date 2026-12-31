@@ -34,16 +34,12 @@ func (g *Gateway) postJSON(ctx context.Context, workspace string, c Config, cred
 // https://api.openai.com/v1) into the protocol's call URL. A URL that already
 // ends with the call path is used as-is.
 func protocolURL(c Config) string {
-	suffix := map[string]string{
-		"openai-responses":   "/responses",
-		"chat-completions":   "/chat/completions",
-		"anthropic-messages": "/messages",
-	}[c.Protocol]
 	base := strings.TrimRight(c.Endpoint, "/")
-	if suffix == "" || strings.HasSuffix(base, suffix) {
+	adapter, ok := protocolFor(c.Protocol)
+	if !ok || adapter.endpointSuffix == "" || strings.HasSuffix(base, adapter.endpointSuffix) {
 		return base
 	}
-	return base + suffix
+	return base + adapter.endpointSuffix
 }
 
 func (g *Gateway) requestJSON(ctx context.Context, workspace string, c Config, credential requestCredential, method, endpoint string, body any, responseLimit int64) ([]byte, error) {
@@ -89,6 +85,10 @@ func (g *Gateway) requestHTTP(ctx context.Context, workspace string, c Config, c
 	if err != nil {
 		return nil, err
 	}
+	adapter, ok := protocolFor(c.Protocol)
+	if !ok {
+		return nil, errors.New("MODEL_PROTOCOL_UNSUPPORTED")
+	}
 	req.GetBody = nil
 	for name, value := range c.Headers {
 		req.Header.Set(name, value)
@@ -96,12 +96,7 @@ func (g *Gateway) requestHTTP(ctx context.Context, workspace string, c Config, c
 	if _, configured := req.Header["User-Agent"]; !configured {
 		req.Header.Set("User-Agent", "Vilox")
 	}
-	if credential.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+credential.apiKey)
-	}
-	if c.Protocol == "anthropic-messages" {
-		req.Header.Set("anthropic-version", "2023-06-01")
-	}
+	adapter.applyHeaders(req.Header, credential)
 	response, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

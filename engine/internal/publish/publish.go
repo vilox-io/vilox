@@ -23,10 +23,24 @@ func Publish(ctx context.Context, reviewed contracts.PublishPreview, current Pre
 	}
 	client := current.client
 	branch := reviewed.CommitBranch
+	result := contracts.PublishResult{Branch: branch}
+	incomplete := func(action string, err error) (contracts.PublishResult, error) {
+		var unknown uncertainWrite
+		if errors.As(err, &unknown) {
+			result.Status = "unknown"
+		} else if action == "branch" || reviewed.WriteMode != "merge-request" {
+			return contracts.PublishResult{}, &RemoteActionError{Action: "PUBLISH_" + strings.ToUpper(action) + "_FAILED", Branch: branch, Err: err}
+		} else {
+			result.Status = "partial"
+		}
+		result.FailedAction = action
+		result.Error = err.Error()
+		return result, nil
+	}
 	viaMR := reviewed.WriteMode == "merge-request"
 	if viaMR {
 		if err := client.createBranch(ctx, branch, reviewed.BaseCommit); err != nil {
-			return contracts.PublishResult{}, &RemoteActionError{Action: "PUBLISH_BRANCH_FAILED", Branch: branch, Err: err}
+			return incomplete("branch", err)
 		}
 	}
 	commit, err := client.commit(ctx, commitRequest{
@@ -34,16 +48,14 @@ func Publish(ctx context.Context, reviewed contracts.PublishPreview, current Pre
 		CommitMessage: current.message,
 		Actions:       commitActions(current.files),
 	})
-	if err == nil && commit.ID == "" {
-		err = errors.New("PUBLISH_COMMIT_RECEIPT_MISSING")
+	if err == nil && (commit.ID == "" || strings.Contains(commit.ID, client.token)) {
+		err = uncertainWrite{"PUBLISH_COMMIT_RECEIPT_MISSING"}
 	}
 	if err != nil {
-		if viaMR {
-			return contracts.PublishResult{Status: "partial", Branch: branch, FailedAction: "commit", Error: err.Error()}, nil
-		}
-		return contracts.PublishResult{}, &RemoteActionError{Action: "PUBLISH_COMMIT_FAILED", Branch: branch, Err: err}
+		return incomplete("commit", err)
 	}
-	result := contracts.PublishResult{Commit: commit.ID, Branch: branch, Status: "merged"}
+	result.Commit = commit.ID
+	result.Status = "merged"
 	if !viaMR {
 		return result, nil
 	}
@@ -52,14 +64,11 @@ func Publish(ctx context.Context, reviewed contracts.PublishPreview, current Pre
 		TargetBranch: reviewed.TargetSource.Branch,
 		Title:        current.message,
 	})
-	if err == nil && mr.IID <= 0 {
-		err = errors.New("PUBLISH_MERGE_REQUEST_RECEIPT_MISSING")
+	if err == nil && (mr.IID <= 0 || mr.TargetBranch != reviewed.TargetSource.Branch || mr.SourceBranch != "" && mr.SourceBranch != branch) {
+		err = uncertainWrite{"PUBLISH_MERGE_REQUEST_RECEIPT_MISSING"}
 	}
 	if err != nil {
-		result.Status = "partial"
-		result.FailedAction = "mergeRequest"
-		result.Error = err.Error()
-		return result, nil
+		return incomplete("mergeRequest", err)
 	}
 	result.Status = "draft"
 	result.MergeRequest = fmt.Sprint(mr.IID)

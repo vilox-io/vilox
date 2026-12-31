@@ -17,6 +17,7 @@ import {
 import { BodyPane, HeaderTable } from "../NetworkInspection";
 import { captureFlow, type CaptureFlow, type CaptureFlowSummary, type MockList, type RunFlowCell } from "./rpc";
 import { ruleForFlow } from "./model";
+import "./FlowInspector.css";
 
 export function FlowInspector({
   summary,

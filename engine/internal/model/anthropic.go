@@ -23,6 +23,84 @@ type modelInfo struct {
 	err       error
 }
 
+func anthropicMessagesProtocol() protocolAdapter {
+	return protocolAdapter{
+		endpointSuffix:   "/messages",
+		outputTokenLimit: true,
+		capabilities:     modelCapabilities,
+		applyHeaders:     applyAnthropicCredential,
+		buildRequest:     buildAnthropicRequest,
+		decodeResponse:   decodeAnthropicResponse,
+	}
+}
+
+func applyAnthropicCredential(header http.Header, credential requestCredential) {
+	applyBearerCredential(header, credential)
+	header.Set("anthropic-version", "2023-06-01")
+}
+
+func buildAnthropicRequest(req providerRequest) (map[string]any, error) {
+	maxTokens, err := req.gateway.anthropicMaxTokens(req.ctx, req.workspace, req.config, req.credential)
+	if err != nil {
+		return nil, err
+	}
+	parts := []any{map[string]any{"type": "text", "text": req.prompt}}
+	for _, image := range req.images {
+		parts = append(parts, map[string]any{
+			"type": "image",
+			"source": map[string]any{
+				"type": "base64", "media_type": imageMediaType(image), "data": image,
+			},
+		})
+	}
+	body := map[string]any{
+		"model":      req.config.Model,
+		"max_tokens": maxTokens,
+		"system":     req.system + nativeEncodingSuffix(req.format),
+		"messages":   []any{map[string]any{"role": "user", "content": parts}},
+	}
+	if req.config.ReasoningEffort != "" {
+		body["thinking"] = map[string]any{"type": "adaptive"}
+		body["output_config"] = map[string]any{"effort": req.config.ReasoningEffort}
+	}
+	return body, nil
+}
+
+func decodeAnthropicResponse(data []byte) (providerResponse, error) {
+	var wire struct {
+		Model      string `json:"model"`
+		StopReason string `json:"stop_reason"`
+		Content    []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+		Usage json.RawMessage `json:"usage"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return providerResponse{}, errors.New("MODEL_RESPONSE_INVALID")
+	}
+	response := providerResponse{
+		model: wire.Model,
+		usage: anthropicTokenUsage(wire.Usage),
+	}
+	// Valid JSON alone does not prove completion. A provider can return
+	// parseable text while stopping for a limit or a pending tool request.
+	if wire.StopReason == "refusal" {
+		return response, errors.New("MODEL_RESPONSE_REFUSED")
+	}
+	if wire.StopReason != "end_turn" {
+		return response, errors.New("MODEL_RESPONSE_INCOMPLETE")
+	}
+	var text strings.Builder
+	for _, block := range wire.Content {
+		if block.Type == "text" {
+			text.WriteString(block.Text)
+		}
+	}
+	response.text = text.String()
+	return response, nil
+}
+
 func anthropicTokenUsage(raw json.RawMessage) tokenUsage {
 	return parseTokenUsage(raw, "input_tokens", "output_tokens")
 }

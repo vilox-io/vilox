@@ -36,6 +36,17 @@ var jsonObjectResponseFormat = responseFormat{kind: "json_object"}
 
 var errModelOutputInvalid = errors.New("MODEL_OUTPUT_INVALID")
 
+func openAIResponsesProtocol() protocolAdapter {
+	return protocolAdapter{
+		endpointSuffix: "/responses",
+		capabilities:   modelCapabilities,
+		applyHeaders:   applyBearerCredential,
+		buildRequest:   buildOpenAIResponsesRequest,
+		decodeResponse: decodeOpenAIResponsesResponse,
+		adaptOutput:    adaptOpenAIResponsesOutput,
+	}
+}
+
 // decodeActionWire rejection stages. They classify which layer of the strict
 // output decoding failed so the call record can say why the model output was
 // rejected without exposing any model content. The values are a safe fixed
@@ -485,6 +496,46 @@ func (format responseFormat) openAIResponses() map[string]any {
 		}
 	}
 	return map[string]any{"type": "json_object"}
+}
+
+func buildOpenAIResponsesRequest(req providerRequest) (map[string]any, error) {
+	body := openAIResponsesBody(req.config.Model, req.system, req.prompt, req.images, req.format)
+	if req.config.ReasoningEffort != "" {
+		body["reasoning"] = map[string]any{"effort": req.config.ReasoningEffort}
+	}
+	return body, nil
+}
+
+func decodeOpenAIResponsesResponse(data []byte) (providerResponse, error) {
+	var wire struct {
+		Model string          `json:"model"`
+		Usage json.RawMessage `json:"usage"`
+		openAIResponse
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return providerResponse{}, errors.New("MODEL_RESPONSE_INVALID")
+	}
+	response := providerResponse{
+		model: wire.Model,
+		usage: openAIResponsesTokenUsage(wire.Usage),
+	}
+	text, err := wire.openAIResponse.text()
+	response.text = text
+	if err != nil {
+		return response, err
+	}
+	return response, nil
+}
+
+func adaptOpenAIResponsesOutput(text string, format responseFormat) (string, error) {
+	if format.kind == "json_schema" && format.schema != nil {
+		decoded, err := decodeActionWire([]byte(text), format)
+		if err != nil {
+			return "", err
+		}
+		return string(decoded), nil
+	}
+	return text, nil
 }
 
 // Responses uses its own wire format at the explicitly configured endpoint.

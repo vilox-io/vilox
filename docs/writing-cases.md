@@ -284,6 +284,8 @@ Web Locator 支持 `click/fill/clear/scrollIntoViewIfNeeded/waitFor` 和一组 `
 await ctx.agent.check('页面顶部显示用户昵称，且没有错位', 'layout-nickname');
 ```
 
+`workspace.update` 的 `agentDisabled` 只关闭当前工作区的交互式首页 Agent 回合，且该设置只接受本机操作员；关闭后用例里的 `ctx.agent.check` 等显式模型断言仍按工作区模型绑定执行，历史会话与只读运行证据保持可查。
+
 本地创作用例包放在 `cases/<包 ID>/` 下，入口列入 `case.json`。依赖的插件和资源需要在当前工作区启用并绑定，版本、动作和资源策略须与声明匹配。多个来源提供同名依赖时，显式设置 `sourceId`。没有指定来源和版本的共享用例包可直接引用本地同级目录。已安装的用例包使用安装时锁定的依赖。
 
 需要对照已知样式时，给检查点指定当前用例包内的参考图名称。多个用例可以共用同一张图。下例在 `cases/shop/checkout.vilox.ts` 中使用 `cases/shop/references/cart.png`。
@@ -392,9 +394,10 @@ AI 宿主（Codex、Pi 等）或脚本按同一套 Engine 接口完成"找、写
 3. **静态检查**：`vilox case check --path cases/x.vilox.ts` 返回 `{ok, errors}`；
    `usesVision: true` 的用例需要 `model.get` 里已有可用绑定，否则相关断言保留未验证。
 4. **预检**：`vilox run preflight` 与 `run.start` 传同一组
-   `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`，返回的 `checks` 里
+   `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`，并从预检结果把 `confirmation`
+   交回 `run.start`（`case.qualify` 同样接受）。返回的 `checks` 里
    `level=blocked` 表示 App 未解析、缺图等阻塞。设备未准备、忙碌或动态检查无法确认时，查看对应格的 `readiness` 与 `reasons`。
-   仅调试就绪项时同时采用 `ready.cases`、`ready.deviceIds`、`ready.cells`。空选择直接结束。
+   仅调试就绪项时同时采用 `ready.cases`、`ready.deviceIds`、`ready.cells`，并按选中的 `caseId` 与 `deviceId` 过滤 `confirmation.cells` 后一起提交。复用要求同一工作区、同一输入和同一配对，否则返回 `RUN_PREFLIGHT_CHANGED`。空选择直接结束。
 5. **执行**：`vilox run start --cases '["cases/x.vilox.ts"]' --device-ids '["DEVICE_ID"]' --wait`；
    无 `--wait` 时用返回的 `runId` 轮询 `vilox run get`。稳定性验证用
    `vilox case qualify --path ... --device-ids '["DEVICE_ID"]'`（固定 `repeat=2`，
@@ -402,11 +405,13 @@ AI 宿主（Codex、Pi 等）或脚本按同一套 Engine 接口完成"找、写
 6. **诊断**：`vilox run diagnose --run-id RUN_ID` 给出分组、证据缺口和 `nextCheck`；
    `vilox run triage --run-id RUN_ID --cell-id 'CASE_ID/DEVICE_ID'` 查看代表尝试的
    `summary`、`failedStep` 与证据路径，`cellId` 即 `run.get` 的 `matrix` 里
-   `caseId/deviceId`。
+   `caseId/deviceId`。已结束运行可用 `run.get --include-comparisons true` 读取逐格比较分段，
+   或用 `vilox run report --run-id RUN_ID` 读取版本化报告视图（独立 JUnit 示例见 `sdk/plugin/examples/junit`）。
 7. **修复后复验**：`vilox run rerun --run-id RUN_ID --mode current` 用当前源码重收集；
    验证冻结输入时用默认 `reproduce`。`--cells` 传 `[{"caseId":"...","deviceId":"..."}]`
    只复验目标格。对照某个已完成运行做变更回归时，`vilox run impact --run-id RUN_ID`
-   返回可整组转交给预检与启动的 `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`。
+   返回可整组转交给预检的 `cases`/`deviceIds`/`cells`/`project`/`app`/`scene`；预检后再把其
+   `confirmation`（仅运行就绪子集时按 `caseId` 与 `deviceId` 过滤 `confirmation.cells`）一并交给 `run.start`。
 
 需求驱动的创作可交给 `task.plan --text "..."` 起草测试计划；计划引入新用例或新 Mock
 时 `task.start` 必传 `confirm: true`，并按 `pointId` 把每条 suggested 检查恰一次列入
@@ -417,3 +422,5 @@ AI 宿主（Codex、Pi 等）或脚本按同一套 Engine 接口完成"找、写
 用例里可以调用已安装插件声明的能力：`ctx.plugin.call(pluginId, name, input?)`。
 
 `name` 是插件声明的 action ID（如 `myplugin.invoke`），输入 `input` 按该 action 的 input schema 校验后原样传给插件。仅当 action 的 input schema 声明了 `device` 属性时，运行时才把当前用例的设备路由（`deviceId/platform/kind/debugTarget/appId`）注入 `input.device`；输入驱动的动作（如下载、查询）不会收到 `device` 字段。
+
+声明 `guard: "confirm"` 的动作不能通过 `ctx.plugin.call` 执行，会在启动插件前返回 `PLUGIN_ACTION_CONFIRMATION_REQUIRED`。这类动作须由本机操作员通过 `plugin.invoke`（或 CLI 投影命令）显式传入 `confirm: true` 与 `expectedVersion`。
