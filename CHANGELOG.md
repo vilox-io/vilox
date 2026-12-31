@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+- Use Vilox Device 0.1.7 to stop XCTest from recording a movie for the lifetime of an iOS automation session. Vilox screenshots and failure replays remain available.
+- Prepare a HarmonyOS simulator again after a cold boot without restarting the Engine. The previous UiTest bridge can be released once its exit is confirmed, including during Engine shutdown.
+- Skip the HarmonyOS Settings visit when a prepared simulator already uses the requested capture proxy and there is no pending change to restore.
+
 ## 0.6.9
 
 - Inspect case and device pairs before running. Select ready cells and explicitly include cells whose only uncertainty is device CA trust. Keep image authoring in the case delivery workflow.
