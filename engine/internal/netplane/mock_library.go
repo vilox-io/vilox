@@ -40,7 +40,6 @@ var (
 type mockLibraryState struct {
 	Library    contracts.MockLibrary
 	RuleFiles  map[string]string
-	RuleHashes map[string]string
 	RuleBytes  map[string][]byte
 	ScenesPath string
 }
@@ -55,23 +54,6 @@ func emptyMockLibrary() contracts.MockLibrary {
 		Rules:         []contracts.MockRule{},
 		Scenes:        []contracts.MockScene{{SceneID: mockDefaultSceneID, Name: mockDefaultSceneName, Selections: map[string]any{}}},
 		ActiveSceneID: mockDefaultSceneID,
-	}
-}
-
-func normalizeMockLibrary(library *contracts.MockLibrary) {
-	if library.Rules == nil {
-		library.Rules = []contracts.MockRule{}
-	}
-	if library.Scenes == nil {
-		library.Scenes = []contracts.MockScene{}
-	}
-	for index := range library.Rules {
-		normalizeMockRule(&library.Rules[index])
-	}
-	for index := range library.Scenes {
-		if library.Scenes[index].Selections == nil {
-			library.Scenes[index].Selections = map[string]any{}
-		}
 	}
 }
 
@@ -126,7 +108,6 @@ func readMockLibrary(root string) (*mockLibraryState, error) {
 	state := &mockLibraryState{
 		Library:    emptyMockLibrary(),
 		RuleFiles:  map[string]string{},
-		RuleHashes: map[string]string{},
 		RuleBytes:  make(map[string][]byte),
 		ScenesPath: filepath.Join(root, mockScenesFileName),
 	}
@@ -153,7 +134,6 @@ func readMockLibrary(root string) (*mockLibraryState, error) {
 		}
 		state.Library.Rules = append(state.Library.Rules, rule)
 		state.RuleFiles[rule.RuleID] = filePath
-		state.RuleHashes[rule.RuleID] = rule.Hash
 		state.RuleBytes[rule.RuleID] = raw
 		return nil
 	}); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -165,12 +145,16 @@ func readMockLibrary(root string) (*mockLibraryState, error) {
 		if err := json.Unmarshal(rawScenes, &document); err != nil {
 			return nil, fmt.Errorf("MOCK_SCENES_FILE_INVALID: %w", err)
 		}
+		for i := range document.Scenes {
+			if document.Scenes[i].Selections == nil {
+				document.Scenes[i].Selections = map[string]any{}
+			}
+		}
 		state.Library.Scenes = document.Scenes
 		state.Library.ActiveSceneID = document.ActiveSceneID
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	normalizeMockLibrary(&state.Library)
 	sort.Slice(state.Library.Rules, func(i, j int) bool {
 		left, right := state.Library.Rules[i], state.Library.Rules[j]
 		if left.Match.Host != right.Match.Host {
@@ -421,8 +405,9 @@ func (n *Netplane) MockFromFlow(ctx context.Context, workspace string, flow Flow
 		return contracts.MockRuleResult{}, err
 	}
 	var target *contracts.MockRule
+	matchKey := mockMatchKey(match)
 	for index := range state.Library.Rules {
-		if mockMatchKey(state.Library.Rules[index].Match) == mockMatchKey(match) {
+		if mockMatchKey(state.Library.Rules[index].Match) == matchKey {
 			target = &state.Library.Rules[index]
 			break
 		}
@@ -505,16 +490,11 @@ func (n *Netplane) SaveMockRule(ctx context.Context, workspace, expectedHash str
 	normalizeMockRule(&rule)
 	existing := findMockRule(state.Library.Rules, rule.RuleID)
 	if existing != nil {
-		if state.RuleHashes[rule.RuleID] != expectedHash {
+		if existing.Hash != expectedHash {
 			mockWriteMu.Unlock()
 			return contracts.MockSaveResult{}, errMockFileChanged
 		}
-		for index := range state.Library.Rules {
-			if state.Library.Rules[index].RuleID == rule.RuleID {
-				state.Library.Rules[index] = rule
-				break
-			}
-		}
+		*existing = rule
 	} else {
 		if expectedHash != "" {
 			mockWriteMu.Unlock()
@@ -583,7 +563,7 @@ func (n *Netplane) DeleteMockRule(ctx context.Context, workspace, ruleID, expect
 		mockWriteMu.Unlock()
 		return contracts.MockAck{}, errors.New("NOT_FOUND")
 	}
-	if expectedHash != "" && state.RuleHashes[ruleID] != expectedHash {
+	if expectedHash != "" && state.Library.Rules[index].Hash != expectedHash {
 		mockWriteMu.Unlock()
 		return contracts.MockAck{}, errMockFileChanged
 	}
@@ -731,7 +711,6 @@ func (n *Netplane) writeChangedMockRule(state *mockLibraryState, rule *contracts
 	if err != nil {
 		return "", err
 	}
-	state.RuleHashes[rule.RuleID] = hash
 	if oldPath != "" && filepath.Clean(oldPath) != filepath.Clean(rulePath) {
 		if err := os.Remove(oldPath); err != nil {
 			return "", err
@@ -871,17 +850,17 @@ func validateMockLibrary(ctx context.Context, state *mockLibraryState) error {
 	if len(state.Library.Scenes) == 0 {
 		return errors.New("MOCK_SCENE_REQUIRED")
 	}
-	ruleIDs := map[string]bool{}
+	byID := make(map[string]*contracts.MockRule, len(state.Library.Rules))
 	predicates := map[string]string{}
 	rulePaths := map[string]string{}
 	for ruleIndex, rule := range state.Library.Rules {
 		if rule.RuleID == "" {
 			return errors.New("MOCK_RULE_ID_REQUIRED")
 		}
-		if ruleIDs[rule.RuleID] {
+		if byID[rule.RuleID] != nil {
 			return fmt.Errorf("MOCK_RULE_DUPLICATE_ID: %s", rule.RuleID)
 		}
-		ruleIDs[rule.RuleID] = true
+		byID[rule.RuleID] = &state.Library.Rules[ruleIndex]
 		if strings.TrimSpace(rule.Match.Method) == "" || strings.TrimSpace(rule.Match.Host) == "" || rule.Match.Path == "" {
 			return fmt.Errorf("MOCK_RULE_MATCH_REQUIRED: rules[%d].match", ruleIndex)
 		}
@@ -924,7 +903,7 @@ func validateMockLibrary(ctx context.Context, state *mockLibraryState) error {
 		sceneIDs[scene.SceneID] = true
 		sceneNames[scene.Name] = true
 		for ruleID, raw := range scene.Selections {
-			rule := findMockRule(state.Library.Rules, ruleID)
+			rule := byID[ruleID]
 			if rule == nil {
 				return fmt.Errorf("MOCK_SCENE_SELECTION_INVALID: scenes[%d].selections.%s", sceneIndex, ruleID)
 			}
@@ -1013,20 +992,17 @@ func validateMockResponse(ctx context.Context, response contracts.MockResponse) 
 	return nil
 }
 
+// validateMockLibrary already checked all selection IDs, including paused
+// scenes. Preserve the library order when compiling the selected responses.
 func compileMockScene(ctx context.Context, library contracts.MockLibrary, scene *contracts.MockScene) ([]Rule, error) {
 	if scene.Paused {
 		return []Rule{}, nil
 	}
 	selections := scene.Selections
-	known := map[string]bool{}
-	rules := []Rule{}
+	rules := make([]Rule, 0, len(selections))
 	for _, mockRule := range library.Rules {
 		raw, selected := selections[mockRule.RuleID]
-		if !selected {
-			continue
-		}
-		known[mockRule.RuleID] = true
-		if raw == nil {
+		if !selected || raw == nil {
 			continue
 		}
 		responseID, ok := raw.(string)
@@ -1043,11 +1019,6 @@ func compileMockScene(ctx context.Context, library contracts.MockLibrary, scene 
 		}
 		compiled.ID = mockRule.RuleID
 		rules = append(rules, compiled)
-	}
-	for ruleID := range selections {
-		if !known[ruleID] {
-			return nil, fmt.Errorf("MOCK_SCENE_SELECTION_INVALID: %s", ruleID)
-		}
 	}
 	if err := ValidateRules(ctx, rules); err != nil {
 		return nil, err
