@@ -9,7 +9,7 @@ import {
   deviceName,
   formatDuration,
   getRun,
-  runErrorCode,
+  isNotApplicableCell,
   runStartedAt,
 } from "../run-submission";
 import { relativeTime } from "../studio-state";
@@ -17,6 +17,7 @@ import type { ApplicationRun } from "../StudioContext";
 import type { RunCellComparison } from "../generated/protocol";
 import { deviceSummaryLine } from "../device-display";
 import { Badge, Button, Dialog, EmptyState, SegmentedControl, Skeleton } from "../ui";
+import { runIdentity, runScopeKey } from "./run-history";
 import { RunStatusBadge } from "./LiveRun";
 import { RunQuality, type QualityWorkspace } from "./RunQuality";
 import { type RunAppOption, appOptionLabel, caseAppScopes, runMatchesApp } from "./run-applications";
@@ -76,18 +77,6 @@ type DurationRegression = {
   increase: number;
   ratio: number;
 };
-
-function runScopeKey(workspaceId: string, runId: string) {
-  return `${workspaceId}\u0000${runId}`;
-}
-
-function runKeyOf(run: ApplicationRun) {
-  return runScopeKey(run.workspaceId, run.runId);
-}
-
-function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
-  return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
-}
 
 function trendRowMatchesApp(row: Pick<TrendRow, "appScope">, app: RunAppOption) {
   return row.appScope === app.key
@@ -295,7 +284,7 @@ function trendIdentity(workspaceId: string, appScope: string, cell: RunCell) {
 function trendRows(details: Record<string, Detail>, runs: ApplicationRun[], appOptions: readonly RunAppOption[]) {
   const grouped = new Map<string, TrendCell[]>();
   for (const run of runs) {
-    const detail = details[runKeyOf(run)];
+    const detail = details[runIdentity(run)];
     if (!detail || !("value" in detail)) continue;
     const { value } = detail;
     const comparisons = comparisonMap(value);
@@ -326,7 +315,7 @@ function trendRows(details: Record<string, Detail>, runs: ApplicationRun[], appO
         serverSegment,
         comparisonKey: serverSegment
           ? `segment:${serverSegment}`
-          : `unknown:${runKeyOf(run)}\u0000${cellKey(cell.caseId, cell.deviceId)}`,
+          : `unknown:${runIdentity(run)}\u0000${cellKey(cell.caseId, cell.deviceId)}`,
         stable: comparison?.stable === true,
         cleanup: value.run.cleanupErrors?.filter(issue => issue.deviceId === cell.deviceId).map(issue => issue.code) ?? [],
       });
@@ -634,7 +623,7 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell, onOpenRun, wo
   const filteredRuns = useMemo(() => {
     const seen = new Set<string>();
     return runs.filter(run => {
-      const key = runKeyOf(run);
+      const key = runIdentity(run);
       if (seen.has(key)) return false;
       seen.add(key);
       return !selectedApp || runMatchesApp(run, selectedApp, appOptions);
@@ -644,9 +633,9 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell, onOpenRun, wo
   // needs refetching when the list refreshes.
   const page = useMemo(() => filteredRuns.slice(0, limit), [filteredRuns, limit]);
   const pendingIds = page
-    .filter(run => !details[runKeyOf(run)])
+    .filter(run => !details[runIdentity(run)])
     .slice(0, batchSize)
-    .map(runKeyOf)
+    .map(runIdentity)
     .join("\n");
   useEffect(() => {
     if (!pendingIds) return;
@@ -668,7 +657,7 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell, onOpenRun, wo
   }, [pendingIds]);
 
   const scoped = useMemo(
-    () => page.map(run => details[runKeyOf(run)]).filter((entry): entry is Detail => Boolean(entry)),
+    () => page.map(run => details[runIdentity(run)]).filter((entry): entry is Detail => Boolean(entry)),
     [page, details],
   );
   const rows = useMemo(() => {
@@ -742,7 +731,7 @@ export function RunTrends({ onClose, runs, appOptions, onOpenCell, onOpenRun, wo
           </label>
         )}
         {page.map(run => {
-          const key = runKeyOf(run);
+          const key = runIdentity(run);
           const entry = details[key];
           return entry && "error" in entry
             ? <p role="alert" key={key}>{run.appName} · {run.runId} · {entry.error}</p>

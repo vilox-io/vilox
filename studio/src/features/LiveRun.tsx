@@ -1,6 +1,6 @@
 import { CircleStop, Pause, Play, Radio } from "lucide-react";
 import type { RunCell, RunGet, RunPlan, RunResult } from "../run-submission";
-import { assertionFailureLabel, formatDuration, isRunActive, runDuration, runPhaseLabel } from "../run-submission";
+import { assertionFailureLabel, formatDuration, isNotApplicableCell, isRunActive, runDuration, runPhaseLabel } from "../run-submission";
 import { runStatus } from "../studio-state";
 import { Badge, Button, StatStrip, StatusDot } from "../ui";
 
@@ -25,29 +25,41 @@ export function RunStatusBadge({
 }
 
 export function countCells(cells: RunCell[]) {
-  return {
-    passed: cells.filter(cell => cell.status === "passed").length,
-    failed: cells.filter(cell => cell.status === "failed").length,
-    unverified: cells.filter(cell => cell.status === "unverified").length,
-    unstable: cells.filter(cell => cell.status === "unstable").length,
-    blocked: cells.filter(cell => cell.status === "blocked").length,
-    interrupted: cells.filter(cell => cell.status === "interrupted").length,
-    evidenceIncomplete: cells.filter(cell => cell.evidenceIncomplete).length,
-    skipped: cells.filter(cell => cell.status === "skipped").length,
-    cancelled: cells.filter(cell => cell.status === "cancelled").length,
-    running: cells.filter(cell => cell.status === "running").length,
-    queued: cells.filter(cell => cell.status === "queued").length,
+  const counts = {
+    passed: 0, failed: 0, unverified: 0, unstable: 0, blocked: 0,
+    interrupted: 0, skipped: 0, cancelled: 0, running: 0, queued: 0,
   };
+  let notApplicable = 0;
+  let evidenceIncomplete = 0;
+  for (const cell of cells) {
+    if (cell.evidenceIncomplete) evidenceIncomplete++;
+    switch (cell.status) {
+      case "passed": counts.passed++; break;
+      case "failed": counts.failed++; break;
+      case "running": counts.running++; break;
+      case "queued": counts.queued++; break;
+      case "skipped":
+        counts.skipped++;
+        if (isNotApplicableCell(cell)) notApplicable++;
+        break;
+      case "unverified": counts.unverified++; break;
+      case "unstable": counts.unstable++; break;
+      case "interrupted": counts.interrupted++; break;
+      case "blocked": counts.blocked++; break;
+      case "cancelled": counts.cancelled++; break;
+    }
+  }
+  return { ...counts, notApplicable, evidenceIncomplete, total: cells.length - notApplicable };
 }
 
-export function RunStats({ run, result, cells, timing }: {
+export function RunStats({ run, result, counts, timing }: {
   run: RunPlan;
   result?: RunResult | null;
-  cells: RunCell[];
+  counts: ReturnType<typeof countCells>;
   timing?: RunGet["timingSummary"];
 }) {
-  const counts = countCells(cells);
   const pending = counts.unstable + counts.blocked + counts.interrupted;
+  const skipped = counts.skipped - counts.notApplicable;
   const measured = timing && !isRunActive(run.status);
   return (
     <StatStrip
@@ -57,9 +69,9 @@ export function RunStats({ run, result, cells, timing }: {
         { label: "通过", value: counts.passed, tone: "ok" },
         { label: "失败", value: counts.failed, tone: counts.failed ? "err" : "muted" },
         { label: "无法判定", value: counts.unverified, tone: counts.unverified ? "warn" : "muted" },
-        pending
-          ? { label: "需复核", value: pending, tone: "warn" }
-          : { label: "跳过", value: counts.skipped, tone: "muted" },
+        ...(pending ? [{ label: "需复核", value: pending, tone: "warn" as const }] : []),
+        ...(counts.notApplicable ? [{ label: "不适用", value: counts.notApplicable, tone: "muted" as const }] : []),
+        ...(skipped || (!pending && !counts.notApplicable) ? [{ label: "跳过", value: skipped, tone: "muted" as const }] : []),
         { label: "实际总耗时", value: formatDuration(runDuration(run, result)) },
         ...(measured ? [
           { label: "自动化 · 设备累计", value: formatDuration(timing.automationMs) },
@@ -74,7 +86,7 @@ export function RunStats({ run, result, cells, timing }: {
 export function LiveRun({
   run,
   result,
-  cells,
+  counts,
   onCancel,
   cancelBusy,
   onPause,
@@ -83,16 +95,15 @@ export function LiveRun({
 }: {
   run: RunPlan;
   result?: RunResult | null;
-  cells: RunCell[];
+  counts: ReturnType<typeof countCells>;
   onCancel?: () => void;
   cancelBusy: boolean;
   onPause?: () => void;
   onResume?: () => void;
   pauseBusy?: boolean;
 }) {
-  const total = cells.length;
-  const counts = countCells(cells);
-  const completed = cells.filter(cell => !isRunActive(cell.status)).length;
+  const { total } = counts;
+  const completed = total - counts.running - counts.queued;
   const progress = total ? Math.round((completed / total) * 100) : 0;
   const active = isRunActive(run.status);
   const status = runStatus(run.status);

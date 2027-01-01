@@ -40,6 +40,7 @@ import {
   type RunStep,
   type RunSummary,
   attemptPath,
+  isNotApplicableCell,
   needsRerun,
   cancelRun,
   caseFileName,
@@ -124,10 +125,6 @@ type MatrixGroup = {
 };
 
 const EMPTY_CASE_INDEX = new Map<string, CaseSummary>();
-
-function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
-  return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
-}
 
 function formatWhen(value?: string) {
   if (!value) return "—";
@@ -573,7 +570,7 @@ const RunHistory = memo(function RunHistory({
         <Button size="sm" variant="ghost" onClick={() => onManage(true)} aria-label="管理运行记录">管理</Button>
         <span className="s4-pane-count">{groups.reduce((total, group) => total + group.children.length + 1, 0)}</span>
       </div>
-      <div className="s4-history-search" style={{ display: "grid", gap: "var(--s2)" }}>
+      <div className="s4-history-search">
         <label className="s4-search">
           <Search size={14} strokeWidth={1.75} aria-hidden="true" />
           <input
@@ -796,7 +793,7 @@ function ResultMatrix({
     return <EmptyState title="还没有结果格" description="这次运行还没有结果格。" />;
   }
 
-  const template = `240px repeat(${deviceIds.length}, 168px)`;
+  const template = `var(--case-width, 240px) repeat(${deviceIds.length}, var(--device-width, 168px))`;
 
   return (
     <div className="s4-matrix" role="table" aria-label="用例结果矩阵" style={{ ["--s4-matrix-cols" as string]: template }}>
@@ -1894,7 +1891,7 @@ export default function RunsPage() {
   );
   // Rank individual attempts so that a slow attempt opens its own trace.
   const timingCells = useMemo(
-    () => (selectedResult?.cells ?? applicableCells).filter(cell => !isNotApplicableCell(cell)),
+    () => selectedResult?.cells.filter(cell => !isNotApplicableCell(cell)) ?? applicableCells,
     [selectedResult?.cells, applicableCells],
   );
   const routeMatchesSelectedRun = Boolean(selectedRun && selectedRun.runId === route.runId
@@ -2004,9 +2001,8 @@ export default function RunsPage() {
     : undefined;
   const active = isRunActive(selectedRun?.status);
   const exportDisabledReason = active ? "整次运行结束后可导出" : exportBusy ? "正在导出" : undefined;
-  const counts = countCells(matrix.cells);
-  const notApplicableCount = matrix.cells.filter(isNotApplicableCell).length;
-  const skippedOnlyCount = counts.skipped - notApplicableCount;
+  const counts = useMemo(() => countCells(matrix.cells), [matrix.cells]);
+  const notApplicableCount = counts.notApplicable;
   const applicableDeviceStats = useMemo(() => {
     const stats = loaded?.deviceStats ?? [];
     if (!stats.length || notApplicableCount === 0) return stats;
@@ -2430,36 +2426,7 @@ export default function RunsPage() {
 
       <div className="s4-runs-stats">
         {selectedRunId && !detailError ? (
-          notApplicableCount > 0 ? (
-            <StatStrip
-              className={loaded?.timingSummary && !isRunActive(statsRun.status) ? "s4-run-stats has-timing" : "s4-run-stats"}
-              ariaLabel="运行统计"
-              items={[
-                { label: "通过", value: counts.passed, tone: "ok" },
-                { label: "失败", value: counts.failed, tone: counts.failed ? "err" : "muted" },
-                { label: "无法判定", value: counts.unverified, tone: counts.unverified ? "warn" : "muted" },
-                ...(counts.unstable + counts.blocked + counts.interrupted > 0
-                  ? [{
-                    label: "需复核",
-                    value: counts.unstable + counts.blocked + counts.interrupted,
-                    tone: "warn" as const,
-                  }]
-                  : []),
-                { label: "不适用", value: notApplicableCount, tone: "muted" },
-                ...(skippedOnlyCount > 0
-                  ? [{ label: "跳过", value: skippedOnlyCount, tone: "muted" as const }]
-                  : []),
-                { label: "实际总耗时", value: formatDuration(runDuration(statsRun, selectedResult)) },
-                ...(loaded?.timingSummary && !isRunActive(statsRun.status) ? [
-                  { label: "自动化 · 设备累计", value: formatDuration(loaded.timingSummary.automationMs) },
-                  { label: "AI 并发占用", value: formatDuration(loaded.timingSummary.aiTiming.durationMs) },
-                  { label: "AI 审查累计", value: formatDuration(loaded.timingSummary.aiTiming.cumulativeMs) },
-                ] : []),
-              ]}
-            />
-          ) : (
-            <RunStats run={statsRun} result={selectedResult} cells={matrix.cells} timing={selectedRun && loaded?.timingSummary} />
-          )
+          <RunStats run={statsRun} result={selectedResult} counts={counts} timing={selectedRun && loaded?.timingSummary} />
         ) : (
           <StatStrip
             ariaLabel="运行统计"
@@ -2625,7 +2592,7 @@ export default function RunsPage() {
                 <LiveRun
                   run={selectedRun}
                   result={selectedResult}
-                  cells={applicableCells}
+                  counts={counts}
                   cancelBusy={cancelBusy}
                   onCancel={loaded?.externalExecution ? undefined : () => setCancelOpen(true)}
                   pauseBusy={pauseBusy}
@@ -2633,9 +2600,6 @@ export default function RunsPage() {
                   onResume={loaded?.externalExecution ? undefined : () => void handlePauseToggle(true)}
                 />
                 <div className="s4-run-summary-line">
-                  <span>{counts.passed} 通过</span>
-                  <span>{counts.failed} 失败</span>
-                  {counts.unverified > 0 && <span>{counts.unverified} 无法判定</span>}
                   {counts.unstable > 0 && <span>{counts.unstable} 不稳定</span>}
                   {counts.blocked > 0 && <span>{counts.blocked} 环境阻塞</span>}
                   {counts.interrupted > 0 && <span>{counts.interrupted} 已中断</span>}
@@ -2654,24 +2618,12 @@ export default function RunsPage() {
                       {counts.evidenceIncomplete} 格证据不完整
                     </button>
                   )}
-                  {notApplicableCount > 0 && <span>{notApplicableCount} 不适用</span>}
-                  {skippedOnlyCount > 0 && <span>{skippedOnlyCount} 跳过</span>}
-                  <span>{counts.running} 运行中</span>
-                  <span>{counts.queued} 排队中</span>
+                  {counts.running > 0 && <span>{counts.running} 运行中</span>}
+                  {counts.queued > 0 && <span>{counts.queued} 排队中</span>}
                 </div>
                 {selectedRun.archiveError && (
                   <Banner tone="warn">{archiveErrorMessage[selectedRun.archiveError]}</Banner>
                 )}
-                <RunIssues
-                  key={workspace + "\n" + selectedRunId}
-                  workspace={workspace}
-                  runId={selectedRunId}
-                  active={isRunActive(selectedRun.status)}
-                  cells={applicableCells}
-                  devices={deviceList}
-                  rerun={{ request: requestRerun, disabledReason: rerunBusy ? "正在提交" : rerunReason || undefined }}
-                  onSelect={cell => openCell(workspace, selectedRunId, cell)}
-                />
                 <div className="s4-matrix-wrap">
                   <ResultMatrix
                     rows={matrix.rows}
@@ -2692,6 +2644,16 @@ export default function RunsPage() {
                     onOpenDevice={openDeviceTiming}
                   />
                 </div>
+                <RunIssues
+                  key={workspace + "\n" + selectedRunId}
+                  workspace={workspace}
+                  runId={selectedRunId}
+                  active={isRunActive(selectedRun.status)}
+                  cells={applicableCells}
+                  devices={deviceList}
+                  rerun={{ request: requestRerun, disabledReason: rerunBusy ? "正在提交" : rerunReason || undefined }}
+                  onSelect={cell => openCell(workspace, selectedRunId, cell)}
+                />
               </>
             )}
           </div>

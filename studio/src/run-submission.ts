@@ -139,6 +139,10 @@ export type RunExport = ReproExportResult;
 export type RunImport = ReproImportResult;
 export type RunDeviceMap = Record<string, string>;
 
+export function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
+  return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
+}
+
 export function isRunActive(status?: string) {
   return status === "queued" || status === "running";
 }

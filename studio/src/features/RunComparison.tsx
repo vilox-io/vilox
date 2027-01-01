@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   type RunCell, type RunGet, type RunSummary, caseFileName, deviceName,
-  formatDuration, getRun, cellKey, needsRerun, runDuration, runErrorCode, runStartedAt,
+  formatDuration, getRun, cellKey, needsRerun, runDuration, isNotApplicableCell, runStartedAt,
 } from "../run-submission";
 import { runStatus } from "../studio-state";
 import { deviceRunStats, type DeviceRunStats } from "./device-timing";
@@ -25,10 +25,6 @@ type Row = {
   changes: Change[];
 };
 const EMPTY_APP_OPTIONS: readonly RunAppOption[] = [];
-
-function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
-  return cell.status === "skipped" && runErrorCode(cell.reason ?? "") === "PLATFORM_NOT_APPLICABLE";
-}
 
 function cellStatusLabel(cell: Pick<RunCell, "status" | "reason">) {
   return isNotApplicableCell(cell) ? "不适用" : runStatus(cell.status).label;
@@ -147,8 +143,7 @@ function cleanupResourceLabel(resource: CleanupError["resource"]) {
 
 function Summary({ side, detail }: { side: string; detail: RunGet }) {
   const counts = countCells(detail.matrix);
-  const notApplicable = detail.matrix.filter(isNotApplicableCell).length;
-  const applicable = detail.matrix.length - notApplicable;
+  const { notApplicable, total: applicable } = counts;
   const skippedOnly = counts.skipped - notApplicable;
   const errors = detail.run.cleanupErrors?.length ?? 0;
   return <div>
