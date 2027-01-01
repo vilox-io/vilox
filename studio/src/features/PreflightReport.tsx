@@ -1,5 +1,6 @@
 import { useMemo, useState, type Ref } from "react";
 import { ShieldCheck } from "lucide-react";
+import { useStudio } from "../StudioContext";
 import type { RunPreflight } from "../generated/protocol";
 import { caseFileName, cellKey, deviceName, formatSize, type useRunSubmission } from "../run-submission";
 import { Button, Field, Input, Select, SegmentedControl, StatusDot, Switch } from "../ui";
@@ -24,6 +25,17 @@ const STATUS_TONES = {
 } as const;
 
 type Submission = ReturnType<typeof useRunSubmission>;
+
+export function ReviewRunHistory({ workspace, onClose }: { workspace: string; onClose: () => void }) {
+  const studio = useStudio();
+  return (
+    <Button variant="primary" onClick={() => {
+      onClose();
+      if (studio.page === "runs" && studio.workspace === workspace) void studio.refreshRuns();
+      studio.navigate("runs", { workspaceId: workspace });
+    }}>查看运行记录</Button>
+  );
+}
 
 export function PreflightReport({ submission, deviceList, resultPanel, allowDebug = false }: {
   submission: Submission;

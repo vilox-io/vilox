@@ -1,4 +1,4 @@
-import { PreflightReport } from "./PreflightReport";
+import { PreflightReport, ReviewRunHistory } from "./PreflightReport";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { call } from "../bridge";
@@ -314,7 +314,7 @@ export function RunImpactDialog({
           <Button
             variant="secondary"
             icon={<ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />}
-            disabled={checking || starting}
+            disabled={checking || starting || Boolean(submission.unconfirmedWorkspace)}
             disabledReason={checking
               ? "正在检查"
               : loading || !params?.cells.length ? "没有可预检的选中项" : undefined}
@@ -325,14 +325,16 @@ export function RunImpactDialog({
           >
             {checking ? "检查中…" : "运行前检查"}
           </Button>
-          <Button
+          {submission.unconfirmedWorkspace ? (
+            <ReviewRunHistory workspace={submission.unconfirmedWorkspace} onClose={onClose} />
+          ) : <Button
             variant="primary"
             disabled={starting}
             disabledReason={startDisabledReason || undefined}
             onClick={() => void submit()}
           >
             {starting ? "提交中…" : `执行精准回归（${readyCount} 格）`}
-          </Button>
+          </Button>}
         </>
       }
     >

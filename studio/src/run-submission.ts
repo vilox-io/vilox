@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { call, type EngineEvent } from "./bridge";
+import { call, StudioError, type EngineEvent } from "./bridge";
 import { useStudio } from "./StudioContext";
 import type {
   MethodParams,
@@ -381,6 +381,7 @@ export function useRunSubmission(
   const [inspection, setInspection] = useState<{ report: RunPreflight; includeCA: boolean } | "stale">();
   const [phase, setPhase] = useState<"checking" | "starting">();
   const [error, setError] = useState("");
+  const [unconfirmed, setUnconfirmed] = useState<{ workspace: string; message: string }>();
   const current = useRef<{ submitted: boolean; invalidated: boolean } | null>(null);
   const { subscribeEngineEvents } = useStudio();
   useLayoutEffect(() => () => { current.current = null; }, []);
@@ -432,7 +433,7 @@ export function useRunSubmission(
   const busy = Boolean(phase);
 
   async function submit(action: "check" | "ready" | "qualify" | "original" = "ready") {
-    if (current.current || !workspace || !input?.cases.length || !input.deviceIds.length) return;
+    if (unconfirmed || current.current || !workspace || !input?.cases.length || !input.deviceIds.length) return;
     if (action === "original" && !canDebugOriginal) return;
     const params = build?.value.trim()
       ? { ...input, app: { ...input.app, [build.by]: build.value.trim() } }
@@ -479,6 +480,11 @@ export function useRunSubmission(
     } catch (reason) {
       if (current.current === request) {
         const message = reason instanceof Error ? reason.message : "检查或启动运行失败";
+        if (request.submitted && (!(reason instanceof StudioError) || reason.code === "OUTCOME_UNKNOWN")) {
+          setInspection(undefined);
+          setUnconfirmed({ workspace, message: "未收到明确回执，运行可能已经开始。请先核对运行记录。" + message });
+          return;
+        }
         const changed = message.includes("RUN_PREFLIGHT_CHANGED");
         const failure = changed ? "运行输入已变化，请重新检查。" + message : message;
         const refresh = request.invalidated && onInputsChanged;
@@ -495,7 +501,8 @@ export function useRunSubmission(
   }
 
   return {
-    preflight, readyCount, error, busy, submit, build,
+    preflight, readyCount, error: unconfirmed?.message ?? error, busy, submit, build,
+    unconfirmedWorkspace: unconfirmed?.workspace,
     changeBuild(by: "commit" | "build", value: string) {
       setBuild({ by, value });
       setInspection("stale");

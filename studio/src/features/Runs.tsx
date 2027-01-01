@@ -2739,15 +2739,15 @@ export default function RunsPage() {
           }}
         />
       )}
-      <RunLauncher
-        open={launcherOpen}
+      {launcherOpen && <RunLauncher
+        open
         onClose={() => setLauncherOpen(false)}
         onStarted={runId => {
           setAppFilter("all");
           focusRun(workspace, runId);
           bump();
         }}
-      />
+      />}
       {selectedRun && (
         <DeviceTimingDrawer
           open={timingOpen}

@@ -17,7 +17,7 @@ import {
 } from "../cases/AiTaskDrawer";
 import { explorationDraftUsesVision } from "./exploration-draft";
 import { useRunSubmission } from "../../run-submission";
-import { PreflightReport } from "../PreflightReport";
+import { PreflightReport, ReviewRunHistory } from "../PreflightReport";
 import { DeviceChoices, deviceScopeChoiceReason, deviceScopesAllow } from "../cases/DeviceChoices";
 import "../cases/cases.css";
 
@@ -330,13 +330,16 @@ export function DraftReview({
     <Drawer
       open
       onClose={onClose}
+      closeDisabledReason={qualifying ? "正在提交运行" : undefined}
       title="审阅动作草稿"
       width={640}
       footer={
         <>
           <span className="case-footer-hint">{savedPath || path || sessionId}</span>
-          <Button variant="secondary" onClick={onClose}>{savedPath ? "关闭" : "取消"}</Button>
-          {savedPath ? (
+          <Button variant="secondary" disabled={qualifying} onClick={onClose}>{savedPath ? "关闭" : "取消"}</Button>
+          {submission.unconfirmedWorkspace ? (
+            <ReviewRunHistory workspace={submission.unconfirmedWorkspace} onClose={onClose} />
+          ) : savedPath ? (
             check?.ok ? (
               <>
                 {includesVision !== false && verificationButton(true)}

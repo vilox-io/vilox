@@ -960,10 +960,12 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   );
 
   useEffect(() => {
-    if (!activeRunId || runSummary?.runId !== activeRunId || !runSummary.finishedAt) return;
-    setActiveRunId("");
+    if (!activeRunId || runSummary?.runId !== activeRunId) return;
+    // Only qualifications change the file's verification mark while running.
+    if (!runSummary.finishedAt && runSummary.kind !== "qualify") return;
+    if (runSummary.finishedAt) setActiveRunId("");
     void loadCaseList(true);
-  }, [activeRunId, runSummary?.runId, runSummary?.finishedAt, loadCaseList]);
+  }, [activeRunId, runSummary?.runId, runSummary?.kind, runSummary?.finishedAt, loadCaseList]);
 
   async function saveCurrent(): Promise<boolean> {
     const target = editor.current;
@@ -1908,8 +1910,8 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
 
       {detail && (
         <>
-          <RunDrawer
-            open={modal === "run" || modal === "qualify"}
+          {(modal === "run" || modal === "qualify") && <RunDrawer
+            key={modal === "qualify" ? selectedFileKey : selectedKey}
             onClose={() => setModal(null)}
             workspace={selectedWorkspace}
             path={detail.path}
@@ -1919,7 +1921,7 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
             scopes={drawerScopes}
             devices={devices}
             online={online}
-            mode={modal === "qualify" ? "qualify" : "run"}
+            mode={modal}
             onStarted={runId => {
               if (editor.current.workspace !== selectedWorkspace) return;
               setActiveRunId(runId);
@@ -1927,10 +1929,9 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
                 modal === "qualify" ? "验证已开始" : "运行已开始",
                 "ok",
               );
-              void loadCaseList(true);
               void refreshRuns();
             }}
-          />
+          />}
           <AiTaskDrawer
             open={modal === "ai"}
             onClose={() => setModal(null)}

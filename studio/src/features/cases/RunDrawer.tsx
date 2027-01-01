@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Play, ShieldCheck } from "lucide-react";
 import { Button, Drawer } from "../../ui";
 import type { CasePlatform, DeviceLite } from "./api";
-import { PreflightReport } from "../PreflightReport";
+import { PreflightReport, ReviewRunHistory } from "../PreflightReport";
 import { caseRunSelector, useRunSubmission } from "../../run-submission";
 import {
   DeviceChoices,
@@ -19,7 +19,6 @@ function scopeKey(scope: DeviceScope) {
 }
 
 export function RunDrawer({
-  open,
   onClose,
   workspace,
   path,
@@ -32,7 +31,6 @@ export function RunDrawer({
   mode,
   onStarted,
 }: {
-  open: boolean;
   onClose: () => void;
   workspace: string;
   path: string;
@@ -46,9 +44,6 @@ export function RunDrawer({
   onStarted: (runId: string) => void;
 }) {
   const [selected, setSelected] = useState<string[]>([]);
-  useEffect(() => {
-    setSelected([]);
-  }, [open, workspace, path, testId, mode]);
 
   const activeScopes: DeviceScope[] = scopes?.length
     ? scopes
@@ -71,7 +66,7 @@ export function RunDrawer({
   );
 
   const qualify = mode === "qualify";
-  const submission = useRunSubmission(workspace, open && online && eligible.length ? {
+  const submission = useRunSubmission(workspace, online && eligible.length ? {
     cases: [qualify ? path : caseRunSelector({ path, testId })],
     deviceIds: eligible,
     kind: mode,
@@ -87,7 +82,7 @@ export function RunDrawer({
 
   return (
     <Drawer
-      open={open}
+      open
       onClose={onClose}
       closeDisabledReason={submission.starting ? "正在提交" : undefined}
       title={mode === "qualify" ? "验证用例" : "运行用例"}
@@ -96,7 +91,9 @@ export function RunDrawer({
         <>
           <span className="case-footer-hint">{eligible.length ? `${eligible.length} 台设备` : "选择设备"}</span>
           <Button variant="secondary" disabled={submission.starting} onClick={onClose}>取消</Button>
-          <Button
+          {submission.unconfirmedWorkspace ? (
+            <ReviewRunHistory workspace={submission.unconfirmedWorkspace} onClose={onClose} />
+          ) : <Button
             variant="primary"
             icon={mode === "qualify" ? <ShieldCheck size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
             disabled={busy}
@@ -104,7 +101,7 @@ export function RunDrawer({
             onClick={() => void submit(qualify ? "qualify" : "ready")}
           >
             {busy ? "处理中…" : qualify ? "验证" : preflight ? `运行所选项（${readyCount}）` : "开始运行"}
-          </Button>
+          </Button>}
         </>
       }
     >

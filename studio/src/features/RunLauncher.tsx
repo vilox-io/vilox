@@ -1,4 +1,4 @@
-import { PreflightReport } from "./PreflightReport";
+import { PreflightReport, ReviewRunHistory } from "./PreflightReport";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, ShieldCheck } from "lucide-react";
 import { useStudio } from "../StudioContext";
@@ -102,7 +102,7 @@ export function RunLauncher({
   const [platformFilter, setPlatformFilter] = useState("");
   const [query, setQuery] = useState("");
   const [selectedCases, setSelectedCases] = useState<string[]>([]);
-  const [selectedDevices, setSelectedDevices] = useState<string[]>([]);
+  const [selectedDevices, setSelectedDevices] = useState<string[]>(() => initialDeviceId ? [initialDeviceId] : []);
   const [repeat, setRepeat] = useState("1");
   const [order, setOrder] = useState<"sequential" | "random">("sequential");
   const [seed, setSeed] = useState("");
@@ -189,24 +189,6 @@ export function RunLauncher({
       : [],
     [selectedCaseItems, selectedDeviceItems],
   );
-
-  useEffect(() => {
-    if (!open) return;
-    setCases([]);
-    setLoading(false);
-    setLoadError("");
-    setQuery("");
-    setAppFilter(ALL_APPS);
-    setPlatformFilter("");
-    setSelectedCases([]);
-    setSelectedDevices(initialDeviceId ? [initialDeviceId] : []);
-    setRepeat("1");
-    setOrder("sequential");
-    setSeed("");
-    setScene("");
-    setReplayMode("inherit");
-    setReplayWindow("12");
-  }, [open, initialDeviceId]);
 
   useEffect(() => {
     if (!open) return;
@@ -389,20 +371,22 @@ export function RunLauncher({
           <Button
             variant="secondary"
             icon={<ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />}
-            disabled={busy}
+            disabled={busy || Boolean(submission.unconfirmedWorkspace)}
             disabledReason={unavailable || undefined}
             onClick={() => void submit("check")}
           >
             {checking ? "检查中…" : "运行前检查"}
           </Button>
-          <Button
+          {submission.unconfirmedWorkspace ? (
+            <ReviewRunHistory workspace={submission.unconfirmedWorkspace} onClose={onClose} />
+          ) : <Button
             variant="primary"
             disabled={busy}
             disabledReason={primaryDisabledReason || undefined}
             onClick={() => void submit()}
           >
             {starting ? "提交中…" : preflight ? `${readyLabel}（${readyCount}）` : `运行全部（${executableCellCount} 格）`}
-          </Button>
+          </Button>}
         </>
       }
     >
