@@ -156,6 +156,7 @@ function stepDisplayTone(step: RunStep, cellStatus: string, related?: RunStep) {
 }
 
 const evidenceReasons: Record<string, string> = {
+  OBSERVATION_TREE_UNAVAILABLE: "采集帧已标记为不完整",
   NATIVE_OBSERVATION_BUSY: "设备正忙",
   NATIVE_OBSERVATION_CAPTURE_FAILED: "设备画面采集失败",
   NATIVE_OBSERVATION_TRANSPORT_FAILED: "设备通信失败",
@@ -745,10 +746,11 @@ export function RunTrace({
                 <code>{evidence}</code>
               </span>
             )}
-            {(tone === "err" || selected) && (step.nativeDiagnostics || step.nativeEffect) && (
+            {(tone === "err" || selected) && (step.nativeDiagnostics || step.nativeEffect || step.inputCaptureSeq) && (
               <span className="s4-step-review s4-step-transfer" aria-label="设备端诊断">
                 {step.nativeDiagnostics && <span>{nativePhase[step.nativeDiagnostics.phase]}阶段</span>}
                 {step.nativeEffect && <span>{nativeEffect[step.nativeEffect]}</span>}
+                {step.inputCaptureSeq && <code>输入依据帧 {step.inputCaptureSeq}</code>}
                 {step.nativeTarget && <span>定位区域 [{step.nativeTarget.bounds.join(", ")}]</span>}
                 {step.nativeTarget?.point && <span>输入点 ({step.nativeTarget.point.join(", ")})</span>}
                 {step.nativeDiagnostics?.exceptionType && <code>{step.nativeDiagnostics.exceptionType}</code>}
@@ -778,6 +780,7 @@ export function RunTrace({
                 {" · "}{step.evidenceTiming.source === "operation" ? "原始证据归档"
                   : step.evidenceTiming.source === "checkedTree" ? "补采失败，保留断言树" : "操作后采集与归档"}
                 {" "}{formatDuration(step.evidenceTiming.durationMs)}
+                {step.evidenceTiming.captureSeq && <>{" · "}取证帧 {step.evidenceTiming.captureSeq}</>}
               </span>
             )}
             {step.evidenceTiming?.transfers?.length && (selected || step.status === "failed") ? (
