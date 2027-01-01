@@ -120,10 +120,16 @@ function policyExplanation(
 
 function repositoryLabel(repository: string) {
   if (!repository) return "未声明来源";
+  if (/^ssh:\/\//i.test(repository.trim())) {
+    try {
+      const { host, pathname } = new URL(repository);
+      return host ? host + pathname : "来源地址不可用";
+    } catch {
+      return "来源地址不可用";
+    }
+  }
   const url = safeExternalUrl(repositoryUrl(repository));
   if (!url) return "来源地址不可用";
-  // Display the repository, excluding transport credentials and query parameters.
-  if (repository.startsWith("ssh://")) return url.split(/[?#]/, 1)[0];
   return repository.split(/[?#]/, 1)[0];
 }
 

@@ -234,7 +234,8 @@ export function repositoryUrl(repository: string) {
     return "https://" + scp[1] + "/" + scp[2].replace(/\.git$/i, "");
   }
   const ssh = /^ssh:\/\/(?:[^@/]+@)?([^/]+)\/(.+)$/.exec(value);
-  if (ssh) {
+  // A custom SSH port identifies the Git transport, not an HTTPS origin.
+  if (ssh && !/:\d+$/.test(ssh[1])) {
     return "https://" + ssh[1] + "/" + ssh[2].replace(/\.git$/i, "");
   }
   return "";
