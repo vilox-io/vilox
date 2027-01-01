@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { call, StudioError } from "../../bridge";
+import { call, callWithCursor, StudioError } from "../../bridge";
 import { useStudio } from "../../StudioContext";
 import type { CatalogSourceInfo, CatalogSourcePreview } from "../../generated/protocol";
 import { Badge, Button, Dialog, EmptyState, Field, Input, Select, toast } from "../../ui";
@@ -185,7 +185,8 @@ export function CatalogSources() {
   const [addedSource, setAddedSource] = useState("");
   const [preview, setPreview] = useState<SourcePreviewState>();
   const [previewing, setPreviewing] = useState(false);
-  const previewSeq = useRef(0);
+  const previewRequest = useRef<AbortController | null>(null);
+  const [publishStatus, setPublishStatus] = useState("");
 
   const editor = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -205,12 +206,30 @@ export function CatalogSources() {
     setCommunityResult(undefined);
     setRemoveTarget(undefined);
     setAddedSource("");
-    previewSeq.current += 1;
-    setPreview(undefined);
-    setPreviewing(false);
+    discardPreview();
     setLoading(true);
-    return () => pending.current?.abort();
+    return () => {
+      pending.current?.abort();
+      previewRequest.current?.abort();
+    };
   }, [online, workspace]);
+
+  const showPublishStatus = online && editing && advancedOpen && Boolean(form.publish);
+  useEffect(() => {
+    setPublishStatus("");
+    if (!workspace || !showPublishStatus) return;
+    const controller = new AbortController();
+    void callWithCursor(["env.vars.get", workspace, {}], controller.signal).then(({ result }) => {
+      if (controller.signal.aborted) return;
+      const token = result.values.GITLAB_TOKEN;
+      setPublishStatus(!token?.set ? "GITLAB_TOKEN 未配置" : token.publishOrigin
+        ? `GITLAB_TOKEN 已配置，允许发布到 ${token.publishOrigin}`
+        : "GITLAB_TOKEN 已配置，尚未指定发布主机");
+    }).catch(() => {
+      if (!controller.signal.aborted) setPublishStatus("GITLAB_TOKEN 状态读取失败");
+    });
+    return () => controller.abort();
+  }, [workspace, showPublishStatus]);
 
   useEffect(() => {
     if (!online || !loading || saving) return;
@@ -274,7 +293,8 @@ export function CatalogSources() {
   }
 
   function discardPreview() {
-    previewSeq.current += 1;
+    previewRequest.current?.abort();
+    previewRequest.current = null;
     setPreview(undefined);
     setPreviewing(false);
   }
@@ -325,18 +345,21 @@ export function CatalogSources() {
 
   function previewSource() {
     if (!online || loading || pending.current || previewing || !canSave) return;
-    const seq = ++previewSeq.current;
+    const controller = new AbortController();
+    previewRequest.current = controller;
     setPreviewing(true);
     setPreview(undefined);
-    void call("catalog.source.preview", workspace, sourceParams())
-      .then(result => {
-        if (seq === previewSeq.current) setPreview({ result });
+    void callWithCursor(["catalog.source.preview", workspace, sourceParams()], controller.signal)
+      .then(({ result }) => {
+        if (!controller.signal.aborted) setPreview({ result });
       })
       .catch(reason => {
-        if (seq === previewSeq.current) setPreview({ error: messageOf(reason) });
+        if (!controller.signal.aborted) setPreview({ error: messageOf(reason) });
       })
       .finally(() => {
-        if (seq === previewSeq.current) setPreviewing(false);
+        if (controller.signal.aborted) return;
+        previewRequest.current = null;
+        setPreviewing(false);
       });
   }
 
@@ -563,7 +586,7 @@ export function CatalogSources() {
                     <Field label="目录" hint="默认 .，即仓库根目录；也可指定仓库内的自定义根目录。">
                       <Input value={form.directory} disabled={saving} placeholder="." autoComplete="off" onChange={event => update({ directory: event.target.value })} />
                     </Field>
-                    <Field label="发布权限" hint="GitLab 发布需要 HTTPS 仓库地址。请在环境变量中为 GITLAB_TOKEN 指定允许发布的主机和端口。">
+                    <Field label="发布权限" hint={publishStatus || "GitLab 发布需要 HTTPS 仓库地址。请在环境变量中为 GITLAB_TOKEN 指定允许发布的主机和端口。"}>
                       <Select value={form.publish} disabled={saving} onChange={event => update({ publish: event.target.value as SourceForm["publish"] })} aria-label="发布权限">
                         <option value="">只读</option>
                         <option value="gitlab">GitLab 直推</option>
