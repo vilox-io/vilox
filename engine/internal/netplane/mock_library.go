@@ -207,6 +207,9 @@ func CompileScene(workspaceRoot string) ([]Rule, error) {
 }
 
 func selectedRunScene(ctx context.Context, root, name string) (*mockLibraryState, *contracts.MockScene, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	state, err := readMockLibrary(filepath.Join(root, "mocks"))
 	if err != nil {
 		return nil, nil, err

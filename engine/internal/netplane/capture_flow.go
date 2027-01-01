@@ -223,12 +223,12 @@ func (n *Netplane) CaptureFlows(workspace, deviceID, query string, seq int64) []
 func (n *Netplane) AttemptFlow(workspace, deviceID, attemptID, id string, read func(string) ([]byte, error)) (Flow, error) {
 	n.capture.mu.Lock()
 	attempt := n.capture.deviceAttempts[deviceID]
-	if attempt == nil || attempt.id != attemptID {
+	if attempt == nil || attempt.id != attemptID || attempt.workspace != n.capture.workspaces[workspace] {
 		n.capture.mu.Unlock()
 		return Flow{}, errors.New("FLOW_NOT_IN_ATTEMPT")
 	}
 	terminal := attempt.terminal
-	flow := n.capture.workspaces[workspace].flowsByID[id]
+	flow := attempt.workspace.flowsByID[id]
 	if flow == nil {
 		flow = attempt.writing[id]
 	}
@@ -417,7 +417,7 @@ func (n *Netplane) openFlow(ep *captureEndpoint, flow *Flow) {
 	flow.FirstSeq, flow.Seq = state.flowSeq, state.flowSeq
 	summary := captureFlowEventSummary(flow, "open")
 	state.openFlows[flow.FlowID] = summary
-	if attempt := n.capture.deviceAttempts[flow.DeviceID]; attempt != nil && attempt.id == flow.attemptID {
+	if attempt := n.capture.deviceAttempts[flow.DeviceID]; attempt != nil && attempt.workspace == state && attempt.id == flow.attemptID {
 		attempt.pending[flow.FlowID] = summary
 	}
 	n.capture.mu.Unlock()
@@ -449,7 +449,7 @@ func (n *Netplane) finishFlow(ep *captureEndpoint, flow *Flow, started time.Time
 	flow.Seq = state.flowSeq
 	n.memory.retainFlow(ep.workspace, flow)
 	attempt := n.capture.deviceAttempts[flow.DeviceID]
-	if attempt != nil && attempt.id == flow.attemptID {
+	if attempt != nil && attempt.workspace == state && attempt.id == flow.attemptID {
 		delete(attempt.pending, flow.FlowID)
 		attempt.terminal = append(attempt.terminal, flow.Summary())
 		attempt.writing[flow.FlowID] = flow

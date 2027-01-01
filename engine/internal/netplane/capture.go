@@ -74,6 +74,7 @@ func CompileCaptureRules(rules []Rule) CaptureRules {
 
 type captureAttempt struct {
 	id        string
+	workspace *captureWorkspace
 	ctx       context.Context
 	route     CaptureRoute
 	writeFlow func(Flow)
@@ -1223,10 +1224,12 @@ func (n *Netplane) BeginCaptureAttempt(ctx context.Context, workspace string, de
 		return 0, errors.New("CAPTURE_OWNER_CONFLICT: device already has an active attempt")
 	}
 	n.capture.clearMockStates(device.DeviceID)
-	n.capture.deviceAttempts[device.DeviceID] = &captureAttempt{id: attemptID, ctx: ctx, route: route, writeFlow: writeFlow,
+	state := n.capture.workspaceLocked(workspace)
+	n.capture.deviceAttempts[device.DeviceID] = &captureAttempt{
+		id: attemptID, workspace: state, ctx: ctx, route: route, writeFlow: writeFlow,
 		pending: make(map[string]FlowSummary), writing: make(map[string]*Flow),
 	}
-	seq := n.capture.workspaceLocked(workspace).flowSeq
+	seq := state.flowSeq
 	n.capture.mu.Unlock()
 	if device.Platform == "ios" && device.Kind == "simulator" {
 		err := n.prepareMacBypass(ctx, device.DeviceID, workspace, nil)
@@ -1247,9 +1250,13 @@ func (n *Netplane) SetAttemptMocks(ctx context.Context, workspace string, device
 	}
 	n.capture.mu.Lock()
 	attempt := n.capture.deviceAttempts[device.DeviceID]
-	if attempt == nil || attempt.id != attemptID || attempt.ctx.Err() != nil {
+	if attempt == nil || attempt.id != attemptID || attempt.workspace != n.capture.workspaces[workspace] || attempt.ctx.Err() != nil {
 		n.capture.mu.Unlock()
 		return errors.New("MOCK_ATTEMPT_ENDED")
+	}
+	if compiled.err != nil {
+		n.capture.mu.Unlock()
+		return compiled.err
 	}
 	if device.Platform == "ios" && device.Kind == "simulator" {
 		// Check the attempt before changing system exceptions. Recheck after
@@ -1262,7 +1269,7 @@ func (n *Netplane) SetAttemptMocks(ctx context.Context, workspace string, device
 			return err
 		}
 		n.capture.mu.Lock()
-		if n.capture.deviceAttempts[device.DeviceID] != attempt || attempt.ctx.Err() != nil {
+		if n.capture.deviceAttempts[device.DeviceID] != attempt || attempt.workspace != n.capture.workspaces[workspace] || attempt.ctx.Err() != nil {
 			n.capture.mu.Unlock()
 			return errors.New("MOCK_ATTEMPT_ENDED")
 		}

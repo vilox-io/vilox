@@ -154,6 +154,9 @@ func MatchBodyShape(ctx context.Context, shape *contracts.RequestBodyMatch, sche
 	if shape == nil {
 		return true, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	var subject any
 	var message protoreflect.MessageDescriptor
 	if shape.MessageType == "" {

@@ -61,6 +61,9 @@ func canInterceptTLS(target string) bool {
 // gaps between attempts must not activate the manual scene.
 func (c *capturePlane) routeLocked(workspace, deviceID string) requestRoute {
 	if attempt := c.deviceAttempts[deviceID]; attempt != nil {
+		if attempt.workspace != c.workspaces[workspace] {
+			return requestRoute{}
+		}
 		return requestRoute{CaptureRoute: attempt.route, deviceID: deviceID, attemptID: attempt.id}
 	}
 	if device := c.devices[deviceID]; device != nil && device.RunID != "" {
