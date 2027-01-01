@@ -19,6 +19,7 @@ import (
 type ProcessPool struct {
 	mu       sync.Mutex
 	children map[[32]byte]*resident
+	stopping int
 	changed  chan struct{}
 	closed   bool
 	idle     time.Duration
@@ -79,6 +80,20 @@ func (pool *ProcessPool) notify() {
 	pool.changed = make(chan struct{})
 }
 
+// Keep the key and its slot occupied until the child and its process group
+// exit. Waiting for a slow child must not block calls to the other child.
+// The caller holds pool.mu on entry and again on return.
+func (pool *ProcessPool) stopLocked(key [32]byte, r *resident) {
+	r.busy = true
+	pool.stopping++
+	pool.mu.Unlock()
+	r.stop()
+	pool.mu.Lock()
+	pool.stopping--
+	delete(pool.children, key)
+	pool.notify()
+}
+
 func (pool *ProcessPool) acquire(ctx context.Context, key [32]byte, proc *preparedProcess, plugin Installed) (*resident, error) {
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
@@ -99,26 +114,24 @@ func (pool *ProcessPool) acquire(ctx context.Context, key [32]byte, proc *prepar
 			child.busy = true
 			return child, nil
 		}
-		if child == nil {
-			if len(pool.children) >= 2 {
-				for oldKey, old := range pool.children {
-					if !old.busy {
-						delete(pool.children, oldKey)
-						old.stop()
-						break
-					}
-				}
+		if child == nil && len(pool.children) < 2 {
+			fresh, err := startResident(proc)
+			if err != nil {
+				return nil, err
 			}
-			if len(pool.children) < 2 {
-				fresh, err := startResident(proc)
-				if err != nil {
-					return nil, err
-				}
-				pool.children[key] = fresh
-				return fresh, nil
-			}
+			pool.children[key] = fresh
+			return fresh, nil
 		}
 		changed := pool.changed
+		// Two callers for one new key need only one vacant slot.
+		if child == nil && pool.stopping == 0 {
+			for oldKey, old := range pool.children {
+				if !old.busy {
+					pool.stopLocked(oldKey, old)
+					break
+				}
+			}
+		}
 		pool.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -138,26 +151,23 @@ func (pool *ProcessPool) acquire(ctx context.Context, key [32]byte, proc *prepar
 func (pool *ProcessPool) release(key [32]byte, r *resident, healthy bool) {
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
-	r.busy = false
 	if !healthy || pool.closed {
-		delete(pool.children, key)
-		r.stop()
-	} else {
-		idle := pool.idle
-		if idle == 0 {
-			idle = 2 * time.Minute
-		}
-		seq := r.seq
-		r.timer = time.AfterFunc(idle, func() {
-			pool.mu.Lock()
-			defer pool.mu.Unlock()
-			if pool.children[key] == r && !r.busy && r.seq == seq {
-				delete(pool.children, key)
-				r.stop()
-				pool.notify()
-			}
-		})
+		pool.stopLocked(key, r)
+		return
 	}
+	r.busy = false
+	idle := pool.idle
+	if idle == 0 {
+		idle = 2 * time.Minute
+	}
+	seq := r.seq
+	r.timer = time.AfterFunc(idle, func() {
+		pool.mu.Lock()
+		defer pool.mu.Unlock()
+		if pool.children[key] == r && !r.busy && r.seq == seq {
+			pool.stopLocked(key, r)
+		}
+	})
 	pool.notify()
 }
 
@@ -165,15 +175,15 @@ func (pool *ProcessPool) Close() {
 	pool.mu.Lock()
 	defer pool.mu.Unlock()
 	pool.closed = true
+	pool.notify()
+	for _, r := range pool.children {
+		r.proc.cancel()
+	}
 	for key, r := range pool.children {
-		if r.busy {
-			r.proc.cancel()
-		} else {
-			delete(pool.children, key)
-			r.stop()
+		if !r.busy {
+			pool.stopLocked(key, r)
 		}
 	}
-	pool.notify()
 	for len(pool.children) > 0 {
 		changed := pool.changed
 		pool.mu.Unlock()
