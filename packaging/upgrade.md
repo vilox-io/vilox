@@ -40,7 +40,8 @@ Engine's snapshot when notified, and `restarted: false` means the CLI did not
 restart it. An automatic handover waits for in-flight requests, device sessions and
 runs from input collection through queueing and final cleanup. During the
 handover, new runs, reruns and case qualification return `ENGINE_UPDATE_HANDOVER`.
-A stopped Engine uses the selected runtime on its next start. If the installer
+An Engine that has never started or was explicitly stopped needs no notification.
+It uses the selected runtime on its next start. If the installer
 selected the runtime but could not notify the running Engine, the receipt
 includes `engineNotifyError` alongside `installed`.
 

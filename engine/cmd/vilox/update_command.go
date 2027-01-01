@@ -80,7 +80,7 @@ func updateCommand(launch runtimecontrol.Launch, args []string) int {
 
 func notifyEngine(ctx context.Context, launch runtimecontrol.Launch) (*contracts.UpdateStatus, error) {
 	connection, err := runtimecontrol.Connect(ctx, launch, false)
-	if os.IsNotExist(err) || errs.HasCode(err, "ENGINE_STOPPED") {
+	if os.IsNotExist(err) || errors.Is(err, runtimecontrol.ErrEngineNotStarted) || errs.HasCode(err, "ENGINE_STOPPED") {
 		return nil, nil
 	}
 	if err != nil {
