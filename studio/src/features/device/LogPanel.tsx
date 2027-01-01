@@ -64,12 +64,14 @@ export function LogPanel({
   const [status, setStatus] = useState("尚未连接");
   const [tone, setTone] = useState<"ok" | "info" | "err">("info");
   const scroller = useRef<HTMLDivElement>(null);
+  const followTail = useRef(true);
   const pending = useRef<DeviceLogRow[]>([]);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
   useEffect(() => {
     setRows([]);
+    followTail.current = true;
     pending.current = [];
     setPaused(false);
     if (!active) {
@@ -78,6 +80,7 @@ export function LogPanel({
       return;
     }
     let disposed = false;
+    let frame: number | undefined;
     let stream: EventSource | undefined;
     setStatus("正在连接日志...");
     setTone("info");
@@ -95,8 +98,13 @@ export function LogPanel({
         try { row = readRow(JSON.parse(event.data)); }
         catch { return; }
         if (!row) return;
-        pending.current = [...pending.current, row].slice(-4000);
-        if (!pausedRef.current) setRows(pending.current);
+        pending.current.push(row);
+        if (pending.current.length > 4000) pending.current.shift();
+        if (pausedRef.current || frame !== undefined) return;
+        frame = requestAnimationFrame(() => {
+          frame = undefined;
+          if (!pausedRef.current) setRows(pending.current.slice());
+        });
       };
       stream.onerror = () => {
         if (disposed) return;
@@ -111,19 +119,20 @@ export function LogPanel({
     });
     return () => {
       disposed = true;
+      if (frame !== undefined) cancelAnimationFrame(frame);
       stream?.close();
     };
   }, [active, deviceId, workspace]);
 
   useEffect(() => {
-    if (!paused) setRows(pending.current);
+    if (!paused) setRows(pending.current.slice());
   }, [paused]);
 
   useEffect(() => {
-    if (paused) return;
+    if (paused || !followTail.current) return;
     const element = scroller.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [rows, paused]);
+  }, [rows, paused, level, query]);
 
   const minimum = level === "all" ? 0 : levelRank[level];
   const needle = query.trim().toLowerCase();
@@ -159,7 +168,11 @@ export function LogPanel({
             icon={<Trash2 size={15} strokeWidth={1.75} />}
             aria-label="清空日志"
             title="清空"
-            onClick={() => { pending.current = []; setRows([]); }}
+            onClick={() => {
+              pending.current = [];
+              followTail.current = true;
+              setRows([]);
+            }}
           />
         </div>
       </div>
@@ -186,7 +199,14 @@ export function LogPanel({
           ))}
         </div>
       </div>
-      <div ref={scroller} className="console-log-rows" aria-live={paused ? "off" : "polite"}>
+      <div
+        ref={scroller}
+        className="console-log-rows"
+        aria-live={paused ? "off" : "polite"}
+        onScroll={({ currentTarget }) => {
+          followTail.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop <= 2;
+        }}
+      >
         {!visible.length ? (
           <EmptyState
             title={rows.length ? "没有匹配的日志" : status === "实时日志" ? "等待设备日志" : "日志尚未连接"}

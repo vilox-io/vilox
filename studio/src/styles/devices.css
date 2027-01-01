@@ -1122,8 +1122,8 @@
 
 .console-log-panel {
   display: grid;
-  grid-template-rows: auto auto minmax(240px, 1fr) auto;
-  min-height: 100%;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  height: 100%;
 }
 
 .console-panel-toolbar {

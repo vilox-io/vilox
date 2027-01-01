@@ -15,15 +15,18 @@ const names: Record<Platform, string> = {
 
 export function WirelessConnection({
   onConnected,
+  busy,
+  setBusy,
 }: {
   onConnected: (result: DeviceConnectResult) => void;
+  busy: boolean;
+  setBusy: (value: boolean) => void;
 }) {
   const { workspace, online, refreshDevices } = useStudio();
   const [platform, setPlatform] = useState<Platform>("android");
   const [address, setAddress] = useState("");
   const [pairingAddress, setPairingAddress] = useState("");
   const [pairingCode, setPairingCode] = useState("");
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [connected, setConnected] = useState<DeviceConnectResult>();
   const currentStep = connected ? 3 : address.trim() ? 2 : 1;
@@ -50,7 +53,7 @@ export function WirelessConnection({
   }
 
   return (
-    <div className="devices-add-wireless">
+    <div className="devices-add-wireless" inert={busy}>
       <SegmentedControl
         ariaLabel="设备平台"
         items={[
@@ -70,7 +73,7 @@ export function WirelessConnection({
       />
 
       {platform === "ios" ? (
-        <WirelessConnectionIOS onConnected={onConnected} />
+        <WirelessConnectionIOS onConnected={onConnected} connecting={busy} setConnecting={setBusy} />
       ) : (
       <ol className="wireless-steps" aria-label="无线连接步骤">
         <li className={"wireless-step" + (currentStep === 1 ? " is-current" : "")}>

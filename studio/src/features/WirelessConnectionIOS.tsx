@@ -68,15 +68,18 @@ function shortTarget(target: string) {
 
 export function WirelessConnectionIOS({
   onConnected,
+  connecting,
+  setConnecting,
 }: {
   onConnected: (result: DeviceConnectResult) => void;
+  connecting: boolean;
+  setConnecting: (value: boolean) => void;
 }) {
   const { workspace, online, refreshDevices } = useStudio();
   const [candidates, setCandidates] = useState<WirelessCandidate[]>();
   const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [connecting, setConnecting] = useState(false);
   const generation = useRef(0);
 
   function discover() {

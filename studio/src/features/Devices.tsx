@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -88,6 +89,7 @@ import {
   Field,
   Menu,
   PageHeader,
+  Select,
   StatusDot,
   Tabs,
   toast,
@@ -229,6 +231,11 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     side: "right",
   });
   const visibleDevices = online ? devices : [];
+  const [platform, setPlatform] = useState<Platform | "">("");
+  const listedDevices = useMemo(
+    () => platform ? visibleDevices.filter(device => device.platform === platform) : visibleDevices,
+    [platform, visibleDevices],
+  );
   // offline/unauthorized 的 adb transport 仍会被平台枚举出来,如实列为降级行,
   // 不升格为平台级错误。failure 的 message 是 adb get-state 原文（含状态名）。
   const degradedRows = useMemo(() => {
@@ -265,8 +272,10 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const [inspectMode, setInspectMode] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addTab, setAddTab] = useState<AddTab>("usb");
+  const [connecting, setConnecting] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
-  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameId, setRenameId] = useState("");
+  const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [renameError, setRenameError] = useState("");
   const [preparingId, setPreparingId] = useState("");
@@ -321,6 +330,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
 
   useEffect(() => {
     initialSelection.current = initialDeviceId;
+    setPlatform("");
     setSelectedId(initialDeviceId);
   }, [initialDeviceId]);
 
@@ -329,7 +339,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }, [compactLayout]);
 
   useEffect(() => {
-    if (!visibleDevices.length) {
+    if (!listedDevices.length) {
       if (!initialSelection.current) setSelectedId("");
       return;
     }
@@ -341,11 +351,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       }
       initialSelection.current = "";
     }
-    if (selectedId && visibleDevices.some(device => device.deviceId === selectedId)) return;
-    setSelectedId(visibleDevices[0].deviceId);
-  }, [initialDeviceId, selectedId, visibleDevices]);
+    if (selectedId && listedDevices.some(device => device.deviceId === selectedId)) return;
+    setSelectedId(listedDevices[0].deviceId);
+  }, [initialDeviceId, selectedId, visibleDevices, listedDevices]);
 
-  const selected = visibleDevices.find(device => device.deviceId === selectedId);
+  const selected = listedDevices.find(device => device.deviceId === selectedId);
+  const renameReason = renameId !== selected?.deviceId ? "设备已切换，请重新选择"
+    : !renameValue.trim() ? "名称不能为空。" : undefined;
   const recordings = useCaseRecordings();
   const activeRecording = selected
     ? recordings.find(item => item.workspaceId === workspace && item.deviceId === selected.deviceId)
@@ -372,6 +384,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   const inspecting = inspectMode;
   const snapshot = inspecting ? inspection : undefined;
   const screenSize = snapshot?.width && snapshot.height ? snapshot : preview;
+  const preparingTarget = selected && preparingId === selected.deviceId;
+  const captureHintId = useId();
+  const hasFrame = inspecting ? inspection?.image : preview?.width && preview.height;
+  const captureReason = !selected ? "先选择设备"
+    : preparingTarget ? "设备正在准备"
+    : captureBusy ? "正在处理截图"
+    : !hasFrame ? "等待画面就绪" : undefined;
   const canAct = !!selected && online && !frameBusy && !inspectionBusy && !preparingId &&
     (inspecting
       ? snapshot?.source === "live" && !snapshot.stale && !!snapshot.width && !!snapshot.height
@@ -561,14 +580,20 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     }
   }
 
+  function recordingReason() {
+    if (!selected) return "先选择设备";
+    if (!online) return "等待 Engine 连接";
+    if (activeRecording) return activeRecording.stopping || recordingBusy ? "正在结束录制" : undefined;
+    if (preparingTarget) return "设备正在准备";
+    if (!workspace) return "先选择应用";
+    if (!deviceApplications.length) return "当前应用未配置适用于这台设备的包名";
+    if (recordingBusy) return "正在开始录制";
+  }
+
   async function beginRecording() {
-    if (!selected || !online || !workspace || recordingBusy) return;
+    if (!selected || recordingReason()) return;
     if (activeRecording) {
       if (!activeRecording.stopping) await stopRecording(activeRecording);
-      return;
-    }
-    if (!deviceApplications.length) {
-      setFrameError(`这里还没有适用于这台 ${platformLabel(selected.platform)} ${deviceKindLabel(selected.kind)} 的应用包名。`);
       return;
     }
     if (deviceApplications.length > 1) {
@@ -579,7 +604,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }
 
   async function startRecordingFor(app: DeviceApplication) {
-    if (!selected || !online || !workspace || !app || recordingBusy) return;
+    if (!selected || !app || activeRecording || recordingReason()) return;
     const targetWorkspace = workspace;
     const targetDeviceId = selected.deviceId;
     setRecordingAction("start");
@@ -653,20 +678,18 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }
 
   async function saveRename() {
-    if (!selected || !online) return;
-    const name = renameValue.trim();
-    if (!name) {
-      setRenameError("名称不能为空。");
-      return;
-    }
+    if (!online || renaming || renameReason) return;
+    setRenaming(true);
+    setRenameError("");
     try {
-      await renameDevice(workspace, selected.deviceId, name);
+      await renameDevice(workspace, renameId, renameValue.trim());
       await refreshDevices();
-      setRenameOpen(false);
-      setRenameError("");
+      setRenameId("");
       toast("设备名称已更新", "ok");
     } catch (reason) {
       setRenameError(reason instanceof Error ? reason.message : "改名失败。");
+    } finally {
+      setRenaming(false);
     }
   }
 
@@ -703,6 +726,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       setInspectMode(false);
       return;
     }
+    if (preparingTarget) return;
     setInspectionError("");
     setInspectMode(true);
     setPanel("inspect");
@@ -719,7 +743,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }
 
   async function saveScreenshot() {
-    if (!selected || captureBusy) return;
+    if (!selected || captureReason) return;
     setCaptureBusy(true);
     try {
       const blob = await captureCurrentFrame();
@@ -733,7 +757,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
   }
 
   async function copyScreenshot() {
-    if (!selected || captureBusy) return;
+    if (!selected || captureReason) return;
     setCaptureBusy(true);
     try {
       const blob = await captureCurrentFrame();
@@ -757,6 +781,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       open={addOpen}
       onClose={() => setAddOpen(false)}
       title="添加设备"
+      closeDisabledReason={connecting ? "正在提交无线连接" : undefined}
       width={560}
       footer={addTab === "usb"
         ? <Button
@@ -769,11 +794,13 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
           </Button>
         : undefined}
     >
-      <Tabs
-        items={[{ id: "usb", label: "USB" }, { id: "wireless", label: "无线" }]}
-        value={addTab}
-        onChange={id => setAddTab(id as AddTab)}
-      />
+      <div inert={connecting}>
+        <Tabs
+          items={[{ id: "usb", label: "USB" }, { id: "wireless", label: "无线" }]}
+          value={addTab}
+          onChange={id => setAddTab(id as AddTab)}
+        />
+      </div>
       {addTab === "usb" ? (
         <div className="devices-add-usb">
           <p className="devices-add-intro">用数据线连接手机或启动模拟器,设备会自动出现。</p>
@@ -800,8 +827,11 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
       ) : (
         <WirelessConnection
           key={workspace}
+          busy={connecting}
+          setBusy={setConnecting}
           onConnected={result => {
             setAddOpen(false);
+            setPlatform("");
             if (result.deviceId) setSelectedId(result.deviceId);
           }}
         />
@@ -1072,6 +1102,12 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               <span className="device-studio-count">{visibleDevices.length}</span>
             </span>
             <div className="device-studio-actions">
+              <Select aria-label="平台筛选" value={platform} onChange={event => setPlatform(event.target.value as Platform | "")}>
+                <option value="">全部平台</option>
+                <option value="android">Android</option>
+                <option value="ios">iOS</option>
+                <option value="harmony">HarmonyOS</option>
+              </Select>
               <Button
                 variant="secondary"
                 size="sm"
@@ -1108,10 +1144,10 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
           >
             <div className="device-list-head">
               <span>在线设备</span>
-              <Badge tone="muted">{visibleDevices.length}</Badge>
+              <Badge tone="muted">{listedDevices.length}</Badge>
             </div>
             <div className="device-list-rows">
-              {visibleDevices.map(device => {
+              {listedDevices.map(device => {
                 const itemState = deviceStatus(device);
                 return (
                   <button
@@ -1135,7 +1171,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   </button>
                 );
               })}
-              {degradedRows.map(({ failure, transportState }) => {
+              {degradedRows.filter(({ failure }) => !platform || platform === failure.platform).map(({ failure, transportState }) => {
                 const label = transportState === "unauthorized" ? "未授权" : "离线";
                 const copy = transportState === "unauthorized"
                   ? "USB 调试未授权,在设备上允许此电脑"
@@ -1175,7 +1211,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                 {selected && <PlatformIcon device={selected} />}
                 <div>
                   <strong title={selected ? deviceLabel(selected) : undefined}>{selected ? deviceLabel(selected) : "选择设备"}</strong>
-                  <span>{selected ? `${platformLabel(selected.platform)} · ${deviceKindLabel(selected.kind)} · ${selected.osVersion || "系统待确认"}` : ""}</span>
+                  <span id={captureHintId}>{captureReason || (selected && `${platformLabel(selected.platform)} · ${deviceKindLabel(selected.kind)} · ${selected.osVersion || "系统待确认"}`)}</span>
                 </div>
                 {state && <StatusDot tone={state.tone} label={state.label} title={state.detail} />}
               </div>
@@ -1202,20 +1238,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   icon={activeRecording
                     ? <Square size={15} strokeWidth={1.75} />
                     : <CirclePlay size={15} strokeWidth={1.75} />}
-                  disabled={!selected || !online || recordingBusy || Boolean(activeRecording?.stopping)}
-                  disabledReason={!selected
-                    ? "先选择设备"
-                    : !online
-                      ? "等待 Engine 连接"
-                      : activeRecording
-                        ? activeRecording.stopping || recordingBusy ? "正在结束录制" : undefined
-                        : !workspace
-                          ? "先选择应用"
-                          : !deviceApplications.length
-                            ? "当前应用未配置适用于这台设备的包名"
-                            : recordingBusy
-                              ? "正在开始录制"
-                              : undefined}
+                  disabledReason={recordingReason()}
                   onClick={() => void beginRecording()}
                 >
                   {activeRecording
@@ -1230,9 +1253,9 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   size="sm"
                   variant="ghost"
                   icon={<Camera size={15} strokeWidth={1.75} />}
-                  disabled={!selected || captureBusy || (inspecting ? !inspection?.image : !(preview?.width && preview?.height))}
-                  disabledReason={!selected ? "先选择设备" : (inspecting ? !inspection?.image : !(preview?.width && preview?.height)) ? "等待画面就绪" : undefined}
-                  title="保存当前画面为 PNG 截图"
+                  disabled={!!captureReason}
+                  aria-describedby={captureReason ? captureHintId : undefined}
+                  title={captureReason ?? "保存当前画面为 PNG 截图"}
                   onClick={() => void saveScreenshot()}
                 >
                   截图
@@ -1241,9 +1264,9 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   size="sm"
                   variant="ghost"
                   icon={<Copy size={15} strokeWidth={1.75} />}
-                  disabled={!selected || captureBusy || (inspecting ? !inspection?.image : !(preview?.width && preview?.height))}
-                  disabledReason={!selected ? "先选择设备" : (inspecting ? !inspection?.image : !(preview?.width && preview?.height)) ? "等待画面就绪" : undefined}
-                  title="复制当前画面到剪贴板"
+                  disabled={!!captureReason}
+                  aria-describedby={captureReason ? captureHintId : undefined}
+                  title={captureReason ?? "复制当前画面到剪贴板"}
                   onClick={() => void copyScreenshot()}
                 >
                   复制
@@ -1253,6 +1276,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                   variant={inspecting ? "secondary" : "ghost"}
                   icon={<ScanSearch size={15} strokeWidth={1.75} />}
                   aria-pressed={inspecting}
+                  disabledReason={!inspecting && preparingTarget ? "设备正在准备" : undefined}
                   title={inspecting ? "退出检查模式，恢复直接操控（Esc）" : "进入检查模式，点击屏幕选中控件"}
                   onClick={toggleInspector}
                 >
@@ -1293,7 +1317,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
                         if (!selected) return;
                         setRenameValue(deviceLabel(selected));
                         setRenameError("");
-                        setRenameOpen(true);
+                        setRenameId(selected.deviceId);
                       },
                       disabledReason: selected ? undefined : "先选择设备",
                     },
@@ -1406,8 +1430,8 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               ) : (
                 <EmptyState
                   icon={<Smartphone size={32} strokeWidth={1.75} />}
-                  title="选择一台设备"
-                  description="从左侧设备列表选择要操作的设备。"
+                  title={platform && !listedDevices.length ? "当前平台没有在线设备" : "选择一台设备"}
+                  description={platform && !listedDevices.length ? "切换平台或添加设备。" : "从左侧设备列表选择要操作的设备。"}
                 />
               )}
             </div>
@@ -1512,21 +1536,26 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         </Drawer>
       )}
       <Dialog
-        open={renameOpen}
-        onClose={() => setRenameOpen(false)}
+        open={Boolean(renameId)}
+        onClose={() => setRenameId("")}
+        closeDisabledReason={renaming ? "正在保存名称" : undefined}
         title="设备名称"
         footer={
           <>
-            <Button size="sm" onClick={() => setRenameOpen(false)}>取消</Button>
-            <Button size="sm" variant="primary" onClick={() => void saveRename()}>保存</Button>
+            <Button size="sm" disabled={renaming} onClick={() => setRenameId("")}>取消</Button>
+            <Button size="sm" variant="primary" disabled={renaming} disabledReason={renameReason} onClick={() => void saveRename()}>保存</Button>
           </>
         }
       >
-        <Field label="名称" error={renameError}>
+        <Field label="名称" error={renameReason || renameError}>
           <input
             className="devices-control"
             value={renameValue}
-            onChange={event => setRenameValue(event.target.value)}
+            disabled={renaming}
+            onChange={event => {
+              setRenameError("");
+              setRenameValue(event.target.value);
+            }}
             autoFocus
           />
         </Field>
