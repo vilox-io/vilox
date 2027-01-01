@@ -9,6 +9,7 @@ export type RuleAction = "rename" | "duplicate" | "delete";
 
 export function MockSceneBar({
   library,
+  stale,
   appName,
   query,
   onlyEnabled,
@@ -20,6 +21,7 @@ export function MockSceneBar({
   onTogglePaused,
 }: {
   library: MockList;
+  stale: boolean;
   appName?: string;
   query: string;
   onlyEnabled: boolean;
@@ -37,10 +39,12 @@ export function MockSceneBar({
         <label className="mock-scene-select">
           <span>场景</span>
           <select
-            value={scene?.name ?? ""}
+            disabled={stale}
+            value={stale ? "" : scene?.name ?? ""}
             onChange={(event) => onActivate(event.target.value)}
             aria-label={appName ? `${appName} 的 Mock 场景` : "Mock 场景"}
           >
+            {stale && <option value="">待刷新</option>}
             {library.scenes.map((item) => (
               <option key={item.sceneId} value={item.name}>
                 {item.name}
@@ -52,6 +56,7 @@ export function MockSceneBar({
           type="button"
           className="mock-icon-button"
           title="新建场景"
+          disabled={stale}
           aria-label="新建场景"
           onClick={onNew}
         >
@@ -65,7 +70,7 @@ export function MockSceneBar({
               label: <><Trash2 size={13} strokeWidth={1.75} /> 删除当前场景</>,
               onSelect: () => scene && onDelete(scene.name),
               danger: true,
-              disabledReason: library.scenes.length <= 1 ? "至少保留一个场景" : undefined,
+              disabledReason: stale ? "请先刷新规则" : library.scenes.length <= 1 ? "至少保留一个场景" : undefined,
             },
           ]}
         />
@@ -74,7 +79,7 @@ export function MockSceneBar({
           type="button"
           className="mock-text-button"
           onClick={onTogglePaused}
-          disabled={!scene}
+          disabled={stale || !scene}
         >
           {scene?.paused ? <Play size={14} strokeWidth={1.75} /> : <Pause size={14} strokeWidth={1.75} />}
           {scene?.paused ? "全部恢复" : "全部暂停"}
@@ -114,6 +119,7 @@ export function MockSceneBar({
 
 export function MockRuleList({
   library,
+  stale,
   query,
   onlyEnabled,
   selectedRuleId,
@@ -124,6 +130,7 @@ export function MockRuleList({
   onAction,
 }: {
   library: MockList;
+  stale: boolean;
   query: string;
   onlyEnabled: boolean;
   selectedRuleId: string;
@@ -209,6 +216,7 @@ export function MockRuleList({
                 <button
                   type="button"
                   role="switch"
+                  disabled={stale}
                   aria-checked={!!selected}
                   className={"mock-switch" + (selected ? " is-on" : "")}
                   title={scene?.paused ? "场景已暂停，恢复时按当前选择生效" : selected ? "暂停这条规则" : "开启这条规则"}
@@ -222,6 +230,7 @@ export function MockRuleList({
                 <span className="mock-response-cell">
                   <select
                     className="mock-response-select"
+                    disabled={stale}
                     value={selected ?? ""}
                     aria-label={`${rule.name || rule.match.path} 的响应`}
                     onClick={(event) => event.stopPropagation()}
@@ -251,7 +260,7 @@ export function MockRuleList({
                       {
                         label: "复制为新响应",
                         onSelect: () => onAction(rule, "duplicate"),
-                        disabledReason: response ? undefined : "先选择一份响应",
+                        disabledReason: stale ? "请先刷新规则" : response ? undefined : "先选择一份响应",
                       },
                       { label: "删除规则", onSelect: () => onAction(rule, "delete"), danger: true },
                     ]}

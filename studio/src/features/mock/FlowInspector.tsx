@@ -25,7 +25,7 @@ export function FlowInspector({
   runCell,
   online,
   library,
-  mocking,
+  mockingFlowId,
   onMock,
   onPatchField,
   readOnly = false,
@@ -35,7 +35,7 @@ export function FlowInspector({
   runCell?: RunFlowCell;
   online: boolean;
   library?: MockList | null;
-  mocking?: boolean;
+  mockingFlowId?: string;
   onMock?: () => void;
   onPatchField?: (pointer: string, value: unknown) => Promise<void>;
   readOnly?: boolean;
@@ -94,7 +94,7 @@ export function FlowInspector({
   const mockLabel = flow ? flowMockLabel(flow) : "";
   const location = flowLocation(flow?.url ?? summary.url);
   const protocol = flow?.protocol ?? summary.protocol;
-  const mockReason = !online ? "引擎未连接" : mocking ? "正在创建 Mock"
+  const mockReason = !online ? "引擎未连接" : mockingFlowId ? "正在创建 Mock"
     : flow ? mockUnavailableReason(flow) : loading ? "正在读取请求详情" : "请求详情不可用";
   const canMock = !readOnly && !mockReason;
   const allowPatch = canMock && onPatchField;
@@ -158,11 +158,11 @@ export function FlowInspector({
               <button
                 type="button"
                 className="mock-mock-this"
-                disabled={!online || mocking || !canMock}
+                disabled={!canMock}
                 title={mockReason || (runCell ? "从归档响应创建工作区规则" : undefined)}
                 onClick={onMock}
               >
-                {mocking ? "创建中..." : runCell ? "从归档创建 Mock" : "Mock 这个"}
+                {mockingFlowId === summary.flowId ? "创建中..." : runCell ? "从归档创建 Mock" : "Mock 这个"}
               </button>
             )}
           </div>
