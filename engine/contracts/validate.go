@@ -1,14 +1,15 @@
 package contracts
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
+	"maps"
 	"strings"
 	"sync"
+
+	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // ValidateJSONSchema validates a model-produced value against a caller-owned
@@ -27,10 +28,8 @@ func ValidateJSONSchema(document map[string]any, value any) error {
 	if len(raw) > 1<<20 {
 		return errors.New("JSON_SCHEMA_BUDGET_EXCEEDED")
 	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
 	var normalized any
-	if err = decoder.Decode(&normalized); err != nil {
+	if err = DecodeJSON(raw, &normalized); err != nil {
 		return err
 	}
 	if err = compiler.AddResource("https://dev.vilox.engine/agent-schema.json", normalized); err != nil {
@@ -40,14 +39,16 @@ func ValidateJSONSchema(document map[string]any, value any) error {
 	if err != nil {
 		return err
 	}
+	return validateValue(schema, value)
+}
+
+func validateValue(schema *jsonschema.Schema, value any) error {
 	encoded, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
-	decoder = json.NewDecoder(bytes.NewReader(encoded))
-	decoder.UseNumber()
 	var decoded any
-	if err = decoder.Decode(&decoded); err != nil {
+	if err := DecodeJSON(encoded, &decoded); err != nil {
 		return err
 	}
 	return schema.Validate(decoded)
@@ -61,65 +62,71 @@ func (closedSchemaLoader) Load(string) (any, error) {
 
 //go:embed schema.json
 var schemaBytes []byte
+
+var schemaDocument = sync.OnceValues(func() (map[string]any, error) {
+	var doc map[string]any
+	err := json.Unmarshal(schemaBytes, &doc)
+	return doc, err
+})
+
 var schemas sync.Map
 
-func Validate(def string, value any) error {
-	var schema *jsonschema.Schema
-	if v, ok := schemas.Load(def); ok {
-		schema = v.(*jsonschema.Schema)
-	} else {
-		var doc map[string]any
-		if err := json.Unmarshal(schemaBytes, &doc); err != nil {
-			return err
+// All references in the protocol point into $defs. Compiling the entire
+// protocol for one request also validates hundreds of unrelated definitions.
+func compileSchema(def string) (*jsonschema.Schema, error) {
+	root, err := schemaDocument()
+	if err != nil {
+		return nil, err
+	}
+	doc := maps.Clone(root)
+	definitions := root["$defs"].(map[string]any)
+	linked := map[string]any{}
+	var entry any
+	switch {
+	case len(def) > len("method:") && strings.HasPrefix(def, "method:"):
+		method, ok := root["x-methods"].(map[string]any)[def[len("method:"):]].(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("unknown method")
 		}
-		if len(def) > 7 && def[:7] == "method:" {
-			methods := doc["x-methods"].(map[string]any)
-			m, ok := methods[def[7:]].(map[string]any)
-			if !ok {
-				return fmt.Errorf("unknown method")
-			}
-			doc["$ref"] = nil
-			delete(doc, "$ref")
-			for k, v := range m["params"].(map[string]any) {
-				doc[k] = v
-			}
-		} else if strings.HasPrefix(def, "input:") {
-			operation := strings.TrimPrefix(def, "input:")
-			operations, _ := doc["x-input-operations"].(map[string]any)
-			if operations[operation] == nil {
-				return fmt.Errorf("unknown input operation")
-			}
-			doc["$ref"] = "#/x-input-operations/" + operation
-		} else if strings.HasPrefix(def, "device:") {
-			operation := strings.TrimPrefix(def, "device:")
-			operations, _ := doc["x-device-operations"].(map[string]any)
-			if operations[operation] == nil {
-				return fmt.Errorf("unknown device operation")
-			}
-			doc["$ref"] = "#/x-device-operations/" + operation
+		params := method["params"].(map[string]any)
+		maps.Copy(doc, params)
+		entry = params
+	case strings.HasPrefix(def, "input:"), strings.HasPrefix(def, "device:"):
+		kind, op, _ := strings.Cut(def, ":")
+		section := "x-" + kind + "-operations"
+		operations, _ := root[section].(map[string]any)
+		entry = operations[op]
+		if entry == nil {
+			return nil, fmt.Errorf("unknown %s operation", kind)
+		}
+		doc["$ref"] = "#/" + section + "/" + op
+	default:
+		doc["$ref"] = "#/$defs/" + def
+		if entry = definitions[def]; entry != nil {
+			linked[def] = entry
 		} else {
-			doc["$ref"] = "#/$defs/" + def
+			// Let the compiler resolve nested or escaped JSON pointers.
+			linked = definitions
 		}
-		c := jsonschema.NewCompiler()
-		if err := c.AddResource("https://dev.vilox.engine/validate", doc); err != nil {
-			return err
-		}
-		s, err := c.Compile("https://dev.vilox.engine/validate")
+	}
+	collectDefinitions(entry, definitions, linked)
+	doc["$defs"] = linked
+	c := jsonschema.NewCompiler()
+	const url = "https://dev.vilox.engine/validate"
+	if err := c.AddResource(url, doc); err != nil {
+		return nil, err
+	}
+	return c.Compile(url)
+}
+
+func Validate(def string, value any) error {
+	cached, ok := schemas.Load(def)
+	if !ok {
+		schema, err := compileSchema(def)
 		if err != nil {
 			return err
 		}
-		schema = s
-		schemas.Store(def, s)
+		cached, _ = schemas.LoadOrStore(def, schema)
 	}
-	b, err := json.Marshal(value)
-	if err != nil {
-		return err
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	var decoded any
-	if err = dec.Decode(&decoded); err != nil {
-		return err
-	}
-	return schema.Validate(decoded)
+	return validateValue(cached.(*jsonschema.Schema), value)
 }

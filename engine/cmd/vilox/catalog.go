@@ -125,7 +125,7 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 	if method == "" {
 		return "", nil, nil
 	}
-	schema := commandParameterSchema(method)
+	var schema map[string]any
 	params := map[string]any{}
 	for index := count; index < len(args); index++ {
 		flag := args[index]
@@ -143,6 +143,9 @@ func catalogInvocation(args []string) (string, map[string]any, error) {
 		}
 		if !strings.HasPrefix(flag, "--") || index+1 >= len(args) {
 			return method, nil, fmt.Errorf("unknown flag or missing value: %s", flag)
+		}
+		if schema == nil {
+			schema = commandParameterSchema(method)
 		}
 		props, _ := schema["properties"].(map[string]any)
 		key, definition := "", map[string]any{}
