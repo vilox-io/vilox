@@ -647,6 +647,14 @@ func liveHistoryFrom(calls []ToolCall, positions map[string]int, source []ToolCa
 				stringValue(params["visualQuestion"]) != ""
 			screenshotCaptured := observationScreenshotRef(readback, call.Evidence) != ""
 			summary := map[string]any{}
+			// An empty text projection can mean that evidence was withheld.
+			// Retain only the flags, never the protected observation itself.
+			for _, flag := range []string{"protected", "valuesRedacted", "truncated"} {
+				if readback[flag] == true {
+					summary[flag] = true
+				}
+			}
+			limited := len(summary) > 0
 			if readback["waitOutcome"] == "unchanged" {
 				summary["waitOutcome"] = "unchanged"
 			}
@@ -665,16 +673,16 @@ func liveHistoryFrom(calls []ToolCall, positions map[string]int, source []ToolCa
 			if len(grounding) > 0 {
 				summary["grounding"] = grounding
 			}
-			discarded := decode(call.Params)["beforeInput"] == true
+			discarded := params["beforeInput"] == true
 			if discarded {
 				out := map[string]any{"screenChangedInputDiscarded": true}
-				if change := decode(call.Params)["change"]; change != nil {
+				if change := params["change"]; change != nil {
 					out["change"] = change
 				}
 				entry.Params = encode(out)
 			}
 			layersChanged := hasLayers && layersKnown && !sameStringSet(layers, previousLayers)
-			keep := actionReadback || readback["waitOutcome"] != nil || screenshotCaptured || discarded || description != "" || len(grounding) > 0 ||
+			keep := limited || actionReadback || readback["waitOutcome"] != nil || screenshotCaptured || discarded || description != "" || len(grounding) > 0 ||
 				len(call.Observed) > 0 || layersChanged || call.Status == "failed" || (hasLayers && !layersKnown)
 			if hasLayers {
 				previousLayers, layersKnown = layers, true
