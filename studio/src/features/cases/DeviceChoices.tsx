@@ -1,5 +1,5 @@
 import { Smartphone } from "lucide-react";
-import { Badge } from "../../ui";
+import { Badge, Button } from "../../ui";
 import { deviceKindLabel, deviceName, deviceStatus, deviceSummaryLine, platformLabel } from "../../device-display";
 import { caseAppliesToDevice } from "../../run-submission";
 import type { CaseDeviceScope } from "../../generated/protocol";
@@ -90,60 +90,43 @@ export function deviceScopeChoiceReason(
     : `文件中的用例只适配 ${labels.join(" 或 ")}`;
 }
 
-export function DeviceChoices({
-  devices,
-  selected,
-  platforms,
-  runtimeKinds,
-  scopes,
-  requireAllScopes = false,
-  onChange,
-  multiple = true,
-}: {
-  devices: DeviceLite[];
-  selected: string[];
-  platforms?: CasePlatform[];
-  runtimeKinds?: string[];
-  scopes?: DeviceScope[];
-  requireAllScopes?: boolean;
+export function deviceChoices(devices: DeviceLite[], selected: string[], scopes?: DeviceScope[], requireAll = false) {
+  const options = devices.map(device => ({ device, reason: deviceScopeChoiceReason(device, scopes, requireAll) }));
+  const available = new Set(options.filter(item => !item.reason).map(item => item.device.deviceId));
+  const missing = selected.filter(id => !available.has(id));
+  return { options, available, missing, selected };
+}
+
+export function DeviceChoices({ choices, onChange }: {
+  choices: ReturnType<typeof deviceChoices>;
   onChange: (deviceIds: string[]) => void;
-  multiple?: boolean;
 }) {
-  if (!devices.length) {
-    return <p className="case-muted-line">没有可用设备。请先在设备页连接或准备设备。</p>;
-  }
+  const { options, available, missing, selected } = choices;
   return (
     <div className="case-device-list" role="group" aria-label="选择设备">
-      {devices.map(device => {
+      {missing.length > 0 && (
+        <p className="case-error-text" role="alert">
+          {missing.map(id => deviceName(options.find(item => item.device.deviceId === id)?.device, id)).join("、")} 暂不可用。
+          <Button size="sm" onClick={() => onChange(selected.filter(id => available.has(id)))}>移除不可用设备</Button>
+        </p>
+      )}
+      {!options.length && <p className="case-muted-line">没有可用设备。请先在设备页连接或准备设备。</p>}
+      {options.map(({ device, reason }) => {
         const state = deviceStatus(device);
-        const reason = (
-          scopes?.length
-            ? deviceScopeChoiceReason(device, scopes, requireAllScopes)
-            : deviceChoiceReason(device, platforms, runtimeKinds)
-        ) || undefined;
-        const checked = !reason && selected.includes(device.deviceId);
+        const checked = selected.includes(device.deviceId);
         return (
           <label
             key={device.deviceId}
-            className={"case-device-option" + (checked ? " is-selected" : "") + (reason ? " is-disabled" : "")}
+            className={"case-device-option" + (checked ? " is-selected" : reason ? " is-disabled" : "")}
           >
             <input
-              type={multiple ? "checkbox" : "radio"}
+              type="checkbox"
               name="case-device"
               checked={checked}
-              disabled={Boolean(reason)}
-              onChange={() => {
-                if (reason) return;
-                if (multiple) {
-                  onChange(
-                    checked
-                      ? selected.filter(deviceId => deviceId !== device.deviceId)
-                      : [...selected, device.deviceId],
-                  );
-                } else {
-                  onChange([device.deviceId]);
-                }
-              }}
+              disabled={Boolean(reason) && !checked}
+              onChange={() => onChange(checked
+                ? selected.filter(deviceId => deviceId !== device.deviceId)
+                : [...selected, device.deviceId])}
             />
             <span className="case-device-icon" aria-hidden="true">
               <Smartphone size={16} strokeWidth={1.75} />

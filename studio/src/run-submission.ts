@@ -380,14 +380,19 @@ export function useRunSubmission(
   onStarted: (runId: string, qualification: boolean) => void,
   onInputsChanged?: (startError?: string) => void,
 ) {
+  const { devices, subscribeEngineEvents } = useStudio();
   const key = input ? JSON.stringify([workspace, preflightInput(input)]) : "";
+  const readiness = JSON.stringify(input?.deviceIds.map(id => {
+    const device = devices.find(row => row.deviceId === id);
+    return device && [device.platform, device.kind, device.connection, device.state, device.ready,
+      device.occupiedBy, device.occupiedRun, device.ca?.status];
+  }));
   const [build, setBuild] = useState<{ by: "commit" | "build"; value: string }>();
   const [inspection, setInspection] = useState<{ report: RunPreflight; includeCA: boolean } | "stale">();
   const [phase, setPhase] = useState<"checking" | "starting">();
   const [error, setError] = useState("");
   const [unconfirmed, setUnconfirmed] = useState<{ workspace: string; message: string }>();
   const current = useRef<{ submitted: boolean; invalidated: boolean } | null>(null);
-  const { subscribeEngineEvents } = useStudio();
   useLayoutEffect(() => () => { current.current = null; }, []);
   useLayoutEffect(() => {
     if (!key && !onInputsChanged) return;
@@ -412,9 +417,9 @@ export function useRunSubmission(
   // Impact analysis temporarily clears its input while refreshing the plan.
   // Keep the invalidation visible until the next explicit preflight.
   const refreshingPlan = Boolean(onInputsChanged);
+  useLayoutEffect(() => setBuild(undefined), [key]);
   useLayoutEffect(() => {
     setInspection(previous => previous && (key || refreshingPlan) ? "stale" : undefined);
-    setBuild(undefined);
     setError("");
     // A lost device cancels a check, but cannot retract an already sent write.
     if (current.current?.submitted) {
@@ -423,7 +428,7 @@ export function useRunSubmission(
     }
     current.current = null;
     setPhase(undefined);
-  }, [key, refreshingPlan]);
+  }, [key, readiness, refreshingPlan]);
 
   const preflight = inspection === "stale" ? undefined : inspection?.report;
   const checked = inspection !== "stale" && Boolean(inspection?.includeCA);

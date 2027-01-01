@@ -6,7 +6,7 @@ import { PreflightReport, ReviewRunHistory } from "../PreflightReport";
 import { caseRunSelector, useRunSubmission } from "../../run-submission";
 import {
   DeviceChoices,
-  deviceScopeChoiceReason,
+  deviceChoices,
   deviceScopesAllow,
   type DeviceScope,
 } from "./DeviceChoices";
@@ -53,12 +53,8 @@ export function RunDrawer({
     all.findIndex(other => scopeKey(other) === scopeKey(scope)) === index
   );
   const singleScope = uniqueScopes.length === 1 ? uniqueScopes[0] : undefined;
-  const selectableIds = new Set(
-    devices
-      .filter(device => !deviceScopeChoiceReason(device, activeScopes, requireAllScopes))
-      .map(device => device.deviceId),
-  );
-  const eligible = selected.filter(deviceId => selectableIds.has(deviceId));
+  const choices = deviceChoices(devices, selected, activeScopes, requireAllScopes);
+  const eligible = selected.filter(id => choices.available.has(id));
   const compatibleDevices = devices.filter(device =>
     singleScope
       ? deviceScopesAllow(device, [{ runtimeKinds: singleScope.runtimeKinds }])
@@ -66,9 +62,9 @@ export function RunDrawer({
   );
 
   const qualify = mode === "qualify";
-  const submission = useRunSubmission(workspace, online && eligible.length ? {
+  const submission = useRunSubmission(workspace, online && selected.length && !choices.missing.length ? {
     cases: [qualify ? path : caseRunSelector({ path, testId })],
-    deviceIds: eligible,
+    deviceIds: selected,
     kind: mode,
   } : null, runId => {
     onStarted(runId);
@@ -76,6 +72,7 @@ export function RunDrawer({
   });
   const { preflight, busy, error, readyCount, submit } = submission;
   const disabledReason = !online ? "引擎未连接"
+    : choices.missing.length ? "请核对不可用的设备"
     : !eligible.length ? "先选择设备"
     : qualify && submission.qualificationBlocked ? "验证需要整个文件在所选设备上就绪"
     : preflight && !readyCount ? "没有就绪格" : undefined;
@@ -89,7 +86,7 @@ export function RunDrawer({
       width={480}
       footer={
         <>
-          <span className="case-footer-hint">{eligible.length ? `${eligible.length} 台设备` : "选择设备"}</span>
+          <span className="case-footer-hint">{selected.length ? `${selected.length} 台设备` : "选择设备"}</span>
           <Button variant="secondary" disabled={submission.starting} onClick={onClose}>取消</Button>
           {submission.unconfirmedWorkspace ? (
             <ReviewRunHistory workspace={submission.unconfirmedWorkspace} onClose={onClose} />
@@ -117,17 +114,9 @@ export function RunDrawer({
           devices={compatibleDevices}
           selected={eligible}
           platforms={singleScope?.platforms as CasePlatform[] | undefined}
-          onApply={deviceIds => setSelected(deviceIds.filter(deviceId => selectableIds.has(deviceId)))}
+          onApply={deviceIds => setSelected(deviceIds.filter(deviceId => choices.available.has(deviceId)))}
         />
-        <DeviceChoices
-          devices={devices}
-          selected={selected}
-          platforms={platforms}
-          runtimeKinds={runtimeKinds}
-          scopes={activeScopes}
-          requireAllScopes={requireAllScopes}
-          onChange={setSelected}
-        />
+        <DeviceChoices choices={choices} onChange={setSelected} />
         <PreflightReport submission={submission} deviceList={devices} allowDebug={!qualify} />
         {error && <p className="case-error-text" role="alert">{error}</p>}
       </div>

@@ -169,29 +169,21 @@ export function RunLauncher({
     [deviceList, platformFilter],
   );
 
-  const executableCellCount = useMemo(
-    () => selectedDeviceItems.reduce(
-      (count, device) => count + selectedCaseItems.filter(item => caseAppliesToDevice(item, device)).length,
-      0,
-    ),
-    [selectedCaseItems, selectedDeviceItems],
-  );
-  const uncoveredCaseItems = useMemo(
-    () => selectedDeviceItems.length
-      ? selectedCaseItems.filter(item =>
-          !selectedDeviceItems.some(device => caseAppliesToDevice(item, device))
-        )
-      : [],
-    [selectedCaseItems, selectedDeviceItems],
-  );
-  const uncoveredDeviceItems = useMemo(
-    () => selectedCaseItems.length
-      ? selectedDeviceItems.filter(device =>
-          !selectedCaseItems.some(item => caseAppliesToDevice(item, device))
-        )
-      : [],
-    [selectedCaseItems, selectedDeviceItems],
-  );
+  const { cells, uncoveredCases, uncoveredDevices } = useMemo(() => {
+    const covered = new Set<string>();
+    let cells = 0;
+    let uncoveredCases = 0;
+    for (const item of selectedCaseItems) {
+      const before = cells;
+      for (const device of selectedDeviceItems) {
+        if (!caseAppliesToDevice(item, device)) continue;
+        covered.add(device.deviceId);
+        cells++;
+      }
+      if (cells === before) uncoveredCases++;
+    }
+    return { cells, uncoveredCases, uncoveredDevices: selectedDeviceItems.length - covered.size };
+  }, [selectedCaseItems, selectedDeviceItems]);
 
   useEffect(() => {
     if (!open || !online) {
@@ -229,6 +221,8 @@ export function RunLauncher({
   const count = Number(repeat);
   const invalidRepeat = !Number.isSafeInteger(count) || count < 1 || count > 20;
   const missingCases = selectedCases.length - selectedCaseItems.length;
+  const missingDevices = selectedDevices.filter(id => !deviceList.some(device => device.deviceId === id));
+  const unready = selectedDeviceItems.filter(device => !deviceStatus(device).selectable);
   const unavailable = !online
     ? "引擎未连接"
     : invalidRepeat ? "重复次数应为 1 到 20 的整数" : seedInvalid
@@ -236,25 +230,21 @@ export function RunLauncher({
       : replayWindowInvalid
         ? "失败回溯窗口需在 3–60 秒之间"
         : missingCases ? "请核对已变更的用例"
+        : missingDevices.length ? "请核对缺失的设备"
         : !selectedCaseItems.length
         ? "先选用例"
         : !sameRunScope
           ? "所选用例无法确定所属应用，请刷新后重试"
           : !selectedDeviceItems.length
             ? "先选设备"
-            : uncoveredCaseItems.length
-              ? `有 ${uncoveredCaseItems.length} 条用例没有适用设备`
-              : uncoveredDeviceItems.length
-                ? `有 ${uncoveredDeviceItems.length} 台设备没有适用用例`
-                : !executableCellCount
-                  ? "所选用例与设备不适用"
-                  : "";
+            : uncoveredCases ? `有 ${uncoveredCases} 条用例没有适用设备`
+            : uncoveredDevices ? `有 ${uncoveredDevices} 台设备没有适用用例` : "";
 
   function pruneDevicesForCases(items: CaseSummary[]) {
     if (!items.length) return;
     setSelectedDevices(current => current.filter(id => {
       const device = deviceList.find(entry => entry.deviceId === id);
-      return Boolean(device && items.some(item => caseAppliesToDevice(item, device)));
+      return !device || items.some(item => caseAppliesToDevice(item, device));
     }));
   }
 
@@ -332,7 +322,7 @@ export function RunLauncher({
     setSelectedCases(nextCaseItems.map(caseIdentity));
     setSelectedDevices(current => current.filter(id => {
       const device = deviceList.find(item => item.deviceId === id);
-      if (!device) return false;
+      if (!device) return true;
       if (next && device.platform !== next) return false;
       if (!nextCaseItems.length) return true;
       return nextCaseItems.some(item => caseAppliesToDevice(item, device));
@@ -364,6 +354,7 @@ export function RunLauncher({
 
   const readyLabel = choice.checked ? "运行所选项" : "仅运行就绪项";
   const primaryDisabledReason = unavailable
+    || (!preflight && unready.length ? "请先检查未就绪的设备" : "")
     || (checking ? "正在检查" : "")
     || (preflight && readyCount === 0 ? "没有就绪格" : "");
 
@@ -394,7 +385,7 @@ export function RunLauncher({
             disabledReason={primaryDisabledReason || undefined}
             onClick={() => void submit()}
           >
-            {starting ? "提交中…" : preflight ? `${readyLabel}（${readyCount}）` : `运行全部（${executableCellCount} 格）`}
+            {starting ? "提交中…" : preflight ? `${readyLabel}（${readyCount}）` : `运行全部（${cells} 格）`}
           </Button>}
         </>
       }
@@ -448,7 +439,7 @@ export function RunLauncher({
             fontSize: "var(--fs-sm)",
             fontVariantNumeric: "tabular-nums",
           }}>
-            已选 {selectedCaseItems.length} 条用例 · {selectedDeviceItems.length} 台设备 · {executableCellCount} 格
+            已选 {selectedCaseItems.length} 条用例 · {selectedDevices.length} 台设备 · {cells} 格
           </p>
         )}
 
@@ -520,8 +511,19 @@ export function RunLauncher({
         <section className="s4-launcher-section">
           <div className="s4-launcher-heading">
             <h3>设备</h3>
-            <span>{selectedDeviceItems.length} 已选</span>
+            <span>{selectedDevices.length} 已选</span>
           </div>
+          {missingDevices.map(id => (
+            <p key={id} className="s4-inline-error" role="alert">
+              暂时找不到已选设备 {id}。
+              <Button size="sm" onClick={() => toggleDevice(id, false)}>移除设备</Button>
+            </p>
+          ))}
+          {unready.length > 0 && (
+            <p className="s4-inline-error" role="alert">
+              {unready.map(device => deviceName(device.deviceId, devices)).join("、")} 尚未就绪，请点击“运行前检查”或移除设备。
+            </p>
+          )}
           {visibleDevices.length ? (
             <div className="s4-pick-list">
               {visibleDevices.map(device => {
@@ -533,6 +535,10 @@ export function RunLauncher({
                 if (!compatibilityReason && device.state === "needsPrepare" && device.connection !== "offline") {
                   return (
                     <div className="s4-pick-row" key={device.deviceId}>
+                      {checked && (
+                        <input type="checkbox" checked aria-label={deviceName(device.deviceId, deviceList)}
+                          onChange={() => toggleDevice(device.deviceId, false)} />
+                      )}
                       <span className="s4-pick-copy">
                         <strong>{deviceName(device.deviceId, deviceList)}</strong>
                         <small>{deviceSummaryLine(device)}</small>

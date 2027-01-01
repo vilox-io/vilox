@@ -18,7 +18,7 @@ import {
 import { explorationDraftUsesVision } from "./exploration-draft";
 import { useRunSubmission } from "../../run-submission";
 import { PreflightReport, ReviewRunHistory } from "../PreflightReport";
-import { DeviceChoices, deviceScopeChoiceReason, deviceScopesAllow } from "../cases/DeviceChoices";
+import { DeviceChoices, deviceChoices, deviceScopesAllow } from "../cases/DeviceChoices";
 import "../cases/cases.css";
 
 function defaultCasePath() {
@@ -80,10 +80,9 @@ export function DraftReview({
   const actionVisit = useRef(0);
   const sessionVisit = useRef(0);
   const scopes = check?.scopes;
-  const selected = studio.devices.filter(device =>
-    selectedDevices.includes(device.deviceId) && !deviceScopeChoiceReason(device, scopes)
-  );
-  const submission = useRunSubmission(workspace, studio.online && check?.ok && savedPath && selected.length ? {
+  const choices = deviceChoices(studio.devices, selectedDevices, scopes);
+  const selected = studio.devices.filter(device => selectedDevices.includes(device.deviceId));
+  const submission = useRunSubmission(workspace, studio.online && check?.ok && savedPath && selected.length && !choices.missing.length ? {
     appId: session?.appId, cases: [savedPath],
     deviceIds: selected.map(device => device.deviceId), requireDevicesIdle: true,
   } : null, (runId, qualification) => {
@@ -306,6 +305,7 @@ export function DraftReview({
         : pathIssue || (!source.trim() ? "源码不能为空" : undefined);
   const deviceReason = !studio.online
     ? "引擎未连接"
+    : choices.missing.length ? "请核对不可用的设备"
     : !selected.length
       ? "先选择至少一台设备"
       : undefined;
@@ -516,9 +516,7 @@ export function DraftReview({
                       ? <Skeleton lines={3} />
                       : (
                         <DeviceChoices
-                          devices={studio.devices}
-                          selected={selectedDevices}
-                          scopes={scopes}
+                          choices={choices}
                           onChange={deviceIds => {
                             if (busy) return;
                             setSelectedDevices(deviceIds);
