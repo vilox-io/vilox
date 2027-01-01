@@ -89,12 +89,13 @@ export function RunDrawer({
     <Drawer
       open={open}
       onClose={onClose}
+      closeDisabledReason={busy ? "正在提交" : undefined}
       title={mode === "qualify" ? "验证用例" : "运行用例"}
       width={480}
       footer={
         <>
           <span className="case-footer-hint">{eligible.length ? `${eligible.length} 台设备` : "选择设备"}</span>
-          <Button variant="secondary" onClick={onClose}>取消</Button>
+          <Button variant="secondary" disabled={busy} onClick={onClose}>取消</Button>
           <Button
             variant="primary"
             icon={mode === "qualify" ? <ShieldCheck size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
@@ -107,7 +108,7 @@ export function RunDrawer({
         </>
       }
     >
-      <div className="case-drawer-stack">
+      <div className="case-drawer-stack" inert={busy}>
         <p className="case-drawer-copy">
           {mode === "qualify"
             ? "验证会在所选设备上连续运行整个文件两遍；每个测试都通过，文件才标为已验证。"

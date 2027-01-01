@@ -210,6 +210,7 @@ export function CodeEditor({
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
     EditorView.contentAttributes.of({
+      tabindex: "0",
       "aria-label": ariaLabel,
       ...(id && { id }),
       ...(describedBy && { "aria-describedby": describedBy }),
@@ -226,6 +227,10 @@ export function CodeEditor({
 
   useEffect(() => {
     if (!host.current) return;
+    const save = () => {
+      callbacks.current.onSave?.();
+      return true;
+    };
     const extensions: Extension[] = [
       basicSetup,
       jsonLanguage ? json() : [],
@@ -294,13 +299,8 @@ export function CodeEditor({
       }),
       Prec.high(keymap.of([
         { key: "Escape", run: closeSearchPanel },
-        {
-          key: "Mod-s",
-          run: () => {
-            callbacks.current.onSave?.();
-            return true;
-          },
-        },
+        { key: "Meta-s", run: save },
+        { key: "Ctrl-s", run: save },
       ])),
     ];
     const editor = new EditorView({
@@ -355,7 +355,18 @@ export function CodeEditor({
   return <div className={"ui-code-editor" + (readOnly ? " is-readonly" : "") + (className ? " " + className : "")}
     style={{ minHeight }} data-code-editor
     onKeyDown={event => {
-      if (!panel || event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+      if (
+        (event.metaKey || event.ctrlKey)
+        && !event.altKey
+        && !event.shiftKey
+        && event.key.toLowerCase() === "s"
+      ) {
+        event.preventDefault();
+        callbacks.current.onSave?.();
+        return;
+      }
+      if (!panel || event.key !== "Escape") return;
       event.preventDefault();
       toggleSearch();
     }}>
@@ -385,7 +396,7 @@ export function CodeEditor({
       <input ref={searchRef} main-field="true" value={searchState.text} placeholder="搜索正文"
         onChange={(event) => { if (view.current) changeSearch(view.current, event.target.value); }}
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
+          if (event.defaultPrevented || event.nativeEvent.isComposing) return;
           if (event.key === "Enter") {
             event.preventDefault();
             move(event.shiftKey);

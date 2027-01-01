@@ -58,6 +58,10 @@ export const CodeView = forwardRef<CodeViewHandle, CodeViewProps>(function CodeV
 
   useEffect(() => {
     if (!host.current) return;
+    const save = () => {
+      callbacks.current.onSave?.();
+      return true;
+    };
     const state = EditorState.create({
       doc: value,
       extensions: [
@@ -69,15 +73,10 @@ export const CodeView = forwardRef<CodeViewHandle, CodeViewProps>(function CodeV
         EditorState.tabSize.of(2),
         EditorState.readOnly.of(readOnly),
         EditorView.editable.of(!readOnly),
-        EditorView.contentAttributes.of({ "aria-label": ariaLabel }),
+        EditorView.contentAttributes.of({ "aria-label": ariaLabel, tabindex: "0" }),
         keymap.of([
-          {
-            key: "Mod-s",
-            run: () => {
-              callbacks.current.onSave?.();
-              return true;
-            },
-          },
+          { key: "Meta-s", run: save },
+          { key: "Ctrl-s", run: save },
         ]),
         EditorView.updateListener.of(update => {
           if (update.docChanged && !syncing.current) callbacks.current.onChange?.(update.state.doc.toString());

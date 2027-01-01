@@ -1152,14 +1152,18 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
   }
 
   useEffect(() => {
+    if (casesTab !== "mine") return;
     const keydown = (event: KeyboardEvent) => {
-      if (!event.metaKey || event.key.toLowerCase() !== "s") return;
+      if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey) return;
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
+      if (!codeEditor.current || document.querySelector("[role=dialog], [role=menu]")) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable=true]")) return;
       event.preventDefault();
       void saveRef.current();
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, []);
+  }, [casesTab]);
 
   async function chooseCase(item: ScopedCase) {
     if (!item.workspaceId || caseKey(item) === selectedKey) return;
