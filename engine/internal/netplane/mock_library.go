@@ -620,11 +620,20 @@ func (n *Netplane) editMockScene(ctx context.Context, workspace string, edit fun
 	return *result, nil
 }
 
-func (n *Netplane) SelectMockResponse(ctx context.Context, workspace, ruleID string, responseID *string) (contracts.MockScene, error) {
+func (n *Netplane) SelectMockResponse(ctx context.Context, workspace, ruleID string, responseID *string, reviewed string) (contracts.MockScene, error) {
 	return n.editMockScene(ctx, workspace, func(library *contracts.MockLibrary, scene *contracts.MockScene) (*contracts.MockScene, error) {
 		rule := findMockRule(library.Rules, ruleID)
 		if rule == nil || responseID != nil && findMockResponse(rule.Responses, *responseID) == nil {
 			return nil, errors.New("NOT_FOUND")
+		}
+		// Studio reviewed these fields together. Compare under mockWriteMu,
+		// before changing the active scene or resetting hit counters.
+		if reviewed != "" {
+			previous, _ := scene.Selections[ruleID].(string)
+			facts := fmt.Sprintf("%d:%s%d:%s%d:%s", len(scene.SceneID), scene.SceneID, len(rule.Hash), rule.Hash, len(previous), previous)
+			if digest.Hash([]byte(facts)) != reviewed {
+				return nil, errors.New("MOCK_SCENE_CHANGED")
+			}
 		}
 		if responseID == nil {
 			scene.Selections[ruleID] = nil

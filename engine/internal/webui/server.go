@@ -3,6 +3,7 @@
 package webui
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -133,7 +134,7 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.
 		}
 		ctx, cancel := client.WithRPCBudget(r.Context(), req.Method)
 		defer cancel()
-		up, e := http.NewRequestWithContext(ctx, "POST", "http://vilox/rpc", strings.NewReader(string(body)))
+		up, e := http.NewRequestWithContext(ctx, "POST", "http://vilox/rpc", bytes.NewReader(body))
 		if e != nil {
 			return
 		}
@@ -141,6 +142,12 @@ func Handler(c *client.Client, origin, prefix string, assets fs.FS, screen http.
 			up.Header.Set("X-Vilox-Client", c.Kind)
 		}
 		up.Header.Set("Content-Type", "application/json")
+		if req.Method == "mock.select" {
+			const header = "X-Vilox-Mock-Selection"
+			for _, value := range r.Header.Values(header) {
+				up.Header.Add(header, value)
+			}
+		}
 		transport := *c.HTTP
 		// A redirect could resend this exact mutation.
 		transport.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

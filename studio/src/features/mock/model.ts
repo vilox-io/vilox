@@ -6,6 +6,16 @@ export function activeScene(library: MockList): MockScene | null {
   return library.scenes.find(scene => scene.name === library.currentScene) ?? null;
 }
 
+// Match SelectMockResponse's UTF-8 byte lengths. Keep the private Web
+// precondition bounded even for arbitrary scene and response identifiers.
+export async function reviewedSelection(scene: MockScene, rule: MockRule) {
+  const encoder = new TextEncoder();
+  const fields = [scene.sceneId, rule.hash ?? "", selectedResponseId(scene, rule.ruleId) ?? ""];
+  const facts = fields.map(value => `${encoder.encode(value).length}:${value}`).join("");
+  const hash = await crypto.subtle.digest("SHA-256", encoder.encode(facts));
+  return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function selectedResponseId(
   scene: MockScene | null,
   ruleId: string,

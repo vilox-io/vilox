@@ -69,12 +69,16 @@ export async function call<M extends MethodName>(
 export async function callWithCursor<M extends MethodName>(
   args: [method: M, ...args: unknown[]] & MethodCall<M>,
   signal?: AbortSignal,
+  reviewedSelection?: string,
 ): Promise<{ result: MethodResult<M>; asOf?: string }> {
   const [method, workspaceId = "", params = {}, requestId = Date.now() + ":" + crypto.randomUUID()] = args;
   const request = { method, workspaceId, requestId, params };
   const result = await fetch("/__vilox/rpc", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(reviewedSelection && { "X-Vilox-Mock-Selection": reviewedSelection }),
+    },
     body: JSON.stringify(request),
     signal,
   });

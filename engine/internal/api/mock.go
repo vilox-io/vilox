@@ -42,7 +42,8 @@ func (s *Server) mockOperation(ctx context.Context, workspace string, method str
 			}
 			responseID = &value
 		}
-		return s.Net.SelectMockResponse(ctx, workspace, str(params, "ruleId"), responseID)
+		reviewed, _ := ctx.Value(mockSelectionKey{}).(string)
+		return s.Net.SelectMockResponse(ctx, workspace, str(params, "ruleId"), responseID, reviewed)
 	case "mock.scene":
 		name := str(params, "name")
 		action := str(params, "action")

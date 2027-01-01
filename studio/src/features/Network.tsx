@@ -9,7 +9,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { call, removesRunArchives, StudioError } from "../bridge";
+import { call, callWithCursor, outcomeUnknown, removesRunArchives, StudioError } from "../bridge";
 import type { CaptureOwner, MockRule } from "../generated/protocol";
 import type { DeviceView, WorkspaceView } from "../studio-state";
 import { deviceName } from "../device-display";
@@ -30,7 +30,7 @@ import { EnvironmentTag } from "./mock/EnvironmentTag";
 import { FlowInspector } from "./mock/FlowInspector";
 import { MockRuleEditor, type FinishRuleEdit } from "./mock/MockRuleEditor";
 import { MockRuleList, MockSceneBar, type RuleAction } from "./mock/MockRuleList";
-import { activeScene, ruleForFlow, selectedResponseId } from "./mock/model";
+import { activeScene, reviewedSelection, ruleForFlow, selectedResponseId } from "./mock/model";
 import { PluginActions } from "./plugins/PluginActions";
 import {
   captureCA,
@@ -579,10 +579,27 @@ export default function CapturePage({
       return;
     }
     try {
-      await call("mock.select", workspace, { ruleId: rule.ruleId, responseId });
-      if (await refreshLibrary() && message) toast(message, "ok");
+      const reviewed = await reviewedSelection(current, rule);
+      if (workspaceRef.current !== workspace) return;
+      const { result } = await callWithCursor<"mock.select">(
+        ["mock.select", workspace, { ruleId: rule.ruleId, responseId }], undefined, reviewed,
+      );
+      const refreshed = await refreshLibrary();
+      if (!refreshed) return;
+      if (result?.sceneId && result.sceneId !== current.sceneId) {
+        toast(`响应已写入场景“${result.name}”，请核对该场景`, "err");
+      } else if (message) toast(message, "ok");
     } catch (reason) {
-      toast(messageOf(reason, "选择响应失败"), "err");
+      if (workspaceRef.current !== workspace) return;
+      if (reason instanceof StudioError && reason.code === "MOCK_SCENE_CHANGED") {
+        toast("场景或规则已变化，请核对当前选择", "err");
+        await refreshLibrary(true);
+      } else if (outcomeUnknown(reason)) {
+        toast("未收到选择回执，请核对当前场景和响应", "err");
+        await refreshLibrary(true);
+      } else {
+        toast(messageOf(reason, "选择响应失败"), "err");
+      }
     }
   }
 

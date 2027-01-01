@@ -13,6 +13,7 @@ import (
 )
 
 type webRequestKey struct{}
+type mockSelectionKey struct{}
 
 func webRequest(ctx context.Context) bool {
 	return ctx.Value(webRequestKey{}) == true
@@ -95,6 +96,15 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if r.Header.Get("X-Vilox-Client") == "web" {
 		ctx = context.WithValue(ctx, webRequestKey{}, true)
+		if principal.IsOperator() && request.Method == "mock.select" {
+			if values := r.Header.Values("X-Vilox-Mock-Selection"); len(values) != 0 {
+				if len(values) != 1 || len(values[0]) != 64 {
+					s.write(w, nil, errors.New("INVALID_METHOD_PARAMETERS"), 400)
+					return
+				}
+				ctx = context.WithValue(ctx, mockSelectionKey{}, values[0])
+			}
+		}
 	}
 	// The first Studio snapshot and its event stream can overlap. Read
 	// the cursor before the workspace list so a concurrent update is

@@ -186,7 +186,7 @@ export function MockRuleList({
                 tabIndex={0}
                 onClick={() => onSelect(rule.ruleId)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
+                  if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
                     event.preventDefault();
                     onSelect(rule.ruleId);
                   }
@@ -216,6 +216,7 @@ export function MockRuleList({
                 <button
                   type="button"
                   role="switch"
+                  aria-label={`启用 ${rule.name || rule.match.path}`}
                   disabled={stale}
                   aria-checked={!!selected}
                   className={"mock-switch" + (selected ? " is-on" : "")}
