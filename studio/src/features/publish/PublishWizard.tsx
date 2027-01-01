@@ -190,18 +190,21 @@ export function PublishWizard({
   const [kind, setKind] = useState<PublishType>(initialKind ?? "case");
   const [selection, setSelection] = useState(initialPackage ?? "");
   const [sourceId, setSourceId] = useState("");
-  const [entries, setEntries] = useState<MarketEntryDetail[]>([]);
-  const [workspaceCases, setWorkspaceCases] = useState<WorkspaceCasePackage[]>([]);
-  const [sources, setSources] = useState<CatalogSourceInfo[]>([]);
-  const [entriesLoading, setEntriesLoading] = useState(false);
+  const [contents, setContents] = useState<{
+    entries: MarketEntryDetail[];
+    workspaceCases: WorkspaceCasePackage[];
+    sources: CatalogSourceInfo[];
+    boundCaseSourceId: string;
+  }>();
   const [entriesError, setEntriesError] = useState("");
+  const entriesLoading = !contents && !entriesError;
+  const { entries = [], workspaceCases = [], sources = [], boundCaseSourceId = "" } = contents ?? {};
   const [plan, setPlan] = useState<CatalogPlan>();
   const [imageChanges, setImageChanges] = useState<CaseReferenceChanges[]>();
   const [comparing, setComparing] = useState(false);
   const preview = plan?.publishPreview;
   const [partial, setPartial] = useState<PublishResult>();
   const pending = useRef<Promise<unknown> | null>(null);
-  const [boundCaseSourceId, setBoundCaseSourceId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -239,27 +242,15 @@ export function PublishWizard({
 
   useEffect(() => {
     let active = true;
-    setEntriesLoading(true);
-    setEntriesError("");
-    setEntries([]);
-    setWorkspaceCases([]);
-    setSources([]);
-    setBoundCaseSourceId("");
     void Promise.all([
       kind === "case" ? listWorkspaceCasePackages(workspace) : [],
       kind === "case" ? [] : listMarketEntries(kind, "", workspace),
       listCatalogSources(workspace),
       kind === "case" ? getBoundCaseSourceId(workspace) : "",
-    ]).then(([cases, catalog, targets, boundSource]) => {
-      if (!active) return;
-      setWorkspaceCases(cases);
-      setEntries(catalog);
-      setSources(targets);
-      setBoundCaseSourceId(boundSource);
+    ]).then(([workspaceCases, entries, sources, boundCaseSourceId]) => {
+      if (active) setContents({ workspaceCases, entries, sources, boundCaseSourceId });
     }).catch(cause => {
       if (active) setEntriesError(cause instanceof Error ? cause.message : "读取发布内容失败");
-    }).finally(() => {
-      if (active) setEntriesLoading(false);
     });
     return () => {
       active = false;
@@ -302,7 +293,10 @@ export function PublishWizard({
   }
 
   function chooseKind(next: PublishType) {
+    if (next === kind) return;
     changeTarget("");
+    setContents(undefined);
+    setEntriesError("");
     setKind(next);
     setSelection("");
   }
@@ -311,17 +305,6 @@ export function PublishWizard({
     if (step === 3 && pending.current) return;
     pending.current = null;
     onClose();
-  }
-
-  function next() {
-    if (step === 1) {
-      if (!selectedEntry) {
-        setError("先选择要发布的内容。");
-        return;
-      }
-      setError("");
-      setStep(2);
-    }
   }
 
   async function loadPreview() {
@@ -409,7 +392,8 @@ export function PublishWizard({
             <Button
               variant="primary"
               icon={<ArrowRight size={15} strokeWidth={1.75} />}
-              onClick={next}
+              disabledReason={entriesLoading ? "正在读取发布内容" : entriesError || (!selectedEntry ? "先选择要发布的内容" : undefined)}
+              onClick={() => setStep(2)}
             >
               下一步
             </Button>
@@ -466,6 +450,8 @@ export function PublishWizard({
                     <button
                       type="button"
                       key={option.id}
+                      aria-pressed={kind === option.id}
+                      autoFocus={kind === option.id}
                       className={"market-publish-type" + (kind === option.id ? " is-selected" : "")}
                       onClick={() => chooseKind(option.id)}
                     >

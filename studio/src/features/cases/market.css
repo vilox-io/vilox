@@ -573,13 +573,18 @@
 
 .market-publish-type-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr));
   gap: var(--s2);
 }
 
 .market-publish-type {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: start;
+  align-content: start;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
   gap: var(--s1);
   min-height: 112px;
   padding: var(--s3);
@@ -609,7 +614,7 @@
 .market-publish-type span {
   color: var(--text-muted);
   font-size: var(--fs-xs);
-  line-height: 17px;
+  line-height: 1.5;
 }
 
 .market-reference-diff {
@@ -773,8 +778,7 @@
     width: calc(100% - 32px);
   }
 
-  .market-card-grid,
-  .market-publish-type-grid {
+  .market-card-grid {
     grid-template-columns: 1fr;
   }
 }
