@@ -300,7 +300,7 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 	var captureErr, shotErr, treeErr error
 	if outcome.RawObservation != nil {
 		step.EvidenceTiming.Source = "operation"
-		step.EvidenceTiming.TransferID, _ = transferDiagnostics(outcome.RawObservation)
+		step.EvidenceTiming.TransferID, _ = outcome.RawObservation.TransferDiagnostics()
 		observation = *outcome.RawObservation
 	} else if original := outcome.Observation; original != nil {
 		step.EvidenceTiming.Source = "operation"
