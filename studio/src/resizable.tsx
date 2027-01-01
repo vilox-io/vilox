@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+// The document cursor and selection style are shared by all panels.
+let activeDrag: (() => void) | null = null;
+
 /* 三栏拖拽体系:左/右栏宽可拖拽 + 记忆 + 左栏图标吸附,全站一套。
    栏宽不是写死的像素,是用户工作台面的一部分——看长设备名就拉宽列表,
    看宽矩阵就收窄详情。拖到阈值以下吸附成纯图标列,是 macOS 侧边栏的
@@ -26,7 +29,7 @@ export interface PanelResize {
   collapsed: boolean;
   /** 绑到拖柄上的 props。 */
   handleProps: {
-    onPointerDown: (event: React.PointerEvent) => void;
+    onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
     role: "separator";
     "aria-orientation": "vertical";
   };
@@ -53,6 +56,7 @@ export function usePanelResize(options: PanelResizeOptions): PanelResize {
   const [state, setState] = useState(readInitial);
   const [dragging, setDragging] = useState(false);
   const stateRef = useRef(state);
+  const dragRef = useRef<(() => void) | null>(null);
   stateRef.current = state;
 
   useEffect(() => {
@@ -63,48 +67,61 @@ export function usePanelResize(options: PanelResizeOptions): PanelResize {
     }
   }, [storageKey, state]);
 
+  useEffect(() => () => {
+    dragRef.current?.();
+  }, []);
+
   const onPointerDown = useCallback(
-    (downEvent: React.PointerEvent) => {
+    (downEvent: React.PointerEvent<HTMLDivElement>) => {
+      if (activeDrag) return;
       downEvent.preventDefault();
+      const target = downEvent.currentTarget;
+      const pointerId = downEvent.pointerId;
       const startX = downEvent.clientX;
-      const startWidth = stateRef.current.width;
-      const startCollapsed = stateRef.current.collapsed;
+      const { width, collapsed } = stateRef.current;
+      const startWidth = collapsed ? collapsedWidth ?? width : width;
+      const previousCursor = document.body.style.cursor;
+      const previousUserSelect = document.body.style.userSelect;
+      const controller = new AbortController();
+
+      function stop() {
+        if (activeDrag !== stop) return;
+        dragRef.current = null;
+        activeDrag = null;
+        controller.abort();
+        if (target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+        document.body.style.cursor = previousCursor;
+        document.body.style.userSelect = previousUserSelect;
+        setDragging(false);
+      }
+
+      const onMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        const raw = moveEvent.clientX - startX;
+        const delta = side === "right" ? -raw : raw;
+        const width = startWidth + delta;
+        if (snapBelow != null && collapsedWidth != null && width < snapBelow) {
+          setState({ width: Math.round(collapsedWidth), collapsed: true });
+        } else {
+          setState({ width: Math.round(Math.min(max, Math.max(min, width))), collapsed: false });
+        }
+      };
+
+      const onPointerEnd = (event: PointerEvent) => {
+        if (event.pointerId === pointerId) stop();
+      };
+
+      target.setPointerCapture(pointerId);
+      window.addEventListener("pointermove", onMove, { signal: controller.signal });
+      window.addEventListener("pointerup", onPointerEnd, { signal: controller.signal });
+      window.addEventListener("pointercancel", onPointerEnd, { signal: controller.signal });
+      window.addEventListener("blur", stop, { signal: controller.signal });
+      target.addEventListener("lostpointercapture", onPointerEnd, { signal: controller.signal });
+      dragRef.current = stop;
+      activeDrag = stop;
       setDragging(true);
       document.body.style.cursor = "col-resize";
       document.body.style.userSelect = "none";
-
-      const onMove = (moveEvent: PointerEvent) => {
-        const raw = moveEvent.clientX - startX;
-        const delta = side === "right" ? -raw : raw;
-        setState(() => {
-          // 从左栏吸附态拖出:一旦超过吸附宽就先还原成默认最小可拖宽度。
-          const base = startCollapsed ? collapsedWidth ?? startWidth : startWidth;
-          let next = base + delta;
-          let collapsed = false;
-          if (snapBelow != null && collapsedWidth != null) {
-            if (next < snapBelow) {
-              collapsed = true;
-              next = collapsedWidth;
-            } else {
-              next = Math.min(max, Math.max(min, next));
-            }
-          } else {
-            next = Math.min(max, Math.max(min, next));
-          }
-          return { width: Math.round(next), collapsed };
-        });
-      };
-
-      const onUp = () => {
-        setDragging(false);
-        document.body.style.cursor = "";
-        document.body.style.userSelect = "";
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-      };
-
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
     },
     [min, max, snapBelow, collapsedWidth, side],
   );
