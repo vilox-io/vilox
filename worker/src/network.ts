@@ -5,20 +5,7 @@ import { ownOperation, sendOperation, op, OpError } from "./operation.js";
 import { runtime } from "./runtime.js";
 import { duration } from "./duration.js";
 import type { AttemptNetRequestParams, AttemptNetCaptureParams, AttemptNetDecodeParams, CheckResult, NetworkCapturedRequest, NetworkFlowDecodeResult, NetworkMockMutation, NetworkMockRegistration, NetworkRequestMatch, NetworkRequestResult, NetworkRule,NetworkRecording,AttemptNetRecordStartParams,AttemptNetObserveParams,NetworkRequestObservation } from "./generated/protocol.js";
-import { Ajv2020 } from "ajv/dist/2020.js";
-import type { ValidateFunction } from "ajv";
-import schema from "./generated/schema.json" with { type: "json" };
-
-let validateCheckResult: ValidateFunction | undefined;
-
-function validCheckResult(value: unknown): value is CheckResult {
-  if (!validateCheckResult) {
-    const ajv = new Ajv2020({ strict: false, validateFormats: false });
-    ajv.addSchema(schema);
-    validateCheckResult = ajv.compile({ $ref: schema.$id + "#/$defs/CheckResult" });
-  }
-  return validateCheckResult(value) as boolean;
-}
+import { validateCheckResult as validCheckResult } from "./validators.cjs";
 
 /** Live waits stop after at least times matches; they do not prove an exact count. */
 export interface NetworkWaitOptions { times?: number; timeoutMs?: number; signal?: AbortSignal; recordingId?: never }

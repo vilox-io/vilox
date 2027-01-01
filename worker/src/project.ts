@@ -2,20 +2,15 @@ import {CollectionValidationError} from "./author-error.js";
 import {checkedJSONValue} from "./json.js";
 import type {Registration} from "./runtime.js";
 import type {AuthorProject} from "./generated/protocol.js";
-import {Ajv2020} from "ajv/dist/2020.js";
-import schema from "./generated/schema.json" with {type:"json"};
+import { validateAuthorProject, validateAuthorTestOptions } from "./validators.cjs";
 
 const object = (value: unknown): value is Record<string,unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
-const ajv = new Ajv2020({strict:false,validateFormats:false});
-ajv.addSchema(schema);
-let validateProject: ReturnType<typeof ajv.compile> | undefined;
-let validateOptions: ReturnType<typeof ajv.compile> | undefined;
+
 export function validAuthorOptions(value: unknown): boolean {
-  validateOptions ??= ajv.compile({$ref:schema.$id+"#/$defs/AuthorTestOptions"});
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const {requires: _requires, ...rest} = value as Record<string, unknown>;
-  return validateOptions({...rest, requires: {}}) as boolean;
+  return validateAuthorTestOptions({...rest, requires: {}});
 }
 function invalid(): never { throw new CollectionValidationError("INVALID_PROJECT_CONFIG"); }
 
@@ -51,8 +46,7 @@ function declaredProjects(config: Record<string,unknown>): AuthorProject[] | und
   if (!Array.isArray(config.projects) || config.projects.length === 0) invalid();
   const names = new Set<string>();
   for (const project of config.projects) {
-    validateProject ??= ajv.compile({$ref:schema.$id+"#/$defs/AuthorProject"});
-    if (!validateProject(project) || !object(project) || !text(project.name) || names.has(project.name)) invalid();
+    if (!validateAuthorProject(project) || !object(project) || !text(project.name) || names.has(project.name)) invalid();
     names.add(project.name);
     const ids = new Set<string>();
     const providers = project.providers as AuthorProject["providers"];

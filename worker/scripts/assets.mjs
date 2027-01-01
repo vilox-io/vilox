@@ -1,5 +1,22 @@
-import {copyFile,mkdir,rm,readdir,access} from 'node:fs/promises';
-await mkdir('dist/generated',{recursive:true});
+import { access, copyFile, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { Ajv2020 } from "ajv/dist/2020.js";
+import standaloneCode from "ajv/dist/standalone/index.js";
+import schema from "../src/generated/schema.json" with { type: "json" };
+
+await mkdir("dist/generated", { recursive: true });
+
+// Each attempt runs in an isolated process. Compile the contract once here
+// instead of loading and compiling its schema in every short-lived Worker.
+const ajv = new Ajv2020({ strict: false, validateFormats: false, code: { source: true, lines: true } });
+ajv.addSchema(schema);
+const validators = {};
+for (const name of ["AuthorProject", "AuthorTestOptions", "CheckResult"]) {
+  const id = "validate" + name;
+  ajv.addSchema({ $ref: schema.$id + "#/$defs/" + name }, id);
+  validators[id] = id;
+}
+await writeFile("dist/validators.cjs", standaloneCode(ajv, validators));
+
 await copyFile('src/generated/schema.json','dist/generated/schema.json');
 await copyFile('../LICENSE','dist/LICENSE');
 for(const file of ['runtime.json','runtime-identity.js','runtime-identity.d.ts']) await rm('dist/'+file,{force:true});
