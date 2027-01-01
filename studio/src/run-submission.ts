@@ -370,11 +370,16 @@ export function runInputsChanged(event: EngineEvent, workspace: string) {
 
 // The same device set may be selected in a different order after reopening.
 // Only the notice uses this representation. Preflight and submission stay ordered.
-function runNoticeTarget(workspace: string, input: StudioRunInput, appId?: string) {
+function runNoticeTarget(workspace: string, input: StudioRunInput, originAppId?: string) {
+  // An app row opens the form. Whole-file qualification can include other
+  // apps, so the reviewed cells identify the submitted work across rows.
+  const cells = input.kind === "qualify"
+    ? input.confirmation?.cells.map(cell => JSON.stringify([cell.caseId, cell.deviceId, cell.appId, cell.packageId]))
+    : input.cells?.map(cell => cellKey(cell.caseId, cell.deviceId));
   return JSON.stringify([
-    workspace, input.kind ?? "run", input.appId || appId, input.cases, [...input.deviceIds].sort(),
+    workspace, input.kind ?? "run", input.appId || originAppId, input.cases, [...input.deviceIds].sort(),
     input.project, input.scene, input.repeat ?? 1, input.order ?? "sequential", input.seed,
-    input.app, input.cells?.map(cell => cellKey(cell.caseId, cell.deviceId)).sort(),
+    input.app, cells?.sort(),
   ]);
 }
 
@@ -451,7 +456,10 @@ export function useRunSubmission(
     : input;
   const target = params && runNoticeTarget(workspace, params, appId);
   const readyTarget = params && selection && runNotices.length
-    ? runNoticeTarget(workspace, { ...params, ...selection }, appId) : undefined;
+    ? runNoticeTarget(workspace, params.kind === "qualify"
+      ? { ...params, confirmation: preflight?.confirmation }
+      : { ...params, ...selection })
+    : undefined;
   const notice = runNotices.find(item => item.target === sentKey && item.state === "starting")
     ?? runNotices.find(item => item.target === (target ?? sentKey)
       || (readyTarget && item.submittedTarget === readyTarget));
@@ -506,7 +514,7 @@ export function useRunSubmission(
       issued = action === "qualify"
         ? { ...params, kind: "qualify", confirmation }
         : { ...params, ...(action === "original" ? {} : selected), confirmation };
-      pending.submittedTarget = runNoticeTarget(workspace, issued, appId);
+      pending.submittedTarget = runNoticeTarget(workspace, issued);
       if (runNotices.some(item => item.submittedTarget === pending.submittedTarget)) return;
       request.submitted = true;
       setChecking(false);

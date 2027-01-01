@@ -618,6 +618,14 @@
   line-height: 20px;
 }
 
+.case-footer-alert {
+  flex: 1 1 240px;
+  margin: 0;
+  max-height: 24vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .case-footer-hint {
   min-width: 0;
   overflow: hidden;

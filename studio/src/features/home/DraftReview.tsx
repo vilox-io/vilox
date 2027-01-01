@@ -335,7 +335,11 @@ export function DraftReview({
       width={640}
       footer={
         <>
-          <span className="case-footer-hint">{savedPath || path || sessionId}</span>
+          {submission.unconfirmed ? (
+            <p className="case-error-text case-footer-alert" role="alert">{submission.error}</p>
+          ) : (
+            <span className="case-footer-hint">{savedPath || path || sessionId}</span>
+          )}
           <Button variant="secondary" disabled={qualifying} onClick={onClose}>{savedPath ? "关闭" : "取消"}</Button>
           {submission.unconfirmed ? (
             <ReviewRunHistory notice={submission.unconfirmed} onClose={onClose} />
@@ -525,11 +529,11 @@ export function DraftReview({
                         />
                       )}
                     <div>
-                      <Button size="sm" variant="secondary" disabled={busy}
+                      <Button size="sm" variant="secondary" disabled={busy || Boolean(submission.unconfirmed)}
                         disabledReason={deviceReason} onClick={() => void submit("check")}>
                         {inspecting ? "检查中…" : "调试前检查"}
                       </Button>
-                      {readyCount > 0 && includesVision !== true && (
+                      {readyCount > 0 && includesVision !== true && !submission.unconfirmed && (
                         <Button size="sm" variant="secondary"
                           disabled={busy}
                           disabledReason={deviceReason}
@@ -546,7 +550,7 @@ export function DraftReview({
                 )}
               </>
             )}
-            {(error || submission.error) && <p className="case-error-text" role="alert">{error || submission.error}</p>}
+            {!submission.unconfirmed && (error || submission.error) && <p className="case-error-text" role="alert">{error || submission.error}</p>}
           </>
         )}
       </div>
