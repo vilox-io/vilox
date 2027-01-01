@@ -271,32 +271,6 @@
   white-space: nowrap;
 }
 
-.market-case-detail,
-.market-run-bindings {
-  display: grid;
-  gap: var(--s4);
-}
-
-.market-case-detail section,
-.market-run-bindings section {
-  display: grid;
-  gap: var(--s2);
-}
-
-.market-case-detail h3,
-.market-run-bindings h3,
-.market-publish-preview-section h3,
-.market-publish-step h3,
-.market-plan-summary h3 {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  color: var(--text);
-  font-size: var(--fs-base);
-  font-weight: 600;
-}
-
 .market-case-detail-head {
   grid-template-columns: 40px minmax(0, 1fr);
   align-items: start;
@@ -348,29 +322,6 @@
   font-size: var(--fs-sm);
 }
 
-.market-definition-list code,
-.market-file-list code,
-.market-dependency-list code,
-.market-plan-items code,
-.market-binding-list code {
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  overflow-wrap: anywhere;
-}
-
-.market-chip-list,
-.market-file-list,
-.market-dependency-list,
-.market-plan-items,
-.market-binding-list {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 .market-chip-list {
   display: flex;
   flex-wrap: wrap;
@@ -398,43 +349,6 @@
 .market-file-list li > svg {
   flex: 0 0 auto;
   color: var(--text-weak);
-}
-
-.market-dependency-list li,
-.market-plan-items li,
-.market-binding-list li {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--s2);
-  min-width: 0;
-  padding: 8px;
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius-control);
-}
-
-.market-dependency-list li > span:nth-child(2),
-.market-plan-items li > span:nth-child(2),
-.market-binding-list li > span {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-
-.market-dependency-list strong,
-.market-plan-items strong,
-.market-binding-list strong {
-  color: var(--text);
-  font-size: var(--fs-sm);
-  font-weight: 600;
-}
-
-.market-dependency-list small,
-.market-plan-items small,
-.market-binding-list small {
-  color: var(--text-muted);
-  font-size: var(--fs-xs);
-  line-height: 16px;
 }
 
 .market-dependency-icon,
@@ -473,39 +387,6 @@
   color: var(--err);
   font-size: var(--fs-sm);
   line-height: 18px;
-}
-
-.market-binding-list li {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.market-binding-list strong,
-.market-binding-list small {
-  overflow-wrap: anywhere;
-}
-
-.market-muted {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-  line-height: 18px;
-}
-
-.market-run-bindings-lead {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: var(--fs-sm);
-  line-height: 19px;
-}
-
-.market-run-bindings-source {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-top: var(--s3);
-  border-top: var(--border-width) solid var(--border);
-  color: var(--text-weak);
-  font-size: var(--fs-xs);
 }
 
 .market-publish-wizard {

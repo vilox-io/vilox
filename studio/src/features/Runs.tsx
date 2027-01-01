@@ -87,6 +87,7 @@ import { RunIssues, FailureSummary } from "./RunIssues";
 import { RunStepReview } from "./RunStepReview";
 import { RunTrace, useEngineFile } from "./RunTrace";
 import { loadView } from "../ui/loadView";
+import { RunBindingsContent } from "./cases/RunBindingsDrawer";
 import { RunAttachments } from "./RunAttachments";
 import { RunReplayView } from "./RunReplayView";
 import { ReportAppReceipts } from "./ReportAppReceipts";
@@ -101,7 +102,6 @@ import { type RunAppOption, appOptionLabel, runAppOptions, runMatchesApp, worksp
 import "../styles/runs.css";
 
 const CodeView = loadView(() => import("./cases/CodeView").then(m => m.CodeView));
-const RunBindingsContent = loadView(() => import("./cases/RunBindingsDrawer").then(m => m.RunBindingsContent));
 const FlowInspector = loadView(() => import("./mock/FlowInspector").then(m => m.FlowInspector));
 
 type DetailTab = "steps" | "screenshot" | "replay" | "tree" | "logs" | "flows";

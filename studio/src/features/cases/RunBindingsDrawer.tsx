@@ -2,7 +2,7 @@ import { Boxes, FileText, Layers3, PackageCheck } from "lucide-react";
 import type { RunDetails } from "../../generated/protocol";
 import { Skeleton } from "../../ui";
 import { displayRevision } from "../plugins/market";
-import "./market.css";
+import "./binding-list.css";
 
 type RunBindings = NonNullable<RunDetails["bindings"]>;
 type RunBindingsError = NonNullable<RunDetails["bindingsError"]>;

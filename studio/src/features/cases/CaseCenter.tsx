@@ -40,6 +40,7 @@ import {
   type WorkspaceCaseSelectionEntry,
   type WorkspaceCaseState,
 } from "./market-data";
+import "./binding-list.css";
 import "./market.css";
 
 export type CasePlanAction = "install" | "upgrade" | "remove";
