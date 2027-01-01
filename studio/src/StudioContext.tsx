@@ -193,15 +193,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [connection, setConnection] = useState<ConnectionState>("connecting");
   const online = connection === "online";
   const [busy, setBusy] = useState(false);
-  const [error, setErrorValue] = useState("");
-  const errorFromConnection = useRef(false);
+  const [alert, setAlert] = useState<{ source: "connection" | "devices" | "action"; message: string }>();
   const setError = useCallback((message: string) => {
-    errorFromConnection.current = false;
-    setErrorValue(message);
-  }, []);
-  const setConnectionError = useCallback((message: string) => {
-    errorFromConnection.current = Boolean(message);
-    setErrorValue(message);
+    setAlert(message ? { source: "action", message } : undefined);
   }, []);
   const [workspaces, setWorkspaces] = useState<WorkspaceView[]>([]);
   // Resolve a deep link in the same render as its object ID. A delayed
@@ -289,7 +283,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     let active = true;
     void loadWorkspaces().then(() => {
       if (!active) return;
-      if (errorFromConnection.current) setConnectionError("");
+      setAlert(current => current?.source === "connection" ? undefined : current);
       setConnection("online");
     }).catch(reason => {
       if (!active) return;
@@ -302,17 +296,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setRunList(emptyHistory);
       // 连接失败已经由统一的 Engine 离线条表达。只有 Engine 返回的结构化错误
       // 才值得在页面里重复展示；代理断开时的非 JSON 文本属于传输实现细节。
-      setConnectionError(reason instanceof StudioError ? reason.message : "");
+      setAlert(reason instanceof StudioError ? { source: "connection", message: reason.message } : undefined);
     });
     return () => { active = false; };
-  }, [connection, loadWorkspaces, setConnectionError]);
+  }, [connection, loadWorkspaces]);
 
-  const loadDevices = useCallback(async (options?: {
-    reportError?: boolean;
-    foreground?: boolean;
-  }): Promise<DeviceView[] | undefined> => {
+  const loadDevices = useCallback(async (foreground = false): Promise<DeviceView[] | undefined> => {
     const request = ++deviceRequest.current;
-    if (options?.foreground) setDevicesStatus("loading");
+    if (foreground) setDevicesStatus("loading");
     const promise = (async () => {
       try {
         const value = await call("device.list", "", {});
@@ -321,12 +312,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           setDevices(list);
           setDeviceFailures(value.failures ?? []);
           setDevicesStatus("ready");
+          setAlert(current => current?.source === "devices" ? undefined : current);
           return list;
         }
       } catch (reason) {
         if (request === deviceRequest.current) {
           setDevicesStatus("error");
-          if (options?.reportError) setError(messageOf(reason));
+          if (foreground || navigation.read() === "devices") {
+            const message = messageOf(reason);
+            setAlert(current => !foreground && current?.source === "action" ? current : { source: "devices", message });
+          }
           return undefined;
         }
       }
@@ -338,7 +333,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     })();
     deviceLatest.current = { request, promise };
     return await promise;
-  }, [setError]);
+  }, [navigation]);
 
   const refreshRuns = useCallback(async (removed?: readonly string[]): Promise<RunSummary[] | undefined> => {
     const sourceWorkspace = workspaceRef.current;
@@ -394,7 +389,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setRunList(emptyHistory);
       return;
     }
-    void loadDevices({ reportError: true, foreground: true });
+    void loadDevices(true);
   }, [online, loadDevices]);
 
   // RunsPage requests the same snapshot on entry and waits for it before
@@ -527,7 +522,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const refreshDevices = useCallback(async () => {
     if (!online) return undefined;
-    return await loadDevices({ reportError: true, foreground: true });
+    return await loadDevices(true);
   }, [online, loadDevices]);
 
   const installLab = useCallback(async (platforms: Platform[], workspaceId?: string) => {
@@ -550,7 +545,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setError("Lab 已安装，但工作区列表尚未刷新，请重新连接后打开 Lab 工作区。");
         return undefined;
       }
-      await loadDevices({ reportError: false });
+      await loadDevices();
       const version = value.version?.trim();
       toast(version ? `Lab ${version} 已安装` : "Lab 已安装", "ok");
       return value;
@@ -582,7 +577,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       connection,
       online,
       busy,
-      error,
+      error: alert?.message ?? "",
       setError,
       reconnect: () => setConnection("connecting"),
       workspaces,
