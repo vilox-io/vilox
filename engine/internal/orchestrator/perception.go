@@ -559,7 +559,11 @@ func typedCheckResult(c *cellRun, id, source, method, strength, status string) c
 func (o *Orchestrator) uiExpectation(c *cellRun, matcher string, params map[string]any) (any, error) {
 	expected, supplied := params["expected"]
 	if matcher == "visible" {
-		if !supplied {
+		// Only check.ui requires a boolean when supplied. The public wait
+		// operation also accepts text, historically ignored for visibility.
+		_, assertion := params["matcher"]
+		_, text := expected.(string)
+		if !supplied || text && !assertion {
 			expected = true
 		} else if _, ok := expected.(bool); !ok {
 			return expected, errors.New("UI_VISIBLE_EXPECTATION_REQUIRED")
