@@ -43,7 +43,6 @@ import "../styles/home.css";
 import "./home/ai-conversation.css";
 import "./home/app-home.css";
 
-const RunLauncher = loadView(() => import("./RunLauncher").then(m => m.RunLauncher));
 const DraftReview = loadView(() => import("./home/DraftReview").then(m => m.DraftReview));
 
 const CAPABILITIES = [
@@ -307,6 +306,7 @@ function conversationBlocks(entries: HomeConversationEntry[]) {
 interface HomeProps {
   controller: HomeSessionsController;
   onCreateWorkspace: () => void;
+  onNewRun: (deviceId?: string) => void;
 }
 
 interface ActiveDemonstration extends HomeDemonstration {
@@ -331,7 +331,7 @@ interface StartAppResolution {
   localMentioned?: boolean;
 }
 
-export function Home({ controller, onCreateWorkspace }: HomeProps) {
+export function Home({ controller, onCreateWorkspace, onNewRun }: HomeProps) {
   const studio = useStudio();
   const { online, workspace, workspaceInfo, devices, route, allRuns } = studio;
   const {
@@ -354,7 +354,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const agentDisabled = selectedWorkspaceInfo?.agentDisabled === true;
   const [chatOpen, setChatOpen] = useState(false);
   const [deviceId, setDeviceId] = useState(route.deviceId);
-  const [launchDevice, setLaunchDevice] = useState<string>();
   const [text, setText] = useState("");
   const [choice, setChoice] = useState<{ text: string; intent: "explore" | "task" }>();
   const [pendingStart, setPendingStart] = useState<PendingStart>();
@@ -1572,7 +1571,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
                 )}
                 <Button variant="primary" icon={<Plus size={16} />}
                   disabledReason={!online ? "引擎未连接" : !workspace ? "先选择工作区" : pendingStart ? "正在创建会话" : undefined}
-                  onClick={() => setLaunchDevice(selected?.deviceId ?? "")}>
+                  onClick={() => onNewRun(selected?.deviceId)}>
                   新建运行
                 </Button>
               </div>
@@ -1607,9 +1606,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
                   <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" className="home-running-go" />
                 </button>
               </div>
-            )}
-            {launchDevice !== undefined && (
-              <RunLauncher open initialDeviceId={launchDevice} onClose={() => setLaunchDevice(undefined)} />
             )}
             {composerBlock}
             {error && <ConversationError message={error} />}

@@ -24,6 +24,7 @@ const FirstRunSetup = loadView(() => import("./features/home/FirstRunSetup").the
 const Devices = loadView(() => import("./features/Devices").then(m => m.Devices));
 const Cases = loadView(() => import("./features/Cases").then(m => m.Cases));
 const Runs = loadView(() => import("./features/Runs").then(m => m.Runs));
+const RunLauncher = loadView(() => import("./features/RunLauncher").then(m => m.RunLauncher));
 const Network = loadView(() => import("./features/Network").then(m => m.Network));
 const Extensions = loadView(() => import("./features/Extensions").then(m => m.Extensions));
 const Settings = loadView(() => import("./features/Settings").then(m => m.Settings));
@@ -144,6 +145,18 @@ function StudioShell() {
   const studio = useStudio();
   const homeSessions = useHomeSessions();
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  // Keep one plan alive only for its explicit trip to device preparation.
+  const [launcher, setLauncher] = useState<{
+    origin: string;
+    initialDeviceId?: string;
+    preparing?: string;
+    onStarted?: () => void;
+  }>();
+  const atOrigin = launcher?.origin === window.location.hash;
+  const preparing = Boolean(launcher?.preparing) && studio.page === "devices" && launcher?.preparing === studio.route.deviceId;
+  useEffect(() => {
+    if (launcher && !atOrigin && !preparing) setLauncher(undefined);
+  }, [launcher, atOrigin, preparing]);
   const pinnedPages = usePinnedPluginPages();
   const activePin = pinnedPages.find(item => item.id === studio.route.pluginPage);
   const activePage = activePin ? activePin.id
@@ -229,18 +242,20 @@ function StudioShell() {
       );
     }
     switch (studio.page) {
-      case "devices": return <Devices initialDeviceId={studio.route.deviceId} />;
+      case "devices": return <Devices initialDeviceId={studio.route.deviceId}
+        onReturnToRun={preparing ? () => window.history.back() : undefined} />;
       case "cases": return (
         <Cases onOpenSession={(id, workspaceId) => {
           studio.navigate("overview", { workspaceId });
           homeSessions.setSessionId(id, undefined, workspaceId);
         }} />
       );
-      case "runs": return <Runs />;
+      case "runs": return <Runs onNewRun={onStarted => setLauncher({ origin: window.location.hash, onStarted })} />;
       case "network": return <Network />;
       case "extensions": return <Extensions />;
       case "settings": return <Settings tab={studio.route.settingsTab} />;
-      default: return <Home controller={homeSessions} onCreateWorkspace={openCreate} />;
+      default: return <Home controller={homeSessions} onCreateWorkspace={openCreate}
+        onNewRun={initialDeviceId => setLauncher({ origin: window.location.hash, initialDeviceId })} />;
     }
   }
 
@@ -309,7 +324,21 @@ function StudioShell() {
                 </div>
               )}
             </div>
-            <div className="shell-page">{content()}</div>
+            <div className="shell-page">
+              {content()}
+              {launcher && (atOrigin || preparing) && (
+                <RunLauncher
+                  open={atOrigin}
+                  initialDeviceId={launcher.initialDeviceId}
+                  onStarted={launcher.onStarted}
+                  onClose={() => setLauncher(undefined)}
+                  onPrepare={deviceId => {
+                    setLauncher({ origin: launcher.origin, initialDeviceId: launcher.initialDeviceId, preparing: deviceId });
+                    studio.navigate("devices", { deviceId });
+                  }}
+                />
+              )}
+            </div>
           </div>
         </main>
       </section>

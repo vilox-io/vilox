@@ -199,9 +199,10 @@ function PlatformIcon({ device }: { device: DeviceView }) {
 
 interface DevicesPageProps {
   initialDeviceId?: string;
+  onReturnToRun?: () => void;
 }
 
-export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
+export function DevicesPage({ initialDeviceId = "", onReturnToRun }: DevicesPageProps) {
   const {
     workspace,
     workspaceInfo,
@@ -1059,11 +1060,14 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
     </>
   );
 
+  const returnAction = onReturnToRun && (
+    <Button size="sm" onClick={onReturnToRun}>返回运行计划</Button>
+  );
   return (
     <div className="devices-page" data-testid="devices-page">
       {!online ? (
         <>
-          <PageHeader title="设备" />
+          <PageHeader title="设备" actions={returnAction} />
           <div className="devices-unavailable">
             <EmptyState
               icon={<Smartphone size={32} strokeWidth={1.75} />}
@@ -1079,7 +1083,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
         </>
       ) : !visibleDevices.length ? (
         <>
-          <PageHeader title="设备" />
+          <PageHeader title="设备" actions={returnAction} />
           <EmptyState
             icon={<Smartphone size={32} strokeWidth={1.75} />}
             title="还没有设备"
@@ -1102,6 +1106,7 @@ export function DevicesPage({ initialDeviceId = "" }: DevicesPageProps) {
               <span className="device-studio-count">{visibleDevices.length}</span>
             </span>
             <div className="device-studio-actions">
+              {returnAction}
               <Select aria-label="平台筛选" value={platform} onChange={event => setPlatform(event.target.value as Platform | "")}>
                 <option value="">全部平台</option>
                 <option value="android">Android</option>

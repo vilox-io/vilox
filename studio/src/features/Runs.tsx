@@ -95,7 +95,6 @@ import { ReportDeviceSnapshots } from "./ReportDeviceSnapshots";
 import { RunManagement } from "./RunManagement";
 import { RunTrends } from "./RunTrends";
 import { RunComparison } from "./RunComparison";
-import { RunLauncher } from "./RunLauncher";
 import { RunImpactDialog } from "./RunImpact";
 import { PluginActions } from "./plugins/PluginActions";
 import type { CaptureFlowSummary } from "./mock/rpc";
@@ -548,7 +547,7 @@ const RunHistory = memo(function RunHistory({
   appFilter: string;
   setAppFilter: (value: string) => void;
   appOptions: RunAppOption[];
-  onNew: (open: boolean) => void;
+  onNew: () => void;
   canCreate: boolean;
   emptyDescription: string;
 }) {
@@ -610,7 +609,7 @@ const RunHistory = memo(function RunHistory({
               : appFilter !== "all"
                 ? "切换到全部应用，或为这个应用开始第一次运行。"
                 : emptyDescription}
-            action={query || !canCreate ? undefined : <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={() => onNew(true)}>新建运行</Button>}
+            action={query || !canCreate ? undefined : <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={onNew}>新建运行</Button>}
           />
         ) : groups.map(group => {
           const rootKey = runIdentity(group.root);
@@ -1629,7 +1628,7 @@ function RunDetail({
   );
 }
 
-export default function RunsPage() {
+export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => void) => void }) {
   const {
     workspace,
     workspaceInfo,
@@ -1689,7 +1688,7 @@ export default function RunsPage() {
   const [query, setQuery] = useState("");
   const [appFilter, setAppFilter] = useState("all");
   const [managementOpen, setManagementOpen] = useState(false);
-  const [launcherOpen, setLauncherOpen] = useState(false);
+  const openLauncher = () => onNewRun(() => setAppFilter("all"));
   const [compareOpen, setCompareOpen] = useState(false);
   const [trendsOpen, setTrendsOpen] = useState(false);
   const [timingOpen, setTimingOpen] = useState(false);
@@ -2430,7 +2429,7 @@ export default function RunsPage() {
               size="sm"
               icon={<Plus size={15} strokeWidth={1.75} />}
               disabledReason={newRunReason || undefined}
-              onClick={() => setLauncherOpen(true)}
+              onClick={openLauncher}
             >
               新建运行
             </Button>
@@ -2479,7 +2478,7 @@ export default function RunsPage() {
           appFilter={appFilter}
           setAppFilter={setAppFilter}
           appOptions={appOptions}
-          onNew={setLauncherOpen}
+          onNew={openLauncher}
           canCreate={online && Boolean(workspace)}
           emptyDescription={!online
             ? "连接引擎后显示历史。"
@@ -2512,7 +2511,7 @@ export default function RunsPage() {
                 title="还没有运行记录"
                 description={!workspace ? "先选择工作区，再开始第一次运行。" : "选择用例和设备，开始第一次运行。"}
                 action={workspace
-                  ? <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={() => setLauncherOpen(true)}>新建运行</Button>
+                  ? <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={openLauncher}>新建运行</Button>
                   : undefined}
               />
             ) : (
@@ -2739,15 +2738,6 @@ export default function RunsPage() {
           }}
         />
       )}
-      {launcherOpen && <RunLauncher
-        open
-        onClose={() => setLauncherOpen(false)}
-        onStarted={runId => {
-          setAppFilter("all");
-          focusRun(workspace, runId);
-          bump();
-        }}
-      />}
       {selectedRun && (
         <DeviceTimingDrawer
           open={timingOpen}

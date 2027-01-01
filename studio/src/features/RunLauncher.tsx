@@ -26,14 +26,15 @@ interface RunLauncherProps {
   initialDeviceId?: string;
   open: boolean;
   onClose: () => void;
-  onStarted?: (runId: string) => void;
+  onStarted?: () => void;
+  onPrepare: (deviceId: string) => void;
 }
 
 const ALL_APPS = "all";
 const PLATFORM_OPTIONS = ["android", "ios", "harmony"] as const;
 
 function caseIdentity(item: CaseSummary) {
-  return `${item.workspaceId ?? ""}\u0000${item.path}\u0000${item.testId ?? ""}`;
+  return `${caseOwnerKey(item)}\u0000${caseAppKey(item)}\u0000${item.path}\u0000${item.testId ?? ""}`;
 }
 
 function caseOwnerKey(item: CaseSummary) {
@@ -93,8 +94,9 @@ export function RunLauncher({
   initialDeviceId,
   onClose,
   onStarted,
+  onPrepare,
 }: RunLauncherProps) {
-  const { devices, online, navigate, workspace, workspaces } = useStudio();
+  const { devices, online, navigate, workspace, workspaces, refreshRuns, page } = useStudio();
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
@@ -109,6 +111,7 @@ export function RunLauncher({
   const [scene, setScene] = useState("");
   const [replayMode, setReplayMode] = useState<"inherit" | "on" | "off">("inherit");
   const [replayWindow, setReplayWindow] = useState("12");
+  const [advanced, setAdvanced] = useState(false);
   const deviceList = devices;
 
   const caseByKey = useMemo(
@@ -191,8 +194,7 @@ export function RunLauncher({
   );
 
   useEffect(() => {
-    if (!open) return;
-    if (!online) {
+    if (!open || !online) {
       setCases([]);
       setLoading(false);
       setLoadError("");
@@ -202,7 +204,11 @@ export function RunLauncher({
     setLoading(true);
     setLoadError("");
     void listCases(workspace, { collect: true })
-      .then(value => active && setCases(value))
+      .then(value => {
+        if (!active) return;
+        setCases(value);
+        setAppFilter(current => value.some(item => caseAppKey(item) === current) ? current : ALL_APPS);
+      })
       .catch(reason => active && setLoadError(reason instanceof Error ? reason.message : "用例列表读取失败"))
       .finally(() => active && setLoading(false));
     return () => {
@@ -222,12 +228,14 @@ export function RunLauncher({
     : "已关闭";
   const count = Number(repeat);
   const invalidRepeat = !Number.isSafeInteger(count) || count < 1 || count > 20;
+  const missingCases = selectedCases.length - selectedCaseItems.length;
   const unavailable = !online
     ? "引擎未连接"
     : invalidRepeat ? "重复次数应为 1 到 20 的整数" : seedInvalid
       ? "随机种子要是非负整数"
       : replayWindowInvalid
         ? "失败回溯窗口需在 3–60 秒之间"
+        : missingCases ? "请核对已变更的用例"
         : !selectedCaseItems.length
         ? "先选用例"
         : !sameRunScope
@@ -343,8 +351,9 @@ export function RunLauncher({
     ...(count > 1 ? { repeat: count } : {}),
     ...(order === "random" ? { order, seed: seedValue } : {}),
   } : null, runId => {
-    onStarted?.(runId);
+    onStarted?.();
     onClose();
+    if (page === "runs" && selectedWorkspaceId === workspace) void refreshRuns();
     navigate("runs", { workspaceId: selectedWorkspaceId, runId });
   });
   const { preflight, checking, starting, busy, choice, readyCount, submit, error } = submission;
@@ -452,6 +461,12 @@ export function RunLauncher({
             <Button size="sm" variant="ghost" disabled={!selectedCases.length}
               onClick={() => setSelectedCases([])}>清空</Button>
           </div>
+          {!loading && !loadError && missingCases > 0 && (
+            <p className="s4-inline-error" role="alert">
+              {missingCases} 条用例已移除或变更所属应用。
+              <Button size="sm" onClick={() => setSelectedCases(selectedCaseItems.map(caseIdentity))}>移除失效选择</Button>
+            </p>
+          )}
           {loading ? (
             <Skeleton lines={5} />
           ) : loadError ? (
@@ -522,10 +537,9 @@ export function RunLauncher({
                         <strong>{deviceName(device.deviceId, deviceList)}</strong>
                         <small>{deviceSummaryLine(device)}</small>
                       </span>
-                      <Button variant="secondary" size="sm" onClick={() => {
-                        onClose();
-                        navigate("devices", { deviceId: device.deviceId });
-                      }}>前往准备设备</Button>
+                      <Button variant="secondary" size="sm" onClick={() => onPrepare(device.deviceId)}>
+                        前往准备设备
+                      </Button>
                     </div>
                   );
                 }
@@ -561,7 +575,7 @@ export function RunLauncher({
           )}
         </section>
 
-        <details className="s4-advanced">
+        <details className="s4-advanced" open={advanced} onToggle={event => setAdvanced(event.currentTarget.open)}>
           <summary>高级选项</summary>
           <div className="s4-advanced-grid">
             <Field label="重复次数" hint="同一运行内每条用例重复执行的次数。">
