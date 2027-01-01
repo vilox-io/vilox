@@ -210,6 +210,19 @@ export function pluginKindLabel(kind: InstalledPlugin["kind"]) {
   return kind === "cli" ? "CLI 插件" : "测试插件";
 }
 
+export function safeExternalUrl(value: string) {
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    if (url.username || url.password) return "";
+    return url.protocol === "https:" || url.protocol === "http:"
+      ? url.toString()
+      : "";
+  } catch {
+    return "";
+  }
+}
+
 export function repositoryUrl(repository: string) {
   const value = repository.trim();
   if (!value) return "";

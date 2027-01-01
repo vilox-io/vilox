@@ -15,6 +15,7 @@ import {
   effectLabel,
   groupComponents,
   pluginKindLabel,
+  safeExternalUrl,
   sourceFor,
   sourceKindLabel,
   type MarketPackageView,
@@ -34,18 +35,6 @@ const EFFECT_TONE = {
   execute: "warn",
   admin: "err",
 } as const;
-
-function safeExternalUrl(value: string) {
-  if (!value) return "";
-  try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:"
-      ? url.toString()
-      : "";
-  } catch {
-    return "";
-  }
-}
 
 function DetailSection({
   title,

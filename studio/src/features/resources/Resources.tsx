@@ -28,7 +28,8 @@ import {
   Skeleton,
   toast,
 } from "../../ui";
-import { planActionLabel } from "../catalog-plan";
+import { planActionLabel, versionPolicyLabel } from "../catalog-plan";
+import { repositoryUrl, safeExternalUrl } from "../plugins/market";
 import { PublishWizard } from "../publish/PublishWizard";
 import {
   applyResourcePlan,
@@ -73,14 +74,8 @@ function kindLabel(kind: ResourceKind) {
   return kind;
 }
 
-function policyLabel(policy: ResourceVersionPolicy) {
-  if (policy === "fixed") return "固定提交";
-  if (policy === "track-branch") return "跟踪分支";
-  return "跟随构建";
-}
-
 function resourcePolicyLabel(resource: ResourceView, policy: ResourceVersionPolicy) {
-  return resource.inline ? "固定内容" : policyLabel(policy);
+  return resource.inline ? "固定内容" : versionPolicyLabel[policy];
 }
 
 function isFullCommit(value: string) {
@@ -123,11 +118,13 @@ function policyExplanation(
   return "挂载时不固定提交；每次运行准备时从本次被测构建的资源映射解析提交，缺少映射会阻断运行。";
 }
 
-function sourceURL(repository: string) {
-  const scp = /^git@([^:]+):(.+)$/.exec(repository);
-  if (scp) return "https://" + scp[1] + "/" + scp[2].replace(/\.git$/, "");
-  if (/^https?:\/\//.test(repository)) return repository.replace(/\.git$/, "");
-  return repository;
+function repositoryLabel(repository: string) {
+  if (!repository) return "未声明来源";
+  const url = safeExternalUrl(repositoryUrl(repository));
+  if (!url) return "来源地址不可用";
+  // Display the repository, excluding transport credentials and query parameters.
+  if (repository.startsWith("ssh://")) return url.split(/[?#]/, 1)[0];
+  return repository.split(/[?#]/, 1)[0];
 }
 
 function resourceIcon(kind: ResourceKind) {
@@ -206,7 +203,7 @@ function matches(resource: ResourceView, query: string) {
     ...resource.bindings.flatMap((binding) => [
       binding.input,
       binding.resolvedRevision || "",
-      policyLabel(binding.versionPolicy),
+      versionPolicyLabel[binding.versionPolicy],
     ]),
     resource.check?.reason || "",
   ].some((value) => value.toLowerCase().includes(needle));
@@ -275,9 +272,9 @@ function ResourceRow({
         <div className="catalog-row-meta">
           <span
             className="catalog-row-source"
-            title={`${resource.entry.sourceId} · ${resource.source.repository || "未声明来源"}`}
+            title={`${resource.entry.sourceId} · ${repositoryLabel(resource.source.repository)}`}
           >
-            {resource.entry.sourceId} · {resource.source.repository || "未声明来源"}
+            {resource.entry.sourceId} · {repositoryLabel(resource.source.repository)}
           </span>
           <span className="catalog-dot" aria-hidden="true" />
           <span>别名 <code title={aliases.join("、")}>{aliasText}</code></span>
@@ -405,9 +402,8 @@ function MountDialog({
   return (
     <Dialog
       open={Boolean(resource)}
-      onClose={() => {
-        if (!busy) onClose();
-      }}
+      onClose={onClose}
+      closeDisabledReason={busy ? "正在挂载资源" : undefined}
       title={
         resource
           ? `${updating ? "更新" : "挂载"} ${resource.name}`
@@ -446,7 +442,7 @@ function MountDialog({
           <p className="catalog-detail-description">
             {workspace ? `当前工作区「${workspaceName}」` : "尚未选择工作区"}
             {" · "}{resource.entry.sourceId}{" · "}
-            {resource.source.repository || "未声明来源"}
+            {repositoryLabel(resource.source.repository)}
           </p>
           {workspace && (
             <p className="catalog-muted">
@@ -467,7 +463,7 @@ function MountDialog({
                   <li key={binding.input} className="resource-binding-item">
                     <code>{binding.input}</code>
                     {!resource.inline && (
-                      <Badge tone="muted">{policyLabel(binding.versionPolicy)}</Badge>
+                      <Badge tone="muted">{versionPolicyLabel[binding.versionPolicy]}</Badge>
                     )}
                     <code title={binding.resolvedRevision}>
                       {bindingRevisionLabel(binding)}
@@ -600,6 +596,7 @@ function ResourceDetail({
   const revisionSummary = mountedRevisionSummary(resource);
   const hasUpdate = resource.check?.status === "update";
   const repository = resource.source.repository;
+  const link = safeExternalUrl(repositoryUrl(repository));
   return (
     <Drawer
       open
@@ -649,7 +646,7 @@ function ResourceDetail({
           <dt>来源 ID</dt>
           <dd><code>{resource.entry.sourceId}</code></dd>
           <dt>来源仓</dt>
-          <dd><code>{repository || "未声明"}</code></dd>
+          <dd><code>{repositoryLabel(repository)}</code></dd>
           <dt>目录</dt>
           <dd><code>{resource.source.directory || "仓库根目录"}</code></dd>
           <dt>分支</dt>
@@ -702,14 +699,14 @@ function ResourceDetail({
           </dd>
         </dl>
 
-        {repository && (
+        {link && (
           <div className="catalog-detail-actions">
             <Button
               variant="ghost"
               icon={<ExternalLink size={14} strokeWidth={1.75} />}
               onClick={() =>
                 window.open(
-                  sourceURL(repository),
+                  link,
                   "_blank",
                   "noopener,noreferrer",
                 )
@@ -728,7 +725,7 @@ function ResourceDetail({
                 <li key={binding.input} className="resource-binding-item">
                   <code>{binding.input}</code>
                   {!resource.inline && (
-                    <Badge tone="muted">{policyLabel(binding.versionPolicy)}</Badge>
+                    <Badge tone="muted">{versionPolicyLabel[binding.versionPolicy]}</Badge>
                   )}
                   <code title={binding.resolvedRevision}>
                     {bindingRevisionLabel(binding)}
@@ -883,9 +880,8 @@ function UnmountDialog({
   return (
     <Dialog
       open
-      onClose={() => {
-        if (!applying) onClose();
-      }}
+      onClose={onClose}
+      closeDisabledReason={applying ? "正在取消挂载" : undefined}
       title={`取消挂载 ${resource.name}`}
       footer={
         <>
@@ -922,7 +918,7 @@ function UnmountDialog({
         <p className="catalog-detail-description">
           {workspace ? `当前工作区「${workspaceName}」` : "尚未选择工作区"}
           {" · "}{resource.entry.sourceId}{" · "}
-          {resource.source.repository || "未声明来源"}
+          {repositoryLabel(resource.source.repository)}
         </p>
         <dl className="catalog-meta">
           <dt>挂载别名</dt>
@@ -1321,6 +1317,7 @@ export function Resources() {
       />
       {publishOpen && (
         <PublishWizard
+          initialKind="resource"
           key={workspace}
           workspace={workspace}
           online={online}

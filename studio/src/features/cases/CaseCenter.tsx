@@ -21,7 +21,7 @@ import type {
   ResourceBinding,
 } from "../../generated/protocol";
 import { Badge, Button, Drawer, EmptyState, Input, Select, Skeleton, toast } from "../../ui";
-import { planActionLabel, planActionTone } from "../catalog-plan";
+import { planActionLabel, planActionTone, versionPolicyLabel } from "../catalog-plan";
 import {
   applyMarketPlan,
   checkCasePackages,
@@ -75,12 +75,6 @@ const checkStatusLabel: Record<MarketCheckResult["status"], string> = {
   update: "可更新",
   unreadable: "来源不可读",
   removed: "来源已移除",
-};
-
-const versionPolicyLabel: Record<ResourceBinding["versionPolicy"], string> = {
-  fixed: "固定提交",
-  "track-branch": "跟踪分支",
-  "follow-build": "跟随构建",
 };
 
 function messageOf(cause: unknown, fallback: string) {

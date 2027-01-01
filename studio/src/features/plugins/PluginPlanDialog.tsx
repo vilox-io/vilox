@@ -10,7 +10,7 @@ import {
   Dialog,
   Skeleton,
 } from "../../ui";
-import { planActionLabel, planActionTone } from "../catalog-plan";
+import { planActionLabel, planActionTone, versionPolicyLabel } from "../catalog-plan";
 import {
   planBlockers,
   type MarketAction,
@@ -135,9 +135,8 @@ export function PluginPlanDialog({
   return (
     <Dialog
       open
-      onClose={() => {
-        if (!draft.applying) onClose();
-      }}
+      onClose={onClose}
+      closeDisabledReason={draft.applying ? "正在应用变更" : undefined}
       title={title}
       footer={
         <>
@@ -148,13 +147,13 @@ export function PluginPlanDialog({
           >
             {draft.applying && draft.action !== "remove" ? "取消安装" : "取消"}
           </Button>
-          {!draft.loading && draft.error && !draft.plan && (
+          {!draft.loading && !draft.applying && (blockers.length > 0 || (draft.error && !draft.plan)) && (
             <Button
               variant="secondary"
               disabled={draft.applying}
               onClick={onRetry}
             >
-              重试
+              {draft.plan ? "重新生成计划" : "重试"}
             </Button>
           )}
           {draft.plan && !draft.loading && (
@@ -254,6 +253,21 @@ export function PluginPlanDialog({
                   </ul>
                 ) : (
                   <p className="catalog-muted">计划中没有需要变更的条目。</p>
+                )}
+                {draft.plan.bindings.length > 0 && (
+                  <ul className="plugin-plan-list" aria-label="资源绑定">
+                    {draft.plan.bindings.map(({ input, entryRef, versionPolicy, resolvedRevision }) => (
+                      <li key={`${input}:${entryRef.sourceId}/${entryRef.entryId}`}>
+                        <Badge tone="muted">{versionPolicyLabel[versionPolicy]}</Badge>
+                        <div className="plugin-plan-copy">
+                          <strong><code>{input}</code> → {entryRef.displayName || entryRef.entryId}</strong>
+                          <p>{entryRef.sourceId}/{entryRef.entryId} · {resolvedRevision
+                            ? <code title={resolvedRevision}>{displayRevision(resolvedRevision)}</code>
+                            : versionPolicy === "follow-build" ? "待构建解析" : "待应用时解析"}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
                 )}
                 {blockers.length > 0 && (
                   <div className="catalog-problem" role="alert">

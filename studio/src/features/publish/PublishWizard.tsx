@@ -173,6 +173,7 @@ function ReceiptLookup({ workspace, sourceId, storageKey }: {
 
 export function PublishWizard({
   initialPackage,
+  initialKind,
   workspace,
   online,
   onClose,
@@ -182,10 +183,11 @@ export function PublishWizard({
   online: boolean;
   onClose: () => void;
   initialPackage?: string;
+  initialKind?: PublishType;
   onPublished: (result: PublishResult) => void;
 }) {
   const [step, setStep] = useState(1);
-  const [kind, setKind] = useState<PublishType>("case");
+  const [kind, setKind] = useState<PublishType>(initialKind ?? "case");
   const [selection, setSelection] = useState(initialPackage ?? "");
   const [sourceId, setSourceId] = useState("");
   const [entries, setEntries] = useState<MarketEntryDetail[]>([]);

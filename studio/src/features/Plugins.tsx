@@ -348,7 +348,6 @@ export function PluginCenter() {
   function openUninstall(pkg: MarketPackageView) {
     if (!pkg.installedPlugin) return;
     uninstallSeq.current++;
-    setDetailKey("");
     setUninstallDraft({ pkg, busy: false, error: "" });
   }
 
@@ -400,6 +399,7 @@ export function PluginCenter() {
     }
     uninstallSeq.current++;
     setUninstallDraft(null);
+    setDetailKey("");
     toast("已从当前工作区移除插件", "ok");
   }
 
