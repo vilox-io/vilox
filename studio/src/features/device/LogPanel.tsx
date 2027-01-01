@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Pause, Play, Search, Trash2 } from "lucide-react";
 import { openDeviceLogs } from "./contracts";
 import { Badge, Button, EmptyState, StatusDot } from "../../ui";
 
 type DeviceLogRow = {
+  line: number;
   ts: string;
   level: string;
   tag: string;
@@ -40,13 +41,24 @@ function clock(value: string) {
   return date.toLocaleTimeString("zh-CN", { hour12: false });
 }
 
-function readRow(value: unknown): DeviceLogRow | null {
+function readRow(value: unknown, line: number): DeviceLogRow | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
   if (typeof row.ts !== "string" || typeof row.level !== "string" ||
       typeof row.tag !== "string" || typeof row.message !== "string") return null;
-  return { ts: row.ts, level: row.level, tag: row.tag, message: row.message };
+  return { line, ts: row.ts, level: row.level, tag: row.tag, message: row.message };
 }
+
+const LogRow = memo(function LogRow({ row }: { row: DeviceLogRow }) {
+  return (
+    <div className="console-log-row">
+      <time>{clock(row.ts)}</time>
+      <Badge tone={levelTone(row.level)}>{row.level}</Badge>
+      <code>{row.tag}</code>
+      <span>{row.message}</span>
+    </div>
+  );
+});
 
 export function LogPanel({
   workspace,
@@ -80,6 +92,7 @@ export function LogPanel({
       return;
     }
     let disposed = false;
+    let nextLine = 0;
     let frame: number | undefined;
     let stream: EventSource | undefined;
     setStatus("正在连接日志...");
@@ -95,7 +108,7 @@ export function LogPanel({
       stream.onmessage = event => {
         if (disposed || typeof event.data !== "string") return;
         let row: DeviceLogRow | null = null;
-        try { row = readRow(JSON.parse(event.data)); }
+        try { row = readRow(JSON.parse(event.data), nextLine++); }
         catch { return; }
         if (!row) return;
         pending.current.push(row);
@@ -212,14 +225,7 @@ export function LogPanel({
             title={rows.length ? "没有匹配的日志" : status === "实时日志" ? "等待设备日志" : "日志尚未连接"}
             description={rows.length ? "调整级别或关键词。" : "打开日志面板后,当前设备的输出会实时出现在这里。"}
           />
-        ) : visible.map((row, index) => (
-          <div className="console-log-row" key={`${row.ts}:${index}`}>
-            <time>{clock(row.ts)}</time>
-            <Badge tone={levelTone(row.level)}>{row.level}</Badge>
-            <code>{row.tag}</code>
-            <span>{row.message}</span>
-          </div>
-        ))}
+        ) : visible.map(row => <LogRow key={row.line} row={row} />)}
       </div>
       {paused && <p className="console-panel-note">已暂停显示;后台新日志会在继续后补上。</p>}
     </section>
