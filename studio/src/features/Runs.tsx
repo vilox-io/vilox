@@ -421,6 +421,7 @@ function useCellTrace<T>(
       } catch (reason) {
         if (signal.aborted) return;
         const optional = requestedBytes === undefined && !announced && !loadedBytes.current;
+        setRows([]);
         if (optional && reason instanceof Error && reason.message === "文件不存在") {
           setError("");
         } else {
@@ -1630,8 +1631,8 @@ export default function RunsPage() {
   }>(() => ({ workspaceId: "", index: EMPTY_CASE_INDEX }));
   // WorkspaceShell remounts on workspace changes. Only a bare route may
   // choose the newest run; a missing deep link must never target another one.
-  const [defaultRunId, setDefaultRunId] = useState("");
-  const selectedRunId = route.runId || defaultRunId;
+  const [defaultRunId, setDefaultRunId] = useState<string>();
+  const selectedRunId = route.runId || defaultRunId || "";
   const selectedSummary = useMemo(
     () => sortedRuns.find(run => run.runId === selectedRunId),
     [sortedRuns, selectedRunId],
@@ -1688,8 +1689,21 @@ export default function RunsPage() {
   }, [appFilter, appOptions]);
 
   useEffect(() => {
-    if (online && !selectedRunId && sortedRuns.length) setDefaultRunId(sortedRuns[0].runId);
-  }, [online, selectedRunId, sortedRuns]);
+    if (!online || !workspace) return;
+    let active = true;
+    setDefaultRunId(undefined);
+    void refreshRuns().then(() => {
+      if (active) setDefaultRunId("");
+    });
+    return () => { active = false; };
+  }, [workspace, workspaceInfo?.root, online, refreshRuns]);
+
+  useEffect(() => {
+    if (defaultRunId === undefined || listLoading || listError) return;
+    if (!sortedRuns.some(run => run.runId === defaultRunId)) {
+      setDefaultRunId(sortedRuns[0]?.runId ?? "");
+    }
+  }, [defaultRunId, sortedRuns, listLoading, listError]);
 
   useEffect(() => {
     if (!sourcePath || !workspace || !online) return;
@@ -1733,7 +1747,7 @@ export default function RunsPage() {
     if (!online || !selectedRunId) return;
     let timer: number | undefined;
     const unsubscribe = subscribeEngineEvents(event => {
-      if (event.kind !== "run.updated" && event.kind !== "engine.events.gap") return;
+      if (event.kind !== "run.updated" && event.kind !== "run.archives.removed" && event.kind !== "engine.events.gap") return;
       if (event.workspaceId && event.workspaceId !== workspace) return;
       const cell = runUpdatedCell(event);
       if (cell && (cell.trace || cell.runId !== selectedRunId)) return;
@@ -2085,10 +2099,10 @@ export default function RunsPage() {
     rerunOf: selectedSummary?.rerunOf,
   };
 
-  function bump() {
+  function bump(removed?: readonly string[]) {
     if (selectedRunIdRef.current !== selectedRunId) return;
     setDetailRefreshKey(value => value + 1);
-    void refreshRuns();
+    void refreshRuns(removed);
   }
 
   async function handleRerun(mode: "current" | "reproduce", cells: RunCell[], deviceMap?: RunDeviceMap) {
@@ -2474,7 +2488,7 @@ export default function RunsPage() {
             ) : detailError ? (
               <div className="s4-pane-pad">
                 <p className="s4-inline-error" role="alert">{detailError}</p>
-                <Button size="sm" variant="secondary" onClick={() => setDetailRefreshKey(value => value + 1)}>
+                <Button size="sm" variant="secondary" onClick={() => bump()}>
                   重新读取运行
                 </Button>
               </div>
@@ -2711,7 +2725,7 @@ export default function RunsPage() {
                 navigate("runs", { workspaceId: workspace });
               }
             }
-            bump();
+            bump(removed);
           }}
         />
       )}

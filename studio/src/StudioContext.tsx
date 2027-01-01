@@ -59,7 +59,7 @@ export interface StudioController {
   runsLoading: boolean;
   runsError: string;
   resolveApp: (text: string) => WorkspaceView | undefined;
-  refreshRuns: () => Promise<RunSummary[] | undefined>;
+  refreshRuns: (removed?: readonly string[]) => Promise<RunSummary[] | undefined>;
   openRun: (runId: string) => void;
   subscribeEngineEvents: (listener: (event: EngineEvent) => void) => () => void;
 
@@ -322,14 +322,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     return await promise;
   }, [setError]);
 
-  const refreshRuns = useCallback(async (): Promise<RunSummary[] | undefined> => {
+  const refreshRuns = useCallback(async (removed?: readonly string[]): Promise<RunSummary[] | undefined> => {
     const sourceWorkspace = workspaceRef.current;
     if (!online || !sourceWorkspace) return undefined;
     const request = ++runRequest.current;
-    setRunList(current => ({
-      workspace: sourceWorkspace, loading: true, error: "",
-      rows: current.workspace === sourceWorkspace ? current.rows : emptyHistory.rows,
-    }));
+    const deleted = removed?.length ? new Set(removed) : undefined;
+    setRunList(current => {
+      const rows = current.workspace === sourceWorkspace ? current.rows : emptyHistory.rows;
+      return {
+        workspace: sourceWorkspace, loading: true, error: "",
+        rows: deleted ? rows.filter(row => !deleted.has(row.runId)) : rows,
+      };
+    });
     const promise = (async () => {
       try {
         const rows = await listRuns(sourceWorkspace);
@@ -375,9 +379,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     void loadDevices({ reportError: true, foreground: true });
   }, [online, loadDevices]);
 
-  // The history page also lists runs written by other hosts, which may not
-  // emit events here. Refresh on entry and share the result with every reader.
-  const historyPage = page === "runs";
+  // RunsPage requests the same snapshot on entry and waits for it before
+  // choosing an implicit run. Don't start a second read for that navigation.
   useEffect(() => {
     if (!online || !runsInScope || !workspace) {
       runRequest.current++;
@@ -385,8 +388,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setRunList(emptyHistory);
       return;
     }
-    void refreshRuns();
-  }, [online, refreshRuns, runsInScope, historyPage, workspace, workspaceInfo?.root]);
+    if (navigation.read() !== "runs") void refreshRuns();
+  }, [online, refreshRuns, runsInScope, navigation, workspace, workspaceInfo?.root]);
 
   useEffect(() => {
     if (!online) return;
