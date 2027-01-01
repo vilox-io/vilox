@@ -29,22 +29,23 @@ export function useEngineFile(
     if (!workspace || !path) {
       return;
     }
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     let objectUrl = "";
     void (async () => {
       try {
         if (kind === "blob") {
-          const blob = await readEngineBlob(workspace, path);
-          if (!active) return;
+          const blob = await readEngineBlob(workspace, path, signal);
+          if (signal.aborted) return;
           objectUrl = URL.createObjectURL(blobType ? blob.slice(0, blob.size, blobType) : blob);
           setState({ key, url: objectUrl, text: "", loading: false, error: "" });
         } else {
-          const text = await readEngineText(workspace, path);
-          if (!active) return;
+          const text = await readEngineText(workspace, path, signal);
+          if (signal.aborted) return;
           setState({ key, url: "", text, loading: false, error: "" });
         }
       } catch (reason) {
-        if (!active) return;
+        if (signal.aborted) return;
         setState({
           key,
           url: "",
@@ -55,7 +56,7 @@ export function useEngineFile(
       }
     })();
     return () => {
-      active = false;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [workspace, path, kind, blobType, key]);

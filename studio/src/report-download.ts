@@ -11,8 +11,8 @@ export async function fetchEngineFile(workspace: string, path: string, signal?: 
   return response;
 }
 
-export async function readEngineBlob(workspace: string, path: string): Promise<Blob> {
-  return (await fetchEngineFile(workspace, path)).blob();
+export async function readEngineBlob(workspace: string, path: string, signal?: AbortSignal) {
+  return (await fetchEngineFile(workspace, path, signal)).blob();
 }
 
 export async function readEngineText(workspace: string, path: string, signal?: AbortSignal) {

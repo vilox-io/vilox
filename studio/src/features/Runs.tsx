@@ -974,7 +974,12 @@ function TreeView({
   return <pre className="s4-code-block s4-tree">{content}</pre>;
 }
 
-function LogsView({ workspace, runId, cell }: { workspace: string; runId: string; cell: RunCell }) {
+function LogsView({ workspace, runId, cell, onReady }: {
+  workspace: string;
+  runId: string;
+  cell: RunCell;
+  onReady: (node: HTMLPreElement | null) => void;
+}) {
   const directory = cellDirectory(runId, cell);
   const file = useEngineFile(workspace, directory + "/device.log", "text");
   const metadata = useEngineFile(workspace, directory + "/device-log-status.json", "text");
@@ -1010,7 +1015,7 @@ function LogsView({ workspace, runId, cell }: { workspace: string; runId: string
       {file.text ? "日志采集中断，以下为已保存的部分" : "设备日志采集失败"}
       {recording.reason && <code> {recording.reason}</code>}
     </p>}
-    {file.text && <pre className="s4-code-block s4-log">{file.text}</pre>}
+    {file.text && <pre ref={onReady} className="s4-code-block s4-log">{file.text}</pre>}
   </>;
 }
 
@@ -1201,7 +1206,24 @@ function RunDetail({
 }) {
   const { online, navigate, workspaces } = useStudio();
   const agentDisabled = workspaces.find(item => item.workspaceId === workspace)?.agentDisabled;
-  const [tab, setTab] = useState<DetailTab>("steps");
+  function stepLocation(step?: number) {
+    return {
+      workspaceId: workspace, runId: run.runId,
+      deviceId: cell.deviceId, caseId: cell.caseId, attempt: cell.attempt, step,
+    };
+  }
+  // Shared links may order their query parameters differently from routeHash.
+  const matchesLocation = useCallback((step?: number) => {
+    const target = routeTarget(window.location.hash);
+    return target.page === "runs" && target.workspaceId === workspace &&
+      target.runId === run.runId && target.caseId === cell.caseId && target.deviceId === cell.deviceId &&
+      target.attempt === cell.attempt && target.step === step;
+  }, [workspace, run.runId, cell.caseId, cell.deviceId, cell.attempt]);
+  const [tab, setTab] = useState<DetailTab>(() => {
+    const saved = window.history.state?.runView;
+    return requestedStep === undefined && saved?.hash === window.location.hash && matchesLocation()
+      ? saved.tab : "steps";
+  });
   const [bindingsOpen, setBindingsOpen] = useState(false);
   const [selectedStepIndex, setSelectedStepIndex] = useState(-1);
   const [selectedFlowId, setSelectedFlowId] = useState("");
@@ -1242,6 +1264,14 @@ function RunDetail({
   }, [attachments]);
   const detailScroll = useRef<HTMLDivElement>(null);
   const tracePanel = useRef<HTMLDivElement>(null);
+  // Restoring against the loading placeholder would clamp both scroll offsets.
+  const restoreLog = useCallback((log: HTMLPreElement | null) => {
+    const saved = window.history.state?.runView;
+    if (!log || !detailScroll.current || saved?.hash !== window.location.hash || !matchesLocation(saved.step) ||
+        saved.tab !== "logs" || saved.logTop === undefined) return;
+    log.scrollTop = saved.logTop;
+    detailScroll.current.scrollTop = saved.top;
+  }, [matchesLocation]);
   useEffect(() => {
     if (requestedStep === undefined) {
       requestedStepApplied.current = undefined;
@@ -1250,8 +1280,9 @@ function RunDetail({
         requestedStepApplied.current = requestedStep;
         setSelectedStepIndex(requestedStep);
         const saved = window.history.state?.runView;
-        if (saved?.hash === window.location.hash && saved.step === requestedStep) {
+        if (saved?.hash === window.location.hash && saved.step === requestedStep && matchesLocation(requestedStep)) {
           setTab(saved.tab);
+          if (saved.tab === "logs") return;
           const frame = requestAnimationFrame(() => {
             if (detailScroll.current) detailScroll.current.scrollTop = saved.top;
           });
@@ -1266,34 +1297,29 @@ function RunDetail({
       const failed = failedStep ?? steps.find(step => ["failed", "fail", "error", "unverified"].includes(step.status.toLowerCase()));
       return failed?.index ?? steps.at(-1)?.index ?? -1;
     });
-  }, [steps, failedStep, requestedStep]);
-  function stepLocation(step: number) {
-    return {
-      workspaceId: workspace, runId: run.runId,
-      deviceId: cell.deviceId, caseId: cell.caseId, attempt: cell.attempt ?? 1, step,
-    };
-  }
+  }, [steps, failedStep, requestedStep, matchesLocation]);
   // The URL identifies archive facts. Panel state belongs only to this
   // history entry so a shared link always opens the requested step.
-  function rememberView(index: number, tab: DetailTab) {
+  function rememberView(step: number | undefined, tab: DetailTab) {
     const hash = window.location.hash;
-    const target = routeTarget(hash);
-    if (!detailScroll.current || target.page !== "runs" || target.workspaceId !== workspace ||
-      target.runId !== run.runId || target.caseId !== cell.caseId || target.deviceId !== cell.deviceId ||
-      target.attempt !== cell.attempt || target.step !== index) return;
-    const runView = { hash, step: index, tab, top: detailScroll.current.scrollTop };
+    if (!detailScroll.current || !matchesLocation(step)) return;
+    // The user can scroll the outer panel while the log is still loading.
+    const previous = window.history.state?.runView;
+    const logTop = tab === "logs"
+      ? tracePanel.current?.querySelector(".s4-log")?.scrollTop ?? (previous?.hash === hash ? previous.logTop : undefined)
+      : undefined;
+    const runView = { hash, step, tab, top: detailScroll.current.scrollTop, logTop };
     window.history.replaceState({ ...window.history.state, runView }, "");
   }
-  function chooseStep(index: number, view: DetailTab = "steps") {
+  function chooseStep(index: number | undefined, view: DetailTab = "steps") {
     requestedStepApplied.current = index;
-    setSelectedStepIndex(index);
+    setSelectedStepIndex(index ?? -1);
     setTab(view);
     navigate("runs", stepLocation(index), "replace");
     rememberView(index, view);
   }
   function chooseTab(view: DetailTab) {
-    if (selectedStep) chooseStep(selectedStep.index, view);
-    else setTab(view);
+    chooseStep(selectedStep?.index ?? requestedStep, view);
   }
   function revealStep(index: number) {
     setTab("steps");
@@ -1347,7 +1373,7 @@ function RunDetail({
       <div
         className="s4-detail-scroll"
         ref={detailScroll}
-        onScrollEnd={() => { if (selectedStep) rememberView(selectedStep.index, tab); }}
+        onScrollEndCapture={() => rememberView(selectedStep?.index ?? requestedStep, tab)}
       >
         <div className="s4-detail-head">
           <div className="s4-detail-title">
@@ -1543,7 +1569,8 @@ function RunDetail({
           {tab === "tree" && (
             <TreeView workspace={workspace} runId={run.runId} cell={cell} step={selectedStep} />
           )}
-          {tab === "logs" && <LogsView key={cellDirectory(run.runId, cell) + cell.status + run.status} workspace={workspace} runId={run.runId} cell={cell} />}
+          {tab === "logs" && <LogsView key={cell.status + run.status}
+            workspace={workspace} runId={run.runId} cell={cell} onReady={restoreLog} />}
           {tab === "flows" && (
             <FlowsView
               flows={flows}
