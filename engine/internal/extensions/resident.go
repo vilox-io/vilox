@@ -19,7 +19,7 @@ import (
 type ProcessPool struct {
 	mu       sync.Mutex
 	children map[[32]byte]*resident
-	stopping int
+	evicting map[[32]byte]bool
 	changed  chan struct{}
 	closed   bool
 	idle     time.Duration
@@ -85,11 +85,9 @@ func (pool *ProcessPool) notify() {
 // The caller holds pool.mu on entry and again on return.
 func (pool *ProcessPool) stopLocked(key [32]byte, r *resident) {
 	r.busy = true
-	pool.stopping++
 	pool.mu.Unlock()
 	r.stop()
 	pool.mu.Lock()
-	pool.stopping--
 	delete(pool.children, key)
 	pool.notify()
 }
@@ -99,6 +97,7 @@ func (pool *ProcessPool) acquire(ctx context.Context, key [32]byte, proc *prepar
 	defer pool.mu.Unlock()
 	if pool.children == nil {
 		pool.children = make(map[[32]byte]*resident)
+		pool.evicting = make(map[[32]byte]bool)
 		pool.notify()
 	}
 	for {
@@ -123,11 +122,14 @@ func (pool *ProcessPool) acquire(ctx context.Context, key [32]byte, proc *prepar
 			return fresh, nil
 		}
 		changed := pool.changed
-		// Two callers for one new key need only one vacant slot.
-		if child == nil && pool.stopping == 0 {
+		// Reserve one eviction per incoming key. A different model may
+		// release the other slot in parallel, but a second caller waits.
+		if child == nil && !pool.evicting[key] {
 			for oldKey, old := range pool.children {
 				if !old.busy {
+					pool.evicting[key] = true
 					pool.stopLocked(oldKey, old)
+					delete(pool.evicting, key)
 					break
 				}
 			}
