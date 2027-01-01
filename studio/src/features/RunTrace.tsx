@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleSlash, CircleX, FileText, Image as ImageIcon } from "lucide-react";
 import { localizeDeviceReason } from "../device-state";
-import type { RunAttachment, RunStep } from "../run-submission";
+import type { ObservationTransfer, RunAttachment, RunStep } from "../run-submission";
 import { assertionFailureLabel, formatDuration, formatSize, runErrorCode } from "../run-submission";
 import type { NetworkTrace, NetworkTraceCandidate } from "../generated/protocol";
 import { Badge, EmptyState, Skeleton } from "../ui";
@@ -63,8 +63,14 @@ export function useEngineFile(
   return state?.key === key ? state : { url: "", text: "", loading: Boolean(workspace && path), error: "" };
 }
 
-function TransferSummary({ transfers }: { transfers: NonNullable<RunStep["transfers"]> }) {
+function TransferSummary({ transfers, evidenceId, postOperation }: {
+  transfers: ObservationTransfer[];
+  evidenceId?: string;
+  postOperation?: boolean;
+}) {
   const last = transfers[transfers.length - 1];
+  const device = last.deviceMs;
+  const multiple = transfers.length > 1;
   const wait = transfers.reduce((total, item) => total + item.waitMs, 0);
   const read = transfers.reduce((total, item) => total + item.readMs, 0);
   const bytes = transfers.reduce((total, item) => total + item.receivedBytes, 0);
@@ -78,15 +84,26 @@ function TransferSummary({ transfers }: { transfers: NonNullable<RunStep["transf
     complete: "",
   }[last.stage];
   return (
-    <span className="s4-step-review s4-step-transfer">
-      {transfers.length > 1 && <span>{transfers.length} 次观察合计</span>}
+    <span className="s4-step-review s4-step-transfer" aria-label={postOperation ? "操作后取证传输" : "操作内观察传输"}>
+      {postOperation && <span>操作后取证</span>}
+      {multiple && <span>{transfers.length} 次观察合计</span>}
       <span>等待响应 {formatDuration(wait)}</span>
       <span>接收 {formatDuration(read)}</span>
       <span>{formatSize(bytes)}</span>
+      {multiple && (last.transferId || reason || last.decodeMs !== undefined) && (
+        <span>末次等待 {formatDuration(last.waitMs)} · 接收 {formatDuration(last.readMs)}</span>
+      )}
+      {last.decodeMs !== undefined && <span>解析 {formatDuration(last.decodeMs)}</span>}
+      {device && <span>等待期间设备耗时</span>}
+      {device?.observe !== undefined && <span>观察 {formatDuration(device.observe)}</span>}
+      {device?.serialize !== undefined && <span>序列化 {formatDuration(device.serialize)}</span>}
+      {device?.compress !== undefined && <span>压缩 {formatDuration(device.compress)}</span>}
       {reason && <span className={last.stage === "waitExpired" ? undefined : "s4-step-error"}>
         {reason}
         {last.expectedBytes > 0 && ` · 已收 ${formatSize(last.receivedBytes)} / ${formatSize(last.expectedBytes)}`}
       </span>}
+      {last.transferId && <code>传输 {last.transferId}</code>}
+      {evidenceId && evidenceId !== last.transferId && <code>归档帧 {evidenceId}</code>}
     </span>
   );
 }
@@ -746,7 +763,7 @@ export function RunTrace({
               </span>
             )}
             {step.transfers?.length && (selected || step.status === "failed") ? (
-              <TransferSummary transfers={step.transfers} />
+              <TransferSummary transfers={step.transfers} evidenceId={step.evidenceTiming?.transferId} />
             ) : null}
             {step.review && (
               <span className="s4-step-review">
@@ -763,6 +780,9 @@ export function RunTrace({
                 {" "}{formatDuration(step.evidenceTiming.durationMs)}
               </span>
             )}
+            {step.evidenceTiming?.transfers?.length && (selected || step.status === "failed") ? (
+              <TransferSummary transfers={step.evidenceTiming.transfers} postOperation />
+            ) : null}
             <AssertionSummary step={step} />
             {attachments && attachments.length > 0 && (
               <span className="s4-step-attachments">

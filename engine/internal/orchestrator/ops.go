@@ -580,9 +580,7 @@ func (o *Orchestrator) appOperation(ctx context.Context, c *cellRun, operation s
 	}
 	var observation contracts.NativeCaptureRef
 	if operation == "background" {
-		observeStarted := time.Now()
-		raw, observeErr := c.provider.Observe(stepCtx, c.device, contracts.ObserveTree, providers.CaptureOptions{})
-		c.recordObservationTiming(contracts.ObserveTree, observeStarted)
+		raw, observeErr := c.readFrame(stepCtx, contracts.ObserveTree, providers.CaptureOptions{})
 		if observeErr != nil {
 			return stepOutcome{Err: observeErr}
 		}

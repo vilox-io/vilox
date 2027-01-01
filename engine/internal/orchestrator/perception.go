@@ -26,10 +26,15 @@ func (c *cellRun) readFrame(ctx context.Context, projection contracts.Observatio
 	c.recordObservationTiming(projection, started)
 	if raw.ResponseStage != "" {
 		if transfers, ok := ctx.Value(transferKey{}).(*[]rundir.ObservationTransfer); ok {
-			*transfers = append(*transfers, rundir.ObservationTransfer{
+			transfer := rundir.ObservationTransfer{
 				Stage: raw.ResponseStage, WaitMs: raw.ResponseWaitMs, ReadMs: raw.ResponseReadMs,
 				ReceivedBytes: raw.ResponseBytes, ExpectedBytes: raw.ResponseLength,
-			})
+			}
+			transfer.TransferID, transfer.DeviceMs = raw.TransferDiagnostics()
+			if raw.ResponseStage == "complete" || raw.ResponseStage == "decode" {
+				transfer.DecodeMs = new(raw.ResponseDecodeMs)
+			}
+			*transfers = append(*transfers, transfer)
 		}
 		hasBody := raw.ResponseStage != "headers" && raw.ResponseStage != "headersStalled" &&
 			(raw.ResponseStage != "waitExpired" || raw.ResponseLength != 0)
@@ -307,8 +312,8 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 	app := getString(params, "app")
 	assertion := outcome.Assertion
 	var observed bool
-	var evaluated bool
 	var lastActual string
+	var lastFrame *providers.RawObservation
 	var readErr error
 	deadline, _ := ctx.Deadline()
 	for uiContextError(ctx) == nil {
@@ -358,8 +363,9 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 		}
 		observed = true
 		if known {
-			evaluated = true
-			lastActual = actual
+			// A later sample may be incomplete. Keep the evaluated value
+			// and its combined frame together, even when the text is empty.
+			lastActual, lastFrame = actual, outcome.RawObservation
 		}
 		if timeout == 0 {
 			break
@@ -389,7 +395,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 		}
 		outcome.Err = fmt.Errorf("OBSERVATION_WAIT_TIMEOUT: %s", lastActual)
 	default:
-		if !evaluated {
+		if lastFrame == nil {
 			outcome.Unverified = "ASSERTION_UNVERIFIED"
 			if assertion.Actual != "" {
 				outcome.Unverified += ": " + assertion.Actual
@@ -397,9 +403,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 			outcome.Value = typedCheckResult(c, assertion.ID, "ui", "deterministic", "platform-tree", "unverified")
 			return outcome
 		}
-		if lastActual != "" {
-			assertion.Actual = lastActual
-		}
+		assertion.Actual, outcome.RawObservation = lastActual, lastFrame
 		message := "element did not satisfy the expectation"
 		if assertion.Actual != "" {
 			message += ": " + assertion.Actual
@@ -569,42 +573,37 @@ func uiCondition(observation contracts.Observation, matcher string, expected any
 	if !resolved.Complete {
 		return false, false, strings.Join(resolved.UnavailableReasons, ","), nil
 	}
-	if matcher == "visible" {
-		want := expected.(bool)
-		if len(resolved.Nodes) == 0 {
-			return !want, true, "element absent", nil
-		}
-		if len(resolved.Nodes) > 1 {
-			return false, true, fmt.Sprintf("%d elements matched", len(resolved.Nodes)), nil
-		}
-		node := resolved.Nodes[0]
-		if node.Visible == nil {
-			return false, false, "visibility unavailable", nil
-		}
-		return *node.Visible == want, true, fmt.Sprintf("visible=%v", *node.Visible), nil
-	}
 	if len(resolved.Nodes) == 0 {
-		return false, true, "element absent", nil
+		return matcher == "visible" && expected == false, true, "element absent", nil
 	}
 	if len(resolved.Nodes) > 1 {
 		return false, true, fmt.Sprintf("%d elements matched", len(resolved.Nodes)), nil
 	}
-	node := resolved.Nodes[0]
+	value, available := uiselect.Attribute(resolved.Nodes[0], matcher)
 	if matcher == "text" {
 		want, ok := expected.(string)
 		if !ok {
 			return false, false, "", errors.New("UI_TEXT_EXPECTATION_REQUIRED")
 		}
-		return node.Text == want, true, node.Text, nil
+		if !available {
+			return false, false, "text unavailable", nil
+		}
+		return value == want, true, value.(string), nil
+	}
+	if matcher == "visible" {
+		if !available {
+			return false, false, "visibility unavailable", nil
+		}
+		return value == expected, true, fmt.Sprintf("visible=%v", value), nil
 	}
 	want, ok := expected.(bool)
 	if !ok {
 		return false, false, "", errors.New("UI_CHECKED_EXPECTATION_REQUIRED")
 	}
-	if node.Checked == nil {
+	if !available {
 		return false, false, "checked state unavailable", nil
 	}
-	return *node.Checked == want, true, fmt.Sprintf("checked=%v", *node.Checked), nil
+	return value == want, true, fmt.Sprintf("checked=%v", value), nil
 }
 
 func rundirAssertion(id, kind string, expected any, actual string) *rundir.Assertion {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.2
+
+- Skip Engine notification after a successful update when this installation has never started an Engine. Invalid runtime state and failed notifications still surface as warnings.
+- Archive the UI assertion value, screenshot and tree from the same evaluated frame. An unavailable text, visibility or check state cannot satisfy an assertion.
+- Separate operation reads from later evidence collection in run details. Device 0.1.8 reports how long HarmonyOS spends observing, serializing and compressing each response. Use the transfer ID to find the matching send in the device log, including when the host receives only a partial response.
+
 ## 0.7.1
 
 - Use Vilox Device 0.1.7 to stop XCTest from recording a movie for the lifetime of an iOS automation session. Vilox screenshots and failure replays remain available.
