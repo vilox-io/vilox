@@ -108,46 +108,71 @@ export function useModalBehavior(
   }, [open, dialogRef, prior]);
 }
 
-export interface DrawerProps {
+export interface DialogProps {
   open: boolean;
   onClose: () => void;
   title: ReactNode;
-  width?: number | string;
   footer?: ReactNode;
+  closeDisabledReason?: string;
   children: ReactNode;
+}
+
+export interface DrawerProps extends DialogProps {
+  width?: number | string;
   className?: string;
 }
 
-export function Drawer({ open, onClose, title, width = 480, footer, children, className }: DrawerProps) {
+export function Drawer(props: DrawerProps) {
+  return <Overlay {...props} kind="drawer" />;
+}
+
+export function Overlay({
+  kind, open, onClose, title, width = 480, footer, children, className, closeDisabledReason,
+}: DrawerProps & { kind: "drawer" | "dialog" }) {
   const titleId = useId();
+  const reasonId = useId();
   const ref = useRef<HTMLElement>(null);
-  useModalBehavior(open, onClose, ref);
+  function close() {
+    if (!closeDisabledReason) onClose();
+  }
+  useModalBehavior(open, close, ref);
   if (!open) return null;
-  const style = {
+  const drawer = kind === "drawer";
+  const Panel = drawer ? "aside" : "div";
+  const style = drawer ? {
     "--ui-drawer-width": typeof width === "number" ? `${width}px` : width,
-  } as CSSProperties;
+  } as CSSProperties : undefined;
   return createPortal(
-    <div className="ui-overlay ui-overlay--drawer" onClick={event => {
-      if (event.target === event.currentTarget) onClose();
+    <div className={`ui-overlay ui-overlay--${kind}`} onClick={event => {
+      if (event.target === event.currentTarget) close();
     }}>
-      <aside
-        className={"ui-drawer" + (className ? " " + className : "")}
+      <Panel
+        className={`ui-${kind}` + (className ? " " + className : "")}
         style={style}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        ref={ref}
+        ref={node => { ref.current = node; }}
         tabIndex={-1}
       >
-        <header className="ui-drawer-header">
+        <header className={`ui-${kind}-header`}>
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="ui-overlay-close" aria-label="关闭抽屉" onClick={onClose}>
+          {closeDisabledReason && <span id={reasonId} className="ui-button-reason">{closeDisabledReason}</span>}
+          <button
+            type="button"
+            className="ui-overlay-close"
+            aria-label={drawer ? "关闭抽屉" : "关闭对话框"}
+            aria-describedby={closeDisabledReason ? reasonId : undefined}
+            title={closeDisabledReason}
+            disabled={Boolean(closeDisabledReason)}
+            onClick={close}
+          >
             <X size={16} strokeWidth={1.75} />
           </button>
         </header>
-        <div className="ui-drawer-content">{children}</div>
-        {footer && <footer className="ui-drawer-footer">{footer}</footer>}
-      </aside>
+        <div className={`ui-${kind}-content`}>{children}</div>
+        {footer && <footer className={`ui-${kind}-footer`}>{footer}</footer>}
+      </Panel>
     </div>,
     document.body,
   );
