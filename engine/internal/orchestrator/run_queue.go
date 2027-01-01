@@ -419,7 +419,9 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	state.run.RecordTiming(deviceID, rundir.TimingPrepare, time.Since(prepareStarted).Milliseconds())
 	if prepErr != nil {
 		code := blockedReason(prepErr, "DEVICE_PREPARE_FAILED")
-		slog.Error("batch device prepare failed", "deviceId", deviceID, "code", code, "error", prepErr)
+		if ctx.Err() == nil {
+			slog.Error("batch device prepare failed", "runId", state.run.ID(), "deviceId", deviceID, "code", code, "error", prepErr)
+		}
 		o.failBatchBlocked(ctx, batch, code)
 		return
 	}
@@ -458,20 +460,26 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 	// artifact over whatever the device carries, including a newer build.
 	freshStarted := time.Now()
 	freshChecked := false
-	checkedApps := map[string]bool{}
-	freshErrors := map[string]error{}
+	// A present, empty reason means this package was already checked.
+	freshness := map[string]string{}
+	decisions = decisions[:0]
 	for _, item := range batch {
 		if ctx.Err() != nil {
 			break
 		}
-		if checkedApps[item.target.app.PackageID] {
-			continue
+		appID := item.target.app.PackageID
+		reason, seen := freshness[appID]
+		if !seen {
+			checked, freshErr := o.ensureRunDeviceAppFresh(ctx, deviceID, item)
+			freshChecked = freshChecked || checked
+			if freshErr != nil && ctx.Err() == nil {
+				reason = blockedReason(freshErr, "APP_FRESHNESS_CHECK_FAILED")
+				slog.Error("batch app freshness failed", "runId", state.run.ID(), "deviceId", deviceID, "appId", appID, "code", reason, "error", freshErr)
+			}
+			freshness[appID] = reason
 		}
-		checkedApps[item.target.app.PackageID] = true
-		checked, freshErr := o.ensureRunDeviceAppFresh(ctx, deviceID, item)
-		freshChecked = freshChecked || checked
-		if freshErr != nil {
-			freshErrors[item.target.app.PackageID] = freshErr
+		if reason != "" {
+			decisions = append(decisions, item.decision(rundir.StatusBlocked, reason))
 		}
 	}
 	if freshChecked {
@@ -481,20 +489,11 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		o.finishStoppedBatch(batch)
 		return
 	}
-	if len(freshErrors) != 0 {
-		decisions = decisions[:0]
-		remaining := batch[:0]
-		for _, item := range batch {
-			if freshErr, failed := freshErrors[item.target.app.PackageID]; failed {
-				code := blockedReason(freshErr, "APP_FRESHNESS_CHECK_FAILED")
-				slog.Error("batch app freshness failed", "deviceId", deviceID, "appId", item.target.app.PackageID, "code", code, "error", freshErr)
-				decisions = append(decisions, item.decision(rundir.StatusBlocked, code))
-				continue
-			}
-			remaining = append(remaining, item)
-		}
+	if len(decisions) != 0 {
 		state.finishDecisions(decisions)
-		batch = remaining
+		batch = slices.DeleteFunc(batch, func(item *queuedCell) bool {
+			return freshness[item.target.app.PackageID] != ""
+		})
 		if len(batch) == 0 {
 			return
 		}
@@ -516,10 +515,11 @@ func (o *Orchestrator) executeDeviceBatch(deviceID string, batch []*queuedCell) 
 		// connections. Other platforms never wait on the shared Mac proxy gate.
 		if batchCaptureInUse(o.Net, deviceID, batch) {
 			if _, gateErr := capture.ensure(ctx); gateErr != nil {
+				code := blockedReason(gateErr, "CAPTURE_UNAVAILABLE")
 				if ctx.Err() == nil {
-					slog.Warn("start device capture", "runId", batch[0].state.run.ID(), "deviceId", deviceID, "error", gateErr)
+					slog.Warn("start device capture", "runId", state.run.ID(), "deviceId", deviceID, "code", code, "error", gateErr)
 				}
-				o.failBatchBlocked(ctx, batch, blockedReason(gateErr, "CAPTURE_UNAVAILABLE"))
+				o.failBatchBlocked(ctx, batch, code)
 				return
 			}
 		}
