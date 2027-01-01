@@ -549,6 +549,7 @@ export default function CapturePage({
       toast("已切换场景", "ok");
     } catch (reason) {
       toast(messageOf(reason, "切换场景失败"), "err");
+      await refreshLibrary();
     }
   }
 

@@ -1060,7 +1060,7 @@
 
 .mock-rule-row{
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 30px auto 38px 24px;
+  grid-template-columns: 22px minmax(0, 1fr) 30px auto 38px auto;
   align-items: center;
   gap: 6px;
   min-height: 48px;
