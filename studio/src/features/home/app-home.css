@@ -16,9 +16,9 @@
 .home-apps-title {
   margin: 0;
   padding: 0 2px;
-  color: var(--text-weak);
-  font-size: var(--fs-sm);
-  font-weight: 500;
+  color: var(--text-muted);
+  font-size: var(--fs-base);
+  font-weight: 600;
 }
 
 .home-apps-actions {
@@ -45,9 +45,8 @@
   min-width: 0;
   padding: var(--s3);
   border: var(--border-width) solid var(--border);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  border-radius: var(--radius-control);
+  background: var(--surface);
 }
 
 .home-app-card-head {
@@ -108,7 +107,7 @@
   gap: var(--s3);
   padding: var(--s3);
   border: var(--border-width) dashed var(--border-strong, var(--border));
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   color: var(--text-muted);
   font-size: var(--fs-sm);
   line-height: 1.5;

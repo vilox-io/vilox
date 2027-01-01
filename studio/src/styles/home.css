@@ -44,194 +44,98 @@
   margin: 0 auto;
 }
 
-/* ===== 空态首页: vilox 的门面 =====
-   深色空间里一片跟随品牌色的极光,点阵网格是工程感的底子;输入框
-   浮在光晕之上,是这个页面上唯一的主角。光不是装饰,是这个页面的
-   层次本身——没有它,页面就是一张平的黑纸。 */
 .home-console {
-  position: relative;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: clamp(48px, 11vh, 128px) var(--s5) var(--s6);
-}
-
-/* 极光是整个首页内容区的氛围,不是 console 一张卡:渐变铺满 .home,
-   从顶部的 PageHeader 一路延伸到底部。页面其它区域(运行/用例)保持
-   干净的窗口色,只有首页有这个待遇——它是门面。 */
-.home {
-  position: relative;
-}
-
-.home::before,
-.home::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.home::before {
-  background:
-    /* 主光束:从顶部中轴泻下,聚焦在标题与输入框一线,是视觉焦点。 */
-    radial-gradient(90% 60% at 50% -14%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 58%),
-    /* 次级晕:稍宽稍淡,托住主光的边缘,避免一道孤立的光柱。 */
-    radial-gradient(130% 90% at 50% -30%, color-mix(in srgb, var(--accent) 15%, transparent), transparent 66%),
-    /* 两翼极淡的补光,让页面左右不至于死黑,但保持中心最亮的纵深。 */
-    radial-gradient(50% 38% at 8% 6%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 72%),
-    radial-gradient(50% 38% at 92% 4%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 74%);
-  animation: home-aurora 22s ease-in-out infinite alternate;
-}
-
-.home::after {
-  background-image: radial-gradient(color-mix(in srgb, var(--text) 4%, transparent) 1px, transparent 1.2px);
-  background-size: 34px 34px;
-  mask-image: linear-gradient(to bottom, black 0%, black 28%, transparent 54%);
-  opacity: 0.3;
-}
-
-/* 内容压到极光之上 */
-.home > * {
-  position: relative;
-  z-index: 1;
-}
-
-/* 极光铺满整个主区,不是一块有边界的色板:几片大尺寸品牌色光斑从
-   上半部铺开,向下柔和消散进底色,没有截止线。输入框浸在光里,而不是
-   骑在光与不光的边界上。深色下可见,浅色下压得很淡。 */
-@keyframes home-aurora {
-  from { transform: translate3d(0, -1%, 0) scale(1); opacity: 0.9; }
-  to { transform: translate3d(0, 1.5%, 0) scale(1.04); opacity: 1; }
+  padding: clamp(20px, 6vh, 64px) clamp(16px, 4vw, 48px) var(--s6);
 }
 
 .home-console-inner {
-  position: relative;
-  z-index: 1;
-  width: min(680px, 100%);
-  margin: 0 auto;
+  width: min(820px, 100%);
+  margin-inline: auto;
+}
+
+.home-overview {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3);
 }
 
-.home-hero-title {
-  margin: 0 0 var(--s5);
-  color: var(--text);
-  font-size: clamp(28px, 3.6vw, 40px);
-  font-weight: 700;
-  line-height: 1.18;
-  letter-spacing: -0.035em;
-  text-align: center;
-  text-wrap: balance;
+.home-overview h2 {
+  margin: 0;
+  font-size: clamp(22px, 2vw, 28px);
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
 }
 
-.home-hero-title-accent {
-  color: color-mix(in srgb, var(--accent) 100%, white 34%);
-}
-
-/* 能力入口:一行小胶囊,图标 + 动词短语。它们不是装饰,每个都对应
-    vilox 的一类核心动作,点击带出一句话。 */
 .home-capabilities {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-  margin-bottom: 28px;
+  gap: var(--s2);
+  margin-top: var(--s3);
 }
 
 .home-capability {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 34px;
-  padding: 0 16px;
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
+  gap: 6px;
+  padding-inline: 10px;
   color: var(--text-muted);
-  font-size: var(--fs-sm);
   font-weight: 500;
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-  transition: color var(--transition-fast), border-color var(--transition-fast), background-color var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
-}
-
-.home-capability:hover {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
-  background: var(--surface-2);
-  color: var(--text);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.28), 0 0 0 0.5px color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: none;
 }
 
 .home-capability svg {
-  color: var(--text-weak);
-  transition: color var(--transition-fast);
-}
-
-.home-capability:hover svg {
   color: var(--accent);
 }
 
-.home-capability:active {
-  transform: translateY(0);
-}
-
-/* 输入框是 Hero:更高、更聚焦。 */
 .home-console .home-composer {
-  width: 100%;
-  margin: 0;
+  margin: var(--s5) 0 0;
   padding: 0;
 }
 
 .home-console .home-input-dock {
-  border-radius: 16px;
-  padding: var(--s3) var(--s3) var(--s2);
-  box-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.06),
-    0 12px 32px -16px rgba(20, 36, 62, 0.30),
-    0 0 0 0.5px color-mix(in srgb, var(--accent) 10%, transparent),
-    0 0 32px -12px color-mix(in srgb, var(--accent) 18%, transparent);
-  transition: border-color var(--transition-fast), box-shadow var(--transition);
+  padding: var(--s4);
+  border-color: var(--border-strong);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-control);
 }
 
 .home-console .home-input-dock:focus-within {
-  box-shadow:
-    0 1px 0 rgba(0, 0, 0, 0.06),
-    0 12px 32px -16px rgba(20, 36, 62, 0.30),
-    0 0 0 0.5px color-mix(in srgb, var(--accent) 34%, transparent),
-    0 0 36px -10px color-mix(in srgb, var(--accent) 23%, transparent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .home-console .home-composer-input {
-  min-height: 68px;
+  min-height: 70px;
   font-size: 15px;
   line-height: 24px;
-  padding: 2px 4px 0;
 }
 
-/* 工作进行时:列表式的行。需要介入的带图标,安静的只有标题和状态。 */
-/* 正在运行:一行轻提示,不是卡片。运行另有运行页,首页只在有正在跑的
-   运行时给一行可点的入口,透明底、无边界,不抢输入框的主角。 */
 .home-running {
+  display: grid;
+  gap: var(--s1);
   margin-top: var(--s4);
-  display: flex;
-  flex-direction: column;
 }
 
 .home-running-row {
   display: flex;
+  gap: var(--s3);
   align-items: center;
-  gap: var(--s2);
-  min-height: 34px;
-  padding: 0 2px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--fs-base);
+  height: auto;
+  min-height: 42px;
+  padding: var(--s2) var(--s3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  box-shadow: none;
   text-align: left;
-  cursor: pointer;
+  font-size: var(--fs-base);
+  min-width: 0;
 }
 
 .home-running-icon {
@@ -256,74 +160,54 @@
 }
 
 .home-running-go {
-  flex: 0 0 auto;
-  color: var(--text-weak);
-  opacity: 0;
-  transition: opacity var(--transition-fast), color var(--transition-fast);
+  flex: none;
+  color: var(--text-muted);
 }
 
 .home-running-row:hover .home-running-go {
-  opacity: 1;
   color: var(--accent);
 }
-
 
 @keyframes home-spin {
   to { transform: rotate(360deg); }
 }
 
-/* 没有工作时,"试试这样问"是一组安静的示例行,学习成本低。 */
 .home-try {
-  margin-top: var(--s6);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(310px, 100%), 1fr));
+  column-gap: var(--s5);
+  margin-top: var(--s5);
 }
 
 .home-try-label {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-weight: 600;
   margin-bottom: var(--s2);
-  padding: 0 2px;
-  color: var(--text-weak);
-  font-size: var(--fs-sm);
 }
 
 .home-try-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--s3);
+  gap: var(--s2);
   height: auto;
   min-height: 40px;
-  padding: 8px 2px;
+  padding: var(--s2) 0;
   border: 0;
-  border-bottom: var(--border-width) solid var(--line-2);
+  border-bottom: 1px solid var(--border);
   border-radius: 0;
   background: transparent;
   color: var(--text-muted);
-  font-size: var(--fs-base);
-  text-align: left;
-  cursor: pointer;
-  transition: color var(--transition-fast);
+  box-shadow: none;
+  line-height: 1.5;
   white-space: normal;
-}
-
-.home-try-row:last-child {
-  border-bottom: 0;
-}
-
-.home-try-row:hover {
-  color: var(--text);
-  background: transparent;
+  text-align: left;
 }
 
 .home-try-row svg {
-  flex: 0 0 auto;
+  flex: none;
   color: var(--text-weak);
-  transition: color var(--transition-fast), transform var(--transition-fast);
-}
-
-.home-try-row:hover svg {
-  color: var(--accent);
-  transform: translate(1px, -1px);
 }
 
 .home-conversation {
@@ -842,7 +726,7 @@ button.home-evidence-item:hover {
 }
 
 .home-model-switcher .ui-menu-trigger {
-  max-width: min(250px, 46vw);
+  max-width: min(360px, 100%);
   height: 26px;
   padding: 0 7px 0 8px;
   gap: 4px;
@@ -895,7 +779,7 @@ button.home-evidence-item:hover {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: min(250px, 46vw);
+  max-width: min(360px, 100%);
   height: 26px;
   padding: 0 7px 0 8px;
   border: 0;
@@ -1070,8 +954,6 @@ button.home-evidence-item:hover {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .home-console::before,
-  .home-console::after,
   .home-input-dock,
   .home-send,
   .home-new-session,
@@ -1080,35 +962,12 @@ button.home-evidence-item:hover {
     transition: none;
   }
 
-  .home-console::before,
-  .home-console::after,
   .home-tool-spinner,
   .home-send-spinner,
   .home-model-spinner,
   .home-session-dot--active {
     animation: none;
   }
-}
-
-/* 浅色首页:极光收得更轻——浅色下品牌色在白纸底上饱和度天然放大,
-   同样的浓度会糊一层蓝雾。压到深色的一半左右,点阵几乎隐去。 */
-:root[data-theme="light"] .home::before {
-  opacity: 0.22;
-}
-:root[data-theme="light"] .home::after {
-  opacity: 0.16;
-}
-/* hero accent 在浅色下不需要提亮,直接用 accent 本身保持品牌浓度 */
-:root[data-theme="light"] .home-hero-title-accent {
-  color: var(--accent);
-}
-/* 浅色输入框:阴影在黑底上设计的 60% 黑会太重,换成轻投影 */
-:root[data-theme="light"] .home-console .home-input-dock {
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.05),
-    0 12px 32px -16px rgba(0, 0, 0, 0.18),
-    0 0 0 0.5px color-mix(in srgb, var(--accent) 8%, transparent),
-    0 0 36px -14px color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .home-turn-progress {

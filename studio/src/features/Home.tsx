@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   AppWindow,
   ArrowLeft,
@@ -9,12 +9,15 @@ import {
   MonitorSmartphone,
   Network,
   Play,
+  Plus,
   Settings2,
   Smartphone,
   SquareCheckBig,
 } from "lucide-react";
 import { isRunActive, runNeedsAttention } from "../run-submission";
 import { useStudio } from "../StudioContext";
+import { deviceStatus, platformLabel } from "../device-display";
+import { loadView } from "../ui/loadView";
 import { runStatus, type DeviceView, type RunSummary, type WorkspaceView } from "../studio-state";
 import { Badge, Button, PageHeader, Select } from "../ui";
 import { ConversationEntry, ConversationError, type LocalInputControls } from "./home/Conversation";
@@ -40,12 +43,9 @@ import "../styles/home.css";
 import "./home/ai-conversation.css";
 import "./home/app-home.css";
 
-const DraftReview = lazy(() => import("./home/DraftReview")
-  .then(module => ({ default: module.DraftReview })));
+const RunLauncher = loadView(() => import("./RunLauncher").then(m => m.RunLauncher));
+const DraftReview = loadView(() => import("./home/DraftReview").then(m => m.DraftReview));
 
-/* 能力入口。这是 vilox 的"写文档/做表格/截图识别":一句话告诉第一次
-   用的人这个产品能干什么,点击即带出一句话到输入框。图标不是装饰,
-   是动作的类型。 */
 const CAPABILITIES = [
   { icon: SquareCheckBig, label: "验证功能", intent: "explore", prompt: "验证登录页验证码错误提示" },
   { icon: MonitorSmartphone, label: "跑一遍冒烟", intent: "task", prompt: "在这台设备上跑一遍首页冒烟" },
@@ -59,21 +59,8 @@ const EXAMPLES = [
   "抓一遍首页 Feed 的完整链路,把 499 的接口 Mock 成 200",
 ];
 
-function platformLabel(platform: string) {
-  if (platform === "android") return "Android";
-  if (platform === "ios") return "iOS";
-  return "HarmonyOS";
-}
-
-function deviceLabel(device: { name: string; platform: string; state: string }) {
-  const state = device.state === "running"
-    ? "占用中"
-    : device.state === "needsPrepare"
-      ? "需准备"
-      : device.state === "error"
-        ? "出错"
-        : "空闲";
-  return `${device.name} · ${platformLabel(device.platform)} · ${state}`;
+function deviceLabel(device: DeviceView) {
+  return `${device.name} · ${platformLabel(device.platform)} · ${deviceStatus(device).label}`;
 }
 
 function runTitle(run: RunSummary) {
@@ -367,6 +354,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const agentDisabled = selectedWorkspaceInfo?.agentDisabled === true;
   const [chatOpen, setChatOpen] = useState(false);
   const [deviceId, setDeviceId] = useState(route.deviceId);
+  const [launchDevice, setLaunchDevice] = useState<string>();
   const [text, setText] = useState("");
   const [choice, setChoice] = useState<{ text: string; intent: "explore" | "task" }>();
   const [pendingStart, setPendingStart] = useState<PendingStart>();
@@ -1360,9 +1348,7 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const composerBlock = (
     <div className="home-composer">
       {!agentDisabled && reviewOpen && sessionId && (
-        <Suspense fallback={null}>
-          <DraftReview workspace={selectedWorkspace} sessionId={sessionId} onClose={() => setReviewOpen(false)} />
-        </Suspense>
+        <DraftReview workspace={selectedWorkspace} sessionId={sessionId} onClose={() => setReviewOpen(false)} />
       )}
       {returnHash && (
         <Button size="sm" variant="ghost" icon={<ArrowLeft size={14} />}
@@ -1541,9 +1527,11 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
   const appsTitle = apps.length > 1 ? "当前工作区的应用" : "当前应用";
 
   if (!showChat) {
-    // 空态首页是工作室的门面:上面是能力(这个产品能干什么),中间是
-    // 输入框,下面是正在进行的应用、运行和工作。没有营销口号,没有装饰
-    // 插画——一个测试工具的首页,内容就是它能做的事和它正在做的事。
+    const ready = devices.filter(item => deviceStatus(item).selectable);
+    const selected = ready.find(item => item.deviceId === selectedDeviceId);
+    const deviceSummary = studio.devicesStatus === "loading" ? "正在读取设备"
+      : studio.devicesStatus === "error" ? "检查设备连接"
+      : devices.length ? `${ready.length} / ${devices.length} 台设备可用` : "连接设备";
     return (
       <div className="home">
         <PageHeader
@@ -1560,17 +1548,67 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
                   {sampleLabel}
                 </Button>
               )}
-              <Badge tone={online ? "ok" : "warn"}>
-                {online ? "会话已接入" : "引擎未连接"}
-              </Badge>
+              <Button variant="ghost" size="sm" icon={<Smartphone size={15} />}
+                onClick={() => studio.navigate("devices", { deviceId: selectedDeviceId || undefined })}>
+                {deviceSummary}
+              </Button>
             </div>
           }
         />
         <div className="home-console">
           <div className="home-console-inner">
-            <h2 className="home-hero-title">
-              <span className="home-hero-title-accent">嗨，</span>今天想测点什么？
-            </h2>
+            <div className="home-overview">
+              <h2>{workspaceInfo?.name || "工作区"}</h2>
+              <div className="home-header-actions">
+                {apps.length > 0 && (
+                  <Button variant="secondary" icon={<FileText size={15} />}
+                    disabled={Boolean(pendingStart)} onClick={openAppCases}>
+                    查看用例
+                  </Button>
+                )}
+                <Button variant="primary" icon={<Plus size={16} />}
+                  disabledReason={!online ? "引擎未连接" : !workspace ? "先选择工作区" : pendingStart ? "正在创建会话" : undefined}
+                  onClick={() => setLaunchDevice(selected?.deviceId ?? "")}>
+                  新建运行
+                </Button>
+              </div>
+            </div>
+            {activeRuns.length > 0 && (
+              <div className="home-running" aria-label="正在运行">
+                {activeRuns.map(run => (
+                  <button
+                    key={run.runId}
+                    type="button"
+                    className="home-running-row"
+                    onClick={() => openRun(run)}
+                  >
+                    <LoaderCircle size={14} strokeWidth={1.75} aria-hidden="true" className="home-running-icon" />
+                    <span className="home-running-title">{runTitle(run)}</span>
+                    <span className="home-running-meta">
+                      {runStatus(run.status).label} · {run.cases.length} 条用例 · {run.devices.length} 台设备
+                    </span>
+                    <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" className="home-running-go" />
+                  </button>
+                ))}
+              </div>
+            )}
+            {attention && (
+              <div className="home-running" aria-label="最近异常">
+                <button type="button" className="home-running-row" onClick={() => openRun(attention)}>
+                  <span className="home-running-meta">最近异常</span>
+                  <span className="home-running-title">{runTitle(attention)}</span>
+                  <Badge tone={runStatus(attention.status).tone}>{runStatus(attention.status).label}</Badge>
+                  {attention.evidenceIncomplete && <Badge tone="warn">缺证</Badge>}
+                  {!!attention.cleanupErrors?.length && <Badge tone="warn">清理异常</Badge>}
+                  <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" className="home-running-go" />
+                </button>
+              </div>
+            )}
+            {launchDevice !== undefined && (
+              <RunLauncher open initialDeviceId={launchDevice} onClose={() => setLaunchDevice(undefined)} />
+            )}
+            {composerBlock}
+            {error && <ConversationError message={error} />}
             {!agentDisabled && (
               <div className="home-capabilities" role="group" aria-label="能力">
                 {CAPABILITIES.map(capability => (
@@ -1586,23 +1624,10 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
                 ))}
               </div>
             )}
-            {composerBlock}
-            {error && <ConversationError message={error} />}
             <section className="home-apps" aria-labelledby="home-apps-heading">
               <div className="home-apps-head">
                 <h3 id="home-apps-heading" className="home-apps-title">{appsTitle}</h3>
                 <div className="home-apps-actions">
-                  {apps.length > 0 && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      icon={<FileText size={14} />}
-                      disabled={Boolean(pendingStart)}
-                      onClick={openAppCases}
-                    >
-                      查看用例
-                    </Button>
-                  )}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -1652,37 +1677,6 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
                 </div>
               )}
             </section>
-            {activeRuns.length > 0 && (
-              <div className="home-running" aria-label="正在运行">
-                {activeRuns.map(run => (
-                  <button
-                    key={run.runId}
-                    type="button"
-                    className="home-running-row"
-                    onClick={() => openRun(run)}
-                  >
-                    <LoaderCircle size={14} strokeWidth={1.75} aria-hidden="true" className="home-running-icon" />
-                    <span className="home-running-title">{runTitle(run)}</span>
-                    <span className="home-running-meta">
-                      {runStatus(run.status).label} · {run.cases.length} 条用例 · {run.devices.length} 台设备
-                    </span>
-                    <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" className="home-running-go" />
-                  </button>
-                ))}
-              </div>
-            )}
-            {attention && (
-              <div className="home-running" aria-label="最近异常">
-                <button type="button" className="home-running-row" onClick={() => openRun(attention)}>
-                  <span className="home-running-meta">最近异常</span>
-                  <span className="home-running-title">{runTitle(attention)}</span>
-                  <Badge tone={runStatus(attention.status).tone}>{runStatus(attention.status).label}</Badge>
-                  {attention.evidenceIncomplete && <Badge tone="warn">缺证</Badge>}
-                  {!!attention.cleanupErrors?.length && <Badge tone="warn">清理异常</Badge>}
-                  <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" className="home-running-go" />
-                </button>
-              </div>
-            )}
             {!agentDisabled && (
               <div className="home-try" aria-label="试试这样问">
                 <span className="home-try-label">试试这样问</span>

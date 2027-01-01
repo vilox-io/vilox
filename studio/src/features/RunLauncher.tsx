@@ -20,7 +20,10 @@ import {
 } from "../device-display";
 import { Badge, Button, Drawer, EmptyState, Field, Input, Select, Skeleton, StatusDot } from "../ui";
 
+import "../styles/runs.css";
+
 interface RunLauncherProps {
+  initialDeviceId?: string;
   open: boolean;
   onClose: () => void;
   onStarted?: (runId: string) => void;
@@ -87,6 +90,7 @@ function caseDeviceCompatibilityReason(item: CaseSummary, devices: DeviceLike[])
 
 export function RunLauncher({
   open,
+  initialDeviceId,
   onClose,
   onStarted,
 }: RunLauncherProps) {
@@ -195,14 +199,14 @@ export function RunLauncher({
     setAppFilter(ALL_APPS);
     setPlatformFilter("");
     setSelectedCases([]);
-    setSelectedDevices([]);
+    setSelectedDevices(initialDeviceId ? [initialDeviceId] : []);
     setRepeat("1");
     setOrder("sequential");
     setSeed("");
     setScene("");
     setReplayMode("inherit");
     setReplayWindow("12");
-  }, [open]);
+  }, [open, initialDeviceId]);
 
   useEffect(() => {
     if (!open) return;
