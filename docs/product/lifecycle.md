@@ -89,6 +89,10 @@ UI 断言以最后可判定的一帧保存实际值、截图和界面树，包�
 
 鸿蒙读取用 `transferId` 对应设备日志中的 `VILOX_NATIVE_CONNECTION`。响应头中的 `deviceMs` 分解了等待期间的观察、序列化和实际发生的压缩。发送耗时见同一 ID 的 `request_settled` 事件，可能与主机接收重叠。查 HDC 链路中断时，结合主机的 `receivedBytes`、`expectedBytes` 和设备的 `sendCompleted` 判断。
 
+Android 设备日志用 `captureSeq` 标识同一执行会话内的采样。步骤的 `inputCaptureSeq` 指向输入绑定帧，`evidenceTiming.captureSeq` 指向取证帧。设备确认收到命令后仍可在第一次触摸前拒绝输入，`inputSent` 表示命令已发送，`nativeEffect` 记录操作效果。窗口路由变化时，绑定的滑动路径仍可达会返回 `TARGET_NOT_STABLE`，路径被遮挡会返回 `TARGET_COVERED`。日志 `bound_gesture_rejected` 记录判断时的两组边界。
+
+采集时读不到根节点，Android 的 `capture_snapshot` 记录 `root_unavailable`，`rootFailure` 标出应用窗口缺失或窗口存在但根节点不可读。键盘状态此时未知。整个等待期间都无法判断条件时返回 `OBSERVATION_WAIT_UNVERIFIED`。至少一次有效观察确认条件未满足时，正常到期才返回 `OBSERVATION_WAIT_TIMEOUT`。
+
 ## 历史趋势
 
 趋势读取最近已结束的运行，并按 `testId || caseId` 与设备 ID 连接同一行。设备 ID 按字面值匹配，不使用设备显示名称。
@@ -117,7 +121,9 @@ UI 断言以最后可判定的一帧保存实际值、截图和界面树，包�
 
 Studio 仅将本次尝试内由 `expect.rejection` 确认的错误标为预期，其他错误保留告警。同轮后续尝试和单独提交的复跑分别展示。
 
-诊断读取已有步骤和证据文件，不调用模型，不修改业务结论，也不执行复跑。
+业务判定与取证完整性分别记录。通过格存在缺证时，`run.diagnose` 列出证据问题，`run.triage` 以首个缺证步骤定位现有证据，`failedStep` 仍表示业务失败。默认选中的通过尝试完整而同格早先尝试缺证时，诊断返回缺证的实际尝试号。显式指定尝试时只查看该次记录。
+
+`run.triage.facts.evidenceGaps` 和 `run.report` 的每次尝试可列出缺证步骤号、原因码和缺少的文件类型。报告还核对步骤引用的文件是否存在。诊断读取已有步骤和证据文件，不调用模型，不修改业务结论，也不执行复跑。
 
 ## 边界与限制
 

@@ -8866,6 +8866,7 @@
             "device",
             "storage",
             "execution",
+            "evidence",
             "unverified",
             "none"
           ]
@@ -8910,6 +8911,12 @@
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "evidenceGaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StepEvidenceGap"
           }
         },
         "nextCheck": {
@@ -18127,6 +18134,12 @@
         "evidenceIncomplete": {
           "type": "boolean"
         },
+        "evidenceGaps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StepEvidenceGap"
+          }
+        },
         "evidence": {
           "type": "array",
           "items": {
@@ -20695,6 +20708,37 @@
       "required": [
         "installed",
         "running"
+      ],
+      "additionalProperties": false
+    },
+    "StepEvidenceGap": {
+      "type": "object",
+      "description": "A problem collecting or saving one step's evidence. The code and missing artifact kinds are independent of its business verdict.",
+      "properties": {
+        "step": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "screenshot",
+              "tree",
+              "referenceImage"
+            ]
+          }
+        }
+      },
+      "required": [
+        "step",
+        "code",
+        "missing"
       ],
       "additionalProperties": false
     },

@@ -40,7 +40,7 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 	history := newTraceHistory(run)
 	var observations []runanalysis.DiagnosisInput
 	for _, cell := range rundir.Matrix(record, run.Results()) {
-		if !rundir.NeedsRerun(cell.Status) {
+		if !rundir.NeedsRerun(cell.Status) && !cell.EvidenceIncomplete {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -48,6 +48,7 @@ func diagnoseRun(ctx context.Context, root string, run *rundir.Run) (contracts.R
 		}
 		cell.App = history.frozenCellApp(run, cell)
 		detail := history.diagnoseCell(run, cell)
+		cell.Attempt = int(detail.Attempt)
 		device, _ := snapshotDevice(record.Plan, cell.DeviceID)
 		observations = append(observations, runanalysis.DiagnosisInput{AppID: history.appID(run, cell.CaseID), Device: device, Cell: cell, FailureTriage: detail.FailureTriage, Failed: detail.failed})
 	}

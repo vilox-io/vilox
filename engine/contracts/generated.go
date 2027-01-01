@@ -6,7 +6,7 @@ import device "github.com/vilox-io/vilox-device/contracts"
 import "encoding/json"
 
 const ProtocolVersion = "2.0.0"
-const SchemaHash = "247201a20cd6d484302f11f2dd9f85ea521d671ceca34cf5962188be23f5a76c"
+const SchemaHash = "83d612ea0e8f5ce72d698b1dab9bf5a5dfe5a6417282acb9e9855dc9b2c07c4d"
 const NativeSchemaHash = "c5957afa79d745e1d21fc023bc2123a93d31cf39e836bae1cd7e3f5964102441"
 const NativeProtocolVersion = "2.0.0"
 const RPCRequestBytes = 67108864
@@ -1442,6 +1442,7 @@ type FailureFacts struct {
 	Network        NetworkTrace        `json:"network,omitempty,omitzero"`
 	Observations   ObservationWindow   `json:"observations,omitempty,omitzero"`
 	Gaps           []string            `json:"gaps"`
+	EvidenceGaps   []StepEvidenceGap   `json:"evidenceGaps,omitempty,omitzero"`
 	NextCheck      string              `json:"nextCheck"`
 	AuthorFailure  *TraceAuthorFailure `json:"authorFailure,omitempty,omitzero"`
 	PrecedingInput *TraceInput         `json:"precedingInput,omitempty,omitzero"`
@@ -2747,6 +2748,7 @@ type ServiceStatus struct {
 	Label     string `json:"label,omitempty,omitzero"`
 	Pid       int64  `json:"pid,omitempty,omitzero"`
 }
+type StepEvidenceGap = types.StepEvidenceGap
 type StorageSettings struct {
 	RetentionDays int64  `json:"retentionDays"`
 	MaxBytes      int64  `json:"maxBytes"`

@@ -19,7 +19,7 @@ func triageAttempt(run *rundir.Run, cell rundir.CellResult, compareRunID string)
 		return nil, err
 	}
 	return map[string]any{
-		"summary": detail.Summary, "failedStep": int(detail.FailedStep), "attempt": cell.Attempt,
+		"summary": detail.Summary, "failedStep": int(detail.FailedStep), "attempt": int(detail.Attempt),
 		"evidence": detail.Evidence, "facts": detail.Facts, "comparison": detail.Comparison,
 	}, nil
 }
@@ -37,6 +37,16 @@ func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, c
 		attempt, err := run.Attempt(cell.CaseID, cell.DeviceID, cell.Attempt)
 		if err != nil {
 			return inspectedAttempt{}, err
+		}
+		// A later clean pass can represent a cell whose earlier attempt
+		// has missing evidence. Only the default selection spans attempts.
+		if cell.Status == rundir.StatusPassed && cell.EvidenceIncomplete && !attempt.EvidenceIncomplete {
+			for _, row := range run.Results() {
+				if row.CaseID == cell.CaseID && row.DeviceID == cell.DeviceID && row.EvidenceIncomplete {
+					attempt = row
+					break
+				}
+			}
 		}
 		cell = attempt
 	}
@@ -81,8 +91,16 @@ func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, c
 		summary = "no failed step"
 	}
 	at := -1
+	evidenceOnly := cell.EvidenceIncomplete && (cell.Status == rundir.StatusPassed || cell.Status == rundir.StatusSkipped)
+	if evidenceOnly {
+		summary = "ATTEMPT_EVIDENCE_INCOMPLETE"
+	}
 	for i, step := range steps {
-		if cell.FailedStep > 0 {
+		if evidenceOnly {
+			if step.EvidenceError == "" {
+				continue
+			}
+		} else if cell.FailedStep > 0 {
 			if step.Index != cell.FailedStep {
 				continue
 			}
@@ -98,7 +116,7 @@ func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, c
 			}
 			detail += step.Error
 		}
-		if detail != "" {
+		if detail != "" && !evidenceOnly {
 			summary = detail
 		}
 		evidence.Screenshot = relative(strings.TrimPrefix(step.Screenshot, dir+"/"))
@@ -144,7 +162,7 @@ func (h *traceHistory) inspectAttempt(run *rundir.Run, cell rundir.CellResult, c
 		Summary: summary, FailedStep: int64(failedStep), Attempt: int64(cell.Attempt), Evidence: evidence,
 		Facts: facts, Comparison: h.compareTrace(run, cell, steps, compareRunID),
 	}}
-	if at >= 0 {
+	if at >= 0 && !evidenceOnly {
 		detail.failed = &steps[at]
 	}
 	return detail, nil

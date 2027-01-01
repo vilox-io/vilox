@@ -28,13 +28,25 @@ func verdictValue(value string) string {
 
 func FailureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.Step, at int, evidence contracts.FailureTriageEvidence) contracts.FailureFacts {
 	f := contracts.FailureFacts{Category: "execution", Code: errs.CodeOf(errors.New(cell.Reason)), Gaps: []string{}, NextCheck: "核对执行日志和用例来源"}
-	if cell.Status == rundir.StatusPassed || cell.Status == rundir.StatusSkipped {
-		f.Category = "none"
-		f.NextCheck = ""
-		return f
-	}
 	if cell.EvidenceIncomplete {
 		f.Gaps = append(f.Gaps, "ATTEMPT_EVIDENCE_INCOMPLETE")
+		for i := range steps {
+			if gap := steps[i].EvidenceGap(nil); gap != nil {
+				f.EvidenceGaps = append(f.EvidenceGaps, *gap)
+			}
+		}
+	}
+	if cell.Status == rundir.StatusPassed || cell.Status == rundir.StatusSkipped {
+		if !cell.EvidenceIncomplete {
+			f.Category = "none"
+			f.NextCheck = ""
+			return f
+		}
+		f.Category, f.Code = "evidence", "ATTEMPT_EVIDENCE_INCOMPLETE"
+		f.NextCheck = "核对缺证步骤的取证记录和设备日志"
+		if at < 0 {
+			return f
+		}
 	}
 	if at < 0 {
 		f.Gaps = append(f.Gaps, "FAILED_STEP_UNAVAILABLE")
@@ -61,7 +73,7 @@ func FailureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 	if step.NativeEffect == "applied" || step.NativeEffect == "not_applied" || step.NativeEffect == "unknown" {
 		f.NativeEffect = step.NativeEffect
 	}
-	if at > 0 {
+	if at > 0 && f.Category != "evidence" {
 		f.PrecedingInput = precedingInput(steps[at-1], step)
 		if f.PrecedingInput != nil && f.PrecedingInput.Effect == "" {
 			f.Gaps = append(f.Gaps, "INPUT_EFFECT_UNAVAILABLE")
@@ -78,6 +90,9 @@ func FailureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 	}
 	if evidence.DeviceLog == "" && evidence.DeviceLogStatus == "" {
 		f.Gaps = append(f.Gaps, "DEVICE_LOG_UNAVAILABLE")
+	}
+	if f.Category == "evidence" {
+		return f
 	}
 	if a := step.Assertion; a != nil {
 		if traceToken.MatchString(a.Kind) {
@@ -122,8 +137,12 @@ func FailureFacts(record rundir.Record, cell rundir.CellResult, steps []rundir.S
 	if f.Code == "WORKER_TIMED_OUT" {
 		f.Category = "execution"
 		f.NextCheck = "核对用例总时限、操作等待和各步骤取证耗时"
-	} else if f.Code == "TARGET_COVERED" {
-		f.NextCheck = "检查目标上方的遮挡层和执行器诊断"
+	} else if f.Code == "TARGET_COVERED" || f.Code == "TARGET_NOT_STABLE" {
+		f.Category = "device"
+		f.NextCheck = "对照输入帧与首次触摸前的窗口边界和触摸路径，核对遮挡或窗口移动"
+	} else if f.Code == "OBSERVATION_WAIT_UNVERIFIED" || f.Code == "NATIVE_PREFLIGHT_APP_CONTEXT_UNAVAILABLE" {
+		f.Category = "device"
+		f.NextCheck = "核对观察时的前台应用、窗口和界面树是否可读"
 	} else if f.Code == "AMBIGUOUS" || strings.HasSuffix(f.Code, "_AMBIGUOUS") {
 		f.NextCheck = "核对选择器匹配到的多个候选并加入区分条件"
 	} else if f.PrecedingInput != nil && (step.Action == "check.ui" || step.Action == "wait") {

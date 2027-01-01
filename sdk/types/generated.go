@@ -164,12 +164,13 @@ type ProtoPatch struct {
 	Value json.RawMessage `json:"value,omitempty,omitzero"`
 }
 type ReportAttempt struct {
-	Attempt            int64    `json:"attempt"`
-	Status             string   `json:"status"`
-	DurationMs         int64    `json:"durationMs"`
-	ErrorCode          string   `json:"errorCode,omitempty,omitzero"`
-	EvidenceIncomplete bool     `json:"evidenceIncomplete,omitempty,omitzero"`
-	Evidence           []string `json:"evidence"`
+	Attempt            int64             `json:"attempt"`
+	Status             string            `json:"status"`
+	DurationMs         int64             `json:"durationMs"`
+	ErrorCode          string            `json:"errorCode,omitempty,omitzero"`
+	EvidenceIncomplete bool              `json:"evidenceIncomplete,omitempty,omitzero"`
+	EvidenceGaps       []StepEvidenceGap `json:"evidenceGaps,omitempty,omitzero"`
+	Evidence           []string          `json:"evidence"`
 }
 type ReportCell struct {
 	CaseID             string          `json:"caseId"`
@@ -200,4 +201,9 @@ type RunReport struct {
 	RunID       string       `json:"runId"`
 	SourceRunID string       `json:"sourceRunId,omitempty,omitzero"`
 	Cells       []ReportCell `json:"cells"`
+}
+type StepEvidenceGap struct {
+	Step    int64    `json:"step"`
+	Code    string   `json:"code"`
+	Missing []string `json:"missing"`
 }

@@ -72,6 +72,10 @@ Every `<testcase>` exposes:
     `attempt.N.evidenceCount`, and each evidence reference as
     `attempt.N.evidence.M` (1-based, input order). An attempt with no evidence
     keeps `attempt.N.evidenceCount=0` and has no evidence properties.
+  - When an attempt includes `evidenceGaps`, the converter records
+    `attempt.N.step.S.evidenceError` and the missing artifact kinds in
+    `attempt.N.step.S.missing`. The step number S comes from the original trace.
+    The business status stays visible even when missing evidence produces a JUnit error.
 
 ### Outcome classification
 
