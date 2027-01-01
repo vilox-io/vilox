@@ -11,9 +11,9 @@ import {
 import { StudioError } from "../../bridge";
 import { Button, toast } from "../../ui";
 import { CodeEditor } from "../../ui/CodeEditor";
-import type { JSONPatchOperation, MockResponse, MockRule, ProtoPatch } from "../../generated/protocol";
+import type { JSONPatchOperation, MockResponse, MockRule, MockSaveResult, ProtoPatch } from "../../generated/protocol";
 import { activeScene, cloneRule, headerRows, newResponse, rowsToHeaders } from "./model";
-import { mockSave, type MockList } from "./rpc";
+import type { MockList } from "./rpc";
 
 interface HeaderRow {
   name: string;
@@ -127,14 +127,14 @@ export type FinishRuleEdit = (action: SavedAction) => void;
 export function MockRuleEditor({
   ref,
   rule,
-  workspace,
+  saveRule,
   online,
   refreshLibrary,
   onClose,
 }: {
   ref: Ref<FinishRuleEdit>;
   rule: MockRule;
-  workspace: string;
+  saveRule: (rule: MockRule, expectedHash: string) => Promise<MockSaveResult>;
   online: boolean;
   refreshLibrary: () => Promise<MockList | null>;
   onClose: () => void;
@@ -284,7 +284,7 @@ export function MockRuleEditor({
     setSaving(true);
     let written = false;
     try {
-      const result = await mockSave(workspace, next, baseHash.current);
+      const result = await saveRule(next, baseHash.current);
       written = true;
       baseHash.current = result.hash;
       if (!dirtyRef.current) {
@@ -297,9 +297,7 @@ export function MockRuleEditor({
         setQueryRows(ruleQueryRows(result.rule));
       }
       const library = await refreshLibrary();
-      if (library) {
-        toast(activeScene(library)?.paused ? "规则已保存，场景已暂停" : "规则已保存", "ok");
-      }
+      if (library && activeScene(library)?.paused) toast("规则已保存，场景已暂停", "ok");
       if (!dirtyRef.current && !composition.current) {
         const action = afterSave.current;
         afterSave.current = null;
@@ -391,7 +389,7 @@ export function MockRuleEditor({
       <div className="mock-editor-actions">
         {dirty || saving ? <>
           <Button type="button" size="sm" variant="ghost" aria-label="关闭规则编辑并放弃修改"
-            disabled={saving} onClick={() => {
+            disabled={saving} onMouseDown={event => event.preventDefault()} onClick={() => {
               if (composition.current || savingRef.current) return;
               dirtyRef.current = false;
               onClose();
@@ -579,7 +577,6 @@ export function MockRuleEditor({
             <div className="mock-panel-head"><strong>正文</strong><span>{current.response.bodyKind ?? "json"}</span></div>
             <CodeEditor key={loadedHash} value={current.response.body ?? ""} jsonLanguage
               onChange={(value) => changeResponse((response) => { response.body = value; })}
-              onBlur={scheduleSave}
               onSave={() => void save(true)}
               onComposition={(value) => { composition.current = value; }}
               ariaLabel="响应正文"
