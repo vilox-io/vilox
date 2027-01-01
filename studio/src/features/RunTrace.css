@@ -6,12 +6,16 @@
 }
 
 .s4-step-transfer > span:not(.s4-step-error) {
-  white-space: nowrap;
+  flex: none;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .s4-step-transfer > code {
   overflow-wrap: anywhere;
   white-space: normal;
+  user-select: text;
 }
 
 .s4-step-transfer > .s4-step-error {
