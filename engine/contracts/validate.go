@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math/big"
 	"strings"
 	"sync"
 
 	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 )
 
 // ValidateJSONSchema validates a model-produced value against a caller-owned
@@ -128,5 +130,33 @@ func Validate(def string, value any) error {
 		}
 		cached, _ = schemas.LoadOrStore(def, schema)
 	}
-	return validateValue(cached.(*jsonschema.Schema), value)
+	err := validateValue(cached.(*jsonschema.Schema), value)
+	if violation, ok := err.(*jsonschema.ValidationError); ok {
+		detachExpectations(violation)
+	}
+	return err
+}
+
+// The validator's error tree borrows enum values and numeric limits from
+// the cached schema. Callers can edit a diagnostic after Validate returns.
+func detachExpectations(violation *jsonschema.ValidationError) {
+	switch detail := violation.ErrorKind.(type) {
+	case *kind.Enum:
+		detail.Want = copySchema(detail.Want).([]any)
+	case *kind.Const:
+		detail.Want = copySchema(detail.Want)
+	case *kind.Minimum:
+		detail.Want = new(big.Rat).Set(detail.Want)
+	case *kind.Maximum:
+		detail.Want = new(big.Rat).Set(detail.Want)
+	case *kind.ExclusiveMinimum:
+		detail.Want = new(big.Rat).Set(detail.Want)
+	case *kind.ExclusiveMaximum:
+		detail.Want = new(big.Rat).Set(detail.Want)
+	case *kind.MultipleOf:
+		detail.Want = new(big.Rat).Set(detail.Want)
+	}
+	for _, cause := range violation.Causes {
+		detachExpectations(cause)
+	}
 }
