@@ -456,6 +456,10 @@ func checkCaseVersion(root *os.Root, workspace, path, expected string) error {
 }
 
 func (o *Orchestrator) ReadCase(ctx context.Context, workspace, original string) (CaseView, error) {
+	return o.readCase(ctx, workspace, original, false)
+}
+
+func (o *Orchestrator) readCase(ctx context.Context, workspace, original string, diagnose bool) (CaseView, error) {
 	w, root, err := o.caseRoot(ctx, workspace)
 	if err != nil {
 		return CaseView{}, err
@@ -469,11 +473,11 @@ func (o *Orchestrator) ReadCase(ctx context.Context, workspace, original string)
 	if err != nil {
 		return CaseView{}, err
 	}
-	return o.describeCase(ctx, workspace, w.Root, name, string(body))
+	return o.describeCase(ctx, workspace, w.Root, name, string(body), diagnose)
 }
 
-func (o *Orchestrator) describeCase(ctx context.Context, workspace, root, name, source string) (CaseView, error) {
-	outline, err := o.outlineCase(ctx, filepath.Join(root, filepath.FromSlash(name)), source)
+func (o *Orchestrator) describeCase(ctx context.Context, workspace, root, name, source string, diagnose bool) (CaseView, error) {
+	outline, err := o.outlineCase(ctx, filepath.Join(root, filepath.FromSlash(name)), source, diagnose)
 	if err != nil {
 		return CaseView{}, err
 	}
@@ -494,7 +498,7 @@ func (o *Orchestrator) describeCase(ctx context.Context, workspace, root, name, 
 }
 
 func (o *Orchestrator) CheckCase(ctx context.Context, workspace, original, project string) (CaseCheck, error) {
-	view, err := o.ReadCase(ctx, workspace, original)
+	view, err := o.readCase(ctx, workspace, original, true)
 	if err != nil {
 		return CaseCheck{}, err
 	}
@@ -626,11 +630,12 @@ func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string,
 	}
 	// Describe the proposed bytes before publication. A second disk read after
 	// committing could otherwise acknowledge another client's newer edit.
-	view, err := o.describeCase(ctx, workspace, w.Root, name, source)
+	diagnose := edit.Recording || edit.Steps != nil
+	view, err := o.describeCase(ctx, workspace, w.Root, name, source, diagnose)
 	if err != nil {
 		return CaseView{}, err
 	}
-	if edit.Recording || edit.Steps != nil {
+	if diagnose {
 		if err := view.checkDiagnostics(); err != nil {
 			return CaseView{}, err
 		}
@@ -713,7 +718,7 @@ func (view CaseView) checkDiagnostics() error {
 }
 
 func (o *Orchestrator) readLinearCase(ctx context.Context, workspace, name, version string) (CaseView, error) {
-	view, err := o.ReadCase(ctx, workspace, name)
+	view, err := o.readCase(ctx, workspace, name, true)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && view.Version != version {
 		return CaseView{}, errors.New("CASE_VERSION_CONFLICT")
 	}

@@ -170,9 +170,9 @@ type CaseOutline struct {
 	Errors     []CaseParseError   `json:"errors"`
 }
 
-// Keep the workspace path for import resolution, but parse and diagnose the
-// exact snapshot being read or proposed for a write.
-func (o *Orchestrator) outlineCase(ctx context.Context, file, source string) (CaseOutline, error) {
+// Always parse the supplied bytes. Only diagnostic consumers need the
+// workspace's imported modules and TypeScript declarations.
+func (o *Orchestrator) outlineCase(ctx context.Context, file, source string, diagnose bool) (CaseOutline, error) {
 	defer executiontrace.Stage(ctx, "case.outline")()
 	if o.Workers == nil || o.Workers.Node == "" || o.Workers.Bootstrap == "" {
 		return CaseOutline{}, errors.New("WORKER_UNAVAILABLE")
@@ -183,6 +183,9 @@ func (o *Orchestrator) outlineCase(ctx context.Context, file, source string) (Ca
 		return CaseOutline{}, err
 	}
 	command := exec.CommandContext(ctx, o.Workers.Node, outline, file, "--stdin")
+	if !diagnose {
+		command.Args = append(command.Args, "--structure")
+	}
 	command.Stdin = strings.NewReader(source)
 	command.Dir = base
 	command.Env = os.Environ()

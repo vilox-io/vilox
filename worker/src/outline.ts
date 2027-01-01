@@ -367,7 +367,7 @@ function registeredTests(sourceFile: ts.SourceFile, checker: ts.TypeChecker): ts
   return found;
 }
 
-function caseProgram(files: string[], override?: {fileName: string; source: string}) {
+function caseProgram(files: string[], override?: {fileName: string; source: string}, structureOnly = false) {
   const options: ts.CompilerOptions = {
     target: ts.ScriptTarget.ES2023,
     module: ts.ModuleKind.ESNext,
@@ -377,38 +377,42 @@ function caseProgram(files: string[], override?: {fileName: string; source: stri
     strict: true,
     baseUrl: dirname(fileURLToPath(import.meta.url)),
     paths: { "@vilox/test": ["./index.d.ts"] },
+    // The editor only needs local bindings to distinguish SDK imports from
+    // shadowed helpers. Checking and recording still resolve all dependencies.
+    ...(structureOnly && { noLib: true, noResolve: true, types: [] }),
   };
   const host = ts.createCompilerHost(options, true);
   // Type-check the same snapshot as the AST, including edits not yet on disk.
   const read = host.readFile;
   if (override) host.readFile = name => resolve(name) === override.fileName ? override.source : read(name);
-  const nodeTypes = fileURLToPath(import.meta.resolve("@types/node/index.d.ts"));
-  return ts.createProgram([...files, nodeTypes], options, host);
+  const roots = structureOnly ? files : [...files, fileURLToPath(import.meta.resolve("@types/node/index.d.ts"))];
+  return ts.createProgram(roots, options, host);
 }
 
-function diagnostics(program: ts.Program, fileName: string) {
-  const sourceFile = program.getSourceFile(fileName);
-  if (!sourceFile) throw new Error("CASE_SOURCE_UNAVAILABLE");
+function diagnostics(program: ts.Program, sourceFile: ts.SourceFile): OutlineDiagnostic[] {
   const values = [
     ...program.getSyntacticDiagnostics(sourceFile),
     ...program.getSemanticDiagnostics(sourceFile),
   ];
-  const errors = values.map((diagnostic) => {
+  return values.map((diagnostic) => {
     const line = diagnostic.file && diagnostic.start !== undefined
       ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start).line + 1
       : 1;
     return { line, message: ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n") };
   });
-  return { sourceFile, errors };
-}
-
-function parseSource(fileName: string, source: string) {
-  const program = caseProgram([fileName], {fileName, source});
-  return { ...diagnostics(program, fileName), checker: program.getTypeChecker() };
 }
 
 export function outlineSource(source: string, fileName = "case.vilox.ts"): OutlineDocument {
-  const { sourceFile, errors, checker } = parseSource(resolve(fileName), source);
+  return describeSource(source, fileName, false);
+}
+
+function describeSource(source: string, file: string, structureOnly: boolean): OutlineDocument {
+  const fileName = resolve(file);
+  const program = caseProgram([fileName], {fileName, source}, structureOnly);
+  const sourceFile = program.getSourceFile(fileName);
+  if (!sourceFile) throw new Error("CASE_SOURCE_UNAVAILABLE");
+  const errors = structureOnly ? [] : diagnostics(program, sourceFile);
+  const checker = program.getTypeChecker();
   const tests = registeredTests(sourceFile, checker);
   const test = tests[0];
   const title = test ? String(literal(test.arguments[0]) ?? "") : "";
@@ -505,12 +509,12 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     });
     const program = caseProgram(files);
     const checker = program.getTypeChecker();
-    const examined = new Map<string, ReturnType<typeof diagnostics>["errors"][number] | null>();
+    const examined = new Map<string, OutlineDiagnostic | null>();
     const issues = files.map(file => {
       const sources = new Set([program.getSourceFile(file)!]);
       for (const source of sources) {
         if (!examined.has(source.fileName)) {
-          examined.set(source.fileName, diagnostics(program, source.fileName).errors[0] ?? null);
+          examined.set(source.fileName, diagnostics(program, source)[0] ?? null);
         }
         const error = examined.get(source.fileName);
         if (error) {
@@ -537,7 +541,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   } else {
     try {
       const outline = process.argv[3] === "--stdin"
-        ? outlineSource(readFileSync(0, "utf8"), file)
+        ? describeSource(readFileSync(0, "utf8"), file, process.argv[4] === "--structure")
         : outlineFile(file);
       console.log(JSON.stringify(outline));
     } catch (error) {
