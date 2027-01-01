@@ -34,29 +34,34 @@ export interface SelectorCapture {
 }
 export type Resolve = (params: AttemptResolveParams) => Promise<AttemptResolveResult>;
 
-/** Identity lookup only: never interpret an author selector in JavaScript. */
-function indexCapture(capture: SelectorCapture): Map<string, CaptureNode> {
+function indexCapture<T>(capture: SelectorCapture, project: (node: CaptureNode, parent?: T) => T): Map<string, T> {
   if (capture.treeStructure !== "hierarchical" && capture.treeStructure !== "flat") throw new SelectorError("NATIVE_TREE_STRUCTURE_INVALID");
-  const byId = new Map<string, CaptureNode>();
-  const visit = (nodes: CaptureNode[] | undefined, depth: number): void => {
+  const byId = new Map<string, T>();
+  const visit = (nodes: CaptureNode[] | undefined, depth: number, parent?: T): void => {
     if (depth > 64 || !Array.isArray(nodes)) throw new SelectorError("SELECTOR_CAPTURE_INVALID");
     for (const node of nodes) {
       if (!node || typeof node !== "object" || typeof node.nodeId !== "string" || !node.nodeId || byId.has(node.nodeId) || byId.size >= 10000 ||
           (node.children !== undefined && !Array.isArray(node.children)) || (capture.treeStructure === "flat" && node.children?.length))
         throw new SelectorError("SELECTOR_CAPTURE_INVALID");
-      byId.set(node.nodeId, node);
-      visit(node.children ?? [], depth + 1);
+      const value = project(node, parent);
+      byId.set(node.nodeId, value);
+      visit(node.children ?? [], depth + 1, value);
     }
   };
   visit(capture.tree, 0);
   return byId;
 }
 
+/** Identity lookup only: never interpret an author selector in JavaScript. */
+export function capturePaths(capture: SelectorCapture): Map<string, CaptureNode[]> {
+  return indexCapture<CaptureNode[]>(capture, (node, parent = []) => [...parent, node]);
+}
+
 /** Batches stay bound to this one capture. Engine checks CurrentObservation
  * before/after each batch; a later failure invalidates the whole read. */
 export async function resolveNodes(resolve: Resolve, capture: SelectorCapture, selectors: readonly Selector[], signal?: AbortSignal): Promise<CaptureNode[][]> {
   if (!capture.obsId) throw new SelectorError("LOCATOR_OBSERVATION_IDENTITY_REQUIRED");
-  const byId = indexCapture(capture);
+  const byId = indexCapture<CaptureNode>(capture, node => node);
   const output: CaptureNode[][] = [];
   for (let offset = 0; offset < selectors.length; offset += 8) {
     if (signal?.aborted) throw signal.reason;
