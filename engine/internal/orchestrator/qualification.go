@@ -42,14 +42,10 @@ func (o *Orchestrator) QualifyCase(ctx context.Context, workspace string, input 
 
 const qualificationRepeat = 2
 
-type qualificationCellKey struct {
+type qualificationAttemptKey struct {
 	caseID   string
 	deviceID string
-}
-
-type qualificationAttemptKey struct {
-	qualificationCellKey
-	attempt int
+	attempt  int
 }
 
 type qualificationResultFile struct {
@@ -128,80 +124,51 @@ func qualificationRunComplete(run *rundir.Run, summary rundir.Summary) bool {
 		return false
 	}
 
-	rawAttempts := make(map[qualificationAttemptKey]bool)
-	attemptsPerCell := make(map[qualificationCellKey]int)
+	typed := run.Results()
+	if len(typed) != len(result.Cells) || len(typed) != len(plan.Cases)*len(plan.Devices)*qualificationRepeat {
+		return false
+	}
+
+	// The raw view distinguishes omitted fields from zero values. Each raw
+	// attempt must match one typed result and exactly one planned attempt.
+	matched := make(map[qualificationAttemptKey]bool, len(typed))
 	for _, cell := range result.Cells {
 		if cell.CaseID == "" || cell.DeviceID == "" || cell.Attempt == nil || *cell.Attempt < 1 ||
 			cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete || !cell.AITiming.zero() {
 			return false
 		}
-		cellKey := qualificationCellKey{caseID: cell.CaseID, deviceID: cell.DeviceID}
-		attemptKey := qualificationAttemptKey{qualificationCellKey: cellKey, attempt: *cell.Attempt}
-		if rawAttempts[attemptKey] {
+		key := qualificationAttemptKey{cell.CaseID, cell.DeviceID, *cell.Attempt}
+		if _, exists := matched[key]; exists {
 			return false
 		}
-		rawAttempts[attemptKey] = true
-		attemptsPerCell[cellKey]++
+		matched[key] = false
+	}
+	for _, cell := range typed {
+		key := qualificationAttemptKey{cell.CaseID, cell.DeviceID, cell.Attempt}
+		duplicate, exists := matched[key]
+		if !exists || duplicate || cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete {
+			return false
+		}
+		matched[key] = true
 	}
 
-	typedResults := run.Results()
-	typedAttempts := make(map[qualificationAttemptKey]bool)
-	for _, cell := range typedResults {
-		if cell.CaseID == "" || cell.DeviceID == "" || cell.Attempt < 1 ||
-			cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete {
-			return false
-		}
-		attemptKey := qualificationAttemptKey{
-			qualificationCellKey: qualificationCellKey{caseID: cell.CaseID, deviceID: cell.DeviceID},
-			attempt:              cell.Attempt,
-		}
-		if typedAttempts[attemptKey] {
-			return false
-		}
-		typedAttempts[attemptKey] = true
-	}
-	if len(typedAttempts) != len(rawAttempts) {
-		return false
-	}
-	for attemptKey := range rawAttempts {
-		if !typedAttempts[attemptKey] {
-			return false
-		}
-	}
-
-	plannedCells := make(map[qualificationCellKey]bool)
-	for _, item := range plan.Cases {
-		for _, deviceID := range plan.Devices {
-			cellKey := qualificationCellKey{caseID: item.CaseID, deviceID: deviceID}
-			if plannedCells[cellKey] {
-				return false
-			}
-			plannedCells[cellKey] = true
-		}
-	}
-	if len(plannedCells) == 0 || len(attemptsPerCell) != len(plannedCells) {
-		return false
-	}
 	runRoot, err := os.OpenRoot(run.Dir())
 	if err != nil {
 		return false
 	}
 	defer runRoot.Close()
-	for cellKey := range plannedCells {
-		if attemptsPerCell[cellKey] != qualificationRepeat {
-			return false
-		}
-		for attempt := 1; attempt <= qualificationRepeat; attempt++ {
-			attemptKey := qualificationAttemptKey{qualificationCellKey: cellKey, attempt: attempt}
-			if !rawAttempts[attemptKey] || !typedAttempts[attemptKey] {
-				return false
-			}
-			if !qualificationAttemptComplete(runRoot, cellKey.caseID, cellKey.deviceID, attempt) {
-				return false
+	for _, item := range plan.Cases {
+		for _, deviceID := range plan.Devices {
+			for attempt := 1; attempt <= qualificationRepeat; attempt++ {
+				key := qualificationAttemptKey{item.CaseID, deviceID, attempt}
+				if !matched[key] || !qualificationAttemptComplete(runRoot, item.CaseID, deviceID, attempt) {
+					return false
+				}
+				delete(matched, key)
 			}
 		}
 	}
-	return true
+	return len(matched) == 0
 }
 
 func modelOperation(operation string) bool {

@@ -167,7 +167,7 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 			return nil, err
 		}
 		plan := run.Plan()
-		if plan.Repeat != 2 || len(plan.Cells) > 0 {
+		if plan.Repeat != qualificationRepeat || len(plan.Cells) > 0 {
 			continue
 		}
 		inputs, err := rundir.ReadInputsManifest(run.Dir())
@@ -180,39 +180,25 @@ func (o *Orchestrator) qualificationMarks(ctx context.Context, workspace string,
 				inputHashes[item.Path] = item.SHA256
 			}
 		}
-		matrix := rundir.Matrix(run.Record(), run.Results())
-		matchedFiles := make(map[string]bool)
-		// A file may be qualified against several logical applications.
-		// A successful verification only covers the targets it actually ran.
+		// Summaries are newest first. Only the first matching source for
+		// each application supplies a mark, even when verification fails.
+		checked, complete := false, false
 		for _, item := range plan.Cases {
-			if current, exists := caseHashes[item.Path]; exists && current == inputHashes[item.Path] {
-				matchedFiles[item.Path] = true
-			}
-		}
-		if len(matchedFiles) == 0 {
-			continue
-		}
-		complete := summary.Status == rundir.StatusPassed && !summary.EvidenceIncomplete && len(summary.CleanupErrors) == 0
-		if complete {
-			complete = qualificationRunComplete(run, summary)
-		}
-		for _, cell := range matrix {
-			if cell.Status != rundir.StatusPassed || cell.EvidenceIncomplete ||
-				cell.Attempts != plan.Repeat || cell.PassedAttempts != plan.Repeat {
-				complete = false
-				break
-			}
-		}
-		for _, item := range plan.Cases {
-			if !matchedFiles[item.Path] {
+			current, exists := caseHashes[item.Path]
+			if !exists || current != inputHashes[item.Path] {
 				continue
 			}
+			if _, exists := marks[item.Path][item.AppID]; exists {
+				continue
+			}
+			if !checked {
+				complete = qualificationRunComplete(run, summary)
+				checked = true
+			}
 			if marks[item.Path] == nil {
-				marks[item.Path] = map[string]caseMarks{}
+				marks[item.Path] = make(map[string]caseMarks)
 			}
-			if _, exists := marks[item.Path][item.AppID]; !exists {
-				marks[item.Path][item.AppID] = caseMarks{verified: complete && len(matrix) > 0, lastRunID: summary.RunID}
-			}
+			marks[item.Path][item.AppID] = caseMarks{verified: complete, lastRunID: summary.RunID}
 		}
 	}
 	return marks, nil
