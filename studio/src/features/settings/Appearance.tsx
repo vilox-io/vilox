@@ -28,20 +28,23 @@ export function Appearance() {
           {MODES.map(item => {
             const selected = mode === item.id;
             return (
-              <button
+              <label
                 key={item.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
                 className={"appearance-mode" + (selected ? " is-selected" : "")}
-                onClick={() => setMode(item.id)}
               >
+                <input
+                  type="radio"
+                  name="appearance-mode"
+                  value={item.id}
+                  checked={selected}
+                  onChange={() => setMode(item.id)}
+                />
                 <span className={"appearance-mode-swatch appearance-mode-swatch--" + item.id} aria-hidden="true">
                   <item.icon size={15} strokeWidth={1.75} />
                 </span>
                 <span className="appearance-mode-label">{item.label}</span>
                 {selected && <Check size={14} strokeWidth={2.25} className="appearance-mode-check" aria-hidden="true" />}
-              </button>
+              </label>
             );
           })}
         </div>
@@ -53,15 +56,18 @@ export function Appearance() {
           {ACCENTS.map(item => {
             const selected = accent === item.id;
             return (
-              <button
+              <label
                 key={item.id || "default"}
-                type="button"
-                role="radio"
-                aria-checked={selected}
                 className={"appearance-accent" + (selected ? " is-selected" : "")}
                 title={item.label}
-                onClick={() => setAccent(item.id)}
               >
+                <input
+                  type="radio"
+                  name="appearance-accent"
+                  value={item.id}
+                  checked={selected}
+                  onChange={() => setAccent(item.id)}
+                />
                 <span
                   className="appearance-accent-dot"
                   style={{ background: item.color }}
@@ -70,7 +76,7 @@ export function Appearance() {
                   {selected && <Check size={12} strokeWidth={2.5} className="appearance-accent-check" />}
                 </span>
                 <span className="appearance-accent-label">{item.label}</span>
-              </button>
+              </label>
             );
           })}
         </div>
