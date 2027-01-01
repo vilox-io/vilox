@@ -14,7 +14,8 @@ RULES = (
     (r"webview|webinspector|hybrid|agent_web_config", "web"),
     (r"keyboard|input_method|[/_]ime_|text_input|orchestrator/ops\.go", "keyboard forms"),
     (r"gesture|swipe|pinch|drag|orchestrator/ops\.go", "gestures"),
-    (r"scroll|virtual_list", "lists"),
+    # The raw coordinate swipe is exercised by pull-to-refresh in the list suite.
+    (r"scroll|virtual_list|swipe|orchestrator/ops\.go", "lists"),
     (r"locator|selector|layout|native_action", "selectors readiness"),
     (r"interrupt|blocker|overlay", "obstruction overlays"),
     (r"deadline|timeout", "deadlines"),
