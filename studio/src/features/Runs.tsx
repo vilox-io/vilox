@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import pkg from "../../package.json";
 import {
   ChevronDown,
@@ -520,7 +520,7 @@ function flowTone(status?: number | string) {
   return "muted" as const;
 }
 
-function RunHistory({
+const RunHistory = memo(function RunHistory({
   onManage,
   groups,
   selectedRunId,
@@ -538,11 +538,11 @@ function RunHistory({
   canCreate,
   emptyDescription,
 }: {
-  onManage: () => void;
+  onManage: (open: boolean) => void;
   groups: RunGroup[];
   selectedRunId: string;
   selectedWorkspaceId: string;
-  onSelect: (run: ApplicationRun) => void;
+  onSelect: (workspaceId: string, runId: string) => void;
   caseIndex: Map<string, CaseSummary>;
   loading: boolean;
   error: string;
@@ -551,12 +551,16 @@ function RunHistory({
   appFilter: string;
   setAppFilter: (value: string) => void;
   appOptions: RunAppOption[];
-  onNew: () => void;
+  onNew: (open: boolean) => void;
   canCreate: boolean;
   emptyDescription: string;
 }) {
   const selectedKey = selectedRunId ? runScopeKey(selectedWorkspaceId, selectedRunId) : "";
   const selectedRoot = groupRootId(selectedKey, groups);
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    list.current?.scrollTo(0, 0);
+  }, [query, appFilter]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(selectedRoot ? [selectedRoot] : []));
   useEffect(() => {
     if (!selectedRoot) return;
@@ -566,7 +570,7 @@ function RunHistory({
     <aside className="s4-runs-history s4-runs-pane" aria-label="运行历史">
       <div className="s4-pane-head">
         <span className="s4-pane-title">运行历史</span>
-        <Button size="sm" variant="ghost" onClick={onManage} aria-label="管理运行记录">管理</Button>
+        <Button size="sm" variant="ghost" onClick={() => onManage(true)} aria-label="管理运行记录">管理</Button>
         <span className="s4-pane-count">{groups.reduce((total, group) => total + group.children.length + 1, 0)}</span>
       </div>
       <div className="s4-history-search" style={{ display: "grid", gap: "var(--s2)" }}>
@@ -592,7 +596,7 @@ function RunHistory({
           </select>
         )}
       </div>
-      <div className="s4-runs-scroll s4-history-scroll">
+      <div className="s4-runs-scroll s4-history-scroll" ref={list}>
         {loading && !groups.length ? (
           <div className="s4-pane-pad"><Skeleton lines={7} /></div>
         ) : error ? (
@@ -609,7 +613,7 @@ function RunHistory({
               : appFilter !== "all"
                 ? "切换到全部应用，或为这个应用开始第一次运行。"
                 : emptyDescription}
-            action={query || !canCreate ? undefined : <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={onNew}>新建运行</Button>}
+            action={query || !canCreate ? undefined : <Button variant="secondary" size="sm" icon={<Plus size={16} strokeWidth={1.75} />} onClick={() => onNew(true)}>新建运行</Button>}
           />
         ) : groups.map(group => {
           const rootKey = runIdentity(group.root);
@@ -630,7 +634,7 @@ function RunHistory({
                 <button
                   type="button"
                   className={"s4-history-row" + (selectedKey === rootKey ? " is-selected" : "")}
-                  onClick={() => onSelect(group.root)}
+                  onClick={() => onSelect(group.root.workspaceId, group.root.runId)}
                 >
                   <div className="s4-history-row-top">
                     <span className="s4-history-statuses">
@@ -690,7 +694,7 @@ function RunHistory({
                   type="button"
                   className={"s4-history-row s4-history-child" + (selectedKey === runIdentity(child) ? " is-selected" : "")}
                   key={runIdentity(child)}
-                  onClick={() => onSelect(child)}
+                  onClick={() => onSelect(child.workspaceId, child.runId)}
                 >
                   <div className="s4-history-row-top">
                     <RunStatusBadge status={child.status} label={runPhaseLabel(child)} dot />
@@ -714,7 +718,7 @@ function RunHistory({
       </div>
     </aside>
   );
-}
+});
 
 function ResultMatrix({
   rows,
@@ -1625,10 +1629,7 @@ export default function RunsPage() {
     () => runAppOptions(workspaceAppOptions(workspaceInfo), sortedRuns),
     [workspaceInfo, sortedRuns],
   );
-  const [caseIndexState, setCaseIndexState] = useState<{
-    workspaceId: string;
-    index: Map<string, CaseSummary>;
-  }>(() => ({ workspaceId: "", index: EMPTY_CASE_INDEX }));
+  const [caseIndex, setCaseIndex] = useState(EMPTY_CASE_INDEX);
   // WorkspaceShell remounts on workspace changes. Only a bare route may
   // choose the newest run; a missing deep link must never target another one.
   const [defaultRunId, setDefaultRunId] = useState<string>();
@@ -1637,7 +1638,6 @@ export default function RunsPage() {
     () => sortedRuns.find(run => run.runId === selectedRunId),
     [sortedRuns, selectedRunId],
   );
-  const caseIndex = caseIndexState.workspaceId === workspace ? caseIndexState.index : EMPTY_CASE_INDEX;
   const detailAppName = selectedSummary?.appName || "未命名应用";
   const [defaultCell, setDefaultCell] = useState<string>();
   const [detailHidden, setDetailHidden] = useState(false);
@@ -1763,13 +1763,20 @@ export default function RunsPage() {
     };
   }, [online, workspace, selectedRunId, subscribeEngineEvents]);
 
+  // Older archives can lack titles in the summary, plan, matrix or attempts.
+  // Complete archives are self-contained, including when the project has moved.
+  const needsCaseIndex = useMemo(() => Boolean(
+    sortedRuns.some(run => !run.caseTitles?.length && run.cases?.length) ||
+    loaded?.run.cases?.some(item => !item.title) ||
+    loaded?.matrix?.some(cell => !cell.title) ||
+    loaded?.result?.cells?.some(cell => !cell.title),
+  ), [sortedRuns, loaded]);
   useEffect(() => {
-    if (!workspace || !online) {
-      setCaseIndexState({ workspaceId: workspace, index: EMPTY_CASE_INDEX });
+    if (!workspace || !online || !needsCaseIndex) {
+      setCaseIndex(EMPTY_CASE_INDEX);
       return;
     }
     let active = true;
-    setCaseIndexState({ workspaceId: workspace, index: EMPTY_CASE_INDEX });
     void listCases(workspace)
       .then(values => {
         if (!active) return;
@@ -1778,13 +1785,13 @@ export default function RunsPage() {
           index.set(value.path, value);
           index.set(caseFileName(value.path), value);
         }
-        setCaseIndexState({ workspaceId: workspace, index });
+        setCaseIndex(index);
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [workspace, online]);
+  }, [workspace, online, needsCaseIndex]);
 
   useEffect(() => {
     setLoadedState(null);
@@ -1910,10 +1917,10 @@ export default function RunsPage() {
     setTimingOpen(true);
   }
 
-  function focusRun(workspaceId: string, runId: string, options?: {
+  const focusRun = useCallback((workspaceId: string, runId: string, options?: {
     cell?: Pick<RunCell, "caseId" | "deviceId" | "attempt">;
     clearQuery?: boolean;
-  }) {
+  }) => {
     if (selectedRunIdRef.current !== selectedRunId) return;
     if (options?.clearQuery) setQuery("");
     setTrendsOpen(false);
@@ -1922,7 +1929,7 @@ export default function RunsPage() {
     setDetailHidden(false);
     const cell = options?.cell;
     navigate("runs", { workspaceId, runId, caseId: cell?.caseId, deviceId: cell?.deviceId, attempt: cell?.attempt });
-  }
+  }, [navigate, selectedRunId]);
 
   function openCell(workspaceId: string, runId: string, cell: RunCell) {
     setAppFilter("all");
@@ -2451,11 +2458,11 @@ export default function RunsPage() {
         ) : (
           <>
         <RunHistory
-          onManage={() => setManagementOpen(true)}
+          onManage={setManagementOpen}
           groups={groups}
           selectedRunId={selectedRunId}
           selectedWorkspaceId={workspace}
-          onSelect={run => focusRun(run.workspaceId, run.runId)}
+          onSelect={focusRun}
           caseIndex={caseIndex}
           loading={listLoading}
           error={listError}
@@ -2464,7 +2471,7 @@ export default function RunsPage() {
           appFilter={appFilter}
           setAppFilter={setAppFilter}
           appOptions={appOptions}
-          onNew={() => setLauncherOpen(true)}
+          onNew={setLauncherOpen}
           canCreate={online && Boolean(workspace)}
           emptyDescription={!online
             ? "连接引擎后显示历史。"

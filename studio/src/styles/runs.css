@@ -251,6 +251,13 @@
   padding-top: var(--s1);
 }
 
+/* Leave a single search result immediately readable, even when it was
+   previously far below the viewport. Native find and Tab still see all rows. */
+.s4-history-group:not(:only-child) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 74px;
+}
+
 .s4-history-row-wrap{
   position: relative;
 }
@@ -319,6 +326,7 @@
 }
 
 .s4-history-title strong{
+  user-select: text;
   flex: 0 1 auto;
   min-width: 0;
 }

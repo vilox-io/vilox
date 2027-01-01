@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useLayoutEffect, useState, type ComponentType } from "react";
 import { Skeleton } from "./Skeleton";
 
 // Commit on module arrival. Suspending the route can delay its first data
@@ -8,7 +8,7 @@ export function loadView<Props extends object>(load: () => Promise<ComponentType
   return function View(props: Props) {
     const [Content, setContent] = useState(() => loaded);
     const [error, setError] = useState<string>();
-    useEffect(() => {
+    useLayoutEffect(() => {
       if (Content) return;
       let current = true;
       load().then(component => {
