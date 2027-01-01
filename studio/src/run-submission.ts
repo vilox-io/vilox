@@ -48,6 +48,17 @@ export interface RunAssertion {
   modelJudged?: boolean;
 }
 
+export interface ObservationTransfer {
+  stage: "headers" | "headersStalled" | "body" | "bodyStalled" | "decode" | "complete" | "waitExpired";
+  waitMs: number;
+  readMs: number;
+  receivedBytes: number;
+  expectedBytes: number;
+  decodeMs?: number;
+  transferId?: string;
+  deviceMs?: { observe?: number; serialize?: number; compress?: number };
+}
+
 export interface RunStep {
   facts?: {
     capability?: {
@@ -68,14 +79,13 @@ export interface RunStep {
   nativeTarget?: NativeActResult["target"];
   nativeAction?: string;
   finishedAt?: string;
-  transfers?: {
-    stage: "headers" | "headersStalled" | "body" | "bodyStalled" | "decode" | "complete" | "waitExpired";
-    waitMs: number;
-    readMs: number;
-    receivedBytes: number;
-    expectedBytes: number;
-  }[];
-  evidenceTiming?: { source: "operation" | "postOperation" | "checkedTree"; durationMs: number };
+  transfers?: ObservationTransfer[];
+  evidenceTiming?: {
+    source: "operation" | "postOperation" | "checkedTree";
+    durationMs: number;
+    transferId?: string;
+    transfers?: ObservationTransfer[];
+  };
   review?: {
     startedAt: string;
     durationMs: number;

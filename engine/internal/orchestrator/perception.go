@@ -20,16 +20,32 @@ import (
 
 type transferKey struct{}
 
+// Transport metadata is a provider capability, independent of the native
+// frame schema. A read can reach the deadline before returning a frame.
+func transferDiagnostics(raw *providers.RawObservation) (string, map[string]int64) {
+	if source, ok := any(raw).(interface {
+		TransferDiagnostics() (string, map[string]int64)
+	}); ok {
+		return source.TransferDiagnostics()
+	}
+	return "", nil
+}
+
 func (c *cellRun) readFrame(ctx context.Context, projection contracts.ObservationProjection, options providers.CaptureOptions) (providers.RawObservation, error) {
 	started := time.Now()
 	raw, err := c.provider.Observe(ctx, c.device, projection, options)
 	c.recordObservationTiming(projection, started)
 	if raw.ResponseStage != "" {
 		if transfers, ok := ctx.Value(transferKey{}).(*[]rundir.ObservationTransfer); ok {
-			*transfers = append(*transfers, rundir.ObservationTransfer{
+			transfer := rundir.ObservationTransfer{
 				Stage: raw.ResponseStage, WaitMs: raw.ResponseWaitMs, ReadMs: raw.ResponseReadMs,
 				ReceivedBytes: raw.ResponseBytes, ExpectedBytes: raw.ResponseLength,
-			})
+			}
+			transfer.TransferID, transfer.DeviceMs = transferDiagnostics(&raw)
+			if raw.ResponseStage == "complete" || raw.ResponseStage == "decode" {
+				transfer.DecodeMs = new(raw.ResponseDecodeMs)
+			}
+			*transfers = append(*transfers, transfer)
 		}
 		hasBody := raw.ResponseStage != "headers" && raw.ResponseStage != "headersStalled" &&
 			(raw.ResponseStage != "waitExpired" || raw.ResponseLength != 0)

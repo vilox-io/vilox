@@ -191,18 +191,23 @@ type Summary struct {
 // StepEvidenceTiming measures work after the operation returned. Capturing
 // the original frame, if any, is already part of the operation itself.
 type StepEvidenceTiming struct {
-	Source     string `json:"source"`
-	DurationMs int64  `json:"durationMs"`
+	Source     string                `json:"source"`
+	DurationMs int64                 `json:"durationMs"`
+	TransferID string                `json:"transferId,omitempty"`
+	Transfers  []ObservationTransfer `json:"transfers,omitempty"`
 }
 
-// ObservationTransfer describes the raw HTTP response before decompression.
-// WaitMs includes device work before headers arrive.
+// ObservationTransfer counts bytes on the wire. DeviceMs breaks down work
+// within WaitMs. DecodeMs starts after the body has arrived.
 type ObservationTransfer struct {
-	Stage         string `json:"stage"`
-	WaitMs        int64  `json:"waitMs"`
-	ReadMs        int64  `json:"readMs"`
-	ReceivedBytes int64  `json:"receivedBytes"`
-	ExpectedBytes int64  `json:"expectedBytes"`
+	TransferID    string           `json:"transferId,omitempty"`
+	DeviceMs      map[string]int64 `json:"deviceMs,omitempty"`
+	DecodeMs      *int64           `json:"decodeMs,omitempty"`
+	Stage         string           `json:"stage"`
+	WaitMs        int64            `json:"waitMs"`
+	ReadMs        int64            `json:"readMs"`
+	ReceivedBytes int64            `json:"receivedBytes"`
+	ExpectedBytes int64            `json:"expectedBytes"`
 }
 
 // Step is one line of steps.jsonl.

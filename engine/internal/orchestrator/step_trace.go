@@ -300,6 +300,7 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 	var captureErr, shotErr, treeErr error
 	if outcome.RawObservation != nil {
 		step.EvidenceTiming.Source = "operation"
+		step.EvidenceTiming.TransferID, _ = transferDiagnostics(outcome.RawObservation)
 		observation = *outcome.RawObservation
 	} else if original := outcome.Observation; original != nil {
 		step.EvidenceTiming.Source = "operation"
@@ -308,7 +309,10 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 			observation.Screenshot, _, shotErr = c.o.Evidence.ReadOwned(ctx, original.ScreenshotRef, c.workspaceID)
 		}
 	} else {
-		observation, captureErr = c.captureStepEvidence(ctx, outcome.WaitForReadIdle)
+		// A later evidence read must not replace the operation's last
+		// transfer, especially when that transfer was interrupted.
+		captureCtx := context.WithValue(ctx, transferKey{}, &step.EvidenceTiming.Transfers)
+		observation, captureErr = c.captureStepEvidence(captureCtx, outcome.WaitForReadIdle)
 	}
 	if captureErr != nil && outcome.CheckedUIObservation != nil {
 		step.EvidenceTiming.Source = "checkedTree"
