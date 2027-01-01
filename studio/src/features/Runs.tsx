@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import type { RunCleanupError, RunDeviceSnapshot, UINode } from "../generated/protocol";
-import { call, removesRunArchives, runUpdatedCell, type RunUpdatedCell } from "../bridge";
+import { call, outcomeUnknown, removesRunArchives, runUpdatedCell, type RunUpdatedCell } from "../bridge";
 import { routeHash, routeTarget } from "../navigation";
 import { runStatus } from "../studio-state";
 import { groupsOf, runIdentity, runScopeKey, activityTime, type RunGroup } from "./run-history";
@@ -43,7 +43,6 @@ import {
   isNotApplicableCell,
   needsRerun,
   cancelRun,
-  runOutcomeUnknown,
   caseFileName,
   cellDirectory,
   cellKey,
@@ -2200,7 +2199,7 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
       bump();
       toast("已取消运行", "ok");
     } catch (reason) {
-      const unknown = runOutcomeUnknown(reason);
+      const unknown = outcomeUnknown(reason);
       const message = reason instanceof Error ? reason.message : "取消失败";
       if (unknown) {
         unresolved = { ...pending, state: "unknown", message: `未收到取消回执，请核对运行状态。${selectedRunId} · ${message}` };

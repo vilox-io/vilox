@@ -49,6 +49,11 @@ export class StudioError extends Error {
   }
 }
 
+// Only an explicit rejection can rule out a completed write after dispatch.
+export function outcomeUnknown(reason: unknown) {
+  return !(reason instanceof StudioError) || reason.code === "OUTCOME_UNKNOWN";
+}
+
 export type MethodCall<M extends MethodName = MethodName> = {
   [K in M]: {} extends MethodParams<K>
     ? [method: K, workspaceId?: string, params?: MethodParams<K>, requestId?: string]

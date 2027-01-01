@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { call, StudioError, type EngineEvent } from "./bridge";
+import { call, outcomeUnknown, type EngineEvent } from "./bridge";
 import { useStudio, type RunNotice } from "./StudioContext";
 import type {
   MethodParams,
@@ -347,10 +347,6 @@ export async function cancelRun(workspace: string, runId: string) {
   return call("run.cancel", workspace, { runId });
 }
 
-export function runOutcomeUnknown(reason: unknown) {
-  return !(reason instanceof StudioError) || reason.code === "OUTCOME_UNKNOWN";
-}
-
 export async function exportRun(
   workspace: string,
   params: MethodParams<"run.export">,
@@ -514,7 +510,7 @@ export function useRunSubmission(
       runId = result.runId;
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : "检查或启动运行失败";
-      if (request.submitted && runOutcomeUnknown(reason)) {
+      if (request.submitted && outcomeUnknown(reason)) {
         const names = input.deviceIds.map(id => deviceName(id, devices)).join("、");
         const scope = input.cases.length === 1 ? input.cases[0] : `${input.cases.length} 条用例`;
         outcome = { ...pending, state: "unknown", message: `${scope} · ${names}。未收到明确回执，运行可能已经开始。请先核对运行记录。${message}` };

@@ -12,10 +12,11 @@ import {
   Smartphone,
 } from "lucide-react";
 import { useStudio } from "../../StudioContext";
+import { outcomeUnknown } from "../../bridge";
 import { deviceName, deviceStatus, platformLabel } from "../../device-display";
 import { deviceErrorMessage, localizeDeviceReason } from "../../device-state";
 import type { MethodResult } from "../../generated/protocol";
-import { isRunActive, runNeedsAttention, runOutcomeUnknown, startRun } from "../../run-submission";
+import { isRunActive, runNeedsAttention, startRun } from "../../run-submission";
 import {
   relativeTime,
   runStatus,
@@ -516,7 +517,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
       if (stillActive(sourceWorkspace)) openRun(run.runId);
     } catch (reason) {
       if (!stillActive(sourceWorkspace)) return;
-      if (runOutcomeUnknown(reason)) {
+      if (outcomeUnknown(reason)) {
         setUnconfirmed("未收到明确回执，示例运行可能已经开始。请先核对运行记录。" + messageOf(reason));
         return;
       }

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, FileCode2, GitBranch, Package, Upload } from "lucide-react";
 import type { CaseReferenceChanges, CatalogEntryRef, CatalogPlan, CatalogSourceInfo, PublishPreview, PublishResult } from "../../generated/protocol";
-import { call } from "../../bridge";
+import { call, outcomeUnknown } from "../../bridge";
 import { Badge, Button, Dialog, Field, Input, Skeleton } from "../../ui";
 import {
   applyMarketPlan,
@@ -343,10 +343,14 @@ export function PublishWizard({
       receipt = result.publishResult;
     } catch (cause) {
       if (pending.current !== request) return;
-      invalidatePreview();
-      setStep(2);
-      setError(cause instanceof Error ? cause.message : "提交发布失败");
-      return;
+      const message = cause instanceof Error ? cause.message : "提交发布失败";
+      if (!outcomeUnknown(cause)) {
+        invalidatePreview();
+        setStep(2);
+        setError(message);
+        return;
+      }
+      receipt = { status: "unknown", error: message };
     }
     const reference = receipt.mergeRequest ? "!" + receipt.mergeRequest : receipt.commit;
     if (reference) {
@@ -505,8 +509,9 @@ export function PublishWizard({
                         key={entryKey(item.entry)}
                         className={"market-publish-entry" + (selection === entryKey(item.entry) ? " is-selected" : "")}
                         onClick={() => {
+                          if (selection === entryKey(item.entry)) return;
                           setSelection(entryKey(item.entry));
-                          setSourceId(item.entry.sourceId);
+                          changeTarget(item.entry.sourceId);
                         }}
                       >
                         <span>
@@ -609,10 +614,10 @@ export function PublishWizard({
               <section className="market-publish-preview-section" role="alert">
                 <h3>{partial.status === "unknown" ? "发布回执缺失，请先核对远端状态" :
                   partial.failedAction === "mergeRequest" ? "已提交，创建合并请求失败" : "已建分支，提交失败"}</h3>
-                <p>分支 <code>{partial.branch}</code></p>
+                {partial.branch && <p>分支 <code>{partial.branch}</code></p>}
                 {partial.commit && <p>提交 <code>{partial.commit}</code></p>}
                 <p>{partial.error}</p>
-                <p>请在仓库中核对并继续处理该分支。</p>
+                <p>{partial.branch ? "请在仓库中核对并继续处理该分支。" : "请在下方预览所列的目标仓库核对提交和合并请求。"}</p>
               </section>
             )}
             {preview && <PublishPreviewPanel preview={preview} />}
