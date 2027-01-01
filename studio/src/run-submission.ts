@@ -300,12 +300,6 @@ export function runDuration(run: RunPlan | RunSummary, result?: RunResult | null
   return undefined;
 }
 
-export async function listRuns(workspace: string) {
-  const value = await call("run.list", workspace, {});
-  if (!Array.isArray(value)) throw new Error("运行列表格式无效");
-  return value;
-}
-
 export async function listCases(workspace: string, options?: { collect?: boolean }) {
   const value = await call("case.list", workspace, {
     ...(options?.collect ? { collect: true } : {}),

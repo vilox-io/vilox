@@ -52,7 +52,6 @@ import {
   importRun,
   isRunActive,
   listCases,
-  listRuns,
   rerunDeviceCompatible,
   rerunRun,
   runDeviceIds,
@@ -1602,19 +1601,20 @@ export default function RunsPage() {
     refreshDevices,
     workspaces,
     refreshRuns,
+    allRuns: runs,
+    runsLoading: listLoading,
+    runsError: listError,
   } = useStudio();
-  const [runs, setRuns] = useState<ApplicationRun[]>([]);
   const sortedRuns = useMemo(
     () => {
       const unique = new Map<string, ApplicationRun>();
       for (const run of runs) {
-        if (workspace && run.workspaceId !== workspace) continue;
         const key = runIdentity(run);
         if (!unique.has(key)) unique.set(key, run);
       }
       return [...unique.values()].sort((left, right) => activityTime(right) - activityTime(left));
     },
-    [runs, workspace],
+    [runs],
   );
   const finishedRuns = useMemo(
     () => sortedRuns.filter(run => !isRunActive(run.status)),
@@ -1644,12 +1644,9 @@ export default function RunsPage() {
   const loadedKey = workspace && selectedRunId ? runScopeKey(workspace, selectedRunId) : "";
   const [loadedState, setLoadedState] = useState<{ key: string; value: RunGet } | null>(null);
   const loaded = loadedState?.key === loadedKey ? loadedState.value : null;
-  const [listLoading, setListLoading] = useState(false);
-  const [listError, setListError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailErrorState, setDetailErrorState] = useState<{ key: string; message: string } | null>(null);
   const detailError = detailErrorState?.key === loadedKey ? detailErrorState.message : "";
-  const [refreshKey, setRefreshKey] = useState(0);
   const [detailRefreshKey, setDetailRefreshKey] = useState(0);
   const [query, setQuery] = useState("");
   const [appFilter, setAppFilter] = useState("all");
@@ -1677,8 +1674,6 @@ export default function RunsPage() {
   const [sourceText, setSourceText] = useState("");
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceError, setSourceError] = useState("");
-  const historyEventTimer = useRef<number | undefined>(undefined);
-  const detailEventTimer = useRef<number | undefined>(undefined);
   const selectedRunIdRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
@@ -1695,36 +1690,6 @@ export default function RunsPage() {
   useEffect(() => {
     if (online && !selectedRunId && sortedRuns.length) setDefaultRunId(sortedRuns[0].runId);
   }, [online, selectedRunId, sortedRuns]);
-
-  useEffect(() => {
-    if (!online || !workspace) {
-      setRuns([]);
-      setListLoading(false);
-      setListError("");
-      return;
-    }
-    let active = true;
-    setListLoading(true);
-    setListError("");
-    void listRuns(workspace)
-      .then(values => {
-        if (!active) return;
-        setRuns(values.map(run => ({
-          ...run,
-          workspaceId: workspace,
-          appName: run.appName || "",
-        })));
-      })
-      .catch(reason => {
-        if (active) setListError(reason instanceof Error ? reason.message : "运行列表读取失败");
-      })
-      .finally(() => {
-        if (active) setListLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [online, workspace, refreshKey]);
 
   useEffect(() => {
     if (!sourcePath || !workspace || !online) return;
@@ -1765,40 +1730,24 @@ export default function RunsPage() {
   }
 
   useEffect(() => {
-    if (!online) return;
+    if (!online || !selectedRunId) return;
+    let timer: number | undefined;
     const unsubscribe = subscribeEngineEvents(event => {
-      // Only run events invalidate the runs cache: a dense capture.flow stream
-      // must not keep resetting this timer, and unrelated events carry no run
-      // change. The disk record stays the source of truth; the event is only
-      // the invalidation notice.
       if (event.kind !== "run.updated" && event.kind !== "engine.events.gap") return;
       if (event.workspaceId && event.workspaceId !== workspace) return;
       const cell = runUpdatedCell(event);
-      if (cell) {
-        if (cell.trace || cell.runId !== selectedRunIdRef.current) return;
-        if (detailEventTimer.current === undefined) {
-          detailEventTimer.current = window.setTimeout(() => {
-            detailEventTimer.current = undefined;
-            setDetailRefreshKey(value => value + 1);
-          }, 200);
-        }
-        return;
-      }
-      if (historyEventTimer.current === undefined) {
-        historyEventTimer.current = window.setTimeout(() => {
-          historyEventTimer.current = undefined;
-          setRefreshKey(value => value + 1);
-        }, 300);
-      }
+      if (cell && (cell.trace || cell.runId !== selectedRunId)) return;
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        setDetailRefreshKey(value => value + 1);
+      }, 200);
     });
     return () => {
-      window.clearTimeout(historyEventTimer.current);
-      window.clearTimeout(detailEventTimer.current);
-      historyEventTimer.current = undefined;
-      detailEventTimer.current = undefined;
+      window.clearTimeout(timer);
       unsubscribe();
     };
-  }, [online, workspace, subscribeEngineEvents]);
+  }, [online, workspace, selectedRunId, subscribeEngineEvents]);
 
   useEffect(() => {
     if (!workspace || !online) {
@@ -1862,7 +1811,7 @@ export default function RunsPage() {
         if (value.externalExecution) {
           timer = window.setTimeout(readDetail, 800);
         } else if (timer !== undefined) {
-          setRefreshKey(key => key + 1);
+          void refreshRuns();
         }
       } catch (reason) {
         if (active) {
@@ -1881,7 +1830,7 @@ export default function RunsPage() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [workspace, online, selectedRunId, refreshKey, detailRefreshKey]);
+  }, [workspace, online, selectedRunId, refreshRuns, detailRefreshKey]);
 
   const runTimings = loaded?.timings;
   const selectedRun = loaded?.run.runId === selectedRunId ? loaded.run : undefined;
@@ -2138,7 +2087,7 @@ export default function RunsPage() {
 
   function bump() {
     if (selectedRunIdRef.current !== selectedRunId) return;
-    setRefreshKey(value => value + 1);
+    setDetailRefreshKey(value => value + 1);
     void refreshRuns();
   }
 

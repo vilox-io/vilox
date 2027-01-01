@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RefreshCw, Search, Star, Trash2 } from "lucide-react";
 import { call } from "../bridge";
+import { listRuns } from "../StudioContext";
 import type { RunStorageUsage } from "../generated/protocol";
 import {
   formatDuration,
   isRunActive,
-  listRuns,
   runDuration,
   type RunSummary,
   runNeedsAttention,

@@ -3,7 +3,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -25,6 +24,14 @@ import type {
 import { toast } from "./ui";
 
 export type ApplicationRun = RunSummary & { workspaceId: string; appName: string };
+
+export async function listRuns(workspace: string) {
+  const value = await call("run.list", workspace, {});
+  if (!Array.isArray(value)) throw new Error("运行列表格式无效");
+  return value;
+}
+
+const emptyHistory = { workspace: "", rows: [] as ApplicationRun[], loading: false, error: "" };
 
 export interface StudioController {
   connection: ConnectionState;
@@ -49,6 +56,8 @@ export interface StudioController {
   refreshDevices: () => Promise<DeviceView[] | undefined>;
   runs: RunSummary[];
   allRuns: ApplicationRun[];
+  runsLoading: boolean;
+  runsError: string;
   resolveApp: (text: string) => WorkspaceView | undefined;
   refreshRuns: () => Promise<RunSummary[] | undefined>;
   openRun: (runId: string) => void;
@@ -160,7 +169,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const hash = useSyncExternalStore(navigation.subscribe, () => window.location.hash);
   const route = routeTarget(hash);
   const page = route.page;
-  const [runRows, setAllRuns] = useState<ApplicationRun[]>([]);
+  const [runList, setRunList] = useState(emptyHistory);
   const requestedWorkspace = route.workspaceId;
 
   const [connection, setConnection] = useState<ConnectionState>("connecting");
@@ -203,8 +212,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [devices, setDevices] = useState<DeviceView[]>([]);
   const [devicesStatus, setDevicesStatus] = useState<StudioController["devicesStatus"]>("loading");
   const [deviceFailures, setDeviceFailures] = useState<DeviceDiscoveryFailure[]>([]);
-  const allRuns = useMemo(() => runRows.filter(run => run.workspaceId === workspace), [runRows, workspace]);
-  const runs = allRuns;
+  const history = runList.workspace === workspace ? runList : emptyHistory;
   const resolveApp = useCallback((text: string) => {
     if (!workspaceInfo) return;
     const candidates = (workspaceInfo.applications ?? []).map(app => ({
@@ -273,7 +281,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setWorkspaces([]);
       setDevices([]);
       setDeviceFailures([]);
-      setAllRuns([]);
+      setRunList(emptyHistory);
       // 连接失败已经由统一的 Engine 离线条表达。只有 Engine 返回的结构化错误
       // 才值得在页面里重复展示；代理断开时的非 JSON 文本属于传输实现细节。
       setConnectionError(reason instanceof StudioError ? reason.message : "");
@@ -318,18 +326,25 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const sourceWorkspace = workspaceRef.current;
     if (!online || !sourceWorkspace) return undefined;
     const request = ++runRequest.current;
+    setRunList(current => ({
+      workspace: sourceWorkspace, loading: true, error: "",
+      rows: current.workspace === sourceWorkspace ? current.rows : emptyHistory.rows,
+    }));
     const promise = (async () => {
       try {
-        const rows = await call("run.list", sourceWorkspace, {}) as RunSummary[];
+        const rows = await listRuns(sourceWorkspace);
         if (request === runRequest.current && sourceWorkspace === workspaceRef.current) {
-          setAllRuns(rows.map(row => ({
+          const scoped = rows.map(row => ({
             ...row, workspaceId: sourceWorkspace, appName: row.appName || "",
-          })));
-          return rows;
+          }));
+          setRunList({ workspace: sourceWorkspace, rows: scoped, loading: false, error: "" });
+          return scoped;
         }
       } catch (reason) {
         if (request === runRequest.current && sourceWorkspace === workspaceRef.current) {
-          setError(messageOf(reason));
+          const error = messageOf(reason);
+          setRunList(current => ({ ...current, loading: false, error }));
+          if (navigation.read() !== "runs") setError(error);
           return undefined;
         }
       }
@@ -345,7 +360,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     })();
     runLatest.current = { request, workspace: sourceWorkspace, promise };
     return await promise;
-  }, [online, setError]);
+  }, [online, navigation, setError]);
 
   useEffect(() => {
     if (!online) {
@@ -354,20 +369,24 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setDevices([]);
       setDevicesStatus("loading");
       setDeviceFailures([]);
-      setAllRuns([]);
+      setRunList(emptyHistory);
       return;
     }
     void loadDevices({ reportError: true, foreground: true });
   }, [online, loadDevices]);
 
+  // The history page also lists runs written by other hosts, which may not
+  // emit events here. Refresh on entry and share the result with every reader.
+  const historyPage = page === "runs";
   useEffect(() => {
     if (!online || !runsInScope || !workspace) {
       runRequest.current++;
-      setAllRuns(current => current.length ? [] : current);
+      runLatest.current = undefined;
+      setRunList(emptyHistory);
       return;
     }
     void refreshRuns();
-  }, [online, refreshRuns, runsInScope, workspace, workspaces]);
+  }, [online, refreshRuns, runsInScope, historyPage, workspace, workspaceInfo?.root]);
 
   useEffect(() => {
     if (!online) return;
@@ -561,8 +580,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       devicesStatus,
       deviceFailures,
       refreshDevices,
-      runs,
-      allRuns,
+      runs: history.rows,
+      allRuns: history.rows,
+      runsLoading: history.loading,
+      runsError: history.error,
       resolveApp,
       refreshRuns,
       openRun,
