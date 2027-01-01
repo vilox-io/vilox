@@ -6,9 +6,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type Dispatch,
   type ReactNode,
-  type SetStateAction,
 } from "react";
 import { call, callWithCursor, removesRunArchives, runUpdatedCell, StudioError, subscribe, type EngineEvent } from "./bridge";
 import { refreshPreparingRecordings } from "./recording-client";
@@ -70,7 +68,8 @@ export interface StudioController {
   runsLoading: boolean;
   runsError: string;
   runNotices: RunNotice[];
-  setRunNotices: Dispatch<SetStateAction<RunNotice[]>>;
+  showRunNotice: (item: RunNotice) => void;
+  settleRunNotice: (item: RunNotice, replacement?: RunNotice) => void;
   resolveApp: (text: string) => WorkspaceView | undefined;
   refreshRuns: (removed?: readonly string[]) => Promise<RunSummary[] | undefined>;
   openRun: (runId: string) => void;
@@ -184,6 +183,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const page = route.page;
   const [runList, setRunList] = useState(emptyHistory);
   const [runNotices, setRunNotices] = useState<RunNotice[]>([]);
+  const settleRunNotice = useCallback((item: RunNotice, replacement?: RunNotice) => {
+    setRunNotices(rows => replacement
+      ? rows.map(row => row === item ? replacement : row)
+      : rows.filter(row => row !== item));
+  }, []);
   const requestedWorkspace = route.workspaceId;
 
   const [connection, setConnection] = useState<ConnectionState>("connecting");
@@ -598,7 +602,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       runsLoading: history.loading,
       runsError: history.error,
       runNotices,
-      setRunNotices,
+      showRunNotice: item => setRunNotices(rows => [...rows, item]),
+      settleRunNotice,
       resolveApp,
       refreshRuns,
       openRun,

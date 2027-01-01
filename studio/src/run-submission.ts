@@ -372,6 +372,16 @@ export function runInputsChanged(event: EngineEvent, workspace: string) {
     || event.kind === "workspace.removed" || event.kind === "engine.events.gap";
 }
 
+// The same device set may be selected in a different order after reopening.
+// Only the notice uses this representation. Preflight and submission stay ordered.
+function runNoticeTarget(workspace: string, input: StudioRunInput) {
+  return JSON.stringify([
+    workspace, input.kind ?? "run", input.appId, input.cases, [...input.deviceIds].sort(),
+    input.project, input.scene, input.repeat ?? 1, input.order ?? "sequential", input.seed,
+    input.app, input.cells?.map(cell => cellKey(cell.caseId, cell.deviceId)).sort(),
+  ]);
+}
+
 // The Engine returns a complete, ordered selection for each trust choice.
 // A fresh intent or recheck must not inherit either the report or its consent.
 export function useRunSubmission(
@@ -380,7 +390,7 @@ export function useRunSubmission(
   onStarted: (runId: string, qualification: boolean) => void,
   onInputsChanged?: (startError?: string) => void,
 ) {
-  const { devices, subscribeEngineEvents, runNotices, setRunNotices } = useStudio();
+  const { devices, subscribeEngineEvents, runNotices, showRunNotice, settleRunNotice } = useStudio();
   const key = input ? JSON.stringify([workspace, preflightInput(input)]) : "";
   const readiness = JSON.stringify(input?.deviceIds.map(id => {
     const device = devices.find(row => row.deviceId === id);
@@ -392,7 +402,9 @@ export function useRunSubmission(
   const [checking, setChecking] = useState(false);
   const [sentKey, setSentKey] = useState<string>();
   const [error, setError] = useState("");
-  const notice = runNotices.find(item => item.target === (sentKey ?? key));
+  const target = input && runNoticeTarget(workspace, input);
+  const notice = runNotices.find(item => item.target === sentKey && item.state === "starting")
+    ?? runNotices.find(item => item.target === (target ?? sentKey));
   const starting = notice?.state === "starting";
   const unconfirmed = notice?.state === "unknown" ? notice : undefined;
   const current = useRef<{ submitted: boolean; invalidated: boolean } | null>(null);
@@ -436,8 +448,8 @@ export function useRunSubmission(
   useLayoutEffect(() => {
     if (notice?.state !== "rejected") return;
     setError(notice.message ?? "");
-    setRunNotices(items => items.filter(item => item !== notice));
-  }, [notice, setRunNotices]);
+    settleRunNotice(notice);
+  }, [notice, settleRunNotice]);
 
   const preflight = inspection === "stale" ? undefined : inspection?.report;
   const checked = inspection !== "stale" && Boolean(inspection?.includeCA);
@@ -451,13 +463,13 @@ export function useRunSubmission(
   const busy = checking || starting;
 
   async function submit(action: "check" | "ready" | "qualify" | "original" = "ready") {
-    if (notice || current.current || !workspace || !input?.cases.length || !input.deviceIds.length) return;
+    if (notice || current.current || !workspace || !target || !input?.cases.length || !input.deviceIds.length) return;
     if (action === "original" && !canDebugOriginal) return;
     const params = build?.value.trim()
       ? { ...input, app: { ...input.app, [build.by]: build.value.trim() } }
       : input;
     const request = { submitted: false, invalidated: false };
-    const pending: RunNotice = { workspace, target: key, state: "starting" };
+    const pending: RunNotice = { workspace, target, state: "starting" };
     let outcome: RunNotice | undefined;
     let runId: string | undefined;
     current.current = request;
@@ -490,8 +502,8 @@ export function useRunSubmission(
       }
       request.submitted = true;
       setChecking(false);
-      setSentKey(key);
-      setRunNotices(items => [...items, pending]);
+      setSentKey(target);
+      showRunNotice(pending);
       const result = action === "qualify"
         ? await call("case.qualify", workspace, {
             confirmation, path: params.cases[0], deviceIds: params.deviceIds, appId: params.appId, app: params.app,
@@ -503,7 +515,9 @@ export function useRunSubmission(
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : "检查或启动运行失败";
       if (request.submitted && runOutcomeUnknown(reason)) {
-        outcome = { ...pending, state: "unknown", message: "未收到明确回执，运行可能已经开始。请先核对运行记录。" + message };
+        const names = input.deviceIds.map(id => deviceName(id, devices)).join("、");
+        const scope = input.cases.length === 1 ? input.cases[0] : `${input.cases.length} 条用例`;
+        outcome = { ...pending, state: "unknown", message: `${scope} · ${names}。未收到明确回执，运行可能已经开始。请先核对运行记录。${message}` };
         if (current.current === request) setInspection(undefined);
       } else if (current.current === request) {
         const changed = message.includes("RUN_PREFLIGHT_CHANGED");
@@ -516,12 +530,7 @@ export function useRunSubmission(
         outcome = { ...pending, state: "rejected", message };
       }
     } finally {
-      if (request.submitted) {
-        const final = outcome;
-        setRunNotices(items => final
-          ? items.map(item => item === pending ? final : item)
-          : items.filter(item => item !== pending));
-      }
+      if (request.submitted) settleRunNotice(pending, outcome);
       if (current.current === request) {
         current.current = null;
         setChecking(false);

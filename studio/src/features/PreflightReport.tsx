@@ -30,8 +30,7 @@ export function ReviewRunHistory({ notice, onClose }: { notice: RunNotice; onClo
   const studio = useStudio();
   const { workspace } = notice;
   return (
-    <Button variant="primary" onClick={() => {
-      studio.setRunNotices(items => items.filter(item => item !== notice));
+    <Button variant="primary" autoFocus onClick={() => {
       onClose();
       if (studio.page === "runs" && studio.workspace === workspace) void studio.refreshRuns();
       studio.navigate("runs", { workspaceId: workspace });

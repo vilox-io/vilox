@@ -160,6 +160,8 @@ export function LiveRun({
                 variant="ghost"
                 icon={<CircleStop size={16} strokeWidth={1.75} />}
                 disabled={cancelBusy}
+                aria-label="取消"
+                aria-busy={cancelBusy}
                 onClick={onCancel}
               >
                 {cancelBusy ? "取消中…" : "取消"}

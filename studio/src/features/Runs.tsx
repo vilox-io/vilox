@@ -25,7 +25,7 @@ import { call, removesRunArchives, runUpdatedCell, type RunUpdatedCell } from ".
 import { routeHash, routeTarget } from "../navigation";
 import { runStatus } from "../studio-state";
 import { groupsOf, runIdentity, runScopeKey, activityTime, type RunGroup } from "./run-history";
-import { useStudio, type ApplicationRun } from "../StudioContext";
+import { useStudio, type ApplicationRun, type RunNotice } from "../StudioContext";
 import { uploadEngineFile } from "../engine-upload";
 import { caseApi } from "./cases/api";
 import {
@@ -1644,6 +1644,9 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
     workspaces,
     refreshRuns,
     allRuns: runs,
+    runNotices,
+    showRunNotice,
+    settleRunNotice,
     runsLoading: listLoading,
     runsError: listError,
   } = useStudio();
@@ -1698,9 +1701,12 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
   const [trendsOpen, setTrendsOpen] = useState(false);
   const [timingOpen, setTimingOpen] = useState(false);
   const [timingDeviceId, setTimingDeviceId] = useState("");
-  const [cancel, setCancel] = useState<"confirm" | "pending" | { error: string; unknown: boolean }>();
-  const cancelBusy = cancel === "pending";
-  const cancelFailure = typeof cancel === "object" ? cancel : undefined;
+  const [cancel, setCancel] = useState<"confirm" | { error: string }>();
+  const cancelTarget = JSON.stringify([workspace, "run.cancel", selectedRunId]);
+  const cancelNotice = runNotices.find(item => item.target === cancelTarget);
+  const cancelBusy = cancelNotice?.state === "starting";
+  const cancelUnknown = cancelNotice?.state === "unknown";
+  const cancelError = cancelNotice?.message ?? (typeof cancel === "object" ? cancel.error : "");
   const [pauseBusy, setPauseBusy] = useState(false);
   const [rerunBusy, setRerunBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
@@ -2183,8 +2189,10 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
   }
 
   async function handleCancel() {
-    if (!workspace || !selectedRunId || cancelBusy || cancelFailure?.unknown) return;
-    setCancel("pending");
+    if (!workspace || !selectedRunId || cancelNotice) return;
+    const pending: RunNotice = { workspace, target: cancelTarget, state: "starting" };
+    showRunNotice(pending);
+    let unresolved: RunNotice | undefined;
     try {
       await cancelRun(workspace, selectedRunId);
       if (selectedRunIdRef.current !== selectedRunId) return;
@@ -2192,10 +2200,15 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
       bump();
       toast("已取消运行", "ok");
     } catch (reason) {
-      if (selectedRunIdRef.current !== selectedRunId) return;
       const unknown = runOutcomeUnknown(reason);
       const message = reason instanceof Error ? reason.message : "取消失败";
-      setCancel({ unknown, error: unknown ? "未收到取消回执，请核对运行状态。" + message : message });
+      if (unknown) {
+        unresolved = { ...pending, state: "unknown", message: `未收到取消回执，请核对运行状态。${selectedRunId} · ${message}` };
+      } else if (selectedRunIdRef.current === selectedRunId) {
+        setCancel(current => current && { error: message });
+      }
+    } finally {
+      settleRunNotice(pending, unresolved);
     }
   }
 
@@ -2505,7 +2518,18 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
             )}
           </div>
           <div className="s4-runs-scroll">
-            {(detailLoading || (selectedRunId && !detailError)) && !selectedRun ? (
+            {runNotices.filter(item => item.workspace === workspace && item.state === "unknown").map(item => (
+              <div className="s4-pane-pad" key={item.target}>
+                <p className="s4-inline-error" role="alert">{item.message}</p>
+                <Button size="sm" disabled={listLoading || Boolean(listError) || defaultRunId === undefined}
+                  onClick={() => settleRunNotice(item)}>已核对运行记录</Button>
+              </div>
+            ))}
+            {!selectedRunId && listError ? (
+              <div className="s4-pane-pad">
+                <Button size="sm" onClick={() => void refreshRuns()}>重新读取运行记录</Button>
+              </div>
+            ) : (detailLoading || listLoading || (selectedRunId && !detailError)) && !selectedRun ? (
               <div className="s4-pane-pad"><Skeleton lines={8} /></div>
             ) : detailError ? (
               <div className="s4-pane-pad">
@@ -2995,9 +3019,9 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
         footer={
           <>
             <Button variant="ghost" disabled={cancelBusy} onClick={() => setCancel(undefined)}>
-              {cancelFailure?.unknown ? "关闭" : "保留运行"}
+              {cancelUnknown ? "关闭" : "保留运行"}
             </Button>
-            {cancelFailure?.unknown ? (
+            {cancelUnknown ? (
               <Button variant="primary" onClick={() => { setCancel(undefined); bump(); }}>查看运行状态</Button>
             ) : (
               <Button variant="danger" disabled={cancelBusy} onClick={() => void handleCancel()}>
@@ -3008,7 +3032,7 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
         }
       >
         <p>已结束的格保留结果。正在执行的格会标记为已取消。</p>
-        {cancelFailure && <p className="s4-inline-error" role="alert">{cancelFailure.error}</p>}
+        {cancelError && <p className="s4-inline-error" role="alert">{cancelError}</p>}
       </Dialog>
     </div>
   );

@@ -104,7 +104,9 @@ export function RunLauncher({
   const [platformFilter, setPlatformFilter] = useState("");
   const [query, setQuery] = useState("");
   const [selectedCases, setSelectedCases] = useState<string[]>([]);
-  const [selectedDevices, setSelectedDevices] = useState<string[]>(() => initialDeviceId ? [initialDeviceId] : []);
+  const [selectedDevices, setSelectedDevices] = useState(() => initialDeviceId
+    ? [{ id: initialDeviceId, platform: devices.find(device => device.deviceId === initialDeviceId)?.platform }]
+    : []);
   const [repeat, setRepeat] = useState("1");
   const [order, setOrder] = useState<"sequential" | "random">("sequential");
   const [seed, setSeed] = useState("");
@@ -124,10 +126,6 @@ export function RunLauncher({
       .map(key => caseByKey.get(key))
       .filter((item): item is CaseSummary => Boolean(item)),
     [caseByKey, selectedCases],
-  );
-  const selectedDeviceItems = useMemo(
-    () => deviceList.filter(device => selectedDevices.includes(device.deviceId)),
-    [deviceList, selectedDevices],
   );
   const selectedScopes = useMemo(
     () => new Set(selectedCaseItems.map(item => `${caseOwnerKey(item)}\u0000${caseAppKey(item)}`)),
@@ -167,6 +165,10 @@ export function RunLauncher({
       ? deviceList.filter(device => device.platform === platformFilter)
       : deviceList,
     [deviceList, platformFilter],
+  );
+  const selectedDeviceItems = useMemo(
+    () => visibleDevices.filter(device => selectedDevices.some(item => item.id === device.deviceId)),
+    [visibleDevices, selectedDevices],
   );
 
   const { cells, uncoveredCases, uncoveredDevices } = useMemo(() => {
@@ -221,7 +223,7 @@ export function RunLauncher({
   const count = Number(repeat);
   const invalidRepeat = !Number.isSafeInteger(count) || count < 1 || count > 20;
   const missingCases = selectedCases.length - selectedCaseItems.length;
-  const missingDevices = selectedDevices.filter(id => !deviceList.some(device => device.deviceId === id));
+  const missingDevices = selectedDevices.filter(item => !selectedDeviceItems.some(device => device.deviceId === item.id));
   const unready = selectedDeviceItems.filter(device => !deviceStatus(device).selectable);
   const unavailable = !online
     ? "引擎未连接"
@@ -240,11 +242,13 @@ export function RunLauncher({
             : uncoveredCases ? `有 ${uncoveredCases} 条用例没有适用设备`
             : uncoveredDevices ? `有 ${uncoveredDevices} 台设备没有适用用例` : "";
 
-  function pruneDevicesForCases(items: CaseSummary[]) {
-    if (!items.length) return;
-    setSelectedDevices(current => current.filter(id => {
+  function pruneDevicesForCases(items: CaseSummary[], filter = platformFilter) {
+    setSelectedDevices(current => current.filter(({ id, platform }) => {
       const device = deviceList.find(entry => entry.deviceId === id);
-      return !device || items.some(item => caseAppliesToDevice(item, device));
+      // Filtering is an explicit edit even if discovery lost a selected device.
+      const selectedPlatform = device?.platform ?? platform;
+      if (filter && selectedPlatform && selectedPlatform !== filter) return false;
+      return !items.length || !device || items.some(item => caseAppliesToDevice(item, device));
     }));
   }
 
@@ -298,13 +302,13 @@ export function RunLauncher({
 
   function toggleDevice(id: string, checked: boolean) {
     if (!checked) {
-      setSelectedDevices(current => current.filter(value => value !== id));
+      setSelectedDevices(current => current.filter(value => value.id !== id));
       return;
     }
     const device = deviceList.find(item => item.deviceId === id);
     if (!device || !deviceStatus(device).selectable) return;
     if (deviceCompatibilityReason(selectedCaseItems, device)) return;
-    setSelectedDevices(current => current.includes(id) ? current : [...current, id]);
+    setSelectedDevices(current => current.some(item => item.id === id) ? current : [...current, { id, platform: device.platform }]);
   }
 
   function changeAppFilter(next: string) {
@@ -320,13 +324,7 @@ export function RunLauncher({
     setPlatformFilter(next);
     const nextCaseItems = selectedCaseItems.filter(item => caseSupportsPlatform(item, next));
     setSelectedCases(nextCaseItems.map(caseIdentity));
-    setSelectedDevices(current => current.filter(id => {
-      const device = deviceList.find(item => item.deviceId === id);
-      if (!device) return true;
-      if (next && device.platform !== next) return false;
-      if (!nextCaseItems.length) return true;
-      return nextCaseItems.some(item => caseAppliesToDevice(item, device));
-    }));
+    pruneDevicesForCases(nextCaseItems, next);
   }
 
   const submission = useRunSubmission(selectedWorkspaceId, open && !unavailable ? {
@@ -443,6 +441,7 @@ export function RunLauncher({
             fontVariantNumeric: "tabular-nums",
           }}>
             已选 {selectedCaseItems.length} 条用例 · {selectedDevices.length} 台设备 · {cells} 格
+            {missingDevices.length + unready.length > 0 && ` · ${missingDevices.length + unready.length} 台暂不可用`}
           </p>
         )}
 
@@ -516,10 +515,10 @@ export function RunLauncher({
             <h3>设备</h3>
             <span>{selectedDevices.length} 已选</span>
           </div>
-          {missingDevices.map(id => (
+          {missingDevices.map(({ id }) => (
             <p key={id} className="s4-inline-error" role="alert">
               暂时找不到已选设备 {id}。
-              <Button size="sm" onClick={() => toggleDevice(id, false)}>移除设备</Button>
+              <Button size="sm" aria-label={`移除设备 ${id}`} onClick={() => toggleDevice(id, false)}>移除设备</Button>
             </p>
           ))}
           {unready.length > 0 && (
@@ -531,7 +530,7 @@ export function RunLauncher({
             <div className="s4-pick-list">
               {visibleDevices.map(device => {
                 const state = deviceStatus(device);
-                const checked = selectedDevices.includes(device.deviceId);
+                const checked = selectedDevices.some(item => item.id === device.deviceId);
                 const compatibilityReason = deviceCompatibilityReason(selectedCaseItems, device);
                 const reason = [state.reason, compatibilityReason].filter(Boolean).join("；");
                 const disabled = !checked && (!state.selectable || Boolean(compatibilityReason));
