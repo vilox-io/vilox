@@ -56,7 +56,7 @@ export interface StudioController {
 
   page: Page;
   route: RouteTarget;
-  navigate: (page: Page, params?: NavigateParams) => void;
+  navigate: ReturnType<typeof createNavigation>["navigate"];
   setPage: (page: Page) => void;
 }
 
@@ -530,11 +530,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     navigation.navigate("runs", { workspaceId: workspaceRef.current || undefined, runId });
   }, [navigation]);
 
-  const navigate = useCallback((next: Page, params?: NavigateParams) => {
+  const navigate = useCallback((next: Page, params?: NavigateParams, mode?: "push" | "replace") => {
     navigation.navigate(next, {
       workspaceId: workspaceRef.current || undefined,
       ...params,
-    });
+    }, mode);
   }, [navigation]);
 
   const setPage = useCallback((next: Page) => {

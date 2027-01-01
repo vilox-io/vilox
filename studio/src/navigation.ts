@@ -204,10 +204,10 @@ export function createNavigation(browser: Pick<Window, "location" | "history" | 
   return {
     read,
     target: () => routeTarget(browser.location.hash),
-    navigate(page: Page, params: NavigateParams = {}) {
+    navigate(page: Page, params: NavigateParams = {}, mode: "push" | "replace" = "push") {
       const hash = routeHash(page, params);
       if (browser.location.hash === hash) changed();
-      else write(hash, "push");
+      else write(hash, mode);
     },
     selectWorkspace(workspaceId: string) {
       write(workspaceHash(browser.location.hash, workspaceId), "push");

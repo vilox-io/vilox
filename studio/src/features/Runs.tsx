@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import type { RunCleanupError, RunDeviceSnapshot, UINode } from "../generated/protocol";
 import { call, runUpdatedCell, type RunUpdatedCell } from "../bridge";
-import { routeHash } from "../navigation";
+import { routeHash, routeTarget } from "../navigation";
 import { runStatus } from "../studio-state";
 import { groupsOf, runIdentity, runScopeKey, activityTime, type RunGroup } from "./run-history";
 import { useStudio, type ApplicationRun } from "../StudioContext";
@@ -1231,13 +1231,24 @@ function RunDetail({
     }
     return map;
   }, [attachments]);
+  const detailScroll = useRef<HTMLDivElement>(null);
+  const tracePanel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (requestedStep === undefined) {
       requestedStepApplied.current = undefined;
     } else if (steps.some(step => step.index === requestedStep)) {
       if (requestedStepApplied.current !== requestedStep) {
         requestedStepApplied.current = requestedStep;
-        focusStep(requestedStep);
+        setSelectedStepIndex(requestedStep);
+        const saved = window.history.state?.runView;
+        if (saved?.hash === window.location.hash && saved.step === requestedStep) {
+          setTab(saved.tab);
+          const frame = requestAnimationFrame(() => {
+            if (detailScroll.current) detailScroll.current.scrollTop = saved.top;
+          });
+          return () => cancelAnimationFrame(frame);
+        }
+        revealStep(requestedStep);
         return;
       }
     }
@@ -1247,9 +1258,35 @@ function RunDetail({
       return failed?.index ?? steps.at(-1)?.index ?? -1;
     });
   }, [steps, failedStep, requestedStep]);
-  const tracePanel = useRef<HTMLDivElement>(null);
-  function focusStep(index: number) {
+  function stepLocation(step: number) {
+    return {
+      workspaceId: workspace, runId: run.runId,
+      deviceId: cell.deviceId, caseId: cell.caseId, attempt: cell.attempt ?? 1, step,
+    };
+  }
+  // The URL identifies archive facts. Panel state belongs only to this
+  // history entry so a shared link always opens the requested step.
+  function rememberView(index: number, tab: DetailTab) {
+    const hash = window.location.hash;
+    const target = routeTarget(hash);
+    if (!detailScroll.current || target.page !== "runs" || target.workspaceId !== workspace ||
+      target.runId !== run.runId || target.caseId !== cell.caseId || target.deviceId !== cell.deviceId ||
+      target.attempt !== cell.attempt || target.step !== index) return;
+    const runView = { hash, step: index, tab, top: detailScroll.current.scrollTop };
+    window.history.replaceState({ ...window.history.state, runView }, "");
+  }
+  function chooseStep(index: number, view: DetailTab = "steps") {
+    requestedStepApplied.current = index;
     setSelectedStepIndex(index);
+    setTab(view);
+    navigate("runs", stepLocation(index), "replace");
+    rememberView(index, view);
+  }
+  function chooseTab(view: DetailTab) {
+    if (selectedStep) chooseStep(selectedStep.index, view);
+    else setTab(view);
+  }
+  function revealStep(index: number) {
     setTab("steps");
     requestAnimationFrame(() => {
       const row = tracePanel.current?.querySelector<HTMLButtonElement>(`[data-step="${index}"]`);
@@ -1259,20 +1296,13 @@ function RunDetail({
   }
   function openFlow(id: string) {
     setSelectedFlowId(id);
-    setTab("flows");
+    chooseTab("flows");
   }
   function askVilox() {
     if (agentDisabled || !selectedStep) return;
     const payload = {
       text: askViloxPrompt(workspace, appName, run.runId, cell, selectedStep),
-      returnHash: routeHash("runs", {
-        workspaceId: workspace,
-        runId: run.runId,
-        deviceId: cell.deviceId,
-        caseId: cell.caseId,
-        attempt: cell.attempt ?? 1,
-        step: selectedStep.index,
-      }),
+      returnHash: routeHash("runs", stepLocation(selectedStep.index)),
     };
     try {
       window.sessionStorage.setItem(`vilox:ask:${workspace}`, JSON.stringify(payload));
@@ -1305,7 +1335,11 @@ function RunDetail({
           <X size={16} strokeWidth={1.75} />
         </button>
       </div>
-      <div className="s4-detail-scroll">
+      <div
+        className="s4-detail-scroll"
+        ref={detailScroll}
+        onScrollEnd={() => { if (selectedStep) rememberView(selectedStep.index, tab); }}
+      >
         <div className="s4-detail-head">
           <div className="s4-detail-title">
             <strong title={cell.title || caseFileName(cell.caseId)}>{cell.title || caseFileName(cell.caseId)}</strong>
@@ -1386,7 +1420,10 @@ function RunDetail({
               workspace={workspace}
               runId={run.runId}
               cell={cell}
-              onStep={focusStep}
+              onStep={index => {
+                chooseStep(index);
+                revealStep(index);
+              }}
               onFlow={openFlow}
               onSource={onShowSource}
             />
@@ -1429,7 +1466,7 @@ function RunDetail({
               { id: "flows", label: "流量", count: flowsError ? undefined : flows.length },
             ]}
             value={tab}
-            onChange={id => setTab(id as DetailTab)}
+            onChange={id => chooseTab(id as DetailTab)}
           />
         </div>
 
@@ -1464,13 +1501,10 @@ function RunDetail({
                   cellStatus={cell.status}
                   laterOutcome={laterOutcome}
                   selectedIndex={selectedStepIndex}
-                  onSelect={setSelectedStepIndex}
+                  onSelect={chooseStep}
                   onFlow={openFlow}
                   attachmentsByStep={attachmentsByStep}
-                  onOpenEvidence={(step, kind) => {
-                    setSelectedStepIndex(step.index);
-                    setTab(kind);
-                  }}
+                  onOpenEvidence={(step, kind) => chooseStep(step.index, kind)}
                 />
                 {selectedStep && (selectedStep.screenshot || selectedStep.tree) && !isRunActive(cell.status) && (
                   <RunStepReview
@@ -1611,15 +1645,7 @@ export default function RunsPage() {
   const detailWorkspaceInfo = workspaces.find(item => item.workspaceId === detailWorkspace)
     ?? (detailWorkspace === workspace ? workspaceInfo : undefined);
   const detailAppName = selectedSummary?.appName || "未命名应用";
-  const [selection, setSelection] = useState<{
-    workspaceId: string;
-    runId: string;
-    key: string;
-    attempt?: number;
-  }>();
-  const selectionMatches = selection?.workspaceId === detailWorkspace && selection.runId === selectedRunId;
-  const selectedCellKey = selectionMatches ? selection.key : "";
-  const selectedCellAttempt = selectionMatches ? selection.attempt : undefined;
+  const [defaultCell, setDefaultCell] = useState<string>();
   const [detailHidden, setDetailHidden] = useState(false);
   const selectedCellRef = useRef<HTMLButtonElement>(null);
   const loadedKey = detailWorkspace && selectedRunId ? runScopeKey(detailWorkspace, selectedRunId) : "";
@@ -1659,7 +1685,6 @@ export default function RunsPage() {
   const [sourceText, setSourceText] = useState("");
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceError, setSourceError] = useState("");
-  const appliedRouteCell = useRef("");
   const appliedInvalidRoute = useRef("");
   const historyEventTimer = useRef<number | undefined>(undefined);
   const detailEventTimer = useRef<number | undefined>(undefined);
@@ -1672,9 +1697,6 @@ export default function RunsPage() {
 
   selectedRunIdRef.current = selectedRunId;
   selectedWorkspaceIdRef.current = detailWorkspace;
-  const routeTargetKey = route.runId && (!route.workspaceId || route.workspaceId === detailWorkspace)
-    ? JSON.stringify([detailWorkspace, route.runId, route.deviceId, route.caseId ?? "", route.attempt ?? null])
-    : "";
 
   useEffect(() => {
     if (previousWorkspace.current === workspace) return;
@@ -1682,7 +1704,7 @@ export default function RunsPage() {
     defaultSelectionDone.current = false;
     setSelectedRunId("");
     setSelectedWorkspaceId(workspace);
-    setSelection(undefined);
+    setDefaultCell(undefined);
     setDetailHidden(false);
     setAppFilter("all");
     setManagementOpen(false);
@@ -1715,7 +1737,7 @@ export default function RunsPage() {
       if (selectedRunId === route.runId && selectedWorkspaceId === workspace) return;
       setSelectedRunId(route.runId);
       setSelectedWorkspaceId(workspace);
-      setSelection(undefined);
+      setDefaultCell(undefined);
       setDetailHidden(false);
       return;
     }
@@ -1724,7 +1746,7 @@ export default function RunsPage() {
       if (listReady && selectedRunId) {
         setSelectedRunId("");
         setSelectedWorkspaceId(workspace);
-        setSelection(undefined);
+        setDefaultCell(undefined);
       }
       return;
     }
@@ -1734,7 +1756,7 @@ export default function RunsPage() {
     if (selectedRunId === target.runId && selectedWorkspaceId === target.workspaceId) return;
     setSelectedRunId(target.runId);
     setSelectedWorkspaceId(target.workspaceId);
-    setSelection(undefined);
+    setDefaultCell(undefined);
     setDetailHidden(false);
   }, [route.runId, route.workspaceId, workspace, selectedRunId, selectedWorkspaceId, sortedRuns, listReady]);
 
@@ -1744,7 +1766,7 @@ export default function RunsPage() {
     const newest = sortedRuns[0];
     setSelectedRunId(newest.runId);
     setSelectedWorkspaceId(newest.workspaceId);
-    setSelection(undefined);
+    setDefaultCell(undefined);
     setDetailHidden(false);
   }, [online, selectedRunId, sortedRuns]);
 
@@ -1880,7 +1902,6 @@ export default function RunsPage() {
   }, [caseWorkspaceId, online]);
 
   useEffect(() => {
-    appliedRouteCell.current = "";
     setLoadedState(null);
     setDetailErrorState(null);
     setMappingCells(undefined);
@@ -1953,69 +1974,47 @@ export default function RunsPage() {
     () => (selectedResult?.cells ?? applicableCells).filter(cell => !isNotApplicableCell(cell)),
     [selectedResult?.cells, applicableCells],
   );
-  const selectedCell = matrix.cells.find(cell => cellKey(cell.caseId, cell.deviceId) === selectedCellKey);
-  const routeMatchesSelectedRun = Boolean(
-    routeTargetKey
-    && selectedRun
-    && selectedRun.runId === route.runId
-    && (!route.workspaceId || route.workspaceId === detailWorkspace),
-  );
-  const routeTargetCell = routeMatchesSelectedRun && (route.caseId || route.deviceId)
-    ? matrix.cells.find(cell =>
-      (!route.caseId || cell.caseId === route.caseId) &&
-      (!route.deviceId || cell.deviceId === route.deviceId))
+  const routeMatchesSelectedRun = Boolean(selectedRun && selectedRun.runId === route.runId
+    && (!route.workspaceId || route.workspaceId === detailWorkspace));
+  const previousCell = defaultCell
+    ? matrix.cells.find(cell => cellKey(cell.caseId, cell.deviceId) === defaultCell)
     : undefined;
-
+  function matchesRoute(cell: RunCell) {
+    return (!route.caseId || cell.caseId === route.caseId) &&
+      (!route.deviceId || cell.deviceId === route.deviceId);
+  }
+  const routeCell = routeMatchesSelectedRun && (route.caseId || route.deviceId)
+    ? (previousCell && matchesRoute(previousCell) ? previousCell : matrix.cells.find(matchesRoute))
+    : undefined;
+  // A live matrix can change order. Keep the first automatic choice until
+  // that cell disappears. Explicit choices belong to the history entry.
+  const selectedCell = routeCell
+    ?? previousCell
+    ?? matrix.cells.find(cell => needsRerun(cell.status))
+    ?? matrix.cells.find(cell => cell.evidenceIncomplete)
+    ?? matrix.cells.find(cell => selectedRun?.cleanupErrors?.some(error => error.deviceId === cell.deviceId))
+    ?? matrix.cells.find(cell => !isNotApplicableCell(cell))
+    ?? matrix.cells[0];
+  const selectedCellKey = selectedCell && cellKey(selectedCell.caseId, selectedCell.deviceId);
   useEffect(() => {
-    if (!selectedRun || !matrix.cells.length) return;
-    if (routeMatchesSelectedRun && appliedRouteCell.current !== routeTargetKey) {
-      if (routeTargetCell) {
-        const key = cellKey(routeTargetCell.caseId, routeTargetCell.deviceId);
-        const requestedAttempt = route.attempt !== undefined && selectedResult?.cells.some(row =>
-          row.caseId === routeTargetCell.caseId &&
-          row.deviceId === routeTargetCell.deviceId &&
-          row.attempt === route.attempt)
-          ? route.attempt
-          : routeTargetCell.attempt;
-        appliedRouteCell.current = routeTargetKey;
-        if (selectedCellKey !== key || selectedCellAttempt !== requestedAttempt) {
-          setSelection({
-            workspaceId: detailWorkspace,
-            runId: selectedRun.runId,
-            key,
-            attempt: requestedAttempt,
-          });
-        }
-        return;
-      }
-      appliedRouteCell.current = routeTargetKey;
-    }
-    if (selectedCell) return;
-    if (routeMatchesSelectedRun && routeTargetCell) return;
-    const first = matrix.cells.find(cell => needsRerun(cell.status))
-      ?? matrix.cells.find(cell => cell.evidenceIncomplete)
-      ?? matrix.cells.find(cell => selectedRun?.cleanupErrors?.some(error => error.deviceId === cell.deviceId))
-      ?? matrix.cells.find(cell => !isNotApplicableCell(cell))
-      ?? matrix.cells[0];
-    setSelection({
+    if (selectedCellKey) setDefaultCell(selectedCellKey);
+  }, [selectedCellKey]);
+  useEffect(() => {
+    if (route.caseId || route.deviceId || route.step) setDetailHidden(false);
+  }, [route.runId, route.caseId, route.deviceId, route.attempt, route.step]);
+
+  function selectCell(cell: RunCell, attempt = cell.attempt) {
+    setDetailHidden(false);
+    if (cell.caseId === selectedCell?.caseId && cell.deviceId === selectedCell.deviceId
+      && attempt === selectedCellWithTitle?.attempt) return;
+    navigate("runs", {
       workspaceId: detailWorkspace,
       runId: selectedRunId,
-      key: cellKey(first.caseId, first.deviceId),
-    });
-  }, [
-    detailWorkspace,
-    matrix,
-    route.attempt,
-    routeMatchesSelectedRun,
-    routeTargetCell,
-    routeTargetKey,
-    selectedCell,
-    selectedCellAttempt,
-    selectedCellKey,
-    selectedResult,
-    selectedRun,
-    selectedRunId,
-  ]);
+      caseId: cell.caseId,
+      deviceId: cell.deviceId,
+      attempt,
+    }, "replace");
+  }
 
   function openDeviceTiming(deviceId: string) {
     setTimingDeviceId(deviceId);
@@ -2031,16 +2030,10 @@ export default function RunsPage() {
     setCompareOpen(false);
     setSelectedWorkspaceId(workspaceId);
     setSelectedRunId(runId);
-    setSelection(options?.cell
-      ? {
-        workspaceId,
-        runId,
-        key: cellKey(options.cell.caseId, options.cell.deviceId),
-        attempt: options.cell.attempt,
-      }
-      : undefined);
+    setDefaultCell(undefined);
     setDetailHidden(false);
-    navigate("runs", { workspaceId, runId });
+    const cell = options?.cell;
+    navigate("runs", { workspaceId, runId, caseId: cell?.caseId, deviceId: cell?.deviceId, attempt: cell?.attempt });
   }
 
   function openCell(workspaceId: string, runId: string, cell: RunCell) {
@@ -2071,6 +2064,7 @@ export default function RunsPage() {
   const attempts = selectedResult?.cells.filter(row =>
     row.caseId === selectedCell?.caseId && row.deviceId === selectedCell.deviceId,
   ) ?? [];
+  const selectedCellAttempt = routeCell ? route.attempt : undefined;
   const selectedAttempt = attempts.find(row =>
     row.attempt === (selectedCellAttempt ?? selectedCell?.attempt),
   ) ?? selectedCell;
@@ -2080,8 +2074,7 @@ export default function RunsPage() {
   const selectedCellAppName = selectedRun && selectedCellWithTitle
     ? plannedCase(selectedRun, selectedCellWithTitle.caseId)?.appName || ""
     : "";
-  const requestedStep = selectedCellWithTitle && routeTargetKey
-    && selectedRun?.runId === route.runId
+  const requestedStep = selectedCellWithTitle && routeMatchesSelectedRun
     && (!route.caseId || selectedCellWithTitle.caseId === route.caseId)
     && (!route.deviceId || selectedCellWithTitle.deviceId === route.deviceId)
     && (route.attempt === undefined || selectedCellWithTitle.attempt === route.attempt)
@@ -2770,13 +2763,7 @@ export default function RunsPage() {
                       if (cell.status === "running" && key !== selectedCellKey) {
                         setDetailRefreshKey(value => value + 1);
                       }
-                      setSelection({
-                        workspaceId: detailWorkspace,
-                        runId: selectedRunId,
-                        key,
-                        attempt: cell.attempt,
-                      });
-                      setDetailHidden(false);
+                      selectCell(cell);
                     }}
                     onShowSource={showSource}
                     onOpenDevice={openDeviceTiming}
@@ -2800,12 +2787,7 @@ export default function RunsPage() {
             cells={matrix.cells}
             attempts={attempts}
             requestedStep={requestedStep}
-            onAttempt={attempt => setSelection({
-              workspaceId: detailWorkspace,
-              runId: selectedRunId,
-              key: selectedCellKey,
-              attempt,
-            })}
+            onAttempt={attempt => selectCell(selectedCellWithTitle, attempt)}
             attachments={selectedResult?.attachments?.[attemptPath(selectedCellWithTitle)] ?? []}
             onShowSource={showSource}
             onExportCell={() => void handleExport(selectedCellWithTitle)}
@@ -2850,7 +2832,7 @@ export default function RunsPage() {
               } else {
                 setLoadedState(null);
                 setSelectedRunId("");
-                setSelection(undefined);
+                setDefaultCell(undefined);
                 navigate("runs", { workspaceId: workspace });
               }
             }
@@ -2879,14 +2861,7 @@ export default function RunsPage() {
           onClose={() => setTimingOpen(false)}
           onOpenCell={cell => {
             setTimingOpen(false);
-            const key = cellKey(cell.caseId, cell.deviceId);
-            setSelection({
-              workspaceId: detailWorkspace,
-              runId: selectedRunId,
-              key,
-              attempt: cell.attempt,
-            });
-            setDetailHidden(false);
+            selectCell(cell);
           }}
         />
       )}
