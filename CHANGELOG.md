@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.3 (in development)
+## 0.7.3
 
 - Distinguish an unreadable UI condition from a confirmed wait timeout. Keep the original screenshot when a combined observation has no accessible tree.
 - Show missing evidence on passing attempts in run diagnostics, Studio and the JUnit report. Reports identify affected steps and missing artifact kinds.
