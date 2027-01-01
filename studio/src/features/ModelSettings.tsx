@@ -327,7 +327,7 @@ export function ModelSettings() {
   const [draft, setDraft] = useState<Draft>(draftOf());
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [assignmentsOpen, setAssignmentsOpen] = useState(false);
-  const [removing, setRemoving] = useState<{ connection: ModelConnection; revision: number }>();
+  const [removing, setRemoving] = useState<{ connection: ModelConnection; revision: number; error?: string }>();
   const [probes, setProbes] = useState<Record<string, ProbeState>>({});
   const onlineRef = useRef(online);
   const workspaceRef = useRef(workspace);
@@ -600,6 +600,7 @@ export function ModelSettings() {
     const requestId = ++requestSequence.current;
     busyRef.current = true;
     setBusy("remove:" + connection.connectionId);
+    setRemoving({ connection, revision });
     setError("");
     try {
       const result = await call("model.set", requestedWorkspace, {
@@ -623,7 +624,7 @@ export function ModelSettings() {
         || !onlineRef.current
         || workspaceRef.current !== requestedWorkspace
       ) return;
-      setError(messageOf(reason));
+      setRemoving({ connection, revision, error: messageOf(reason) });
     } finally {
       if (
         requestId === requestSequence.current
@@ -1069,6 +1070,7 @@ export function ModelSettings() {
         open={Boolean(removing)}
         onClose={() => { if (!removeBusy) setRemoving(undefined); }}
         title="删除连接"
+        closeDisabledReason={removeBusy ? "正在删除连接" : undefined}
         footer={
           <>
             <Button variant="secondary" disabled={removeBusy} onClick={() => setRemoving(undefined)}>取消</Button>
@@ -1083,6 +1085,7 @@ export function ModelSettings() {
         }
       >
         <p>删除连接“{removing?.connection.model || removing?.connection.connectionId}”？已保存的用例和运行记录不受影响。</p>
+        {removing?.error && <p className="ui-field-error" role="alert">{removing.error}</p>}
       </Dialog>
     </section>
   );

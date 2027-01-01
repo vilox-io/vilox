@@ -61,11 +61,12 @@ export function Storage() {
 
   const days = Number(retentionDays);
   const maxBytes = Math.round(Number(maxGigabytes) * 1024 ** 3);
-  const invalid = !status || !Number.isInteger(days) || days < 1 || days > 3650
-    || !Number.isSafeInteger(maxBytes) || maxBytes < 1024 ** 2;
+  const daysError = !Number.isInteger(days) || days < 1 || days > 3650 ? "保留天数须为 1 到 3650 的整数" : "";
+  const sizeError = !Number.isSafeInteger(maxBytes) || maxBytes < 1024 ** 2 ? "请填写有效的容量上限，最小为 1 MB" : "";
+  const invalid = daysError || sizeError;
 
   async function save() {
-    if (!status || invalid) return;
+    if (!status || invalid || saving || cleaning) return;
     setSaving(true);
     setError("");
     try {
@@ -125,7 +126,7 @@ export function Storage() {
                   <span className="settings-row-note">按 run.json 的完成时间判断；缺少完成时间的记录不按年龄删除，但容量超限时会排在有完成时间的记录之后参与清理。默认 7 天。</span>
                 </div>
                 <div className="settings-row-control">
-                  <Input value={retentionDays} inputMode="numeric" disabled={busy} onChange={event => setRetentionDays(event.target.value)} />
+                  <Input value={retentionDays} inputMode="numeric" disabled={busy} aria-label="保留天数" aria-invalid={!!daysError} onChange={event => setRetentionDays(event.target.value)} />
                 </div>
               </div>
               <div className="settings-row">
@@ -134,14 +135,15 @@ export function Storage() {
                   <span className="settings-row-note">所有应用的运行记录合计超过该值时，从最旧的已结束运行开始删除，直到低于上限。默认 10 GB。</span>
                 </div>
                 <div className="settings-row-control">
-                  <Input value={maxGigabytes} inputMode="decimal" disabled={busy} onChange={event => setMaxGigabytes(event.target.value)} />
+                  <Input value={maxGigabytes} inputMode="decimal" disabled={busy} aria-label="容量上限（GB）" aria-invalid={!!sizeError} onChange={event => setMaxGigabytes(event.target.value)} />
                 </div>
               </div>
               <div className="settings-row settings-row--note">
                 <span className="settings-row-note">正在运行、排队中或未写入终态的运行不会被删除。</span>
               </div>
               <div className="settings-actions">
-                <Button variant="primary" disabled={busy || invalid} onClick={() => void save()}>
+                {invalid && <span className="ui-field-error" role="alert">{invalid}</span>}
+                <Button variant="primary" disabled={busy || !status} disabledReason={invalid || undefined} onClick={() => void save()}>
                   {saving ? "..." : "保存"}
                 </Button>
               </div>

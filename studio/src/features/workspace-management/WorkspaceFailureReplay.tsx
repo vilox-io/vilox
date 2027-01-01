@@ -31,7 +31,7 @@ export function WorkspaceFailureReplay({
     setError("");
   }, [workspace.workspaceId, savedEnabled, savedWindow]);
 
-  const parsedWindow = Number.parseInt(windowInput.trim(), 10);
+  const parsedWindow = Number(windowInput);
   const windowValid = Number.isSafeInteger(parsedWindow)
     && parsedWindow >= MIN_WINDOW_SECONDS
     && parsedWindow <= MAX_WINDOW_SECONDS;
@@ -94,7 +94,11 @@ export function WorkspaceFailureReplay({
             label="默认对本工作区的运行开启失败回溯（仅 H.264 设备）"
           />
           <div style={{ minWidth: 180 }}>
-            <Field label="回溯窗口（秒）" hint={`默认 ${DEFAULT_WINDOW_SECONDS} 秒，范围 ${MIN_WINDOW_SECONDS}–${MAX_WINDOW_SECONDS} 秒`}>
+            <Field
+              label="回溯窗口（秒）"
+              hint={`默认 ${DEFAULT_WINDOW_SECONDS} 秒，范围 ${MIN_WINDOW_SECONDS}–${MAX_WINDOW_SECONDS} 秒`}
+              error={windowValid ? undefined : `请输入 ${MIN_WINDOW_SECONDS} 到 ${MAX_WINDOW_SECONDS} 的整数秒数`}
+            >
               <Input
                 type="number"
                 min={MIN_WINDOW_SECONDS}

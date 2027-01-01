@@ -2,7 +2,6 @@ import { useState } from "react";
 import { RefreshCw, Square } from "lucide-react";
 import pkg from "../../../package.json";
 import { call } from "../../bridge";
-import { useStudio } from "../../StudioContext";
 import { useEngineStatus } from "./useEngineStatus";
 import type { UpdateStatus } from "../../generated/protocol";
 import { Button, Dialog, StatusDot, toast } from "../../ui";
@@ -26,21 +25,21 @@ function updateLabel(update: UpdateStatus | undefined, loading: boolean) {
 }
 
 export function About() {
-  const { setError } = useStudio();
   const { online, status, update, loading, error, read, setStatus } = useEngineStatus("about");
   const [stopping, setStopping] = useState(false);
   const [confirmStop, setConfirmStop] = useState(false);
+  const [stopError, setStopError] = useState("");
 
   async function stop() {
     setStopping(true);
-    setError("");
+    setStopError("");
     try {
       await call("engine.stop", "", {});
       setConfirmStop(false);
       setStatus(current => current ? { ...current, phase: "stopped" } : current);
       toast("引擎已停止", "ok");
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setStopError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setStopping(false);
     }
@@ -136,7 +135,10 @@ export function About() {
                     variant="danger"
                     icon={<Square size={16} strokeWidth={1.75} />}
                     disabled={stopping || status?.phase === "stopped"}
-                    onClick={() => setConfirmStop(true)}
+                    onClick={() => {
+                      setStopError("");
+                      setConfirmStop(true);
+                    }}
                   >
                     停止引擎
                   </Button>
@@ -150,9 +152,10 @@ export function About() {
         open={confirmStop}
         onClose={() => setConfirmStop(false)}
         title="停止引擎"
+        closeDisabledReason={stopping ? "正在停止引擎" : undefined}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setConfirmStop(false)}>取消</Button>
+            <Button variant="secondary" disabled={stopping} onClick={() => setConfirmStop(false)}>取消</Button>
             <Button variant="danger" disabled={stopping} onClick={() => void stop()}>
               {stopping ? "..." : "停止"}
             </Button>
@@ -160,6 +163,7 @@ export function About() {
         }
       >
         <p>停止后当前运行和设备连接会结束，需要重新启动引擎才能继续。</p>
+        {stopError && <p className="ui-field-error" role="alert">{stopError}</p>}
       </Dialog>
     </section>
   );
