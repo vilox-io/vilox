@@ -5,6 +5,7 @@
 - Distinguish an unreadable UI condition from a confirmed wait timeout. Keep the original screenshot when a combined observation has no accessible tree.
 - Show missing evidence on passing attempts in run diagnostics, Studio and the JUnit report. Reports identify affected steps and missing artifact kinds.
 - Record the input frame separately from the evidence frame. Device 0.1.9 distinguishes a changed Android window from a blocked swipe path and preserves unknown keyboard state when the observation root is unavailable.
+- Keep the full movement path of an explicit Android swipe when a synchronous input call runs past a planned sample time.
 
 ## 0.7.2
 
