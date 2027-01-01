@@ -1689,7 +1689,11 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
   const [query, setQuery] = useState("");
   const [appFilter, setAppFilter] = useState("all");
   const [managementOpen, setManagementOpen] = useState(false);
-  const openLauncher = () => onNewRun(() => setAppFilter("all"));
+  function showAllRuns() {
+    setQuery("");
+    setAppFilter("all");
+  }
+  const openLauncher = () => onNewRun(showAllRuns);
   const [compareOpen, setCompareOpen] = useState(false);
   const [trendsOpen, setTrendsOpen] = useState(false);
   const [timingOpen, setTimingOpen] = useState(false);
@@ -2836,7 +2840,9 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
           runId={selectedRun.runId}
           devices={deviceList}
           onClose={() => setImpactOpen(false)}
+          onReview={showAllRuns}
           onStarted={(workspaceId, runId) => {
+            showAllRuns();
             focusRun(workspaceId, runId);
             if (workspaceId === workspace) bump();
           }}

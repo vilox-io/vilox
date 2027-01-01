@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { call, StudioError, type EngineEvent } from "./bridge";
-import { useStudio } from "./StudioContext";
+import { useStudio, type RunNotice } from "./StudioContext";
 import type {
   MethodParams,
   RunInput,
@@ -380,7 +380,7 @@ export function useRunSubmission(
   onStarted: (runId: string, qualification: boolean) => void,
   onInputsChanged?: (startError?: string) => void,
 ) {
-  const { devices, subscribeEngineEvents } = useStudio();
+  const { devices, subscribeEngineEvents, runNotices, setRunNotices } = useStudio();
   const key = input ? JSON.stringify([workspace, preflightInput(input)]) : "";
   const readiness = JSON.stringify(input?.deviceIds.map(id => {
     const device = devices.find(row => row.deviceId === id);
@@ -389,9 +389,12 @@ export function useRunSubmission(
   }));
   const [build, setBuild] = useState<{ by: "commit" | "build"; value: string }>();
   const [inspection, setInspection] = useState<{ report: RunPreflight; includeCA: boolean } | "stale">();
-  const [phase, setPhase] = useState<"checking" | "starting">();
+  const [checking, setChecking] = useState(false);
+  const [sentKey, setSentKey] = useState<string>();
   const [error, setError] = useState("");
-  const [unconfirmed, setUnconfirmed] = useState<{ workspace: string; message: string }>();
+  const notice = runNotices.find(item => item.target === (sentKey ?? key));
+  const starting = notice?.state === "starting";
+  const unconfirmed = notice?.state === "unknown" ? notice : undefined;
   const current = useRef<{ submitted: boolean; invalidated: boolean } | null>(null);
   useLayoutEffect(() => () => { current.current = null; }, []);
   useLayoutEffect(() => {
@@ -405,7 +408,7 @@ export function useRunSubmission(
       }
       if (current.current) {
         current.current = null;
-        setPhase(undefined);
+        setChecking(false);
         setInspection("stale");
       } else {
         setInspection(previous => previous && "stale");
@@ -427,8 +430,14 @@ export function useRunSubmission(
       return;
     }
     current.current = null;
-    setPhase(undefined);
+    setChecking(false);
   }, [key, readiness, refreshingPlan]);
+
+  useLayoutEffect(() => {
+    if (notice?.state !== "rejected") return;
+    setError(notice.message ?? "");
+    setRunNotices(items => items.filter(item => item !== notice));
+  }, [notice, setRunNotices]);
 
   const preflight = inspection === "stale" ? undefined : inspection?.report;
   const checked = inspection !== "stale" && Boolean(inspection?.includeCA);
@@ -439,15 +448,18 @@ export function useRunSubmission(
   const readyCount = selection?.cells.length ?? 0;
   const unknown = preflight?.readiness.filter(row => row.status === "unknown").length ?? 0;
   const canDebugOriginal = unknown > extra && !preflight?.readiness.some(row => row.status === "blocked");
-  const busy = Boolean(phase);
+  const busy = checking || starting;
 
   async function submit(action: "check" | "ready" | "qualify" | "original" = "ready") {
-    if (unconfirmed || current.current || !workspace || !input?.cases.length || !input.deviceIds.length) return;
+    if (notice || current.current || !workspace || !input?.cases.length || !input.deviceIds.length) return;
     if (action === "original" && !canDebugOriginal) return;
     const params = build?.value.trim()
       ? { ...input, app: { ...input.app, [build.by]: build.value.trim() } }
       : input;
     const request = { submitted: false, invalidated: false };
+    const pending: RunNotice = { workspace, target: key, state: "starting" };
+    let outcome: RunNotice | undefined;
+    let runId: string | undefined;
     current.current = request;
     setError("");
     try {
@@ -455,7 +467,7 @@ export function useRunSubmission(
       let confirmation = preflight?.confirmation;
       if (!preflight || action === "check") {
         setInspection(undefined);
-        setPhase("checking");
+        setChecking(true);
         const report = await preflightRun(workspace, params);
         if (current.current !== request) return;
         if (!build && report.checks.some(check => check.code === "BUILD_INPUT_UNCONFIRMED")) {
@@ -477,7 +489,9 @@ export function useRunSubmission(
         };
       }
       request.submitted = true;
-      setPhase("starting");
+      setChecking(false);
+      setSentKey(key);
+      setRunNotices(items => [...items, pending]);
       const result = action === "qualify"
         ? await call("case.qualify", workspace, {
             confirmation, path: params.cases[0], deviceIds: params.deviceIds, appId: params.appId, app: params.app,
@@ -485,41 +499,48 @@ export function useRunSubmission(
           })
         : await startRun(workspace, { ...params, ...(action === "original" ? {} : selected), confirmation });
       if (!result?.runId) throw new Error("运行未返回 runId");
-      if (current.current === request) onStarted(result.runId, action === "qualify");
+      runId = result.runId;
     } catch (reason) {
-      if (current.current === request) {
-        const message = reason instanceof Error ? reason.message : "检查或启动运行失败";
-        if (request.submitted && runOutcomeUnknown(reason)) {
-          setInspection(undefined);
-          setUnconfirmed({ workspace, message: "未收到明确回执，运行可能已经开始。请先核对运行记录。" + message });
-          return;
-        }
+      const message = reason instanceof Error ? reason.message : "检查或启动运行失败";
+      if (request.submitted && runOutcomeUnknown(reason)) {
+        outcome = { ...pending, state: "unknown", message: "未收到明确回执，运行可能已经开始。请先核对运行记录。" + message };
+        if (current.current === request) setInspection(undefined);
+      } else if (current.current === request) {
         const changed = message.includes("RUN_PREFLIGHT_CHANGED");
         const failure = changed ? "运行输入已变化，请重新检查。" + message : message;
         const refresh = request.invalidated && onInputsChanged;
         if (changed || request.invalidated) setInspection("stale");
         if (refresh) refresh(failure);
         else setError(failure);
+      } else if (request.submitted) {
+        outcome = { ...pending, state: "rejected", message };
       }
     } finally {
+      if (request.submitted) {
+        const final = outcome;
+        setRunNotices(items => final
+          ? items.map(item => item === pending ? final : item)
+          : items.filter(item => item !== pending));
+      }
       if (current.current === request) {
         current.current = null;
-        setPhase(undefined);
+        setChecking(false);
+        if (!outcome) setSentKey(undefined);
+        if (runId) onStarted(runId, action === "qualify");
       }
     }
   }
 
   return {
     preflight, readyCount, error: unconfirmed?.message ?? error, busy, submit, build,
-    unconfirmedWorkspace: unconfirmed?.workspace,
+    unconfirmed,
     changeBuild(by: "commit" | "build", value: string) {
       setBuild({ by, value });
       setInspection("stale");
       setError("");
     },
     planChanged: inspection === "stale",
-    checking: phase === "checking",
-    starting: phase === "starting",
+    checking, starting,
     qualificationBlocked: Boolean(preflight && (!readyCount || readyCount !== preflight.readiness.length)),
     choice: {
       extra, checked, disabled: busy,

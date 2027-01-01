@@ -337,8 +337,8 @@ export function DraftReview({
         <>
           <span className="case-footer-hint">{savedPath || path || sessionId}</span>
           <Button variant="secondary" disabled={qualifying} onClick={onClose}>{savedPath ? "关闭" : "取消"}</Button>
-          {submission.unconfirmedWorkspace ? (
-            <ReviewRunHistory workspace={submission.unconfirmedWorkspace} onClose={onClose} />
+          {submission.unconfirmed ? (
+            <ReviewRunHistory notice={submission.unconfirmed} onClose={onClose} />
           ) : savedPath ? (
             check?.ok ? (
               <>

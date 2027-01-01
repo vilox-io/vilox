@@ -1,6 +1,6 @@
 import { useMemo, useState, type Ref } from "react";
 import { ShieldCheck } from "lucide-react";
-import { useStudio } from "../StudioContext";
+import { useStudio, type RunNotice } from "../StudioContext";
 import type { RunPreflight } from "../generated/protocol";
 import { caseFileName, cellKey, deviceName, formatSize, type useRunSubmission } from "../run-submission";
 import { Button, Field, Input, Select, SegmentedControl, StatusDot, Switch } from "../ui";
@@ -26,10 +26,12 @@ const STATUS_TONES = {
 
 type Submission = ReturnType<typeof useRunSubmission>;
 
-export function ReviewRunHistory({ workspace, onClose }: { workspace: string; onClose: () => void }) {
+export function ReviewRunHistory({ notice, onClose }: { notice: RunNotice; onClose: () => void }) {
   const studio = useStudio();
+  const { workspace } = notice;
   return (
     <Button variant="primary" onClick={() => {
+      studio.setRunNotices(items => items.filter(item => item !== notice));
       onClose();
       if (studio.page === "runs" && studio.workspace === workspace) void studio.refreshRuns();
       studio.navigate("runs", { workspaceId: workspace });

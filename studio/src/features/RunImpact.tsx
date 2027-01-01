@@ -26,6 +26,7 @@ interface RunImpactDialogProps {
   runId: string;
   devices: readonly RunDeviceSnapshot[];
   onClose: () => void;
+  onReview: () => void;
   onStarted: (workspaceId: string, runId: string) => void;
 }
 
@@ -233,6 +234,7 @@ export function RunImpactDialog({
   runId,
   devices,
   onClose,
+  onReview,
   onStarted,
 }: RunImpactDialogProps) {
   const [includeWorkspace, setIncludeWorkspace] = useState(false);
@@ -314,7 +316,7 @@ export function RunImpactDialog({
           <Button
             variant="secondary"
             icon={<ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />}
-            disabled={checking || starting || Boolean(submission.unconfirmedWorkspace)}
+            disabled={checking || starting || Boolean(submission.unconfirmed)}
             disabledReason={checking
               ? "正在检查"
               : loading || !params?.cells.length ? "没有可预检的选中项" : undefined}
@@ -325,8 +327,11 @@ export function RunImpactDialog({
           >
             {checking ? "检查中…" : "运行前检查"}
           </Button>
-          {submission.unconfirmedWorkspace ? (
-            <ReviewRunHistory workspace={submission.unconfirmedWorkspace} onClose={onClose} />
+          {submission.unconfirmed ? (
+            <ReviewRunHistory notice={submission.unconfirmed} onClose={() => {
+              onReview();
+              onClose();
+            }} />
           ) : <Button
             variant="primary"
             disabled={starting}

@@ -88,8 +88,8 @@ export function RunDrawer({
         <>
           <span className="case-footer-hint">{selected.length ? `${selected.length} 台设备` : "选择设备"}</span>
           <Button variant="secondary" disabled={submission.starting} onClick={onClose}>取消</Button>
-          {submission.unconfirmedWorkspace ? (
-            <ReviewRunHistory workspace={submission.unconfirmedWorkspace} onClose={onClose} />
+          {submission.unconfirmed ? (
+            <ReviewRunHistory notice={submission.unconfirmed} onClose={onClose} />
           ) : <Button
             variant="primary"
             icon={mode === "qualify" ? <ShieldCheck size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}

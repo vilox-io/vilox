@@ -371,14 +371,17 @@ export function RunLauncher({
           <Button
             variant="secondary"
             icon={<ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />}
-            disabled={busy || Boolean(submission.unconfirmedWorkspace)}
+            disabled={busy || Boolean(submission.unconfirmed)}
             disabledReason={unavailable || undefined}
             onClick={() => void submit("check")}
           >
             {checking ? "检查中…" : "运行前检查"}
           </Button>
-          {submission.unconfirmedWorkspace ? (
-            <ReviewRunHistory workspace={submission.unconfirmedWorkspace} onClose={onClose} />
+          {submission.unconfirmed ? (
+            <ReviewRunHistory notice={submission.unconfirmed} onClose={() => {
+              onStarted?.();
+              onClose();
+            }} />
           ) : <Button
             variant="primary"
             disabled={busy}

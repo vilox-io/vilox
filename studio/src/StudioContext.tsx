@@ -6,7 +6,9 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import { call, callWithCursor, removesRunArchives, runUpdatedCell, StudioError, subscribe, type EngineEvent } from "./bridge";
 import { refreshPreparingRecordings } from "./recording-client";
@@ -24,6 +26,15 @@ import type {
 import { toast } from "./ui";
 
 export type ApplicationRun = RunSummary & { workspaceId: string; appName: string };
+
+// A sent command may outlive its drawer. Only outstanding UI messages
+// need to survive navigation within this tab.
+export type RunNotice = {
+  workspace: string;
+  target: string;
+  state: "starting" | "unknown" | "rejected";
+  message?: string;
+};
 
 export async function listRuns(workspace: string) {
   const value = await call("run.list", workspace, {});
@@ -58,6 +69,8 @@ export interface StudioController {
   allRuns: ApplicationRun[];
   runsLoading: boolean;
   runsError: string;
+  runNotices: RunNotice[];
+  setRunNotices: Dispatch<SetStateAction<RunNotice[]>>;
   resolveApp: (text: string) => WorkspaceView | undefined;
   refreshRuns: (removed?: readonly string[]) => Promise<RunSummary[] | undefined>;
   openRun: (runId: string) => void;
@@ -170,6 +183,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const route = routeTarget(hash);
   const page = route.page;
   const [runList, setRunList] = useState(emptyHistory);
+  const [runNotices, setRunNotices] = useState<RunNotice[]>([]);
   const requestedWorkspace = route.workspaceId;
 
   const [connection, setConnection] = useState<ConnectionState>("connecting");
@@ -583,6 +597,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       allRuns: history.rows,
       runsLoading: history.loading,
       runsError: history.error,
+      runNotices,
+      setRunNotices,
       resolveApp,
       refreshRuns,
       openRun,
