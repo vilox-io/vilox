@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import pkg from "../../package.json";
 import {
   ChevronDown,
@@ -367,11 +367,11 @@ function parseJsonLines<T>(text: string, running: boolean) {
     try {
       values.push(JSON.parse(line) as T);
     } catch {
-      if (running && index === lines.length - 1) break;
+      if (running && index === lines.length - 1) return { values, partial: true };
       throw new Error(`第 ${index + 1} 行记录格式无效`);
     }
   }
-  return values;
+  return { values, partial: false };
 }
 
 function useCellTrace<T>(
@@ -387,6 +387,7 @@ function useCellTrace<T>(
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const loadedBytes = useRef(0);
+  const partialTail = useRef(false);
   const readSnapshot = useRef<((size?: number) => void) | undefined>(undefined);
 
   useEffect(() => {
@@ -413,7 +414,9 @@ function useCellTrace<T>(
         const data = await response.arrayBuffer();
         if (signal.aborted) return;
         const text = new TextDecoder().decode(data);
-        setRows(parseJsonLines<T>(text, running));
+        const parsed = parseJsonLines<T>(text, running);
+        setRows(parsed.values);
+        partialTail.current = parsed.partial;
         loadedBytes.current = data.byteLength;
         setError("");
       } catch (reason) {
@@ -436,7 +439,9 @@ function useCellTrace<T>(
 
     readSnapshot.current = size => {
       snapshotBytes = size;
-      if (size !== undefined && size <= loadedBytes.current) return;
+      // A writer may stop mid-line. The same bytes must parse strictly once
+      // the attempt has settled, even if its reported size never increased.
+      if (size !== undefined && size <= loadedBytes.current && (running || !partialTail.current)) return;
       if (reading || timer !== undefined) return;
       void load();
     };
@@ -1623,35 +1628,22 @@ export default function RunsPage() {
     workspaceId: string;
     index: Map<string, CaseSummary>;
   }>(() => ({ workspaceId: "", index: EMPTY_CASE_INDEX }));
-  const [selectedRunId, setSelectedRunId] = useState(() =>
-    route.runId && workspace && (!route.workspaceId || route.workspaceId === workspace) ? route.runId : "");
-  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(route.workspaceId || workspace);
-  const selectedSummary = useMemo(() => {
-    if (!selectedRunId) return undefined;
-    return sortedRuns.find(run =>
-      run.runId === selectedRunId && (!selectedWorkspaceId || run.workspaceId === selectedWorkspaceId));
-  }, [sortedRuns, selectedRunId, selectedWorkspaceId]);
-  const routeWorkspaceId = route.runId && (!route.workspaceId || route.workspaceId === workspace)
-    ? route.workspaceId || workspace
-    : "";
-  const detailWorkspace = selectedSummary?.workspaceId
-    || routeWorkspaceId
-    || (selectedWorkspaceId === workspace ? selectedWorkspaceId : workspace)
-    || workspace;
-  const caseWorkspaceId = detailWorkspace || workspace;
-  const caseIndex = caseIndexState.workspaceId === caseWorkspaceId
-    ? caseIndexState.index
-    : EMPTY_CASE_INDEX;
-  const detailWorkspaceInfo = workspaces.find(item => item.workspaceId === detailWorkspace)
-    ?? (detailWorkspace === workspace ? workspaceInfo : undefined);
+  // WorkspaceShell remounts on workspace changes. Only a bare route may
+  // choose the newest run; a missing deep link must never target another one.
+  const [defaultRunId, setDefaultRunId] = useState("");
+  const selectedRunId = route.runId || defaultRunId;
+  const selectedSummary = useMemo(
+    () => sortedRuns.find(run => run.runId === selectedRunId),
+    [sortedRuns, selectedRunId],
+  );
+  const caseIndex = caseIndexState.workspaceId === workspace ? caseIndexState.index : EMPTY_CASE_INDEX;
   const detailAppName = selectedSummary?.appName || "未命名应用";
   const [defaultCell, setDefaultCell] = useState<string>();
   const [detailHidden, setDetailHidden] = useState(false);
   const selectedCellRef = useRef<HTMLButtonElement>(null);
-  const loadedKey = detailWorkspace && selectedRunId ? runScopeKey(detailWorkspace, selectedRunId) : "";
+  const loadedKey = workspace && selectedRunId ? runScopeKey(workspace, selectedRunId) : "";
   const [loadedState, setLoadedState] = useState<{ key: string; value: RunGet } | null>(null);
   const loaded = loadedState?.key === loadedKey ? loadedState.value : null;
-  const [listReady, setListReady] = useState(false);
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState("");
   const [detailLoading, setDetailLoading] = useState(false);
@@ -1685,37 +1677,14 @@ export default function RunsPage() {
   const [sourceText, setSourceText] = useState("");
   const [sourceLoading, setSourceLoading] = useState(false);
   const [sourceError, setSourceError] = useState("");
-  const appliedInvalidRoute = useRef("");
   const historyEventTimer = useRef<number | undefined>(undefined);
   const detailEventTimer = useRef<number | undefined>(undefined);
-  const selectedRunIdRef = useRef("");
-  const selectedWorkspaceIdRef = useRef("");
-  const previousWorkspace = useRef(workspace);
-  const defaultSelectionDone = useRef(Boolean(
-    route.runId && (!route.workspaceId || route.workspaceId === workspace),
-  ));
+  const selectedRunIdRef = useRef<string | null>(null);
 
-  selectedRunIdRef.current = selectedRunId;
-  selectedWorkspaceIdRef.current = detailWorkspace;
-
-  useEffect(() => {
-    if (previousWorkspace.current === workspace) return;
-    previousWorkspace.current = workspace;
-    defaultSelectionDone.current = false;
-    setSelectedRunId("");
-    setSelectedWorkspaceId(workspace);
-    setDefaultCell(undefined);
-    setDetailHidden(false);
-    setAppFilter("all");
-    setManagementOpen(false);
-    setCompareOpen(false);
-    setTrendsOpen(false);
-    setTimingOpen(false);
-    setCancelOpen(false);
-    setMappingCells(undefined);
-    setDeviceMapDraft({});
-    setImpactOpen(false);
-  }, [workspace]);
+  useLayoutEffect(() => {
+    selectedRunIdRef.current = selectedRunId;
+    return () => { selectedRunIdRef.current = null; };
+  }, [selectedRunId]);
 
   useEffect(() => {
     if (appFilter !== "all" && !appOptions.some(item => item.key === appFilter)) {
@@ -1724,56 +1693,12 @@ export default function RunsPage() {
   }, [appFilter, appOptions]);
 
   useEffect(() => {
-    if (!route.runId) {
-      appliedInvalidRoute.current = "";
-      return;
-    }
-    if (!workspace || (route.workspaceId && route.workspaceId !== workspace)) return;
-    const match = sortedRuns.find(run => run.runId === route.runId && run.workspaceId === workspace);
-    if (match) appliedInvalidRoute.current = "";
-    const routeKey = runScopeKey(workspace, route.runId);
-    if (!match && !listReady) {
-      if (appliedInvalidRoute.current === routeKey) return;
-      if (selectedRunId === route.runId && selectedWorkspaceId === workspace) return;
-      setSelectedRunId(route.runId);
-      setSelectedWorkspaceId(workspace);
-      setDefaultCell(undefined);
-      setDetailHidden(false);
-      return;
-    }
-    const target = match ?? (listReady ? sortedRuns[0] : undefined);
-    if (!target) {
-      if (listReady && selectedRunId) {
-        setSelectedRunId("");
-        setSelectedWorkspaceId(workspace);
-        setDefaultCell(undefined);
-      }
-      return;
-    }
-    if (!match && appliedInvalidRoute.current === routeKey
-      && selectedRunId === target.runId && selectedWorkspaceId === target.workspaceId) return;
-    if (!match) appliedInvalidRoute.current = routeKey;
-    if (selectedRunId === target.runId && selectedWorkspaceId === target.workspaceId) return;
-    setSelectedRunId(target.runId);
-    setSelectedWorkspaceId(target.workspaceId);
-    setDefaultCell(undefined);
-    setDetailHidden(false);
-  }, [route.runId, route.workspaceId, workspace, selectedRunId, selectedWorkspaceId, sortedRuns, listReady]);
-
-  useEffect(() => {
-    if (defaultSelectionDone.current || !online || selectedRunId || !sortedRuns.length) return;
-    defaultSelectionDone.current = true;
-    const newest = sortedRuns[0];
-    setSelectedRunId(newest.runId);
-    setSelectedWorkspaceId(newest.workspaceId);
-    setDefaultCell(undefined);
-    setDetailHidden(false);
+    if (online && !selectedRunId && sortedRuns.length) setDefaultRunId(sortedRuns[0].runId);
   }, [online, selectedRunId, sortedRuns]);
 
   useEffect(() => {
     if (!online || !workspace) {
       setRuns([]);
-      setListReady(false);
       setListLoading(false);
       setListError("");
       return;
@@ -1781,7 +1706,6 @@ export default function RunsPage() {
     let active = true;
     setListLoading(true);
     setListError("");
-    setListReady(false);
     void listRuns(workspace)
       .then(values => {
         if (!active) return;
@@ -1790,7 +1714,6 @@ export default function RunsPage() {
           workspaceId: workspace,
           appName: run.appName || "",
         })));
-        setListReady(true);
       })
       .catch(reason => {
         if (active) setListError(reason instanceof Error ? reason.message : "运行列表读取失败");
@@ -1804,20 +1727,20 @@ export default function RunsPage() {
   }, [online, workspace, refreshKey]);
 
   useEffect(() => {
-    if (!sourcePath || !detailWorkspace || !online) return;
+    if (!sourcePath || !workspace || !online) return;
     let active = true;
     setSourceLoading(true);
     setSourceError("");
     setSourceText("");
     const readSource = sourceMode === "execution"
-      ? readEngineText(detailWorkspace, `runs/${sourceRunId}/inputs/files/${sourcePath}`)
+      ? readEngineText(workspace, `runs/${sourceRunId}/inputs/files/${sourcePath}`)
           .catch(reason => {
             if (reason instanceof Error && reason.message === "文件不存在") {
               throw new Error("这次运行没有归档该源码文件，无法展示执行时的版本");
             }
             throw reason;
           })
-      : caseApi.read(detailWorkspace, sourcePath).then(value => value.source);
+      : caseApi.read(workspace, sourcePath).then(value => value.source);
     void readSource
       .then(value => {
         if (!active) return;
@@ -1832,7 +1755,7 @@ export default function RunsPage() {
     return () => {
       active = false;
     };
-  }, [sourcePath, sourceRunId, sourceMode, detailWorkspace, online]);
+  }, [sourcePath, sourceRunId, sourceMode, workspace, online]);
 
   function showSource(path: string) {
     if (!selectedRunId) return;
@@ -1849,8 +1772,7 @@ export default function RunsPage() {
       // change. The disk record stays the source of truth; the event is only
       // the invalidation notice.
       if (event.kind !== "run.updated" && event.kind !== "engine.events.gap") return;
-      if (event.workspaceId && selectedWorkspaceIdRef.current
-        && event.workspaceId !== selectedWorkspaceIdRef.current) return;
+      if (event.workspaceId && event.workspaceId !== workspace) return;
       const cell = runUpdatedCell(event);
       if (cell) {
         if (cell.trace || cell.runId !== selectedRunIdRef.current) return;
@@ -1876,16 +1798,16 @@ export default function RunsPage() {
       detailEventTimer.current = undefined;
       unsubscribe();
     };
-  }, [online, subscribeEngineEvents]);
+  }, [online, workspace, subscribeEngineEvents]);
 
   useEffect(() => {
-    if (!caseWorkspaceId || !online) {
-      setCaseIndexState({ workspaceId: caseWorkspaceId, index: EMPTY_CASE_INDEX });
+    if (!workspace || !online) {
+      setCaseIndexState({ workspaceId: workspace, index: EMPTY_CASE_INDEX });
       return;
     }
     let active = true;
-    setCaseIndexState({ workspaceId: caseWorkspaceId, index: EMPTY_CASE_INDEX });
-    void listCases(caseWorkspaceId)
+    setCaseIndexState({ workspaceId: workspace, index: EMPTY_CASE_INDEX });
+    void listCases(workspace)
       .then(values => {
         if (!active) return;
         const index = new Map<string, CaseSummary>();
@@ -1893,17 +1815,20 @@ export default function RunsPage() {
           index.set(value.path, value);
           index.set(caseFileName(value.path), value);
         }
-        setCaseIndexState({ workspaceId: caseWorkspaceId, index });
+        setCaseIndexState({ workspaceId: workspace, index });
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [caseWorkspaceId, online]);
+  }, [workspace, online]);
 
   useEffect(() => {
     setLoadedState(null);
     setDetailErrorState(null);
+    setDefaultCell(undefined);
+    setDetailHidden(false);
+    setTimingOpen(false);
     setMappingCells(undefined);
     setDeviceMapDraft({});
     setSourcePath("");
@@ -1914,16 +1839,16 @@ export default function RunsPage() {
     setCompareOpen(false);
     setTrendsOpen(false);
     setCancelOpen(false);
-  }, [selectedRunId, selectedWorkspaceId]);
+  }, [selectedRunId, workspace]);
 
   useEffect(() => {
-    if (!detailWorkspace || !online || !selectedRunId) {
+    if (!workspace || !online || !selectedRunId) {
       setLoadedState(null);
       setDetailLoading(false);
       setDetailErrorState(null);
       return;
     }
-    const targetKey = runScopeKey(detailWorkspace, selectedRunId);
+    const targetKey = runScopeKey(workspace, selectedRunId);
     let active = true;
     setDetailLoading(true);
     setDetailErrorState(null);
@@ -1931,7 +1856,7 @@ export default function RunsPage() {
     // Only the Engine executing the run receives its run.updated events.
     async function readDetail() {
       try {
-        const value = await getRun(detailWorkspace, selectedRunId);
+        const value = await getRun(workspace, selectedRunId);
         if (!active) return;
         setLoadedState({ key: targetKey, value });
         if (value.externalExecution) {
@@ -1941,6 +1866,7 @@ export default function RunsPage() {
         }
       } catch (reason) {
         if (active) {
+          setLoadedState(null);
           setDetailErrorState({
             key: targetKey,
             message: reason instanceof Error ? reason.message : "运行详情读取失败",
@@ -1955,7 +1881,7 @@ export default function RunsPage() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [detailWorkspace, online, selectedRunId, refreshKey, detailRefreshKey]);
+  }, [workspace, online, selectedRunId, refreshKey, detailRefreshKey]);
 
   const runTimings = loaded?.timings;
   const selectedRun = loaded?.run.runId === selectedRunId ? loaded.run : undefined;
@@ -1975,7 +1901,7 @@ export default function RunsPage() {
     [selectedResult?.cells, applicableCells],
   );
   const routeMatchesSelectedRun = Boolean(selectedRun && selectedRun.runId === route.runId
-    && (!route.workspaceId || route.workspaceId === detailWorkspace));
+    && (!route.workspaceId || route.workspaceId === workspace));
   const previousCell = defaultCell
     ? matrix.cells.find(cell => cellKey(cell.caseId, cell.deviceId) === defaultCell)
     : undefined;
@@ -2008,7 +1934,7 @@ export default function RunsPage() {
     if (cell.caseId === selectedCell?.caseId && cell.deviceId === selectedCell.deviceId
       && attempt === selectedCellWithTitle?.attempt) return;
     navigate("runs", {
-      workspaceId: detailWorkspace,
+      workspaceId: workspace,
       runId: selectedRunId,
       caseId: cell.caseId,
       deviceId: cell.deviceId,
@@ -2025,11 +1951,10 @@ export default function RunsPage() {
     cell?: Pick<RunCell, "caseId" | "deviceId" | "attempt">;
     clearQuery?: boolean;
   }) {
+    if (selectedRunIdRef.current !== selectedRunId) return;
     if (options?.clearQuery) setQuery("");
     setTrendsOpen(false);
     setCompareOpen(false);
-    setSelectedWorkspaceId(workspaceId);
-    setSelectedRunId(runId);
     setDefaultCell(undefined);
     setDetailHidden(false);
     const cell = options?.cell;
@@ -2212,18 +2137,17 @@ export default function RunsPage() {
   };
 
   function bump() {
-    setListReady(false);
+    if (selectedRunIdRef.current !== selectedRunId) return;
     setRefreshKey(value => value + 1);
     void refreshRuns();
   }
 
   async function handleRerun(mode: "current" | "reproduce", cells: RunCell[], deviceMap?: RunDeviceMap) {
-    const targetWorkspace = detailWorkspace || workspace;
-    if (!targetWorkspace || !selectedRunId || !cells.length || rerunBusy) return;
+    if (!workspace || !selectedRunId || !cells.length || rerunBusy) return;
     const mapping = deviceMap && Object.keys(deviceMap).length ? deviceMap : undefined;
     setRerunBusy(true);
     try {
-      const result = await rerunRun(targetWorkspace, {
+      const result = await rerunRun(workspace, {
         runId: selectedRunId,
         mode,
         cells: cells.map(({ caseId, deviceId }) => ({ caseId, deviceId })),
@@ -2231,8 +2155,8 @@ export default function RunsPage() {
       });
       setMappingCells(undefined);
       setDeviceMapDraft({});
-      focusRun(targetWorkspace, result.runId);
-      if (targetWorkspace === workspace) bump();
+      focusRun(workspace, result.runId);
+      bump();
       const mapped = mapping ? Object.keys(mapping).length : 0;
       toast(
         (mode === "current" ? "已使用当前工作区复跑" : "已使用执行时归档复跑")
@@ -2247,14 +2171,12 @@ export default function RunsPage() {
   }
 
   async function handleCancel() {
-    const targetWorkspace = detailWorkspace || workspace;
-    if (!targetWorkspace || !selectedRunId || cancelBusy) return;
+    if (!workspace || !selectedRunId || cancelBusy) return;
     setCancelBusy(true);
     try {
-      await cancelRun(targetWorkspace, selectedRunId);
+      await cancelRun(workspace, selectedRunId);
       setCancelOpen(false);
-      if (targetWorkspace === workspace) bump();
-      else setRefreshKey(value => value + 1);
+      bump();
       toast("已取消运行", "ok");
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "取消失败", "err");
@@ -2264,17 +2186,15 @@ export default function RunsPage() {
   }
 
   async function handlePauseToggle(paused: boolean) {
-    const targetWorkspace = detailWorkspace || workspace;
-    if (!targetWorkspace || !selectedRunId || pauseBusy) return;
+    if (!workspace || !selectedRunId || pauseBusy) return;
     setPauseBusy(true);
     try {
       if (paused) {
-        await call("run.resume", targetWorkspace, { runId: selectedRunId });
+        await call("run.resume", workspace, { runId: selectedRunId });
       } else {
-        await call("run.pause", targetWorkspace, { runId: selectedRunId });
+        await call("run.pause", workspace, { runId: selectedRunId });
       }
-      if (targetWorkspace === workspace) bump();
-      else setRefreshKey(value => value + 1);
+      bump();
       toast(paused ? "已继续派发" : "已请求在格边界暂停派发", "ok");
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : (paused ? "继续失败" : "暂停失败"), "err");
@@ -2284,13 +2204,12 @@ export default function RunsPage() {
   }
 
   async function handleResumeRemaining() {
-    const targetWorkspace = detailWorkspace || workspace;
-    if (!targetWorkspace || !selectedRunId || rerunBusy || !remainingCount) return;
+    if (!workspace || !selectedRunId || rerunBusy || !remainingCount) return;
     setRerunBusy(true);
     try {
-      const result = await rerunRun(targetWorkspace, { runId: selectedRunId, remainingOnly: true });
-      focusRun(targetWorkspace, result.runId);
-      if (targetWorkspace === workspace) bump();
+      const result = await rerunRun(workspace, { runId: selectedRunId, remainingOnly: true });
+      focusRun(workspace, result.runId);
+      bump();
       toast("已按原输入提交剩余格", "ok");
     } catch (reason) {
       setDetailRefreshKey(value => value + 1);
@@ -2301,19 +2220,18 @@ export default function RunsPage() {
   }
 
   async function handleExport(cell?: RunCell) {
-    const targetWorkspace = detailWorkspace || workspace;
-    if (!targetWorkspace || !selectedRunId || exportDisabledReason) return;
+    if (!workspace || !selectedRunId || exportDisabledReason) return;
     setExportBusy(true);
     try {
-      const result = await exportRun(targetWorkspace, {
+      const result = await exportRun(workspace, {
         runId: selectedRunId,
         ...(cell ? { cells: [{ caseId: cell.caseId, deviceId: cell.deviceId }] } : {}),
       });
-      const root = detailWorkspaceInfo?.root?.replace(/\/+$/, "");
+      const root = workspaceInfo?.root?.replace(/\/+$/, "");
       const path = root && result.path.startsWith(root + "/")
         ? result.path.slice(root.length + 1)
         : result.path;
-      await downloadEngineFile(targetWorkspace, path, fileName(result.path));
+      await downloadEngineFile(workspace, path, fileName(result.path));
       toast(cell ? "这一格的复现包已导出" : "复现包已导出", "ok");
     } catch (reason) {
       toast(reason instanceof Error ? reason.message : "导出失败", "err");
@@ -2328,16 +2246,19 @@ export default function RunsPage() {
     try {
       const path = await uploadEngineFile(workspace, file);
       const result = await importRun(workspace, path);
-      setQuery("");
-      setAppFilter("all");
-      focusRun(workspace, result.runId);
-      bump();
+      const current = selectedRunIdRef.current === selectedRunId;
+      if (current) {
+        setQuery("");
+        setAppFilter("all");
+        focusRun(workspace, result.runId);
+        bump();
+      }
       const source = result.sourceRunId && result.sourceRunId !== result.runId
         ? `，来源运行 ${result.sourceRunId}`
         : "";
       toast(
         `已导入 ${result.cases.length} 个用例、${result.mocks.length} 条 Mock`
-          + `，已打开本机运行 ${result.runId}${source}`,
+          + `，本机运行 ${result.runId}${source}`,
         "ok",
       );
     } catch (reason) {
@@ -2379,7 +2300,7 @@ export default function RunsPage() {
     const localTarget = rerunSourceDeviceIds.find(id => devices.some(device => device.deviceId === id));
     setMappingCells(undefined);
     navigate("devices", {
-      workspaceId: detailWorkspace || workspace,
+      workspaceId: workspace,
       ...(localTarget ? { deviceId: localTarget } : {}),
     });
   }
@@ -2511,7 +2432,7 @@ export default function RunsPage() {
       </div>
 
       <div className="s4-runs-stats">
-        {selectedRunId ? (
+        {selectedRunId && !detailError ? (
           notApplicableCount > 0 ? (
             <StatStrip
               className={loaded?.timingSummary && !isRunActive(statsRun.status) ? "s4-run-stats has-timing" : "s4-run-stats"}
@@ -2570,7 +2491,7 @@ export default function RunsPage() {
           onManage={() => setManagementOpen(true)}
           groups={groups}
           selectedRunId={selectedRunId}
-          selectedWorkspaceId={detailWorkspace}
+          selectedWorkspaceId={workspace}
           onSelect={run => focusRun(run.workspaceId, run.runId)}
           caseIndex={caseIndex}
           loading={listLoading}
@@ -2602,7 +2523,12 @@ export default function RunsPage() {
             {(detailLoading || (selectedRunId && !detailError)) && !selectedRun ? (
               <div className="s4-pane-pad"><Skeleton lines={8} /></div>
             ) : detailError ? (
-              <p className="s4-inline-error s4-pane-pad" role="alert">{detailError}</p>
+              <div className="s4-pane-pad">
+                <p className="s4-inline-error" role="alert">{detailError}</p>
+                <Button size="sm" variant="secondary" onClick={() => setDetailRefreshKey(value => value + 1)}>
+                  重新读取运行
+                </Button>
+              </div>
             ) : !selectedRun ? (
               <EmptyState
                 title="还没有运行记录"
@@ -2688,7 +2614,7 @@ export default function RunsPage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => navigate("devices", { workspaceId: detailWorkspace, deviceId: error.deviceId })}
+                                onClick={() => navigate("devices", { workspaceId: workspace, deviceId: error.deviceId })}
                               >
                                 设备
                               </Button>
@@ -2727,7 +2653,7 @@ export default function RunsPage() {
                   )}
                   {firstEvidenceGap && (
                     <button type="button" className="s4-summary-action"
-                      onClick={() => openCell(detailWorkspace, selectedRunId, firstEvidenceGap)}>
+                      onClick={() => openCell(workspace, selectedRunId, firstEvidenceGap)}>
                       {counts.evidenceIncomplete} 格证据不完整
                     </button>
                   )}
@@ -2740,14 +2666,14 @@ export default function RunsPage() {
                   <Banner tone="warn">{archiveErrorMessage[selectedRun.archiveError]}</Banner>
                 )}
                 <RunIssues
-                  key={detailWorkspace + "\n" + selectedRunId}
-                  workspace={detailWorkspace}
+                  key={workspace + "\n" + selectedRunId}
+                  workspace={workspace}
                   runId={selectedRunId}
                   active={isRunActive(selectedRun.status)}
                   cells={applicableCells}
                   devices={deviceList}
                   rerun={{ request: requestRerun, disabledReason: rerunBusy ? "正在提交" : rerunReason || undefined }}
-                  onSelect={cell => openCell(detailWorkspace, selectedRunId, cell)}
+                  onSelect={cell => openCell(workspace, selectedRunId, cell)}
                 />
                 <div className="s4-matrix-wrap">
                   <ResultMatrix
@@ -2776,8 +2702,8 @@ export default function RunsPage() {
 
         {selectedRun && selectedCellWithTitle ? (
           <RunDetail
-            key={detailWorkspace + "\n" + cellDirectory(selectedRun.runId, selectedCellWithTitle)}
-            workspace={detailWorkspace}
+            key={workspace + "\n" + cellDirectory(selectedRun.runId, selectedCellWithTitle)}
+            workspace={workspace}
             appName={selectedCellAppName || detailAppName}
             run={selectedRun}
             cell={selectedCellWithTitle}
@@ -2796,7 +2722,7 @@ export default function RunsPage() {
               setDetailHidden(true);
               selectedCellRef.current?.focus();
             }}
-            onOpenDevice={deviceId => navigate("devices", { workspaceId: detailWorkspace, deviceId })}
+            onOpenDevice={deviceId => navigate("devices", { workspaceId: workspace, deviceId })}
             open={!detailHidden}
           />
         ) : (
@@ -2822,7 +2748,7 @@ export default function RunsPage() {
           online={online}
           onClose={() => setManagementOpen(false)}
           onChanged={({ removed }) => {
-            if (detailWorkspace === workspace && selectedRunId && removed.includes(selectedRunId)) {
+            if (selectedRunId && removed.includes(selectedRunId)) {
               const removedIds = new Set(removed);
               const next = sortedRuns.find(run =>
                 run.workspaceId === workspace && !removedIds.has(run.runId));
@@ -2831,7 +2757,7 @@ export default function RunsPage() {
                 focusRun(next.workspaceId, next.runId);
               } else {
                 setLoadedState(null);
-                setSelectedRunId("");
+                setDefaultRunId("");
                 setDefaultCell(undefined);
                 navigate("runs", { workspaceId: workspace });
               }
@@ -2844,7 +2770,6 @@ export default function RunsPage() {
         open={launcherOpen}
         onClose={() => setLauncherOpen(false)}
         onStarted={runId => {
-          defaultSelectionDone.current = true;
           setAppFilter("all");
           focusRun(workspace, runId);
           bump();
@@ -2894,7 +2819,7 @@ export default function RunsPage() {
               onClick={() => {
                 setSourcePath("");
                 navigate("cases", {
-                  workspaceId: detailWorkspace || workspace,
+                  workspaceId: workspace,
                   casesTab: "mine",
                   casePath: sourcePath,
                   caseTestId: selectedCell?.casePath === sourcePath ? selectedCell.testId : undefined,
@@ -2939,8 +2864,8 @@ export default function RunsPage() {
       </Drawer>
       {selectedRun && impactOpen && (
         <RunImpactDialog
-          key={runScopeKey(detailWorkspace || workspace, selectedRun.runId)}
-          workspaceId={detailWorkspace || workspace}
+          key={runScopeKey(workspace, selectedRun.runId)}
+          workspaceId={workspace}
           runId={selectedRun.runId}
           devices={deviceList}
           onClose={() => setImpactOpen(false)}
