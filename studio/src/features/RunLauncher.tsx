@@ -406,7 +406,7 @@ export function RunLauncher({
         </>
       }
     >
-      <div className="s4-launcher">
+      <div className="s4-launcher" inert={busy}>
         <label className="s4-search">
           <Search size={14} strokeWidth={1.75} aria-hidden="true" />
           <input

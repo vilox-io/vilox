@@ -383,12 +383,13 @@ export function useRunSubmission(
   const [error, setError] = useState("");
   const current = useRef<{ submitted: boolean; invalidated: boolean } | null>(null);
   const { subscribeEngineEvents } = useStudio();
+  useLayoutEffect(() => () => { current.current = null; }, []);
   useLayoutEffect(() => {
     if (!key && !onInputsChanged) return;
     return subscribeEngineEvents(event => {
       if (!runInputsChanged(event, workspace)) return;
       if (current.current?.submitted) {
-        // Refreshing the impact plan would clear the key that owns the start receipt.
+        // Defer plan refresh while the original submission is in flight.
         current.current.invalidated = true;
         return;
       }
@@ -410,8 +411,13 @@ export function useRunSubmission(
     setInspection(previous => previous && (key || refreshingPlan) ? "stale" : undefined);
     setBuild(undefined);
     setError("");
+    // A lost device cancels a check, but cannot retract an already sent write.
+    if (current.current?.submitted) {
+      current.current.invalidated = true;
+      return;
+    }
+    current.current = null;
     setPhase(undefined);
-    return () => { current.current = null; };
   }, [key, refreshingPlan]);
 
   const preflight = inspection === "stale" ? undefined : inspection?.report;
@@ -476,7 +482,7 @@ export function useRunSubmission(
         const changed = message.includes("RUN_PREFLIGHT_CHANGED");
         const failure = changed ? "运行输入已变化，请重新检查。" + message : message;
         const refresh = request.invalidated && onInputsChanged;
-        if (changed || refresh) setInspection("stale");
+        if (changed || request.invalidated) setInspection("stale");
         if (refresh) refresh(failure);
         else setError(failure);
       }

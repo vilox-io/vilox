@@ -89,13 +89,13 @@ export function RunDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      closeDisabledReason={busy ? "正在提交" : undefined}
+      closeDisabledReason={submission.starting ? "正在提交" : undefined}
       title={mode === "qualify" ? "验证用例" : "运行用例"}
       width={480}
       footer={
         <>
           <span className="case-footer-hint">{eligible.length ? `${eligible.length} 台设备` : "选择设备"}</span>
-          <Button variant="secondary" disabled={busy} onClick={onClose}>取消</Button>
+          <Button variant="secondary" disabled={submission.starting} onClick={onClose}>取消</Button>
           <Button
             variant="primary"
             icon={mode === "qualify" ? <ShieldCheck size={16} strokeWidth={1.75} /> : <Play size={16} strokeWidth={1.75} />}
