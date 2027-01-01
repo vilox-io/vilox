@@ -116,10 +116,6 @@
   grid-template-columns: clamp(184px, 16vw, 232px) minmax(0, 1fr);
 }
 
-.s4-runs-body.detail-hidden .s4-runs-detail {
-  display: none;
-}
-
 .s4-detail-close{
   display: grid;
   place-items: center;

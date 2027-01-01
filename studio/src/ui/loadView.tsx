@@ -20,7 +20,12 @@ export function loadView<Props extends object>(load: () => Promise<ComponentType
       return () => { current = false; };
     }, [Content]);
     if (Content) return <Content {...props} />;
-    if (error !== undefined) return <div role="alert" className="error-banner">页面加载失败 · {error}</div>;
+    if (error !== undefined) return (
+      <div role="alert" className="error-banner">
+        <span>页面加载失败 · {error}</span>
+        <button type="button" onClick={() => window.location.reload()}>重新加载页面</button>
+      </div>
+    );
     return <Skeleton lines={4} />;
   };
 }

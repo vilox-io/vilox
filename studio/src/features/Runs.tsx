@@ -982,16 +982,23 @@ function LogsView({ workspace, runId, cell, onReady }: {
   const metadata = useEngineFile(workspace, directory + "/device-log-status.json", "text");
   if (file.loading || metadata.loading) return <Skeleton lines={8} />;
   let recording: { status?: string; reason?: string } = {};
+  let statusError = metadata.error && metadata.error !== "文件不存在"
+    ? "无法确认日志采集状态，" + metadata.error : "";
   if (metadata.text) {
     try {
-      recording = JSON.parse(metadata.text);
+      const value = JSON.parse(metadata.text);
+      if (typeof value?.status === "string" && (value.reason === undefined || typeof value.reason === "string")) {
+        recording = value;
+      } else {
+        statusError = "无法解析设备日志采集状态";
+      }
     } catch {
-      return <p className="s4-inline-error" role="alert">无法解析设备日志采集状态</p>;
+      statusError = "无法解析设备日志采集状态";
     }
   }
   if (recording.status === "unsupported") return <EmptyState title="此设备不支持日志采集" />;
   if (file.error && file.error !== "文件不存在") return <p className="s4-inline-error" role="alert">{file.error}</p>;
-  if (!file.text && recording.status !== "failed") {
+  if (!file.text && !statusError && recording.status !== "failed") {
     if (cell.status === "running") return <EmptyState title="等待设备输出日志" />;
     if (recording.status === "recorded") return <EmptyState title="当前归档中没有日志文件" />;
     if (recording.status === "empty") {
@@ -1005,7 +1012,8 @@ function LogsView({ workspace, runId, cell, onReady }: {
     return <EmptyState title="此格没有采集到设备日志" />;
   }
   return <>
-    {cell.evidenceIncomplete && !recording.status && file.text && (
+    {statusError && <p className="s4-inline-error" role="alert">{statusError}</p>}
+    {!statusError && cell.evidenceIncomplete && !recording.status && file.text && (
       <p className="s4-inline-error" role="alert">缺少采集状态，无法确认以下日志是否完整。</p>
     )}
     {recording.status === "failed" && <p className="s4-inline-error" role="alert">
@@ -1180,7 +1188,6 @@ function RunDetail({
   exportDisabledReason,
   onClose,
   onOpenDevice,
-  open = true,
 }: {
   workspace: string;
   appName: string;
@@ -1197,9 +1204,8 @@ function RunDetail({
   onShowSource: (path: string) => void;
   onExportCell: () => void;
   exportDisabledReason?: string;
-  onClose?: () => void;
+  onClose: () => void;
   onOpenDevice: (deviceId: string) => void;
-  open?: boolean;
 }) {
   const { online, navigate, workspaces } = useStudio();
   const agentDisabled = workspaces.find(item => item.workspaceId === workspace)?.agentDisabled;
@@ -1214,7 +1220,7 @@ function RunDetail({
     const target = routeTarget(window.location.hash);
     return target.page === "runs" && target.workspaceId === workspace &&
       target.runId === run.runId && target.caseId === cell.caseId && target.deviceId === cell.deviceId &&
-      target.attempt === cell.attempt && target.step === step;
+      (target.attempt ?? 0) === (cell.attempt ?? 0) && target.step === step;
   }, [workspace, run.runId, cell.caseId, cell.deviceId, cell.attempt]);
   const [tab, setTab] = useState<DetailTab>(() => {
     const saved = window.history.state?.runView;
@@ -1353,11 +1359,7 @@ function RunDetail({
   }
   return (
     <>
-      <aside
-        className={"s4-runs-detail s4-runs-pane" + (open ? " is-open" : "")}
-        aria-label="结果详情"
-        inert={!open}
-      >
+      <aside className="s4-runs-detail s4-runs-pane is-open" aria-label="结果详情">
       <div className="s4-pane-head">
         <span className="s4-pane-title">详情</span>
         <RunStatusBadge
@@ -1369,7 +1371,10 @@ function RunDetail({
           type="button"
           className="s4-detail-close"
           aria-label="关闭详情"
-          onClick={onClose}
+          onClick={() => {
+            rememberView(requestedStep ?? selectedStep?.index, tab);
+            onClose();
+          }}
         >
           <X size={16} strokeWidth={1.75} />
         </button>
@@ -1454,7 +1459,7 @@ function RunDetail({
             <p className="s4-evidence-gap">本次证据不完整，请查看步骤和设备日志。</p>
           )}
           <RunReason cell={cell} workspace={workspace} devices={devices} onOpenDevice={onOpenDevice} />
-          {open && (needsRerun(cell.status) || cell.evidenceIncomplete) && (
+          {(needsRerun(cell.status) || cell.evidenceIncomplete) && (
             <FailureSummary
               workspace={workspace}
               runId={run.runId}
@@ -1561,7 +1566,8 @@ function RunDetail({
           {tab === "screenshot" && (
             <ScreenshotView workspace={workspace} runId={run.runId} cell={cell} step={selectedStep} />
           )}
-          {tab === "replay" && (
+          {!cell.attempt && (tab === "logs" || tab === "replay") && <EmptyState title="此格尚未执行" />}
+          {tab === "replay" && Boolean(cell.attempt) && (
             <RunReplayView
               key={cellDirectory(run.runId, cell) + cell.status}
               workspace={workspace}
@@ -1573,7 +1579,7 @@ function RunDetail({
           {tab === "tree" && (
             <TreeView workspace={workspace} runId={run.runId} cell={cell} step={selectedStep} />
           )}
-          {tab === "logs" && <LogsView key={cell.status + run.status}
+          {tab === "logs" && Boolean(cell.attempt) && <LogsView key={cell.status + run.status}
             workspace={workspace} runId={run.runId} cell={cell} onReady={restoreLog} />}
           {tab === "flows" && (
             <FlowsView
@@ -2667,7 +2673,7 @@ export default function RunsPage() {
           </div>
         </main>
 
-        {selectedRun && selectedCellWithTitle ? (
+        {!detailHidden && (selectedRun && selectedCellWithTitle ? (
           <RunDetail
             key={workspace + "\n" + cellDirectory(selectedRun.runId, selectedCellWithTitle)}
             workspace={workspace}
@@ -2690,7 +2696,6 @@ export default function RunsPage() {
               selectedCellRef.current?.focus();
             }}
             onOpenDevice={deviceId => navigate("devices", { workspaceId: workspace, deviceId })}
-            open={!detailHidden}
           />
         ) : (
           <aside className="s4-runs-detail s4-runs-pane" aria-label="结果详情">
@@ -2700,7 +2705,7 @@ export default function RunsPage() {
               description="查看步骤、截图、界面树、日志和流量。"
             />
           </aside>
-        )}
+        ))}
           </>
         )}
       </div>
