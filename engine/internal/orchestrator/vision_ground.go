@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/layout"
 	"github.com/vilox-io/vilox/engine/internal/model"
 )
 
@@ -37,7 +38,7 @@ func (o *Orchestrator) visionGround(ctx context.Context, c *cellRun, params map[
 		for key, target := range map[string]*float64{
 			"x1": &box.X1, "y1": &box.Y1, "x2": &box.X2, "y2": &box.Y2,
 		} {
-			number, ok := numericFloat(object[key])
+			number, ok := layout.NumericFloat(object[key])
 			if !ok || number < 0 || number > 1 {
 				return stepOutcome{Err: errors.New("GROUNDING_PARAMETERS_INVALID")}
 			}

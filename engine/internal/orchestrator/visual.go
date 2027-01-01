@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/vilox-io/vilox/engine/contracts"
+	"github.com/vilox-io/vilox/engine/internal/layout"
 	uiselect "github.com/vilox-io/vilox/engine/internal/selector"
 )
 
@@ -185,10 +186,10 @@ func cropVisualTarget(observation contracts.Observation, screenshot []byte, targ
 // pixels. physicalSize is authoritative; absent it, logicalSize and transform
 // reconstruct the physical grid before falling back to the screenshot itself.
 func boundsScreenshotScale(viewport map[string]any, screenshotWidth, screenshotHeight int) (float64, float64) {
-	physicalWidth, physicalHeight := viewportPair(viewport, "physicalSize")
+	physicalWidth, physicalHeight := layout.ViewportPair(viewport, "physicalSize")
 	if physicalWidth <= 0 || physicalHeight <= 0 {
-		logicalWidth, logicalHeight := viewportPair(viewport, "logicalSize")
-		scaleX, scaleY, ok := viewportTransform(viewport)
+		logicalWidth, logicalHeight := layout.ViewportPair(viewport, "logicalSize")
+		scaleX, scaleY, ok := layout.ViewportTransform(viewport)
 		if logicalWidth > 0 && logicalHeight > 0 && ok && scaleX > 0 && scaleY > 0 {
 			physicalWidth = int(math.Round(float64(logicalWidth) * scaleX))
 			physicalHeight = int(math.Round(float64(logicalHeight) * scaleY))
@@ -411,104 +412,6 @@ func encodePNG8(data []byte) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func viewportPair(viewport map[string]any, key string) (int, int) {
-	if viewport == nil {
-		return 0, 0
-	}
-	switch list := viewport[key].(type) {
-	case []any:
-		if len(list) < 2 {
-			return 0, 0
-		}
-		return numericInt(list[0]), numericInt(list[1])
-	case []int:
-		if len(list) < 2 {
-			return 0, 0
-		}
-		return list[0], list[1]
-	case []int64:
-		if len(list) < 2 {
-			return 0, 0
-		}
-		return int(list[0]), int(list[1])
-	case []float64:
-		if len(list) < 2 {
-			return 0, 0
-		}
-		return int(math.Round(list[0])), int(math.Round(list[1]))
-	}
-	return 0, 0
-}
-
-func viewportTransform(viewport map[string]any) (float64, float64, bool) {
-	if viewport == nil {
-		return 0, 0, false
-	}
-	list, ok := viewport["transform"].([]any)
-	if !ok {
-		switch typed := viewport["transform"].(type) {
-		case []float64:
-			if len(typed) >= 4 && typed[0] > 0 && typed[3] > 0 {
-				return typed[0], typed[3], true
-			}
-		case []int:
-			if len(typed) >= 4 && typed[0] > 0 && typed[3] > 0 {
-				return float64(typed[0]), float64(typed[3]), true
-			}
-		}
-		return 0, 0, false
-	}
-	if len(list) < 4 {
-		return 0, 0, false
-	}
-	scaleX, okX := numericFloat(list[0])
-	scaleY, okY := numericFloat(list[3])
-	if !okX || !okY || scaleX <= 0 || scaleY <= 0 {
-		return 0, 0, false
-	}
-	return scaleX, scaleY, true
-}
-
-func viewportFloat(viewport map[string]any, key string) (float64, bool) {
-	if viewport == nil {
-		return 0, false
-	}
-	return numericFloat(viewport[key])
-}
-
-func viewportString(viewport map[string]any, key string) string {
-	if viewport == nil {
-		return ""
-	}
-	value, _ := viewport[key].(string)
-	return value
-}
-
-func numericInt(value any) int {
-	number, ok := numericFloat(value)
-	if !ok {
-		return 0
-	}
-	return int(math.Round(number))
-}
-
-func numericFloat(value any) (float64, bool) {
-	switch typed := value.(type) {
-	case float64:
-		return typed, !math.IsNaN(typed) && !math.IsInf(typed, 0)
-	case float32:
-		return float64(typed), !math.IsNaN(float64(typed)) && !math.IsInf(float64(typed), 0)
-	case int:
-		return float64(typed), true
-	case int64:
-		return float64(typed), true
-	case json.Number:
-		parsed, err := typed.Float64()
-		return parsed, err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0)
-	}
-	return 0, false
-}
-
 func decodeImageSize(screenshot []byte) (int, int, bool) {
 	if len(screenshot) == 0 {
 		return 0, 0, false
@@ -533,15 +436,12 @@ func normalizeLocaleFact(value string) (string, bool) {
 }
 
 func profileFromObservation(platform string, viewport map[string]any, screenshot []byte) renderProfile {
-	if viewport == nil {
-		viewport = map[string]any{}
-	}
 	sources := map[string]string{}
 	platform = sanitizeProfileToken(platform)
 	if platform == "" {
 		platform = "unknown"
 	}
-	physicalWidth, physicalHeight := viewportPair(viewport, "physicalSize")
+	physicalWidth, physicalHeight := layout.ViewportPair(viewport, "physicalSize")
 	if physicalWidth <= 0 || physicalHeight <= 0 {
 		if width, height, ok := decodeImageSize(screenshot); ok {
 			physicalWidth, physicalHeight = width, height
@@ -553,12 +453,12 @@ func profileFromObservation(platform string, viewport map[string]any, screenshot
 	} else {
 		sources["physicalSize"] = "viewport.physicalSize"
 	}
-	logicalWidth, logicalHeight := viewportPair(viewport, "logicalSize")
+	logicalWidth, logicalHeight := layout.ViewportPair(viewport, "logicalSize")
 	switch {
 	case logicalWidth > 0 && logicalHeight > 0:
 		sources["logicalViewport"] = "logicalSize"
 	default:
-		if scaleX, scaleY, ok := viewportTransform(viewport); ok && physicalWidth > 0 && physicalHeight > 0 {
+		if scaleX, scaleY, ok := layout.ViewportTransform(viewport); ok && physicalWidth > 0 && physicalHeight > 0 {
 			logicalWidth = int(math.Round(float64(physicalWidth) / scaleX))
 			logicalHeight = int(math.Round(float64(physicalHeight) / scaleY))
 			sources["logicalViewport"] = "transform"
@@ -588,7 +488,7 @@ func profileFromObservation(platform string, viewport map[string]any, screenshot
 	fontScale := 1.0
 	sources["fontScale"] = "default"
 	for _, key := range []string{"fontScale", "font_scale", "appFontScale"} {
-		if value, ok := viewportFloat(viewport, key); ok && value > 0 {
+		if value, ok := layout.NumericFloat(viewport[key]); ok && value > 0 {
 			fontScale = roundFontScaleBucket(value)
 			sources["fontScale"] = "viewport." + key
 			break
@@ -596,14 +496,14 @@ func profileFromObservation(platform string, viewport map[string]any, screenshot
 	}
 	theme := "light"
 	sources["theme"] = "default"
-	if value := strings.ToLower(strings.TrimSpace(viewportString(viewport, "theme"))); value == "dark" || value == "light" {
+	if value := strings.ToLower(strings.TrimSpace(getString(viewport, "theme"))); value == "dark" || value == "light" {
 		theme = value
 		sources["theme"] = "viewport.theme"
 	}
 	locale := "default"
 	sources["locale"] = "default"
 	for _, key := range []string{"locale", "appLocale", "language"} {
-		if value := viewportString(viewport, key); value != "" {
+		if value := getString(viewport, key); value != "" {
 			if normalized, ok := normalizeLocaleFact(value); ok {
 				locale = normalized
 				sources["locale"] = "viewport." + key
@@ -611,7 +511,7 @@ func profileFromObservation(platform string, viewport map[string]any, screenshot
 			}
 		}
 	}
-	orientation := strings.ToLower(strings.TrimSpace(viewportString(viewport, "orientation")))
+	orientation := strings.ToLower(strings.TrimSpace(getString(viewport, "orientation")))
 	if orientation == "portrait" || orientation == "landscape" {
 		sources["orientation"] = "viewport.orientation"
 	} else {

@@ -83,7 +83,7 @@ func DecodeRequest(params map[string]any) (Request, error) {
 	}
 	out.CoordinateSpace = space
 	if raw, exists := params["tolerance"]; exists && raw != nil {
-		tolerance, ok := numericFloat(raw)
+		tolerance, ok := NumericFloat(raw)
 		if !ok || tolerance < 0 {
 			return out, errors.New("LAYOUT_PARAMETERS_INVALID:tolerance")
 		}
@@ -197,7 +197,7 @@ func decodeRule(object map[string]any) (RuleRequest, error) {
 		{"minWidth", &rule.MinWidth}, {"minHeight", &rule.MinHeight},
 	} {
 		if raw, exists := object[field.key]; exists && raw != nil {
-			value, ok := numericFloat(raw)
+			value, ok := NumericFloat(raw)
 			if !ok || value < 0 {
 				return rule, errors.New("LAYOUT_PARAMETERS_INVALID:rule." + field.key)
 			}
@@ -278,7 +278,7 @@ func paddingFromRaw(raw any) (*Padding, error) {
 	}
 	switch value := raw.(type) {
 	case float64, json.Number, int:
-		parsed, ok := numericFloat(value)
+		parsed, ok := NumericFloat(value)
 		if !ok || parsed < 0 {
 			return nil, errors.New("LAYOUT_PARAMETERS_INVALID:padding")
 		}
@@ -289,7 +289,7 @@ func paddingFromRaw(raw any) (*Padding, error) {
 		}
 		parts := make([]float64, 4)
 		for index, item := range value {
-			parsed, ok := numericFloat(item)
+			parsed, ok := NumericFloat(item)
 			if !ok || parsed < 0 {
 				return nil, errors.New("LAYOUT_PARAMETERS_INVALID:padding")
 			}

@@ -43,11 +43,11 @@ func transformFromViewport(viewport map[string]any) transform {
 	if viewport == nil {
 		return out
 	}
-	physicalW, physicalH := viewportPair(viewport, "physicalSize")
-	logicalW, logicalH := viewportPair(viewport, "logicalSize")
+	physicalW, physicalH := ViewportPair(viewport, "physicalSize")
+	logicalW, logicalH := ViewportPair(viewport, "logicalSize")
 	out.PhysicalW, out.PhysicalH = float64(physicalW), float64(physicalH)
 	out.LogicalW, out.LogicalH = float64(logicalW), float64(logicalH)
-	if scaleX, scaleY, ok := viewportTransform(viewport); ok {
+	if scaleX, scaleY, ok := ViewportTransform(viewport); ok {
 		out.ScaleX, out.ScaleY, out.TransformOK = scaleX, scaleY, true
 		out.Source = "viewport.transform"
 		return out
@@ -99,34 +99,33 @@ func boxToCoordinates(b box, tr transform, coordinateSpace string) box {
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
 func numericInt(value any) int {
-	number, ok := numericFloat(value)
+	number, ok := NumericFloat(value)
 	if !ok {
 		return 0
 	}
 	return int(math.Round(number))
 }
 
-func numericFloat(value any) (float64, bool) {
+// NumericFloat decodes a finite coordinate or scale from native and JSON inputs.
+func NumericFloat(value any) (float64, bool) {
 	switch typed := value.(type) {
 	case float64:
-		return typed, !math.IsNaN(typed) && !math.IsInf(typed, 0)
+		return typed, finite(typed)
 	case float32:
-		return float64(typed), !math.IsNaN(float64(typed)) && !math.IsInf(float64(typed), 0)
+		return float64(typed), finite(float64(typed))
 	case int:
 		return float64(typed), true
 	case int64:
 		return float64(typed), true
 	case json.Number:
 		parsed, err := typed.Float64()
-		return parsed, err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0)
+		return parsed, err == nil && finite(parsed)
 	}
 	return 0, false
 }
 
-func viewportPair(viewport map[string]any, key string) (int, int) {
-	if viewport == nil {
-		return 0, 0
-	}
+// ViewportPair reads a physical or logical size from a native or archived viewport.
+func ViewportPair(viewport map[string]any, key string) (int, int) {
 	switch list := viewport[key].(type) {
 	case []any:
 		if len(list) < 2 {
@@ -152,10 +151,8 @@ func viewportPair(viewport map[string]any, key string) (int, int) {
 	return 0, 0
 }
 
-func viewportTransform(viewport map[string]any) (float64, float64, bool) {
-	if viewport == nil {
-		return 0, 0, false
-	}
+// ViewportTransform returns the positive X and Y scale of a captured viewport.
+func ViewportTransform(viewport map[string]any) (float64, float64, bool) {
 	list, ok := viewport["transform"].([]any)
 	if !ok {
 		switch typed := viewport["transform"].(type) {
@@ -173,8 +170,8 @@ func viewportTransform(viewport map[string]any) (float64, float64, bool) {
 	if len(list) < 4 {
 		return 0, 0, false
 	}
-	scaleX, okX := numericFloat(list[0])
-	scaleY, okY := numericFloat(list[3])
+	scaleX, okX := NumericFloat(list[0])
+	scaleY, okY := NumericFloat(list[3])
 	if !okX || !okY || scaleX <= 0 || scaleY <= 0 {
 		return 0, 0, false
 	}
