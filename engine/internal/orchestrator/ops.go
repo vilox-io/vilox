@@ -823,9 +823,6 @@ func (c *cellRun) dispatchNative(ctx context.Context, command contracts.NativeCo
 				outcome.NativeEffect = "not_applied"
 				return reply, outcome
 			}
-			if c.execution != nil && c.execution.Err() != nil {
-				c.abandonedNative.Store(true)
-			}
 		case errors.As(err, &protocol), err.Error() == "NATIVE_EXECUTION_REPLY_INVALID":
 			// A malformed reply proves a write, but cannot settle its effect.
 		default:
@@ -843,6 +840,11 @@ func (c *cellRun) dispatchNative(ctx context.Context, command contracts.NativeCo
 		case reply.Status == "completed":
 			outcome.NativeEffect = "applied"
 		}
+	}
+	// A lost reply after a write can leave the SDK slot occupied even when
+	// the Worker exits normally. A partial effect alone cannot prove that.
+	if err != nil || nativeSessionStopping(reply.Code) {
+		c.abandonedNative.Store(true)
 	}
 	outcome.InputSent = true
 	if outcome.NativeEffect == "unknown" {
@@ -1047,15 +1049,13 @@ func nativeCompletionInterruption(reply contracts.NativeExecutionReply) string {
 	return ""
 }
 
+func nativeSessionStopping(code string) bool {
+	return code == "NATIVE_SESSION_STOPPING" || code == "EXECUTION_SESSION_STOPPING"
+}
+
 func nativeCompletionCodeUnsettled(code string) bool {
-	if strings.HasSuffix(code, "_UNCONFIRMED") {
-		return true
-	}
-	switch code {
-	case "SDK_COMPLETION_UNAVAILABLE", "EXECUTION_TIMEOUT", "EXECUTION_SESSION_STOPPING", "NATIVE_SESSION_STOPPING":
-		return true
-	}
-	return false
+	return nativeSessionStopping(code) || strings.HasSuffix(code, "_UNCONFIRMED") ||
+		code == "SDK_COMPLETION_UNAVAILABLE" || code == "EXECUTION_TIMEOUT"
 }
 
 func (c *cellRun) nextSequence() (string, error) {
