@@ -381,10 +381,11 @@ export function RunLauncher({
       open={open}
       onClose={onClose}
       title="新建运行"
+      closeDisabledReason={starting ? "正在提交运行" : undefined}
       width={640}
       footer={
         <>
-          <Button variant="ghost" onClick={onClose}>取消</Button>
+          <Button variant="ghost" disabled={starting} onClick={onClose}>取消</Button>
           <Button
             variant="secondary"
             icon={<ShieldCheck size={14} strokeWidth={1.75} aria-hidden="true" />}

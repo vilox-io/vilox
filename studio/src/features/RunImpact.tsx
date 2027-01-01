@@ -305,9 +305,8 @@ export function RunImpactDialog({
   return (
     <Dialog
       open
-      onClose={() => {
-        if (!starting) onClose();
-      }}
+      onClose={onClose}
+      closeDisabledReason={starting ? "正在提交精准回归" : undefined}
       title="精准回归"
       footer={
         <>
@@ -413,10 +412,6 @@ export function RunImpactDialog({
             </>
           ) : null}
         </section>
-
-        {planChanged && (
-          <p className="s4-muted" role="status">选择已变化，之前的预检结果已失效，请重新运行前检查。</p>
-        )}
 
         <PreflightReport submission={submission} deviceList={devices} />
 

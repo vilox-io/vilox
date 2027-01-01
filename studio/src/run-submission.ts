@@ -403,13 +403,16 @@ export function useRunSubmission(
     });
   }, [key, onInputsChanged, subscribeEngineEvents, workspace]);
 
+  // Impact analysis temporarily clears its input while refreshing the plan.
+  // Keep the invalidation visible until the next explicit preflight.
+  const refreshingPlan = Boolean(onInputsChanged);
   useLayoutEffect(() => {
-    setInspection(previous => previous && key ? "stale" : undefined);
+    setInspection(previous => previous && (key || refreshingPlan) ? "stale" : undefined);
     setBuild(undefined);
     setError("");
     setPhase(undefined);
     return () => { current.current = null; };
-  }, [key]);
+  }, [key, refreshingPlan]);
 
   const preflight = inspection === "stale" ? undefined : inspection?.report;
   const checked = inspection !== "stale" && Boolean(inspection?.includeCA);

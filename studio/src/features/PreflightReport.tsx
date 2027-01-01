@@ -34,6 +34,9 @@ export function PreflightReport({ submission, deviceList, resultPanel, allowDebu
   const { build, changeBuild, preflight, choice, busy } = submission;
   return (
     <>
+      {submission.planChanged && (
+        <p className="s4-muted" role="status">选择已变化，之前的预检结果已失效，请重新运行前检查。</p>
+      )}
       {build && (
         <div className="s4-advanced-grid">
           <Field label="构建依据">
