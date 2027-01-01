@@ -95,8 +95,8 @@ export function mockSave(workspace: string, rule: MockRule, expectedHash?: strin
   });
 }
 
-export function mockDelete(workspace: string, ruleId: string) {
-  return rpcCall<unknown>("mock.delete", workspace, { ruleId });
+export function mockDelete(workspace: string, { ruleId, hash }: MockRule) {
+  return rpcCall<unknown>("mock.delete", workspace, { ruleId, expectedHash: hash });
 }
 
 export function mockSelect(workspace: string, ruleId: string, responseId: string | null) {

@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import {
   AlertTriangle,
   Braces,
@@ -9,7 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { StudioError } from "../../bridge";
-import { toast } from "../../ui";
+import { Button, toast } from "../../ui";
 import { CodeEditor } from "../../ui/CodeEditor";
 import type { JSONPatchOperation, MockResponse, MockRule, ProtoPatch } from "../../generated/protocol";
 import { activeScene, cloneRule, headerRows, newResponse, rowsToHeaders } from "./model";
@@ -121,13 +121,18 @@ function validateValue(text: string, label: string) {
   }
 }
 
+type SavedAction = (saved: MockRule) => void;
+export type FinishRuleEdit = (action: SavedAction) => void;
+
 export function MockRuleEditor({
+  ref,
   rule,
   workspace,
   online,
   refreshLibrary,
   onClose,
 }: {
+  ref: Ref<FinishRuleEdit>;
   rule: MockRule;
   workspace: string;
   online: boolean;
@@ -147,6 +152,8 @@ export function MockRuleEditor({
   const composition = useRef(false);
   const savingRef = useRef(false);
   const saveAfterCurrent = useRef(false);
+  const afterSave = useRef<SavedAction | null>(null);
+  const saveFailed = useRef(false);
   const dirtyRef = useRef(false);
   const draftRef = useRef(draft);
   const responsesRef = useRef(responses);
@@ -156,10 +163,21 @@ export function MockRuleEditor({
   responsesRef.current = responses;
   queryRowsRef.current = queryRows;
 
-  async function reload() {
-    const library = await refreshLibrary();
-    const latest = library?.rules.find(item => item.ruleId === rule.ruleId);
-    if (!latest) return;
+  // Closing, switching rows and leaving the tab must await the same write.
+  function finish(action: SavedAction, manual = false) {
+    if (composition.current) return;
+    if (!savingRef.current && !dirtyRef.current) {
+      action(rule);
+      return;
+    }
+    if (fileChanged || (saveFailed.current && !manual)) return;
+    afterSave.current = action;
+    void save(manual);
+  }
+  useImperativeHandle(ref, () => finish);
+  useLayoutEffect(() => () => { afterSave.current = null; }, []);
+
+  function replaceDraft(latest: MockRule) {
     setDraft(cloneRule(latest));
     setResponses(latest.responses.map(item => responseDraft(item)));
     setActiveId(id => latest.responses.some(item => item.responseId === id) ? id : latest.responses[0]?.responseId);
@@ -167,15 +185,32 @@ export function MockRuleEditor({
     setDirty(false);
     setValidation("");
     setFileChanged(false);
+    saveFailed.current = false;
+    afterSave.current = null;
     setLoadedHash(latest.hash);
     baseHash.current = latest.hash ?? "";
     dirtyRef.current = false;
+  }
+
+  useLayoutEffect(() => {
+    // A rename, star or duplicated response can update the same open rule.
+    if (!dirtyRef.current && !savingRef.current && (rule.hash ?? "") !== baseHash.current) replaceDraft(rule);
+  }, [rule]);
+
+  async function reload() {
+    const before = draftRef.current;
+    const query = queryRowsRef.current;
+    const library = await refreshLibrary();
+    const latest = library?.rules.find(item => item.ruleId === rule.ruleId);
+    if (latest && before === draftRef.current && query === queryRowsRef.current) replaceDraft(latest);
   }
 
   const active = responses.findIndex(item => item.response.responseId === activeId);
   const current = responses[active];
 
   function markDirty() {
+    afterSave.current = null;
+    saveFailed.current = false;
     dirtyRef.current = true;
     setDirty(true);
     setValidation("");
@@ -216,12 +251,13 @@ export function MockRuleEditor({
 
   async function save(manual = false) {
     if (!online || fileChanged || composition.current) return;
-    if (!dirtyRef.current && !manual) return;
+    if (!manual && (!dirtyRef.current || saveFailed.current)) return;
     if (savingRef.current) {
       if (dirtyRef.current) saveAfterCurrent.current = true;
       return;
     }
-    if (!draftRef.current.match.method || !draftRef.current.match.host || !draftRef.current.match.path) {
+    const { method, host, path } = draftRef.current.match;
+    if (!method.trim() || !host.trim() || !path.trim()) {
       setValidation("方法、Host 和 Path 不能为空");
       return;
     }
@@ -241,6 +277,7 @@ export function MockRuleEditor({
       return;
     }
     const submittedChanges = dirtyRef.current;
+    saveFailed.current = false;
     dirtyRef.current = false;
     setDirty(false);
     savingRef.current = true;
@@ -260,14 +297,25 @@ export function MockRuleEditor({
         setQueryRows(ruleQueryRows(result.rule));
       }
       const library = await refreshLibrary();
-      toast(library && activeScene(library)?.paused ? "规则已保存，场景已暂停" : "规则已保存", "ok");
+      if (library) {
+        toast(activeScene(library)?.paused ? "规则已保存，场景已暂停" : "规则已保存", "ok");
+      }
+      if (!dirtyRef.current && !composition.current) {
+        const action = afterSave.current;
+        afterSave.current = null;
+        if (library) action?.(result.rule);
+      }
     } catch (reason) {
+      afterSave.current = null;
       if (!written && submittedChanges) markDirty();
+      saveFailed.current = true;
       if (reason instanceof StudioError && reason.code === "MOCK_FILE_CHANGED") {
         setFileChanged(true);
         toast(`规则“${rule.name || rule.match.path}”已在外部修改，请重新加载`, "err");
       } else {
-        toast(reason instanceof Error ? reason.message : "Mock 规则保存失败", "err");
+        const message = reason instanceof Error ? reason.message : "Mock 规则保存失败";
+        setValidation(message);
+        toast(message, "err");
       }
     } finally {
       savingRef.current = false;
@@ -341,7 +389,20 @@ export function MockRuleEditor({
         <span>{saving ? "保存中…" : dirty ? "有修改" : "已保存"}</span>
       </div>
       <div className="mock-editor-actions">
-        <button type="button" className="mock-icon-button" aria-label="关闭规则编辑" onClick={onClose}><X size={15} strokeWidth={1.75} /></button>
+        {dirty || saving ? <>
+          <Button type="button" size="sm" variant="ghost" aria-label="关闭规则编辑并放弃修改"
+            disabled={saving} onClick={() => {
+              if (composition.current || savingRef.current) return;
+              dirtyRef.current = false;
+              onClose();
+            }}>放弃修改</Button>
+          <Button type="button" size="sm" variant="primary" disabled={fileChanged}
+            onClick={() => finish(onClose, true)}>保存并关闭</Button>
+        </> : (
+          <button type="button" className="mock-icon-button" aria-label="关闭规则编辑" onClick={() => finish(onClose)}>
+            <X size={15} strokeWidth={1.75} />
+          </button>
+        )}
       </div>
     </header>
     {fileChanged && <div className="mock-file-warning" role="alert">

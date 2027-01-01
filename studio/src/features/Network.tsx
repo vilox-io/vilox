@@ -28,7 +28,7 @@ import {
 } from "./capture/session";
 import { EnvironmentTag } from "./mock/EnvironmentTag";
 import { FlowInspector } from "./mock/FlowInspector";
-import { MockRuleEditor } from "./mock/MockRuleEditor";
+import { MockRuleEditor, type FinishRuleEdit } from "./mock/MockRuleEditor";
 import { MockRuleList, MockSceneBar, type RuleAction } from "./mock/MockRuleList";
 import { activeScene, ruleForFlow, selectedResponseId } from "./mock/model";
 import { PluginActions } from "./plugins/PluginActions";
@@ -113,6 +113,7 @@ export default function CapturePage({
   const [library, setLibrary] = useState<MockList | null>(null);
   const [libraryError, setLibraryError] = useState("");
   const [selectedRuleId, setSelectedRuleId] = useState("");
+  const finishRuleEdit = useRef<FinishRuleEdit>(null);
   const [selectedFlowId, setSelectedFlowId] = useState("");
   const [deviceFilter, setDeviceFilter] = useState(deviceId ?? "");
   const [flowQuery, setFlowQuery] = useState("");
@@ -232,7 +233,6 @@ export default function CapturePage({
 
   function closeDetail() {
     setSelectedFlowId("");
-    setSelectedRuleId("");
   }
 
   useEffect(() => {
@@ -389,17 +389,15 @@ export default function CapturePage({
 
   useEffect(() => {
     setSelectedFlowId("");
-    setSelectedRuleId("");
   }, [deviceFilter]);
 
   useEffect(() => {
-    if (!restoreFlowId || restoredFlow.current === restoreFlowId || flowsLoading || !flows.length) return;
+    if (!restoreFlowId || restoredFlow.current === restoreFlowId || flowsLoading || !flows.length || selectedRuleId) return;
     const match = visibleFlows.find(flow => flow.flowId === restoreFlowId);
     if (!match) return;
     restoredFlow.current = restoreFlowId;
-    setSelectedRuleId("");
     setSelectedFlowId(match.flowId);
-  }, [flows.length, flowsLoading, restoreFlowId, visibleFlows]);
+  }, [flows.length, flowsLoading, restoreFlowId, visibleFlows, selectedRuleId]);
 
   function messageOf(reason: unknown, fallback: string) {
     return displayWorkspaceIds(errorMessage(reason, fallback), labels);
@@ -545,8 +543,7 @@ export default function CapturePage({
     if (!workspace || !library || name === scene?.name) return;
     try {
       await mockScene(workspace, "activate", name);
-      await refreshLibrary();
-      toast("已切换场景", "ok");
+      if (await refreshLibrary()) toast("已切换场景", "ok");
     } catch (reason) {
       toast(messageOf(reason, "切换场景失败"), "err");
       await refreshLibrary();
@@ -557,8 +554,7 @@ export default function CapturePage({
     if (!workspace || !scene) return;
     try {
       await mockScene(workspace, scene.paused ? "resume" : "pause", scene.name, scene.sceneId);
-      await refreshLibrary();
-      toast(scene.paused ? "已按原选择恢复场景" : "已暂停全部规则", "ok");
+      if (await refreshLibrary()) toast(scene.paused ? "已按原选择恢复场景" : "已暂停全部规则", "ok");
     } catch (reason) {
       if (reason instanceof StudioError && reason.code === "MOCK_SCENE_CHANGED") {
         await refreshLibrary();
@@ -580,7 +576,7 @@ export default function CapturePage({
     }
     try {
       await mockSelect(workspace, rule.ruleId, responseId);
-      await refreshLibrary();
+      if (!await refreshLibrary()) return;
       const name = rule.name || rule.match.path;
       const message = enabled ? `已开启 ${name}` : `已暂停 ${name}`;
       toast(scene?.paused ? `已更新 ${name}，场景已暂停` : message, "ok");
@@ -629,10 +625,17 @@ export default function CapturePage({
       );
       const added = result.rule.responses.find(item => !before.has(item.responseId));
       if (added) await mockSelect(workspace, rule.ruleId, added.responseId);
-      await refreshLibrary();
-      toast("已复制为新响应", "ok");
+      if (await refreshLibrary()) toast("已复制为新响应", "ok");
     } catch (reason) {
       toast(messageOf(reason, "复制响应失败"), "err");
+    }
+  }
+
+  function withSavedRule(rule: MockRule, action: (current: MockRule) => void) {
+    if (rule.ruleId === selectedRuleId && finishRuleEdit.current) {
+      finishRuleEdit.current(action);
+    } else {
+      action(rule);
     }
   }
 
@@ -649,29 +652,27 @@ export default function CapturePage({
     if (!workspace || !dialog || dialogBusy) return;
     setDialogBusy(true);
     try {
+      let message: string;
       if (dialog.kind === "scene-new") {
         const name = dialog.value.trim();
         if (!name) throw new Error("请输入场景名称");
         await mockScene(workspace, "save", name);
         await mockScene(workspace, "activate", name);
-        await refreshLibrary();
-        toast(`已创建场景 ${name}`, "ok");
+        message = `已创建场景 ${name}`;
       } else if (dialog.kind === "scene-delete") {
         await mockScene(workspace, "delete", dialog.value);
-        await refreshLibrary();
-        toast("场景已删除", "ok");
+        message = "场景已删除";
       } else if (dialog.kind === "rule-rename") {
         const name = dialog.value.trim();
         if (!name) throw new Error("请输入规则名称");
         await mockSave(workspace, { ...dialog.rule, name }, dialog.rule.hash ?? "");
-        await refreshLibrary();
-        toast("规则已重命名", "ok");
+        message = "规则已重命名";
       } else {
-        await mockDelete(workspace, dialog.rule.ruleId);
-        await refreshLibrary();
+        await mockDelete(workspace, dialog.rule);
         if (selectedRuleId === dialog.rule.ruleId) setSelectedRuleId("");
-        toast("规则已删除", "ok");
+        message = "规则已删除";
       }
+      if (await refreshLibrary()) toast(message, "ok");
       setDialog(null);
     } catch (reason) {
       toast(messageOf(reason, "操作失败"), "err");
@@ -685,7 +686,7 @@ export default function CapturePage({
     setMockingFlowId(flow.flowId);
     try {
       const result = await mockFromFlow(workspace, flow.flowId, { runCell: flow.runCell });
-      await refreshLibrary();
+      if (!await refreshLibrary() || finishRuleEdit.current) return;
       setSelectedRuleId(result.rule.ruleId);
       setSelectedFlowId(flow.flowId);
       setMainTab("rules");
@@ -719,8 +720,7 @@ export default function CapturePage({
       patch: { fieldPath: pointer, value },
       runCell: selectedFlow.runCell,
     });
-    await refreshLibrary();
-    toast(`已生成改字段响应 · ${result.rule.name || result.rule.match.path}`, "ok");
+    if (await refreshLibrary()) toast(`已生成改字段响应 · ${result.rule.name || result.rule.match.path}`, "ok");
   }
 
   const dialogTitle = dialog
@@ -771,9 +771,13 @@ export default function CapturePage({
                   value={mainTab}
                   onChange={id => {
                     const next = id as MainTab;
-                    setMainTab(next);
-                    if (next === "rules") setSelectedFlowId("");
-                    else setSelectedRuleId("");
+                    const switchTab = () => {
+                      setMainTab(next);
+                      if (next === "rules") setSelectedFlowId("");
+                      else setSelectedRuleId("");
+                    };
+                    if (next === "traffic" && finishRuleEdit.current) finishRuleEdit.current(switchTab);
+                    else switchTab();
                   }}
                 />
                 <span className="mock-toolbar-spacer" />
@@ -1085,13 +1089,18 @@ export default function CapturePage({
                           onlyEnabled={onlyEnabled}
                           selectedRuleId={selectedRuleId}
                           onSelect={ruleId => {
-                            setSelectedRuleId(ruleId);
-                            setSelectedFlowId("");
+                            if (ruleId === selectedRuleId) return;
+                            const select = () => {
+                              setSelectedRuleId(ruleId);
+                              setSelectedFlowId("");
+                            };
+                            if (finishRuleEdit.current) finishRuleEdit.current(select);
+                            else select();
                           }}
                           onToggleRule={(rule, enabled) => void toggleRule(rule, enabled)}
                           onResponse={(rule, responseId) => void selectResponse(rule, responseId)}
-                          onStar={rule => void starRule(rule)}
-                          onAction={handleRuleAction}
+                          onStar={rule => withSavedRule(rule, starRule)}
+                          onAction={(rule, action) => withSavedRule(rule, saved => handleRuleAction(saved, action))}
                         />
                       </div>
                     </>
@@ -1127,6 +1136,7 @@ export default function CapturePage({
               )}
               {selectedRule && library ? (
                 <MockRuleEditor
+                  ref={finishRuleEdit}
                   key={selectedRule.ruleId}
                   rule={selectedRule}
                   workspace={workspace}
