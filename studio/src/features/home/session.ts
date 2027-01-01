@@ -26,6 +26,7 @@ export type HomeEvidenceKind = "screenshot" | "tree" | "log" | "network" | "run"
 
 export interface HomeEvidenceRef {
   kind: HomeEvidenceKind;
+  availability?: "available" | "expired" | "missing";
   label: string;
   ref?: string;
   runId?: string;

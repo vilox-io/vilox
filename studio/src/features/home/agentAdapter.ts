@@ -25,6 +25,7 @@ import { sessionIsRunning } from "./session";
 interface AgentEvidenceRef {
   kind?: string;
   ref?: string;
+  availability?: HomeEvidenceRef["availability"];
 }
 
 interface AgentToolCall {
@@ -220,6 +221,7 @@ function evidenceRef(ref: AgentEvidenceRef): HomeEvidenceRef | undefined {
     kind,
     label: EVIDENCE_LABELS[kind],
     ref: raw,
+    availability: ref.availability,
     ...(kind === "run" ? { runId: raw } : {}),
   };
 }

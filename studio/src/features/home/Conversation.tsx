@@ -218,14 +218,7 @@ function dedupeEvidence(items: HomeEvidenceRef[]) {
   return unique;
 }
 
-type EvidenceAvailability = "available" | "expired" | "missing";
-
-function evidenceAvailability(item: HomeEvidenceRef): EvidenceAvailability | undefined {
-  const value = (item as HomeEvidenceRef & { availability?: unknown }).availability;
-  return value === "available" || value === "expired" || value === "missing" ? value : undefined;
-}
-
-function evidenceStatusLabel(availability?: EvidenceAvailability) {
+function evidenceStatusLabel(availability: HomeEvidenceRef["availability"]) {
   if (availability === "expired") return "已过期";
   if (availability === "missing") return "缺失";
   return undefined;
@@ -473,7 +466,7 @@ function TechnicalDetails({
             <span>证据引用</span>
             <ul className="home-tool-technical-refs">
               {refs.map(({ item, ref, index }) => {
-                const availability = evidenceAvailability(item);
+                const availability = item.availability;
                 return (
                   <li key={`${item.kind}:${ref}:${index}`}>
                     <span>{EVIDENCE_KIND_LABEL[item.kind] ?? item.kind}</span>
@@ -805,7 +798,7 @@ function EvidenceItems({ items, onOpenRun }: { items: HomeEvidenceRef[]; onOpenR
         const kindLabel = EVIDENCE_KIND_LABEL[item.kind] ?? item.kind;
         const label = textValue(item.label) ?? kindLabel;
         const showKind = label !== kindLabel;
-        const availability = evidenceAvailability(item);
+        const availability = item.availability;
         const statusLabel = evidenceStatusLabel(availability);
         const runId = textValue(item.runId);
         const canOpenRun = Boolean(runId) && !statusLabel;
@@ -880,12 +873,12 @@ function ReportEntry({ entry, onOpenRun }: { entry: HomeReportEntry; onOpenRun: 
   const items = dedupeEvidence(entry.items);
   const runIds = Array.from(new Set(items.flatMap(item => {
     const runId = textValue(item.runId);
-    const statusLabel = evidenceStatusLabel(evidenceAvailability(item));
+    const statusLabel = evidenceStatusLabel(item.availability);
     return runId && !statusLabel ? [runId] : [];
   })));
   const evidence = items.filter(item => {
     const runId = textValue(item.runId);
-    return !runId || Boolean(evidenceStatusLabel(evidenceAvailability(item)));
+    return !runId || Boolean(evidenceStatusLabel(item.availability));
   });
   return (
     <article className="home-ai-report">

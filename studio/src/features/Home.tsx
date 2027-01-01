@@ -19,7 +19,7 @@ import { useStudio } from "../StudioContext";
 import { deviceStatus, platformLabel } from "../device-display";
 import { loadView } from "../ui/loadView";
 import { runStatus, type DeviceView, type RunSummary, type WorkspaceView } from "../studio-state";
-import { Badge, Button, PageHeader, Select } from "../ui";
+import { Badge, Button, PageHeader, Select, toast } from "../ui";
 import { ConversationEntry, ConversationError, type LocalInputControls } from "./home/Conversation";
 import { PluginActions } from "./plugins/PluginActions";
 import type { AgentSession } from "./home/agentAdapter";
@@ -392,21 +392,25 @@ export function Home({ controller, onCreateWorkspace }: HomeProps) {
     const key = `vilox:ask:${workspace}`;
     const raw = sessionStorage.getItem(key);
     if (!raw) return;
-    const incoming = JSON.parse(raw) as { text?: string; returnHash?: string };
-    if (incoming.returnHash?.startsWith("#/")) setReturnHash(incoming.returnHash);
-    const askText = typeof incoming.text === "string" ? incoming.text : "";
-    if (!askText) {
+    let incoming: { text?: unknown; returnHash?: unknown } | null;
+    try {
+      incoming = JSON.parse(raw);
+    } catch {
       sessionStorage.removeItem(key);
+      toast("无法读取跨页提问，请从原页面重新选择。", "err");
       return;
     }
-    if (agentDisabled) {
+    if (typeof incoming?.returnHash === "string" && incoming.returnHash.startsWith("#/")) {
+      setReturnHash(incoming.returnHash);
+    }
+    if (agentDisabled || typeof incoming?.text !== "string" || !incoming.text) {
       sessionStorage.removeItem(key);
       return;
     }
     setPendingAsk({
       id: ++pendingAskSequence.current,
       workspaceId: workspace,
-      text: askText,
+      text: incoming.text,
     });
     setChatOpen(true);
   }, [workspace]);

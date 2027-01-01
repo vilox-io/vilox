@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useStudio } from "../../StudioContext";
+import { Button } from "../../ui";
 import type {
   HomeSessionListItem,
   HomeSessionsController,
@@ -437,7 +438,12 @@ export function SidebarSessions({ controller, floating, onSelect }: {
       )}
 
       <div className="sidebar-session-list" role="list">
-        {sessions.length === 0 ? (
+        {resultState === "error" ? (
+          <div className="sidebar-session-alert" role="alert">
+            <p className="sidebar-session-empty">{emptyText}</p>
+            <Button size="sm" variant="secondary" onClick={controller.refreshList}>刷新会话</Button>
+          </div>
+        ) : sessions.length === 0 ? (
           <p className="sidebar-session-empty">{emptyText}</p>
         ) : (
           groups.map(group => (
