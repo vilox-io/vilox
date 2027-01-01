@@ -2054,9 +2054,9 @@ export default function RunsPage() {
     return selectedApp ? sortedRuns.filter(run => runMatchesApp(run, selectedApp, appOptions)) : [];
   }, [sortedRuns, appFilter, appOptions]);
 
+  const allGroups = useMemo(() => groupsOf(appScopedRuns), [appScopedRuns]);
   const groups = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const allGroups = groupsOf(appScopedRuns);
     if (!needle) return allGroups;
     return allGroups.filter(group => {
       return [group.root, ...group.children].some(run => {
@@ -2065,7 +2065,7 @@ export default function RunsPage() {
         return haystack.toLowerCase().includes(needle);
       });
     });
-  }, [appScopedRuns, query, caseIndex]);
+  }, [allGroups, query, caseIndex]);
 
   const selectedResolution = selectedRun ? loaded?.rerunResolution : selectedSummary?.rerunResolution;
   const attempts = selectedResult?.cells.filter(row =>

@@ -20,26 +20,60 @@ export function activityTime(run: RunSummary) {
 
 export function groupsOf(runs: ApplicationRun[]) {
   const byId = new Map(runs.map(run => [runIdentity(run), run]));
-  const groups = new Map<string, RunGroup>();
-  for (const run of runs) {
+  const resolved = new Map<string, ApplicationRun>();
+  const unique = byId.size === runs.length;
+
+  function rootOf(run: ApplicationRun) {
+    if (!run.rerunOf) return run;
     let root = run;
-    const seen = new Set<string>();
+    const path = new Map<string, ApplicationRun>();
     while (root.rerunOf) {
-      const parentKey = runScopeKey(root.workspaceId, root.rerunOf);
-      if (!byId.has(parentKey) || seen.has(runIdentity(root))) break;
-      seen.add(runIdentity(root));
-      root = byId.get(parentKey)!;
+      const key = runIdentity(root);
+      const cached = resolved.get(key);
+      if (cached) {
+        root = cached;
+        break;
+      }
+      const parent = byId.get(runScopeKey(root.workspaceId, root.rerunOf));
+      if (!parent || path.has(key)) break;
+      path.set(key, root);
+      root = parent;
     }
-    const rootKey = runIdentity(root);
-    const group = groups.get(rootKey) ?? { root, children: [] };
-    if (runIdentity(run) !== rootKey) group.children.push(run);
-    groups.set(rootKey, group);
+    // On a cycle the first repeated node is the root for this walk. Each
+    // member reached from itself therefore stays its own root. Conflicting
+    // rows with the same ID can have distinct parents, so never memoize them.
+    if (unique) {
+      let inCycle = false;
+      for (const [key, node] of path) {
+        if (node === root) inCycle = true;
+        resolved.set(key, inCycle ? node : root);
+      }
+    }
+    return root;
   }
+
+  const groups = new Map<string, { group: RunGroup; latest: number }>();
+  const times = new Map<ApplicationRun, number>();
+  for (const run of runs) {
+    const root = rootOf(run);
+    const rootKey = runIdentity(root);
+    let entry = groups.get(rootKey);
+    if (!entry) {
+      entry = { group: { root, children: [] }, latest: activityTime(root) };
+      groups.set(rootKey, entry);
+    }
+    if (run !== root && runIdentity(run) !== rootKey) {
+      const time = activityTime(run);
+      times.set(run, time);
+      entry.group.children.push(run);
+      entry.latest = Math.max(entry.latest, time);
+    }
+  }
+
   return [...groups.values()]
-    .map(group => ({
-      ...group,
-      children: group.children.sort((a, b) => activityTime(b) - activityTime(a)),
-    }))
-    .sort((a, b) => Math.max(activityTime(b.root), ...b.children.map(activityTime)) -
-      Math.max(activityTime(a.root), ...a.children.map(activityTime)));
+    .sort((a, b) => b.latest - a.latest)
+    .map(({ group }) => {
+      group.children.sort((a, b) => times.get(b)! - times.get(a)!);
+      return group;
+    });
 }
