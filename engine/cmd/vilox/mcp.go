@@ -51,11 +51,10 @@ type mcpConnection struct {
 	client    *client.Client
 }
 
-func (s *mcpConnection) close() error {
+func (s *mcpConnection) close() {
 	if s.client != nil {
-		defer s.client.HTTP.CloseIdleConnections()
+		s.client.HTTP.CloseIdleConnections()
 	}
-	return nil
 }
 
 func (s *mcpConnection) ensure(ctx context.Context) (*client.Client, error) {
@@ -69,6 +68,9 @@ func (s *mcpConnection) ensure(ctx context.Context) (*client.Client, error) {
 		return nil, err
 	}
 	if err := checkEngine(ctx, c, "MCP"); err != nil {
+		if c.HTTP != nil {
+			c.HTTP.CloseIdleConnections()
+		}
 		return nil, err
 	}
 	s.client = c
@@ -259,13 +261,7 @@ func serveMCPContext(parent context.Context, input io.Reader, output io.Writer, 
 	}
 	cancel()
 	requests.Wait()
-	if err := s.close(); err != nil {
-		outputMu.Lock()
-		if code == 0 {
-			code = 69
-		}
-		outputMu.Unlock()
-	}
+	s.close()
 	outputMu.Lock()
 	defer outputMu.Unlock()
 	if parent.Err() != nil {

@@ -218,7 +218,9 @@ func (l Launch) lookupStatus(ctx context.Context) (Status, error) {
 }
 
 func operatorStatus(ctx context.Context, operatorSocket string) (Status, error) {
-	body, err := client.New(operatorSocket, "").Call(ctx, "engine.status", "", map[string]any{})
+	c := client.New(operatorSocket, "")
+	defer c.HTTP.CloseIdleConnections()
+	body, err := c.Call(ctx, "engine.status", "", map[string]any{})
 	if err != nil {
 		return Status{}, err
 	}
@@ -366,7 +368,10 @@ func (l Launch) start(ctx context.Context, explicit bool) (Status, error) {
 // stop asks the running instance to drain and waits for its process to release
 // the engine lock before another binary opens the same state.
 func (l Launch) stop(ctx context.Context, status Status) error {
-	if _, err := client.New(status.OperatorSocket, "").Call(ctx, "engine.stop", "", map[string]any{"drain": true}); err != nil {
+	c := client.New(status.OperatorSocket, "")
+	_, err := c.Call(ctx, "engine.stop", "", map[string]any{"drain": true})
+	c.HTTP.CloseIdleConnections()
+	if err != nil {
 		return err
 	}
 	lock, err := l.Paths.Lock(ctx, "engine", true)
