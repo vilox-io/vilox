@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { call, callWithCursor, runUpdatedCell, StudioError, subscribe, type EngineEvent } from "./bridge";
+import { call, callWithCursor, removesRunArchives, runUpdatedCell, StudioError, subscribe, type EngineEvent } from "./bridge";
 import { refreshPreparingRecordings } from "./recording-client";
 import { friendlyError } from "./features/workspace-management/app-management";
 import type { LabInstallResult } from "./generated/protocol";
@@ -405,7 +405,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (!event.workspaceId || event.workspaceId === workspaceRef.current) {
         for (const listener of eventListeners.current) listener(event);
         if (!kind || kind.includes("device") || kind.includes("app")) pending.device = true;
-        if ((!kind || (kind.includes("run") && !runUpdatedCell(event))) && runsInScopeRef.current) {
+        if (runsInScopeRef.current && (!kind || removesRunArchives(kind) || (kind.includes("run") && !runUpdatedCell(event)))) {
           pending.runWorkspace = workspaceRef.current;
         }
       } else if (!workspaceChange) {

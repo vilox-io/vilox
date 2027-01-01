@@ -16,6 +16,10 @@ export interface RunUpdatedCell {
   trace?: "steps" | "flows";
 }
 
+export function removesRunArchives(kind: EngineEvent["kind"]) {
+  return kind === "run.archives.removed" || kind === "storage_cleanup_state.updated";
+}
+
 export function runUpdatedCell(event: EngineEvent): RunUpdatedCell | undefined {
   if (event.kind !== "run.updated") return undefined;
   const data = event.data && typeof event.data === "object"

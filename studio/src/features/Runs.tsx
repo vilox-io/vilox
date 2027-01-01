@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import type { RunCleanupError, RunDeviceSnapshot, UINode } from "../generated/protocol";
-import { call, runUpdatedCell, type RunUpdatedCell } from "../bridge";
+import { call, removesRunArchives, runUpdatedCell, type RunUpdatedCell } from "../bridge";
 import { routeHash, routeTarget } from "../navigation";
 import { runStatus } from "../studio-state";
 import { groupsOf, runIdentity, runScopeKey, activityTime, type RunGroup } from "./run-history";
@@ -1316,6 +1316,13 @@ function RunDetail({
     rememberView(index, view);
   }
   function chooseTab(view: DetailTab) {
+    // A partial trace may only have a temporary selection. Keep the deep
+    // link until its step arrives or the user explicitly picks another.
+    if (requestedStep !== undefined && requestedStepApplied.current !== requestedStep) {
+      setTab(view);
+      rememberView(requestedStep, view);
+      return;
+    }
     chooseStep(selectedStep?.index ?? requestedStep, view);
   }
   function revealStep(index: number) {
@@ -1771,7 +1778,7 @@ export default function RunsPage() {
     if (!online || !selectedRunId) return;
     let timer: number | undefined;
     const unsubscribe = subscribeEngineEvents(event => {
-      if (event.kind !== "run.updated" && event.kind !== "run.archives.removed" && event.kind !== "engine.events.gap") return;
+      if (event.kind !== "run.updated" && !removesRunArchives(event.kind) && event.kind !== "engine.events.gap") return;
       if (event.workspaceId && event.workspaceId !== workspace) return;
       const cell = runUpdatedCell(event);
       if (cell && (cell.trace || cell.runId !== selectedRunId)) return;
@@ -1833,6 +1840,7 @@ export default function RunsPage() {
     setCompareOpen(false);
     setTrendsOpen(false);
     setCancelOpen(false);
+    setImpactOpen(false);
   }, [selectedRunId, workspace]);
 
   useEffect(() => {
@@ -2707,6 +2715,7 @@ export default function RunsPage() {
           online={online}
           onClose={() => setManagementOpen(false)}
           onChanged={({ removed }) => {
+            if (selectedRunIdRef.current !== selectedRunId) return;
             if (selectedRunId && removed.includes(selectedRunId)) {
               const removedIds = new Set(removed);
               const next = sortedRuns.find(run =>

@@ -9,7 +9,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { StudioError } from "../bridge";
+import { removesRunArchives, StudioError } from "../bridge";
 import type { CaptureOwner, MockRule } from "../generated/protocol";
 import type { DeviceView, WorkspaceView } from "../studio-state";
 import { deviceName } from "../device-display";
@@ -360,7 +360,7 @@ export default function CapturePage({
       if (event.workspaceId && event.workspaceId !== workspace) return;
       const status = (event.data as { status?: string } | undefined)?.status;
       const historyChanged = includeArchive && (
-        event.kind === "run.archives.removed" || event.kind === "storage_cleanup_state.updated"
+        removesRunArchives(event.kind)
         || (event.kind === "run.updated" && status && status !== "running" && status !== "queued")
       );
       if (event.kind === "engine.events.gap" || historyChanged) refreshHistory = includeArchive;
