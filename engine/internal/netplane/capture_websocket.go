@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/http/httpguts"
@@ -225,19 +226,37 @@ func writeWebSocketResponse(writer *bufio.ReadWriter, response *http.Response) e
 }
 
 func relayTunnel(ctx context.Context, client, upstream net.Conn) {
-	done := make(chan struct{}, 2)
-	go func() {
-		_, _ = io.Copy(upstream, client)
-		_ = upstream.Close()
-		done <- struct{}{}
-	}()
-	go func() {
-		_, _ = io.Copy(client, upstream)
+	closeBoth := sync.OnceFunc(func() {
 		_ = client.Close()
-		done <- struct{}{}
-	}()
-	select {
-	case <-done:
-	case <-ctx.Done():
+		_ = upstream.Close()
+	})
+	stop := context.AfterFunc(ctx, closeBoth)
+	defer stop()
+	relay := func(dst, src net.Conn) {
+		// A clean EOF ends this direction only. The peer may still be
+		// sending the response, including buffered bytes after an upgrade.
+		if _, err := io.Copy(dst, src); err != nil || !closeTunnelWrite(dst) {
+			closeBoth()
+		}
+	}
+	var sending sync.WaitGroup
+	sending.Go(func() { relay(upstream, client) })
+	relay(client, upstream)
+	sending.Wait()
+	closeBoth()
+}
+
+func closeTunnelWrite(conn net.Conn) bool {
+	switch c := conn.(type) {
+	case interface{ CloseWrite() error }:
+		return c.CloseWrite() == nil
+	case *bufferedConn:
+		return closeTunnelWrite(c.Conn)
+	case *notifyConn:
+		return closeTunnelWrite(c.Conn)
+	case *captureConn:
+		return closeTunnelWrite(c.Conn)
+	default:
+		return false
 	}
 }
