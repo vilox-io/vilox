@@ -438,11 +438,18 @@ func downscaleScreenshot(source image.Image) image.Image {
 	width := int(float64(bounds.Dx()) * scale)
 	height := int(float64(bounds.Dy()) * scale)
 	target := image.NewRGBA(image.Rect(0, 0, width, height))
+	// The PNG decoder implements RGBA64Image. Avoid boxing every sample as
+	// color.Color while retaining Set's premultiplied alpha conversion.
+	pixels, direct := source.(image.RGBA64Image)
 	for y := 0; y < height; y++ {
 		sourceY := bounds.Min.Y + y*bounds.Dy()/height
 		for x := 0; x < width; x++ {
 			sourceX := bounds.Min.X + x*bounds.Dx()/width
-			target.Set(x, y, source.At(sourceX, sourceY))
+			if direct {
+				target.SetRGBA64(x, y, pixels.RGBA64At(sourceX, sourceY))
+			} else {
+				target.Set(x, y, source.At(sourceX, sourceY))
+			}
 		}
 	}
 	return target
