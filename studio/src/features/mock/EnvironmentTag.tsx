@@ -28,15 +28,19 @@ export function EnvironmentTag({
   const [error, setError] = useState("");
   const root = useRef<HTMLDivElement>(null);
 
+  function resetDraft(value: NetworkEnvironmentStatus) {
+    setPluginId(value.pluginId || value.options[0]?.pluginId || "");
+    setEnvironment(value.environment || value.options[0]?.values[0] || "");
+    setColor(value.color ?? "");
+    setOverrides(Object.entries(value.overrides ?? {}).map(([host, target]) => ({ host, target })));
+  }
+
   async function load() {
     if (!workspace || !online) return;
     try {
       const value = await envGet(workspace);
       setState(value);
-      setPluginId(value.pluginId || value.options[0]?.pluginId || "");
-      setEnvironment(value.environment || value.options[0]?.values[0] || "");
-      setColor(value.color ?? "");
-      setOverrides(Object.entries(value.overrides ?? {}).map(([host, target]) => ({ host, target })));
+      resetDraft(value);
       setError("");
     } catch (reason) {
       setError(visibleMessage(reason, "网络环境读取失败"));
@@ -97,7 +101,10 @@ export function EnvironmentTag({
         className={"mock-env-tag" + (state?.environment ? " is-set" : "")}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (!open && state) resetDraft(state);
+          setOpen(!open);
+        }}
       >
         <Globe2 size={14} strokeWidth={1.75} />
         <span>{display}</span>

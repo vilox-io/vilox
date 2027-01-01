@@ -54,7 +54,7 @@ function patchValue(patch: PatchDraft<JSONPatchOperation | ProtoPatch>) {
 }
 
 function savedPatch<P extends JSONPatchOperation | ProtoPatch>({ key, text, ...patch }: PatchDraft<P>) {
-  if (text !== undefined && ["add", "replace", "test", "set"].includes(patch.op)) {
+  if (text !== undefined && ["add", "replace", "test", "set", "switchOneof"].includes(patch.op)) {
     patch.value = JSON.parse(text);
   }
   return patch;
@@ -83,8 +83,15 @@ function jsonBodyIsValid(response: MockResponse): string {
   }
 }
 
-function validatePatches(response: EditableResponse): string {
-  if (response.kind !== "patch") return "";
+function responseError(response: EditableResponse): string {
+  const { status, delayMs } = response;
+  if (status !== undefined && (!Number.isInteger(status) || status < 200 || status > 599)) {
+    return `响应“${response.name}”的状态码须为 200 到 599 的整数`;
+  }
+  if (delayMs !== undefined && (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > 60000)) {
+    return `响应“${response.name}”的延迟须为 0 到 60000 毫秒的整数`;
+  }
+  if (response.kind !== "patch") return jsonBodyIsValid(response);
   for (const [index, patch] of (response.jsonPatches ?? []).entries()) {
     if (!patch.path.startsWith("/")) return `第 ${index + 1} 个改字段路径必须是 JSON Pointer`;
     if (["add", "replace", "test"].includes(patch.op)) {
@@ -94,9 +101,11 @@ function validatePatches(response: EditableResponse): string {
   }
   for (const [index, patch] of (response.patches ?? []).entries()) {
     if (!patch.path.length) return `第 ${index + 1} 个 Protobuf 字段缺少路径`;
-    if (patch.op === "set" && patch.text !== undefined) {
-      const error = validateValue(patch.text, `第 ${index + 1} 个 Protobuf 字段`);
+    if (patch.op === "set" || patch.op === "switchOneof") {
+      const text = patchValue(patch);
+      const error = validateValue(text, `第 ${index + 1} 个 Protobuf 字段`);
       if (error) return error;
+      if (text.trim() === "null") return "清除 Protobuf 字段请使用 clear";
     }
   }
   return "";
@@ -165,12 +174,11 @@ export function MockRuleEditor({
 
   const active = responses.findIndex(item => item.response.responseId === activeId);
   const current = responses[active];
-  const jsonError = current ? jsonBodyIsValid(current.response) : "";
-  const patchError = current ? validatePatches(current.response) : "";
 
   function markDirty() {
     dirtyRef.current = true;
     setDirty(true);
+    setValidation("");
   }
 
   function change(mutator: (next: MockRule, nextResponses: ResponseDraft[]) => void) {
@@ -217,11 +225,12 @@ export function MockRuleEditor({
       setValidation("方法、Host 和 Path 不能为空");
       return;
     }
-    const invalid = responsesRef.current.map((item) => jsonBodyIsValid(item.response)).find(Boolean) ??
-      responsesRef.current.map((item) => validatePatches(item.response)).find(Boolean);
-    if (invalid) {
-      setValidation(invalid);
-      return;
+    for (const { response } of responsesRef.current) {
+      const invalid = responseError(response);
+      if (invalid) {
+        setValidation(invalid);
+        return;
+      }
     }
     setValidation("");
     let next: MockRule;
@@ -312,7 +321,7 @@ export function MockRuleEditor({
   const protoPatchRows = current?.response.patches ?? [];
   const protoMode = !!current && (current.response.bodyKind === "protobuf" || !!current.response.messageType ||
     (protoPatchRows.length > 0 && !patchRows.length));
-  const status = validation || jsonError || patchError;
+  const status = validation || (current && responseError(current.response));
 
   return <div className="mock-rule-editor" onCompositionStart={() => { composition.current = true; }}
     onCompositionEnd={() => { composition.current = false; scheduleSave(); }}
@@ -406,12 +415,12 @@ export function MockRuleEditor({
           </div>
           <div className="mock-number-grid">
             <label className="mock-field"><span>状态码</span>
-              <input type="number" min={100} max={599} value={current.response.status ?? 200}
+              <input type="number" min={200} max={599} value={current.response.status ?? 200}
                 onChange={(event) => changeResponse((response) => { response.status = Number(event.target.value); })} />
             </label>
             <label className="mock-field"><span>延迟</span>
               <div className="mock-number-unit">
-                <input type="number" min={0} value={current.response.delayMs ?? 0}
+                <input type="number" min={0} max={60000} value={current.response.delayMs ?? 0}
                   onChange={(event) => changeResponse((response) => { response.delayMs = Number(event.target.value); })} />
                 <span>ms</span>
               </div>
