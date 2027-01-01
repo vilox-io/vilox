@@ -1,7 +1,7 @@
 :root {
   color-scheme: light;
 
-  --window-bg: #eceef1;
+  --window-bg: #f5f6f8;
   --bg: #ffffff;
   --surface: #ffffff;
   --surface-2: #f4f5f7;
@@ -11,8 +11,8 @@
   --line-2: rgba(0, 0, 0, 0.05);
   --border-width: 0.5px;
   --text: #1d1d1f;
-  --text-muted: #6e6e73;
-  --text-weak: #aeaeb2;
+  --text-muted: #505762;
+  --text-weak: #68717d;
   --accent: #0a84ff;
   --accent-contrast: #ffffff;
   --brand-logo-position: 0%;
@@ -33,7 +33,7 @@
   --page-header-height: 52px;
   --page-header-pad-start: var(--s4);
   --page-header-pad-end: var(--s5);
-  --page-title-size: 15px;
+  --page-title-size: 16px;
   --page-title-line: 20px;
   --page-title-weight: 600;
 
@@ -197,8 +197,8 @@
   --border: rgba(255, 255, 255, 0.08);
   --line-2: rgba(255, 255, 255, 0.05);
   --text: #f5f6f8;
-  --text-muted: #a7adb7;
-  --text-weak: #6e7480;
+  --text-muted: #bcc4cf;
+  --text-weak: #9aa5b4;
   --accent: #3b82f6;
 
   --border-strong: rgba(255, 255, 255, 0.14);

@@ -180,7 +180,7 @@ function StudioShell() {
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (!event.metaKey || event.key !== "\\") return;
+      if (!(event.metaKey || event.ctrlKey) || event.key !== "\\") return;
       event.preventDefault();
       setCollapsed(current => !current);
     };
@@ -273,6 +273,8 @@ function StudioShell() {
           />
         }
         status={{ tone: engineTone, label: `Engine ${engineLabel}` }}
+        onStatus={() => studio.navigate("settings", { settingsTab: "about" })}
+        assistant={<AskVilox controller={homeSessions} />}
         collapsed={collapsed}
         onToggle={() => setCollapsed(current => !current)}
       />
@@ -310,7 +312,6 @@ function StudioShell() {
             <div className="shell-page">{content()}</div>
           </div>
         </main>
-        <AskVilox controller={homeSessions} />
       </section>
       <Dialog
         open={creating}

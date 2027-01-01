@@ -1,4 +1,4 @@
-import { ArrowUpRight, MessageSquare, Sparkles } from "lucide-react";
+import { MessageSquare, Sparkles } from "lucide-react";
 import {
   CASES_TABS,
   EXTENSION_TABS,
@@ -10,7 +10,6 @@ import type { DeviceView, RunSummary } from "../../studio-state";
 import { toast } from "../../ui";
 import { usePinnedPluginPages } from "../plugins/PluginActions";
 import type { HomeSessionsController } from "./useHomeSessions";
-import "./ask-vilox.css";
 
 function platformLabel(platform: DeviceView["platform"]) {
   if (platform === "android") return "Android";
@@ -127,32 +126,31 @@ export function AskVilox({ controller }: { controller: HomeSessionsController })
   }
 
   return (
-    <div className="ask-vilox-layer" role="region" aria-label="首页会话入口">
-      <div className="ask-vilox-dock">
-        {hasConversation && (
-          <button
-            type="button"
-            className="ask-vilox-return"
-            title="返回当前工作区的原对话，不带入页面引用"
-            onClick={returnToConversation}
-          >
-            <MessageSquare size={13} strokeWidth={1.75} aria-hidden="true" />
-            <span>只返回原对话</span>
-          </button>
-        )}
-        {!agentDisabled && !dedicatedCaseAsk && (
-          <button
-            type="button"
-            className="ask-vilox-trigger"
-            title={`带入首页输入框：${askText}`}
-            onClick={ask}
-          >
-            <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span>问 Vilox</span>
-            <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
-          </button>
-        )}
-      </div>
+    <div className="sidebar-nav sidebar-nav--footer ask-vilox-layer" role="region" aria-label="首页会话入口">
+      {hasConversation && (
+        <button
+          type="button"
+          className="sidebar-nav-item ask-vilox-return"
+          aria-label="只返回原对话"
+          title="返回当前工作区的原对话，不带入页面引用"
+          onClick={returnToConversation}
+        >
+          <MessageSquare size={13} strokeWidth={1.75} aria-hidden="true" />
+          <span>只返回原对话</span>
+        </button>
+      )}
+      {!agentDisabled && !dedicatedCaseAsk && (
+        <button
+          type="button"
+          className="sidebar-nav-item ask-vilox-trigger"
+          aria-label="问 Vilox"
+          title={`带入首页输入框：${askText}`}
+          onClick={ask}
+        >
+          <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+          <span>问 Vilox</span>
+        </button>
+      )}
     </div>
   );
 }

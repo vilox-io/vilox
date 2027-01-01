@@ -389,31 +389,32 @@ summary:hover{
   height: 100vh;
   overflow: visible;
   padding: var(--s2) var(--s3) var(--s3);
-  background: transparent;
-  border-right: 0;
+  background: var(--sidebar-bg);
+  border-right: var(--border-width) solid var(--border);
   display: flex;
   flex-direction: column;
 }
 .sidebar-brand{
   display: flex;
   align-items: center;
-  gap: var(--s3);
+  gap: 10px;
   min-height: 44px;
-  padding: var(--s2) var(--s1) 0;
+  padding: 0 var(--s1);
   margin-bottom: var(--s3);
 }
 .sidebar-brand-copy{
-  display: grid;
-  gap: 1px;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
   min-width: 0;
 }
 .sidebar-brand-name{
   overflow: hidden;
   color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 18px;
-  letter-spacing: -0.01em;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 22px;
+  letter-spacing: -0.03em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -453,9 +454,9 @@ summary:hover{
   justify-content: flex-start;
   padding: 0 var(--s2);
   border-color: var(--border);
-  background: var(--surface-2);
+  background: var(--control);
   color: var(--text);
-  box-shadow: none;
+  box-shadow: var(--shadow-control);
 }
 .workspace-menu .ui-menu-trigger:hover:not(:disabled){
   border-color: var(--border-strong);
@@ -632,11 +633,11 @@ summary:hover{
 }
 .sidebar-nav-item.is-active{
   border-color: transparent;
-  background: var(--surface-hover);
+  background: var(--accent-soft);
   color: var(--text);
   font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--accent);
 }
+.ask-vilox-trigger > svg,
 .sidebar-nav-item.is-active > svg{
   color: var(--accent);
 }
@@ -861,6 +862,16 @@ summary:hover{
   margin-top: 0;
   padding: 0 4px 0 8px;
 }
+.sidebar-engine-status{
+  min-width: 0;
+  padding: 0 4px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.sidebar-engine-status:hover:not(:disabled){
+  background: var(--surface-hover);
+}
 .sidebar-collapse{
   display: inline-grid;
   place-items: center;
@@ -930,8 +941,8 @@ summary:hover{
   justify-content: center;
   padding: 0;
 }
-.sidebar.is-collapsed .sidebar-nav-item.is-active{
-  background: transparent;
+.sidebar.is-collapsed .sidebar-nav-item > span{
+  display: none;
 }
 .sidebar.is-collapsed .sidebar-engine{
   flex-direction: column;
@@ -962,6 +973,7 @@ summary:hover{
     width: 100%;
     height: 56px;
     padding: 0 var(--s3);
+    border-right: 0;
     overflow: visible;
   }
 
@@ -1085,14 +1097,10 @@ summary:hover{
   min-width: 0;
   min-height: 0;
   height: auto;
-  margin: var(--s2);
   overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--bg);
-  border: var(--border-width) solid var(--panel-border);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--panel-shadow);
 }
 .shell-main{
   display: flex;

@@ -18,7 +18,9 @@ export interface SidebarProps {
   onNavigate: (id: string) => void;
   header: ReactNode;
   sessions?: ReactNode;
+  assistant: ReactNode;
   status: { tone: StatusTone; label: string };
+  onStatus: () => void;
   collapsed: boolean;
   onToggle: () => void;
 }
@@ -32,7 +34,9 @@ export function Sidebar({
   onNavigate,
   header,
   sessions,
+  assistant,
   status,
+  onStatus,
   collapsed,
   onToggle,
 }: SidebarProps) {
@@ -91,17 +95,21 @@ export function Sidebar({
       </nav>
       {sessions}
       <div className="sidebar-footer">
+        {assistant}
         <nav className="sidebar-nav sidebar-nav--footer" aria-label="设置">
           {footerItems.map(item => nav(item))}
         </nav>
         <div className="sidebar-engine">
-          <span
+          <button
+            type="button"
             className="sidebar-engine-status"
-            data-tooltip={collapsed ? `引擎：${status.label}` : undefined}
-            title={collapsed ? `引擎：${status.label}` : undefined}
+            data-tooltip={collapsed ? status.label : undefined}
+            aria-label={`${status.label}，查看引擎状态`}
+            title="查看引擎状态"
+            onClick={onStatus}
           >
             <StatusDot tone={status.tone} label={status.label} />
-          </span>
+          </button>
           <button
             type="button"
             className="sidebar-collapse"
