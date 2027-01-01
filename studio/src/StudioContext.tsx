@@ -491,16 +491,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setBusy(true);
     setError("");
     try {
-      const params: { name?: string; root?: string } = {};
-      if (input.name !== undefined) params.name = input.name;
-      if (input.root !== undefined) params.root = input.root;
-      const value = await call("workspace.create", "", params);
+      const value = await call("workspace.create", "", input);
       const values = await loadWorkspaces();
-      const listed = listedWorkspace(values, value.workspaceId);
-      if (!listed) {
-        throw new Error("WORKSPACE_CREATE_UNLISTED");
+      if (!listedWorkspace(values, value.workspaceId)) {
+        setError("工作区已创建，但列表尚未刷新。请在工作区列表中核对。");
+        return undefined;
       }
-      navigation.selectWorkspace(listed);
       toast("工作区已创建", "ok");
       return value;
     } catch (reason) {
@@ -509,7 +505,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     } finally {
       setBusy(false);
     }
-  }, [navigation, loadWorkspaces]);
+  }, [loadWorkspaces, setError]);
 
   const refreshDevices = useCallback(async () => {
     if (!online) return undefined;

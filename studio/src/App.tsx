@@ -342,27 +342,19 @@ function StudioShell() {
         <form
           id="workspace-create"
           className="form-stack"
-          onSubmit={event => {
+          onSubmit={async event => {
             event.preventDefault();
+            if (studio.busy || !studio.online) return;
+            const form = event.currentTarget;
             const workspaceName = name.trim();
-            if (studio.busy) return;
-            if (createMode === "managed") {
-              if (!workspaceName) return;
-              void studio.createWorkspace({ name: workspaceName }).then(value => {
-                if (!value) return;
-                setCreating(false);
-                studio.navigate("settings", { settingsTab: "workspace", workspaceId: value.workspaceId });
-              });
-              return;
-            }
             const trimmedRoot = root.trim();
-            if (!trimmedRoot) return;
-            const fallbackName = lastPathSegment(root);
-            void studio.createWorkspace({ name: workspaceName || fallbackName, root: trimmedRoot }).then(value => {
-              if (!value) return;
-              setCreating(false);
-              studio.navigate("settings", { settingsTab: "workspace", workspaceId: value.workspaceId });
-            });
+            if (createMode === "managed" ? !workspaceName : !trimmedRoot) return;
+            const value = await studio.createWorkspace(createMode === "managed"
+              ? { name: workspaceName }
+              : { name: workspaceName || lastPathSegment(trimmedRoot), root: trimmedRoot });
+            if (!value || !form.isConnected) return;
+            setCreating(false);
+            studio.navigate("settings", { settingsTab: "workspace", workspaceId: value.workspaceId });
           }}
         >
           <Field

@@ -91,7 +91,7 @@ export const CodeView = forwardRef<CodeViewHandle, CodeViewProps>(function CodeV
     });
     const editor = new EditorView({ state, parent: host.current });
     view.current = editor;
-    if (!readOnly) editor.focus();
+    if (!readOnly && !document.activeElement?.closest(".ui-segmented")) editor.focus();
     return () => {
       view.current = null;
       editor.destroy();
