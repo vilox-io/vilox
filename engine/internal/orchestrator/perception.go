@@ -300,6 +300,18 @@ func uiContextError(ctx context.Context) error {
 	return nil
 }
 
+// Count the read itself towards the sampling interval. The caller owns
+// any in-flight read; the polling deadline limits starting another one.
+func waitObservationPoll(ctx context.Context, start, deadline time.Time) {
+	delay := min(100*time.Millisecond-time.Since(start), time.Until(deadline))
+	if delay > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(delay):
+		}
+	}
+}
+
 // A zero timeout asks for one settled sample under the caller's read budget.
 // Positive budgets cover reads, declared dialogs and the polling interval.
 func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher string, expected any, outcome stepOutcome) stepOutcome {
@@ -319,6 +331,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 	var readErr error
 	deadline, _ := ctx.Deadline()
 	for uiContextError(ctx) == nil {
+		start := time.Now()
 		var observation contracts.Observation
 		var raw providers.RawObservation
 		if assertion == nil {
@@ -372,10 +385,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 		if timeout == 0 {
 			break
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(100 * time.Millisecond):
-		}
+		waitObservationPoll(ctx, start, deadline)
 	}
 
 	// expect.rejection can consume a condition timeout as proof. Only an
@@ -444,6 +454,7 @@ func (o *Orchestrator) nativeReadOperation(ctx context.Context, c *cellRun, para
 	deadline := time.Now().Add(timeout)
 	result := contracts.NativeReadResult{ReadID: store.ID("read"), Property: request.Property, EvidenceRefs: []string{}}
 	for {
+		start := time.Now()
 		observation, _, err := c.observe(ctx, contracts.ObserveTree, providers.CaptureOptions{Keyboard: request.Property == "keyboardVisible"})
 		if err != nil {
 			if timeout > 0 {
@@ -463,15 +474,17 @@ func (o *Orchestrator) nativeReadOperation(ctx context.Context, c *cellRun, para
 		if err != nil {
 			return stepOutcome{Err: err}
 		}
-		if read.Available || !waiting || time.Now().After(deadline) {
-			read.ReadID = result.ReadID
-			return stepOutcome{Value: read, Target: operationTarget("native.read", params)}
+		if waiting && !read.Available {
+			waitObservationPoll(ctx, start, deadline)
+			if err := uiContextError(ctx); err != nil {
+				return stepOutcome{Err: err}
+			}
+			if time.Now().Before(deadline) {
+				continue
+			}
 		}
-		select {
-		case <-ctx.Done():
-			return stepOutcome{Err: ctx.Err()}
-		case <-time.After(100 * time.Millisecond):
-		}
+		read.ReadID = result.ReadID
+		return stepOutcome{Value: read, Target: operationTarget("native.read", params)}
 	}
 }
 
