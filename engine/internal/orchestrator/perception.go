@@ -245,37 +245,33 @@ func (o *Orchestrator) waitOperation(ctx context.Context, c *cellRun, params map
 	if condition == "" {
 		condition = "visible"
 	}
-	app := getString(params, "app")
-	if app != "" {
-		if err := o.requireOperationApp(c, app); err != nil {
-			return stepOutcome{Target: operationTarget("wait", params), Err: err}
-		}
+	expected, err := o.uiExpectation(c, condition, params)
+	outcome := stepOutcome{Target: operationTarget("wait", params), Err: err}
+	if err != nil {
+		return outcome
 	}
-	expected := uiExpectation(condition, params["expected"])
-	return c.pollUI(ctx, params, condition, expected, stepOutcome{Target: operationTarget("wait", params)})
+	return c.pollUI(ctx, params, condition, expected, outcome)
 }
 
 func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
 	id := getString(params, "obligationId")
 	matcher := getString(params, "matcher")
 	selector := params["selector"]
-	expected := uiExpectation(matcher, params["expected"])
+	expected, err := o.uiExpectation(c, matcher, params)
 	target := operationTarget("check.ui", params)
 	assertion := rundirAssertion(id, "ui", expected, "")
 	if value, ok := expected.(bool); ok {
 		assertion.Expected = fmt.Sprintf("%s=%v", matcher, value)
 	}
-	if app := getString(params, "app"); app != "" {
-		if err := o.requireOperationApp(c, app); err != nil {
-			return stepOutcome{Target: target, Assertion: assertion, Err: err}
-		}
+	if err != nil {
+		return stepOutcome{Target: target, Assertion: assertion, Err: err}
 	}
 	if observationID := getString(params, "observationId"); observationID != "" {
 		observation, err := c.storedObservation(observationID)
 		if err != nil {
 			return stepOutcome{Target: target, Assertion: assertion, Err: err}
 		}
-		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, getString(params, "app"))
+		matched, known, actual, err := c.uiCondition(observation, matcher, expected, selector, getString(params, "app"))
 		outcome := uiAssertionOutcome(c, assertion, target, matched, known, actual, err)
 		// Even a rootless combined frame owns its pixels. A later capture
 		// would show a different screen alongside the original verdict.
@@ -345,7 +341,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 			}
 			break
 		}
-		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, app)
+		matched, known, actual, err := c.uiCondition(observation, matcher, expected, selector, app)
 		if uiContextError(ctx) != nil {
 			break
 		}
@@ -560,21 +556,34 @@ func typedCheckResult(c *cellRun, id, source, method, strength, status string) c
 }
 
 // Resolve the implicit toBeVisible() expectation once for evaluation and evidence.
-func uiExpectation(matcher string, expected any) any {
+func (o *Orchestrator) uiExpectation(c *cellRun, matcher string, params map[string]any) (any, error) {
+	expected, supplied := params["expected"]
 	if matcher == "visible" {
-		want, specified := expected.(bool)
-		return !specified || want
+		if !supplied {
+			expected = true
+		} else if _, ok := expected.(bool); !ok {
+			return expected, errors.New("UI_VISIBLE_EXPECTATION_REQUIRED")
+		}
 	}
-	return expected
+	if app := getString(params, "app"); app != "" {
+		return expected, o.requireOperationApp(c, app)
+	}
+	return expected, nil
 }
 
 // uiCondition evaluates one assertion matcher on one actual tree.
-func uiCondition(observation contracts.Observation, matcher string, expected any, selector any, app string) (matched, known bool, actual string, err error) {
+func (c *cellRun) uiCondition(observation contracts.Observation, matcher string, expected any, selector any, app string) (matched, known bool, actual string, err error) {
+	// An identical control in a different foreground app says nothing
+	// about the primary app selected for this cell.
+	implicit := app == ""
+	if implicit {
+		app = c.appID
+	}
 	if app != "" && (observation.AppContext == "" || observation.AppContext == "unknown") {
 		return false, false, "app context unavailable", nil
 	}
 	if app != "" && observation.AppContext != app {
-		return false, true, "app " + observation.AppContext + " is not " + app, nil
+		return false, !implicit, "app " + observation.AppContext + " is not " + app, nil
 	}
 	if matcher == "keyboardVisible" {
 		want, ok := expected.(bool)

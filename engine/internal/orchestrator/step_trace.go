@@ -196,12 +196,14 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 }
 
 func (c *cellRun) recordFailure(index int, outcome stepOutcome, archived bool) {
+	code := operationFailure(outcome.Err)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.failures[index] = attemptFailure{
-		archived: archived,
-		blocked:  outcome.CapabilityBlocked,
-		code:     operationFailure(outcome.Err),
+		archived:   archived,
+		blocked:    outcome.CapabilityBlocked,
+		code:       code,
+		unverified: code == "OBSERVATION_WAIT_UNVERIFIED",
 	}
 }
 
