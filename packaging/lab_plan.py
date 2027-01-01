@@ -27,7 +27,8 @@ RULES = (
     (r"run_pause|orchestrator/(preflight|readiness)", "lifecycle isolation"),
     (r"run_queue|run_files|run_matrix|attempt_execution|rundir|orchestrator/(run|ops)\.go|lifecycle|handoff|scheduler", "lifecycle isolation"),
     (r"evidence|step_trace|observation|/expect\.ts", "canvas selectors"),
-    (r"worker/src/(runner|context|operation|project|validators)|worker/scripts/assets\.mjs|contracts/(schema|validate\.go|method_schema\.go)",
+    (r"engine/contracts/observation\.go", "vision"),
+    (r"worker/src/(runner|context|operation|project|validators)|worker/scripts/assets\.mjs|contracts/(schema|validate\.go|method_schema\.go|json\.go)",
      "flow selectors canvas network"),
     # A Device update can change preparation, capture and teardown behind the same API.
     (r"^engine/go\.mod$|device_runtime", "flow selectors canvas lifecycle network mock tls"),

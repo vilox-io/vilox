@@ -1,33 +1,22 @@
 package contracts
 
+import device "github.com/vilox-io/vilox-device/contracts"
+
 const (
-	ObserveTree     ObservationProjection = "tree"
-	ObservePixels   ObservationProjection = "pixels"
-	ObserveCombined ObservationProjection = "combined"
+	ObserveTree     = device.ObserveTree
+	ObservePixels   = device.ObservePixels
+	ObserveCombined = device.ObserveCombined
 )
 
 func ObservationHasTree(projection ObservationProjection) bool {
-	return projection == ObserveTree || projection == ObserveCombined
+	return device.ObservationHasTree(projection)
 }
 
 func ObservationHasPixels(projection ObservationProjection) bool {
-	return projection == ObservePixels || projection == ObserveCombined
+	return device.ObservationHasPixels(projection)
 }
 
-// HasProtectedInput checks the full observation before a model receives
-// pixels or text. An editable control without a proven public input policy is
-// protected as well: platforms that cannot identify secure editors often
-// report "unknown" or omit inputProtection.
+// HasProtectedInput follows Device's policy for visible secure and unclassified editors.
 func HasProtectedInput(nodes []UINode) bool {
-	for _, node := range nodes {
-		if node.Visible != nil && !*node.Visible {
-			continue
-		}
-		editable := node.Editable != nil && *node.Editable
-		unknown := editable && (node.InputProtection == "" || node.InputProtection == "unknown")
-		if node.InputProtection == "protected" || unknown || HasProtectedInput(node.Children) {
-			return true
-		}
-	}
-	return false
+	return device.HasProtectedInput(nodes)
 }
