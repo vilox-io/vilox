@@ -1,28 +1,10 @@
-import { useEffect, useState } from "react";
 import { Copy, RefreshCw } from "lucide-react";
-import { call } from "../../bridge";
-import { useStudio } from "../../StudioContext";
-import type { EngineStatusView } from "../../studio-state";
+import { useEngineStatus } from "./useEngineStatus";
 import { Button, toast } from "../../ui";
 
 export function General() {
-  const { online, setError } = useStudio();
-  const [status, setStatus] = useState<EngineStatusView>();
-  const [loading, setLoading] = useState(false);
+  const { online, status, loading, error, read } = useEngineStatus("general");
   const stateRoot = status?.stateRoot?.trim() ? status.stateRoot : undefined;
-
-  async function read() {
-    if (!online) return;
-    setLoading(true);
-    setError("");
-    try {
-      setStatus(await call("engine.status", "", {}));
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    } finally {
-      setLoading(false);
-    }
-  }
 
   async function copyStateRoot() {
     if (!stateRoot) return;
@@ -34,22 +16,17 @@ export function General() {
     }
   }
 
-  useEffect(() => {
-    if (online) void read();
-  }, [online]);
-
   return (
     <section className="settings-section" aria-label="通用">
       <div className="settings-section-head">
-        <div>
-          <h3>通用</h3>
-        </div>
+        <h3>通用</h3>
         <div className="settings-actions">
           <Button variant="ghost" size="sm" icon={<RefreshCw size={16} strokeWidth={1.75} />} disabled={!online || loading} onClick={() => void read()}>
             刷新
           </Button>
         </div>
       </div>
+      {error && <p className="ui-field-error" role="alert">{error}</p>}
       {!online ? (
         <p className="settings-offline-note">连接引擎后显示通用设置。</p>
       ) : (
