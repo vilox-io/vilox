@@ -9,11 +9,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/vilox-io/vilox-device/errs"
 	"github.com/vilox-io/vilox-device/executiontrace"
@@ -615,7 +617,7 @@ func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string,
 	case edit.CreateOnly:
 		source, err = recording.Source(strings.TrimSuffix(path.Base(name), ".vilox.ts"), edit.Steps)
 	default:
-		current, readErr := o.readLinearCase(ctx, workspace, name, edit.ExpectedVersion)
+		current, readErr := o.readLinearCase(ctx, workspace, name, edit.ExpectedVersion, edit.Recording)
 		if readErr != nil {
 			return CaseView{}, readErr
 		}
@@ -717,8 +719,8 @@ func (view CaseView) checkDiagnostics() error {
 	return nil
 }
 
-func (o *Orchestrator) readLinearCase(ctx context.Context, workspace, name, version string) (CaseView, error) {
-	view, err := o.readCase(ctx, workspace, name, true)
+func (o *Orchestrator) readLinearCase(ctx context.Context, workspace, name, version string, recording bool) (CaseView, error) {
+	view, err := o.readCase(ctx, workspace, name, recording)
 	if errors.Is(err, fs.ErrNotExist) || err == nil && view.Version != version {
 		return CaseView{}, errors.New("CASE_VERSION_CONFLICT")
 	}
@@ -758,8 +760,8 @@ func (view CaseView) recordingStatement(fromStep int) (caseStatement, error) {
 	return statement, nil
 }
 
-func (view CaseView) newline() string {
-	if strings.Contains(view.Source, "\r\n") {
+func caseNewline(source string) string {
+	if strings.Contains(source, "\r\n") {
 		return "\r\n"
 	}
 	return "\n"
@@ -768,7 +770,7 @@ func (view CaseView) newline() string {
 // PrepareRecording uses the same statement boundary for replay and insertion.
 // Only the suffix of the callback is omitted from the temporary replay.
 func (o *Orchestrator) PrepareRecording(ctx context.Context, workspace string, target *recording.Target) (string, error) {
-	view, err := o.readLinearCase(ctx, workspace, target.Path, target.Version)
+	view, err := o.readLinearCase(ctx, workspace, target.Path, target.Version, true)
 	if err != nil {
 		return "", err
 	}
@@ -783,7 +785,7 @@ func (o *Orchestrator) PrepareRecording(ctx context.Context, workspace string, t
 	if target.FromStep == len(view.Steps)-1 {
 		return view.Source, nil
 	}
-	return view.Source[:statement.End] + view.newline() + view.Source[view.outline.BodyEnd:], nil
+	return view.Source[:statement.End] + caseNewline(view.Source) + view.Source[view.outline.BodyEnd:], nil
 }
 
 func (view CaseView) insertSteps(fromStep int, steps []recording.Step) (string, error) {
@@ -800,7 +802,7 @@ func (view CaseView) insertSteps(fromStep int, steps []recording.Step) (string, 
 	if err != nil {
 		return "", err
 	}
-	nl := view.newline()
+	nl := caseNewline(view.Source)
 	addition := nl + strings.ReplaceAll(body, "\n", nl)
 	tail := view.Source[statement.End:]
 	if !strings.HasPrefix(strings.TrimLeft(tail, " \t"), nl) {
@@ -939,30 +941,86 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 }
 
 func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step) (string, error) {
-	if outline.BodyStart < 0 || outline.BodyEnd < outline.BodyStart || outline.BodyEnd > len(source) {
+	boundary := func(pos int) bool {
+		return pos == len(source) || pos >= 0 && pos < len(source) && utf8.RuneStart(source[pos])
+	}
+	if !boundary(outline.BodyStart) || !boundary(outline.BodyEnd) || outline.BodyStart > outline.BodyEnd ||
+		len(outline.Statements) != len(outline.Steps) {
 		return "", errors.New("CASE_BODY_UNAVAILABLE")
 	}
-	body, err := outline.Bindings.RenderBody(steps, outline.Indent)
+
+	// Preserve the gaps between commands, including standalone comments.
+	// When clients renumber reordered steps, only unique source text can
+	// identify an old statement independently of its index.
+	end := outline.BodyStart
+	gaps := make([]string, len(outline.Statements)+1)
+	bySource := make(map[string]int, len(outline.Steps))
+	for i, span := range outline.Statements {
+		text := outline.Steps[i].Source
+		if span.Start < end || span.Start > span.End || span.End > outline.BodyEnd ||
+			!boundary(span.Start) || !boundary(span.End) || !strings.HasPrefix(source[span.Start:span.End], text) {
+			return "", errors.New("CASE_BODY_UNAVAILABLE")
+		}
+		gaps[i] = source[end:span.Start]
+		end = span.End
+		if _, duplicate := bySource[text]; duplicate {
+			bySource[text] = -1
+		} else {
+			bySource[text] = i
+		}
+	}
+	gaps[len(outline.Statements)] = source[end:outline.BodyEnd]
+
+	setup, lines, err := outline.Bindings.RenderStatements(steps, outline.Indent)
 	if err != nil {
 		return "", err
 	}
-	closing := ""
-	if lineStart := strings.LastIndex(source[:outline.BodyEnd], "\n") + 1; lineStart < outline.BodyEnd {
-		prefix := source[lineStart:outline.BodyEnd]
-		if strings.TrimSpace(prefix) == "" {
-			closing = prefix
+	nl := caseNewline(source)
+	needsExpect := false
+	used := make([]bool, len(outline.Steps))
+	for i, step := range steps {
+		index := step.Index
+		if origin, ok := bySource[step.Source]; step.Source != "" && ok && origin >= 0 {
+			index = origin
+		}
+		if index < 0 || index >= len(used) || used[index] {
+			needsExpect = needsExpect || strings.Contains(lines[i], "expect(")
+			continue
+		}
+		used[index] = true
+		old, span := outline.Steps[index], outline.Statements[index]
+		original := source[span.Start:span.End]
+		if step.Operation == old.Operation && reflect.DeepEqual(step.Params, old.Params) {
+			lines[i] = original
+		} else {
+			needsExpect = needsExpect || strings.Contains(lines[i], "expect(")
+			lines[i] += original[len(old.Source):]
+		}
+		// A moved line comment must not absorb the next statement or brace.
+		if i != index && i < len(outline.Statements) && !strings.ContainsAny(gaps[i+1], "\r\n") {
+			lines[i] += nl
 		}
 	}
-	if closing == "" {
-		closing = strings.TrimSuffix(outline.Indent, "  ")
+
+	var body strings.Builder
+	if setup != "" {
+		body.WriteString(nl + strings.ReplaceAll(strings.TrimSuffix(setup, "\n"), "\n", nl))
 	}
-	replacement := "\n"
-	if body != "" {
-		replacement += body + "\n"
+	for i, line := range lines {
+		if i < len(outline.Statements) {
+			body.WriteString(gaps[i])
+		} else {
+			body.WriteString(nl + outline.Indent)
+		}
+		body.WriteString(line)
 	}
-	replacement += closing
-	generated := source[:outline.BodyStart] + replacement + source[outline.BodyEnd:]
-	if strings.Contains(body, "expect(") && !strings.Contains(source[:outline.BodyStart], "expect") {
+	for i := len(lines); i < len(outline.Statements); i++ {
+		if strings.TrimSpace(gaps[i]) != "" {
+			body.WriteString(strings.TrimRight(gaps[i], " \t"))
+		}
+	}
+	generated := source[:outline.BodyStart] + body.String() + source[end:]
+	if needsExpect && !strings.Contains(source[:outline.BodyStart], "expect") {
 		generated = ensureExpectImport(generated)
 	}
 	return generated, nil

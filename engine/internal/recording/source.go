@@ -274,13 +274,26 @@ func (b Bindings) RenderBody(steps []Step, indent string) (string, error) {
 	if indent == "" {
 		indent = "  "
 	}
+	setup, lines, err := b.RenderStatements(steps, indent)
+	if err != nil {
+		return "", err
+	}
+	for i := range lines {
+		lines[i] = indent + lines[i]
+	}
+	return setup + strings.Join(lines, "\n"), nil
+}
+
+// RenderStatements keeps shared WebView setup separate from the individual
+// commands so that an editor can splice them into their original positions.
+func (b Bindings) RenderStatements(steps []Step, indent string) (string, []string, error) {
 	lines := make([]string, 0, len(steps))
 	needsLocalPage := false
 	needsHTTPPage := false
 	for _, step := range steps {
 		line, err := b.renderStep(step)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if strings.HasPrefix(step.Operation, "web.") && strings.Contains(line, "await localPage(") {
 			needsLocalPage = true
@@ -288,17 +301,16 @@ func (b Bindings) RenderBody(steps []Step, indent string) (string, error) {
 		if strings.HasPrefix(step.Operation, "web.") && strings.Contains(line, "await httpPage(") {
 			needsHTTPPage = true
 		}
-		lines = append(lines, indent+line)
+		lines = append(lines, line)
 	}
+	var setup string
 	if needsHTTPPage {
-		helper := indent + strings.ReplaceAll(httpWebPageHelper, "\n", "\n"+indent)
-		lines = append([]string{helper, ""}, lines...)
+		setup = indent + strings.ReplaceAll(httpWebPageHelper, "\n", "\n"+indent) + "\n\n"
 	}
 	if needsLocalPage {
-		helper := indent + strings.ReplaceAll(localWebPageHelper, "\n", "\n"+indent)
-		lines = append([]string{helper, ""}, lines...)
+		setup = indent + strings.ReplaceAll(localWebPageHelper, "\n", "\n"+indent) + "\n\n" + setup
 	}
-	return strings.Join(lines, "\n"), nil
+	return setup, lines, nil
 }
 
 func Source(title string, steps []Step) (string, error) {

@@ -194,7 +194,8 @@ func (o *Orchestrator) outlineCase(ctx context.Context, file, source string, dia
 		return CaseOutline{}, err
 	}
 	var result CaseOutline
-	if err := json.Unmarshal(output, &result); err != nil {
+	// Keep numeric parameters in the same representation as API edits.
+	if err := contracts.DecodeJSON(output, &result); err != nil {
 		return CaseOutline{}, err
 	}
 	return result, nil
