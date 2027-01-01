@@ -87,7 +87,6 @@ import { RunIssues, FailureSummary } from "./RunIssues";
 import { RunStepReview } from "./RunStepReview";
 import { RunTrace, useEngineFile } from "./RunTrace";
 import { loadView } from "../ui/loadView";
-import { RunBindingsDrawer } from "./cases/RunBindingsDrawer";
 import { RunAttachments } from "./RunAttachments";
 import { RunReplayView } from "./RunReplayView";
 import { ReportAppReceipts } from "./ReportAppReceipts";
@@ -102,6 +101,7 @@ import { type RunAppOption, appOptionLabel, runAppOptions, runMatchesApp, worksp
 import "../styles/runs.css";
 
 const CodeView = loadView(() => import("./cases/CodeView").then(m => m.CodeView));
+const RunBindingsContent = loadView(() => import("./cases/RunBindingsDrawer").then(m => m.RunBindingsContent));
 const FlowInspector = loadView(() => import("./mock/FlowInspector").then(m => m.FlowInspector));
 
 type DetailTab = "steps" | "screenshot" | "replay" | "tree" | "logs" | "flows";
@@ -1599,13 +1599,9 @@ function RunDetail({
         />
       </div>
       </aside>
-      <RunBindingsDrawer
-        open={bindingsOpen}
-        runId={run.runId}
-        bindings={bindings}
-        bindingsError={bindingsError}
-        onClose={() => setBindingsOpen(false)}
-      />
+      <Drawer open={bindingsOpen} onClose={() => setBindingsOpen(false)} title="当时使用的协议与资源" width={560}>
+        <RunBindingsContent runId={run.runId} bindings={bindings} bindingsError={bindingsError} />
+      </Drawer>
       <Drawer
         open={Boolean(selectedFlow)}
         onClose={() => setSelectedFlowId("")}
