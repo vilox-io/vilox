@@ -5,6 +5,7 @@
 package rundir
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -433,6 +434,10 @@ func Open(workspaceRoot, runID string) (*Run, error) {
 // VisitRecords reads run metadata once without loading attempts or trace files.
 // Each caller retains only the fields required by its own query.
 func VisitRecords(workspaceRoot string, visit func(Record)) error {
+	return visitRecords(workspaceRoot, false, visit)
+}
+
+func visitRecords(workspaceRoot string, reuseCases bool, visit func(Record)) error {
 	dir := filepath.Join(workspaceRoot, "runs")
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -441,11 +446,18 @@ func VisitRecords(workspaceRoot string, visit func(Record)) error {
 	if err != nil {
 		return err
 	}
+	var raw bytes.Buffer
+	var cases []Case
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(dir, entry.Name(), "run.json"))
+		file, err := os.Open(filepath.Join(dir, entry.Name(), "run.json"))
+		if err == nil {
+			raw.Reset()
+			_, err = raw.ReadFrom(file)
+			file.Close()
+		}
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -453,10 +465,17 @@ func VisitRecords(workspaceRoot string, visit func(Record)) error {
 			return err
 		}
 		var record Record
-		if err := json.Unmarshal(raw, &record); err != nil {
+		record.Cases = cases
+		if err := json.Unmarshal(raw.Bytes(), &record); err != nil {
 			return err
 		}
 		visit(record)
+		// List copies the fields it keeps. Other visitors can retain the
+		// entire record. Clear even omitted JSON fields between summaries.
+		if reuseCases {
+			clear(record.Cases)
+			cases = record.Cases[:0:len(record.Cases)]
+		}
 	}
 	return nil
 }
@@ -464,7 +483,7 @@ func VisitRecords(workspaceRoot string, visit func(Record)) error {
 // List returns runs newest first, read from runs/ only.
 func List(workspaceRoot string) ([]Summary, error) {
 	out := []Summary{}
-	err := VisitRecords(workspaceRoot, func(record Record) {
+	err := visitRecords(workspaceRoot, true, func(record Record) {
 		cases := make([]string, 0, len(record.Cases))
 		titles := make([]string, 0, len(record.Cases))
 		var appIDs, names []string
