@@ -86,7 +86,7 @@ import { DeviceMatrixHeadCell, DeviceTimingDrawer } from "./RunDeviceStats";
 import { RunIssues, FailureSummary } from "./RunIssues";
 import { RunStepReview } from "./RunStepReview";
 import { RunTrace, useEngineFile } from "./RunTrace";
-import { CodeView } from "./cases/CodeView";
+import { loadView } from "../ui/loadView";
 import { RunBindingsDrawer } from "./cases/RunBindingsDrawer";
 import { RunAttachments } from "./RunAttachments";
 import { RunReplayView } from "./RunReplayView";
@@ -98,10 +98,12 @@ import { RunComparison } from "./RunComparison";
 import { RunLauncher } from "./RunLauncher";
 import { RunImpactDialog } from "./RunImpact";
 import { PluginActions } from "./plugins/PluginActions";
-import { FlowInspector } from "./mock/FlowInspector";
 import type { CaptureFlowSummary } from "./mock/rpc";
 import { type RunAppOption, appOptionLabel, runAppOptions, runMatchesApp, workspaceAppOptions } from "./run-applications";
 import "../styles/runs.css";
+
+const CodeView = loadView(() => import("./cases/CodeView").then(m => m.CodeView));
+const FlowInspector = loadView(() => import("./mock/FlowInspector").then(m => m.FlowInspector));
 
 type DetailTab = "steps" | "screenshot" | "replay" | "tree" | "logs" | "flows";
 

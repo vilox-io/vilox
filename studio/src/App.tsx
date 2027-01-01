@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { loadView } from "./ui/loadView";
 import { Check, ChevronDown, FolderSearch, PanelsTopLeft, MessageSquare, PackageOpen, Puzzle, Unplug, X } from "lucide-react";
 import { StudioProvider, useStudio } from "./StudioContext";
 import { PRIMARY_PAGES, SECONDARY_PAGES, type Page } from "./navigation";
@@ -15,20 +16,17 @@ import {
   Menu,
   SegmentedControl,
   Sidebar,
-  Skeleton,
   Toaster,
 } from "./ui";
 
-const Home = lazy(() => import("./features/Home").then(module => ({ default: module.Home })));
-const FirstRunSetup = lazy(() => import("./features/home/FirstRunSetup")
-  .then(module => ({ default: module.FirstRunSetup })));
-const Devices = lazy(() => import("./features/Devices").then(module => ({ default: module.Devices })));
-const Cases = lazy(() => import("./features/Cases").then(module => ({ default: module.Cases })));
-const Runs = lazy(() => import("./features/Runs").then(module => ({ default: module.Runs })));
-const Network = lazy(() => import("./features/Network").then(module => ({ default: module.Network })));
-const Extensions = lazy(() => import("./features/Extensions")
-  .then(module => ({ default: module.Extensions })));
-const Settings = lazy(() => import("./features/Settings").then(module => ({ default: module.Settings })));
+const Home = loadView(() => import("./features/Home").then(m => m.Home));
+const FirstRunSetup = loadView(() => import("./features/home/FirstRunSetup").then(m => m.FirstRunSetup));
+const Devices = loadView(() => import("./features/Devices").then(m => m.Devices));
+const Cases = loadView(() => import("./features/Cases").then(m => m.Cases));
+const Runs = loadView(() => import("./features/Runs").then(m => m.Runs));
+const Network = loadView(() => import("./features/Network").then(m => m.Network));
+const Extensions = loadView(() => import("./features/Extensions").then(m => m.Extensions));
+const Settings = loadView(() => import("./features/Settings").then(m => m.Settings));
 
 type WorkspaceCreateMode = "managed" | "directory";
 
@@ -309,11 +307,7 @@ function StudioShell() {
                 </div>
               )}
             </div>
-            <div className="shell-page">
-              <Suspense fallback={<Skeleton lines={4} />}>
-                {content()}
-              </Suspense>
-            </div>
+            <div className="shell-page">{content()}</div>
           </div>
         </main>
         <AskVilox controller={homeSessions} />
@@ -428,20 +422,18 @@ function StudioShell() {
           setLabDialogOpen(false);
         }}
       >
-        <Suspense fallback={<Skeleton lines={4} />}>
-          <FirstRunSetup
-            variant="dialog"
-            onCancel={() => {
-              if (studio.busy) return;
-              studio.setError("");
-              setLabDialogOpen(false);
-            }}
-            onInstalled={result => {
-              setLabDialogOpen(false);
-              studio.navigate("overview", { workspaceId: result.workspace.workspaceId });
-            }}
-          />
-        </Suspense>
+        <FirstRunSetup
+          variant="dialog"
+          onCancel={() => {
+            if (studio.busy) return;
+            studio.setError("");
+            setLabDialogOpen(false);
+          }}
+          onInstalled={result => {
+            setLabDialogOpen(false);
+            studio.navigate("overview", { workspaceId: result.workspace.workspaceId });
+          }}
+        />
       </Dialog>
       <Toaster />
     </div>
