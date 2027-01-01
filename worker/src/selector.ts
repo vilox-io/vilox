@@ -35,30 +35,29 @@ export interface SelectorCapture {
 export type Resolve = (params: AttemptResolveParams) => Promise<AttemptResolveResult>;
 
 /** Identity lookup only: never interpret an author selector in JavaScript. */
-export function capturePaths(capture: SelectorCapture): Map<string, CaptureNode[]> {
+function indexCapture(capture: SelectorCapture): Map<string, CaptureNode> {
   if (capture.treeStructure !== "hierarchical" && capture.treeStructure !== "flat") throw new SelectorError("NATIVE_TREE_STRUCTURE_INVALID");
-  if (!Array.isArray(capture.tree)) throw new SelectorError("SELECTOR_CAPTURE_INVALID");
-  const paths = new Map<string, CaptureNode[]>();
-  const visit = (nodes: CaptureNode[], ancestors: CaptureNode[], depth: number): void => {
+  const byId = new Map<string, CaptureNode>();
+  const visit = (nodes: CaptureNode[] | undefined, depth: number): void => {
     if (depth > 64 || !Array.isArray(nodes)) throw new SelectorError("SELECTOR_CAPTURE_INVALID");
     for (const node of nodes) {
-      if (!node || typeof node !== "object" || typeof node.nodeId !== "string" || !node.nodeId || paths.has(node.nodeId) || paths.size >= 10000 ||
+      if (!node || typeof node !== "object" || typeof node.nodeId !== "string" || !node.nodeId || byId.has(node.nodeId) || byId.size >= 10000 ||
           (node.children !== undefined && !Array.isArray(node.children)) || (capture.treeStructure === "flat" && node.children?.length))
         throw new SelectorError("SELECTOR_CAPTURE_INVALID");
-      const path = [...ancestors, node];
-      paths.set(node.nodeId, path);
-      visit(node.children ?? [], path, depth + 1);
+      byId.set(node.nodeId, node);
+      visit(node.children ?? [], depth + 1);
     }
   };
-  visit(capture.tree, [], 0);
-  return paths;
+  visit(capture.tree, 0);
+  return byId;
 }
 
 /** Batches stay bound to this one capture. Engine checks CurrentObservation
  * before/after each batch; a later failure invalidates the whole read. */
 export async function resolveNodes(resolve: Resolve, capture: SelectorCapture, selectors: readonly Selector[], signal?: AbortSignal): Promise<CaptureNode[][]> {
   if (!capture.obsId) throw new SelectorError("LOCATOR_OBSERVATION_IDENTITY_REQUIRED");
-  const paths = capturePaths(capture), output: CaptureNode[][] = [];
+  const byId = indexCapture(capture);
+  const output: CaptureNode[][] = [];
   for (let offset = 0; offset < selectors.length; offset += 8) {
     if (signal?.aborted) throw signal.reason;
     const queries = selectors.slice(offset, offset + 8).map((selector, index) => ({ queryId: `q${offset + index}`, selector }));
@@ -76,9 +75,9 @@ export async function resolveNodes(resolve: Resolve, capture: SelectorCapture, s
         throw new SelectorError("SELECTOR_RESOLUTION_INVALID");
       if (!answer.complete) throw new SelectorError(answer.unavailableReasons.includes("UI_HIERARCHY_UNAVAILABLE") ? "UI_HIERARCHY_UNAVAILABLE" : "SELECTOR_RESOLUTION_UNVERIFIED", answer.unavailableReasons);
       output.push(answer.nodeIds.map(id => {
-        const path = paths.get(id);
-        if (!path) throw new SelectorError("SELECTOR_RESOLUTION_CAPTURE_MISMATCH");
-        return path.at(-1)!;
+        const node = byId.get(id);
+        if (!node) throw new SelectorError("SELECTOR_RESOLUTION_CAPTURE_MISMATCH");
+        return node;
       }));
     }
   }
