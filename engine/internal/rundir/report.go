@@ -28,6 +28,34 @@ func ReportCode(reason string) string {
 	return code
 }
 
+// Evidence errors can contain local paths and native exception text. Expose
+// only fixed causes and artifact kinds, including for earlier step archives.
+func (step Step) EvidenceGap(missing []string) *contracts.StepEvidenceGap {
+	if step.Index < 1 || (step.EvidenceError == "" && len(missing) == 0) {
+		return nil
+	}
+	code := "EVIDENCE_FILE_UNAVAILABLE"
+	if step.EvidenceError != "" {
+		code = ReportCode(step.EvidenceError)
+		switch code {
+		case "OBSERVATION_TREE_UNAVAILABLE", "NATIVE_OBSERVATION_TRANSPORT_FAILED",
+			"NATIVE_OBSERVATION_CAPTURE_FAILED", "NATIVE_OBSERVATION_BUSY", "RUNNER_RECOVERY_UNSUPPORTED":
+		default:
+			code = "STEP_EVIDENCE_INCOMPLETE"
+		}
+		if step.Screenshot == "" {
+			missing = append(missing, "screenshot")
+		}
+		if step.Tree == "" {
+			missing = append(missing, "tree")
+		}
+	}
+	if missing == nil {
+		missing = []string{}
+	}
+	return &contracts.StepEvidenceGap{Step: int64(step.Index), Code: code, Missing: missing}
+}
+
 // Report projects a terminal selection. It exposes references within the
 // selected attempt, never a filesystem root, assertion body or a file handle.
 func Report(ctx context.Context, run *Run, record Record, results []CellResult) (contracts.RunReport, error) {
@@ -120,27 +148,32 @@ func reportAttempt(run *Run, cell CellResult) contracts.ReportAttempt {
 	attemptDir := AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
 	base := filepath.ToSlash(attemptDir) + "/"
 	for i, step := range steps {
-		if step.EvidenceError != "" || i+1 != step.Index {
+		if i+1 != step.Index {
 			out.EvidenceIncomplete = true
 		}
+		var missing []string
 		if step.Screenshot != "" {
 			name := strings.TrimPrefix(step.Screenshot, base)
 			if (name != fmt.Sprintf("step-%03d.png", step.Index) && name != fmt.Sprintf("step-%03d.jpg", step.Index)) || !ref(name) {
-				out.EvidenceIncomplete = true
+				missing = append(missing, "screenshot")
 			}
 		}
 		if step.Tree != "" {
 			name := strings.TrimPrefix(step.Tree, base)
 			if name != fmt.Sprintf("tree-%03d.json", step.Index) || !ref(name) {
-				out.EvidenceIncomplete = true
+				missing = append(missing, "tree")
 			}
 		}
 		if step.Review != nil && step.Review.ReferenceImage != "" {
 			name := fmt.Sprintf("reference-%03d.png", step.Index)
 			expected := filepath.Join(attemptDir, name)
 			if step.Review.ReferenceImage != expected || !ref(name) {
-				out.EvidenceIncomplete = true
+				missing = append(missing, "referenceImage")
 			}
+		}
+		if gap := step.EvidenceGap(missing); gap != nil {
+			out.EvidenceIncomplete = true
+			out.EvidenceGaps = append(out.EvidenceGaps, *gap)
 		}
 	}
 	return out

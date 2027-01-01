@@ -206,6 +206,16 @@ func validateCell(index int, cell types.ReportCell) error {
 		if attempt.Evidence == nil {
 			return fail(codeInputInvalid, "%s.evidence must be an array", attemptWhere)
 		}
+		for _, gap := range attempt.EvidenceGaps {
+			if gap.Step < 1 || gap.Code == "" || gap.Missing == nil {
+				return fail(codeInputInvalid, "%s.evidenceGaps requires a step, code and array of missing artifacts", attemptWhere)
+			}
+			for _, kind := range gap.Missing {
+				if kind != "screenshot" && kind != "tree" && kind != "referenceImage" {
+					return fail(codeInputInvalid, "%s.evidenceGaps contains an unknown artifact kind", attemptWhere)
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -382,7 +392,7 @@ func statusClass(status string) string {
 
 func anyAttemptEvidenceIncomplete(cell types.ReportCell) bool {
 	for _, attempt := range cell.Attempts {
-		if attempt.EvidenceIncomplete {
+		if attempt.EvidenceIncomplete || len(attempt.EvidenceGaps) > 0 {
 			return true
 		}
 	}
@@ -471,6 +481,13 @@ func buildCellProperties(cell types.ReportCell) *xmlProperties {
 			items = append(items, xmlProperty{Name: prefix + "errorCode", Value: attempt.ErrorCode})
 		}
 		items = append(items, xmlProperty{Name: prefix + "evidenceIncomplete", Value: strconv.FormatBool(attempt.EvidenceIncomplete)})
+		for _, gap := range attempt.EvidenceGaps {
+			key := fmt.Sprintf("%sstep.%d.", prefix, gap.Step)
+			items = append(items, xmlProperty{Name: key + "evidenceError", Value: gap.Code})
+			if len(gap.Missing) > 0 {
+				items = append(items, xmlProperty{Name: key + "missing", Value: strings.Join(gap.Missing, ",")})
+			}
+		}
 		items = append(items, xmlProperty{Name: prefix + "evidenceCount", Value: strconv.Itoa(len(attempt.Evidence))})
 		for evidenceIndex, reference := range attempt.Evidence {
 			items = append(items, xmlProperty{
@@ -525,6 +542,9 @@ func detailText(report types.RunReport, cell types.ReportCell) string {
 		)
 		if attempt.ErrorCode != "" {
 			fmt.Fprintf(&detail, "attempt.%d.errorCode: %s\n", index+1, attempt.ErrorCode)
+		}
+		for _, gap := range attempt.EvidenceGaps {
+			fmt.Fprintf(&detail, "attempt.%d.step.%d: %s missing=%s\n", index+1, gap.Step, gap.Code, strings.Join(gap.Missing, ","))
 		}
 		for evidenceIndex, reference := range attempt.Evidence {
 			fmt.Fprintf(&detail, "attempt.%d.evidence.%d: %s\n", index+1, evidenceIndex+1, reference)

@@ -1379,7 +1379,7 @@ function RunDetail({
             <p className="s4-evidence-gap">本次证据不完整，请查看步骤和设备日志。</p>
           )}
           <RunReason cell={cell} workspace={workspace} devices={devices} onOpenDevice={onOpenDevice} />
-          {open && needsRerun(cell.status) && (
+          {open && (needsRerun(cell.status) || cell.evidenceIncomplete) && (
             <FailureSummary
               workspace={workspace}
               runId={run.runId}

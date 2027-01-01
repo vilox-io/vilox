@@ -972,6 +972,7 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 	}
 	reply, outcome := c.dispatchNative(ctx, command)
 	outcome.Target = target
+	outcome.InputCaptureSeq = command.Observation.CaptureSeq
 	if outcome.Err != nil {
 		return outcome
 	}
@@ -1016,7 +1017,15 @@ func (c *cellRun) executeCommand(ctx context.Context, command contracts.NativeCo
 		input.ErrorCode = "NATIVE_ACTION_FAILED"
 	}
 	if input.ErrorCode != "" {
-		outcome.Err = errors.New(input.ErrorCode)
+		// Keep dispatch and device effect separate on the Worker error path.
+		// The full input also contains the caller's payload.
+		outcome.Err = inputOutcomeError{
+			err: errors.New(input.ErrorCode),
+			outcome: map[string]any{
+				"settlement": input.Settlement, "effect": outcome.NativeEffect,
+				"sent": outcome.InputSent, "partial": input.Partial,
+			},
+		}
 	}
 	outcome.InputPartial = input.Partial
 	outcome.Value = input

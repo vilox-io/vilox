@@ -30,6 +30,7 @@ type stepOutcome struct {
 	NativeTarget      *contracts.NativeActTargetInfo
 	NativeTiming      *contracts.NativeActTiming
 	NativeEffect      string
+	InputCaptureSeq   string
 	InputSent         bool
 	InputPartial      bool
 	NativeDiagnostics *contracts.NativeActDiagnostics
@@ -122,6 +123,7 @@ func (c *cellRun) recordStep(ctx context.Context, index int, operation string, s
 		NativeTarget:      outcome.NativeTarget,
 		NativeTiming:      outcome.NativeTiming,
 		NativeEffect:      outcome.NativeEffect,
+		InputCaptureSeq:   outcome.InputCaptureSeq,
 		InputPartial:      outcome.InputPartial,
 		NativeDiagnostics: outcome.NativeDiagnostics,
 		Target:            outcome.Target,
@@ -287,7 +289,7 @@ func (c *cellRun) stepVerdict(status, reason string) (string, string, int) {
 
 func stepTreeObservation(frame *contracts.Observation) providers.RawObservation {
 	return providers.RawObservation{
-		Projection: frame.Projection, AppContext: frame.AppContext, Viewport: frame.Viewport,
+		Projection: frame.Projection, AppContext: frame.AppContext, Viewport: frame.Viewport, CaptureSeq: frame.CaptureSeq,
 		Tree: frame.Tree, TreeStructure: frame.TreeStructure, TreeComplete: frame.TreeComplete,
 	}
 }
@@ -318,6 +320,7 @@ func (c *cellRun) saveStepEvidence(ctx context.Context, step *rundir.Step, outco
 		step.EvidenceTiming.Source = "checkedTree"
 		observation = stepTreeObservation(outcome.CheckedUIObservation)
 	}
+	step.EvidenceTiming.CaptureSeq = observation.CaptureSeq
 	if shotErr == nil {
 		// A later explicit update must use the reviewed pixels, without a
 		// lossy intermediate encoding or a second screen capture.
@@ -381,6 +384,9 @@ type archivedStepTree struct {
 
 func (c *cellRun) writeStepTree(index int, frame providers.RawObservation) (string, error) {
 	if len(frame.Tree) == 0 {
+		if frame.TreeComplete != nil && !*frame.TreeComplete {
+			return "", errors.New("OBSERVATION_TREE_UNAVAILABLE")
+		}
 		return "", errors.New("interface tree missing")
 	}
 	raw, err := json.MarshalIndent(archivedStepTree{

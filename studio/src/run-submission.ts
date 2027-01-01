@@ -74,6 +74,7 @@ export interface RunStep {
   nativeTiming?: NativeActTiming;
   nativeDiagnostics?: NativeActResult["diagnostics"];
   nativeEffect?: NativeActResult["effect"];
+  inputCaptureSeq?: string;
   inputSent?: boolean;
   inputPartial?: boolean;
   nativeTarget?: NativeActResult["target"];
@@ -83,6 +84,7 @@ export interface RunStep {
   evidenceTiming?: {
     source: "operation" | "postOperation" | "checkedTree";
     durationMs: number;
+    captureSeq?: string;
     transferId?: string;
     transfers?: ObservationTransfer[];
   };

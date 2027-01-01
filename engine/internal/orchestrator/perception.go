@@ -277,7 +277,9 @@ func (o *Orchestrator) checkUI(ctx context.Context, c *cellRun, params map[strin
 		}
 		matched, known, actual, err := uiCondition(observation, matcher, expected, selector, getString(params, "app"))
 		outcome := uiAssertionOutcome(c, assertion, target, matched, known, actual, err)
-		if observation.ScreenshotRef != "" && observation.TreeRef != "" {
+		// Even a rootless combined frame owns its pixels. A later capture
+		// would show a different screen alongside the original verdict.
+		if observation.ScreenshotRef != "" && observation.Projection == contracts.ObserveCombined {
 			outcome.Observation = &observation
 		} else if err == nil && known && matched {
 			outcome.CheckedUIObservation = &observation
@@ -312,7 +314,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 	app := getString(params, "app")
 	assertion := outcome.Assertion
 	var observed bool
-	var lastActual string
+	var lastActual *string
 	var lastFrame *providers.RawObservation
 	var readErr error
 	deadline, _ := ctx.Deadline()
@@ -365,7 +367,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 		if known {
 			// A later sample may be incomplete. Keep the evaluated value
 			// and its combined frame together, even when the text is empty.
-			lastActual, lastFrame = actual, outcome.RawObservation
+			lastActual, lastFrame = &actual, outcome.RawObservation
 		}
 		if timeout == 0 {
 			break
@@ -389,11 +391,16 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 		outcome.Err = readErr
 	case !observed:
 		outcome.Err = context.DeadlineExceeded
+	case assertion == nil && lastActual == nil:
+		// An unreadable condition cannot prove the timeout expected by
+		// a rejection assertion, even if the poll budget has expired.
+		outcome.Err = errors.New("OBSERVATION_WAIT_UNVERIFIED")
 	case assertion == nil:
-		if lastActual == "" {
-			lastActual = "condition was not observable"
+		message := "OBSERVATION_WAIT_TIMEOUT"
+		if *lastActual != "" {
+			message += ": " + *lastActual
 		}
-		outcome.Err = fmt.Errorf("OBSERVATION_WAIT_TIMEOUT: %s", lastActual)
+		outcome.Err = errors.New(message)
 	default:
 		if lastFrame == nil {
 			outcome.Unverified = "ASSERTION_UNVERIFIED"
@@ -403,7 +410,7 @@ func (c *cellRun) pollUI(parent context.Context, params map[string]any, matcher 
 			outcome.Value = typedCheckResult(c, assertion.ID, "ui", "deterministic", "platform-tree", "unverified")
 			return outcome
 		}
-		assertion.Actual, outcome.RawObservation = lastActual, lastFrame
+		assertion.Actual, outcome.RawObservation = *lastActual, lastFrame
 		message := "element did not satisfy the expectation"
 		if assertion.Actual != "" {
 			message += ": " + assertion.Actual
@@ -550,6 +557,9 @@ func uiExpectation(matcher string, expected any) any {
 
 // uiCondition evaluates one assertion matcher on one actual tree.
 func uiCondition(observation contracts.Observation, matcher string, expected any, selector any, app string) (matched, known bool, actual string, err error) {
+	if app != "" && (observation.AppContext == "" || observation.AppContext == "unknown") {
+		return false, false, "app context unavailable", nil
+	}
 	if app != "" && observation.AppContext != app {
 		return false, true, "app " + observation.AppContext + " is not " + app, nil
 	}

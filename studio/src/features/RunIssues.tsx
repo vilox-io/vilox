@@ -139,7 +139,7 @@ function DiagnosisGroupRow({ group, inputs, devices, rerun, onSelect }: {
         <small>
           {(category as Record<string, string>)[group.category] ?? group.category}
           {group.code && ` · ${group.code}`}
-          {group.step > 0 && ` · 失败步骤 ${group.step}`}
+          {group.step > 0 && ` · ${group.category === "evidence" ? "缺证" : "失败"}步骤 ${group.step}`}
           {group.action && ` · ${group.action}`}
           {group.assertionKind && ` · ${group.assertionKind}`}
           {group.authorFailure && ` · ${authorStage[group.authorFailure.stage]}阶段`}
@@ -207,7 +207,7 @@ export function RunIssues({ workspace, runId, active, cells, devices, rerun, onS
   devices: readonly RunDeviceSnapshot[];
   onSelect: (cell: RunCell) => void;
 }) {
-  const failing = cells.filter(cell => needsRerun(cell.status));
+  const failing = cells.filter(cell => needsRerun(cell.status) || cell.evidenceIncomplete);
   const [state, setState] = useState<{ diagnosis?: RunDiagnosis; error?: string }>();
   const result = active ? undefined : state;
   useEffect(() => {
@@ -288,8 +288,10 @@ export function RunIssues({ workspace, runId, active, cells, devices, rerun, onS
 
 const category = {
   storage: "存储", assertion: "断言", network: "网络", device: "设备操作",
-  execution: "执行", unverified: "证据不足", none: "通过",
+  execution: "执行", unverified: "证据不足", evidence: "证据不完整", none: "通过",
 };
+
+const artifactLabels = { screenshot: "截图", tree: "界面树", referenceImage: "参考图" };
 
 const aggregationReason = {
   overlap: "多次观察的请求范围重叠，无法直接累加。",
@@ -357,12 +359,19 @@ export function FailureSummary({ workspace, runId, cell, onStep, onFlow, onSourc
   const input = facts.precedingInput;
   const restGaps = facts.gaps.filter(gap => !factGapShown.has(gap));
   return (
-    <section className="s4-failure-facts" aria-label="失败证据">
+    <section className="s4-failure-facts" aria-label={facts.category === "evidence" ? "缺证详情" : "失败证据"}>
       <div className="s4-fact-heading">
         <strong>{category[facts.category]}</strong>
-        {step && <button type="button" onClick={() => onStep(step)}>步骤 {step} · {facts.action}</button>}
+        {step && facts.category !== "evidence" && <button type="button" onClick={() => onStep(step)}>步骤 {step} · {facts.action}</button>}
         {source && <button type="button" onClick={() => onSource(source)}><FileCode size={13} />运行时源码</button>}
       </div>
+      {facts.evidenceGaps?.map(gap => (
+        <div key={gap.step}>
+          <button type="button" onClick={() => onStep(gap.step)}>步骤 {gap.step}</button>
+          {gap.missing.length > 0 && <span>缺少{gap.missing.map(kind => artifactLabels[kind]).join("、")}</span>}
+          <code>{gap.code}</code>
+        </div>
+      ))}
       {evidence.length > 0 && (
         <div>
           <small>

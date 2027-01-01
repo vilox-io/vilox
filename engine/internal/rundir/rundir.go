@@ -191,6 +191,7 @@ type Summary struct {
 // StepEvidenceTiming measures work after the operation returned. Capturing
 // the original frame, if any, is already part of the operation itself.
 type StepEvidenceTiming struct {
+	CaptureSeq string                `json:"captureSeq,omitempty"`
 	Source     string                `json:"source"`
 	DurationMs int64                 `json:"durationMs"`
 	TransferID string                `json:"transferId,omitempty"`
@@ -216,6 +217,7 @@ type Step struct {
 	Network           *contracts.NetworkTrace         `json:"network,omitempty"`
 	NativeTiming      *contracts.NativeActTiming      `json:"nativeTiming,omitempty"`
 	NativeEffect      string                          `json:"nativeEffect,omitempty"`
+	InputCaptureSeq   string                          `json:"inputCaptureSeq,omitempty"`
 	InputSent         *bool                           `json:"inputSent,omitempty"`
 	InputPartial      bool                            `json:"inputPartial,omitempty"`
 	NativeDiagnostics *contracts.NativeActDiagnostics `json:"nativeDiagnostics,omitempty"`
