@@ -607,6 +607,7 @@ func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string,
 		return CaseView{}, err
 	}
 	var source string
+	var previous []recording.Step
 	switch {
 	case edit.Source != nil && edit.Steps != nil:
 		return CaseView{}, errors.New("CASE_SOURCE_AND_STEPS_EXCLUSIVE")
@@ -624,6 +625,7 @@ func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string,
 		if edit.Recording {
 			source, err = current.insertSteps(edit.FromStep, edit.Steps)
 		} else {
+			previous = current.Steps
 			source, err = replaceCaseBody(current.Source, current.outline, edit.Steps)
 		}
 	}
@@ -638,7 +640,7 @@ func (o *Orchestrator) SaveCase(ctx context.Context, workspace, original string,
 		return CaseView{}, err
 	}
 	if diagnose {
-		if err := view.checkDiagnostics(); err != nil {
+		if err := o.checkProposedSteps(ctx, w.Root, view, previous); err != nil {
 			return CaseView{}, err
 		}
 	}
@@ -940,37 +942,78 @@ func (o *Orchestrator) ExecuteRecordingPrefix(ctx context.Context, session recor
 	return nil
 }
 
-func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step) (string, error) {
+func (o *Orchestrator) checkProposedSteps(ctx context.Context, root string, view CaseView, previous []recording.Step) error {
+	if err := view.checkDiagnostics(); err != nil || previous == nil || !view.Editable || !strings.Contains(view.Source, "@ts-") {
+		return err
+	}
+	// Preserve comments on disk. Check changed commands without inheriting
+	// their predecessor's TypeScript suppression, keeping all offsets intact.
+	gaps, err := view.outline.statementGaps(view.Source)
+	if err != nil {
+		return err
+	}
+	var masked []byte
+	for i, span := range view.outline.Statements {
+		gap := gaps[i]
+		if i < len(previous) && view.Steps[i].Source == previous[i].Source {
+			continue
+		}
+		if !strings.Contains(gap, "@ts-ignore") && !strings.Contains(gap, "@ts-expect-error") {
+			continue
+		}
+		if masked == nil {
+			masked = []byte(view.Source)
+		}
+		copy(masked[span.Start-len(gap):span.Start], strings.ReplaceAll(gap, "@ts-", "_ts-"))
+	}
+	if masked == nil {
+		return nil
+	}
+	view.outline, err = o.outlineCase(ctx, filepath.Join(root, filepath.FromSlash(view.Path)), string(masked), true)
+	if err != nil {
+		return err
+	}
+	return view.checkDiagnostics()
+}
+
+func (outline CaseOutline) statementGaps(source string) ([]string, error) {
 	boundary := func(pos int) bool {
 		return pos == len(source) || pos >= 0 && pos < len(source) && utf8.RuneStart(source[pos])
 	}
 	if !boundary(outline.BodyStart) || !boundary(outline.BodyEnd) || outline.BodyStart > outline.BodyEnd ||
 		len(outline.Statements) != len(outline.Steps) {
-		return "", errors.New("CASE_BODY_UNAVAILABLE")
+		return nil, errors.New("CASE_BODY_UNAVAILABLE")
 	}
-
-	// Preserve the gaps between commands, including standalone comments.
-	// When clients renumber reordered steps, only unique source text can
-	// identify an old statement independently of its index.
 	end := outline.BodyStart
 	gaps := make([]string, len(outline.Statements)+1)
-	bySource := make(map[string]int, len(outline.Steps))
 	for i, span := range outline.Statements {
 		text := outline.Steps[i].Source
 		if span.Start < end || span.Start > span.End || span.End > outline.BodyEnd ||
 			!boundary(span.Start) || !boundary(span.End) || !strings.HasPrefix(source[span.Start:span.End], text) {
-			return "", errors.New("CASE_BODY_UNAVAILABLE")
+			return nil, errors.New("CASE_BODY_UNAVAILABLE")
 		}
 		gaps[i] = source[end:span.Start]
 		end = span.End
+	}
+	gaps[len(outline.Statements)] = source[end:outline.BodyEnd]
+	return gaps, nil
+}
+
+func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step) (string, error) {
+	gaps, err := outline.statementGaps(source)
+	if err != nil {
+		return "", err
+	}
+	// Only unique source text can track a statement through renumbering.
+	bySource := make(map[string]int, len(outline.Steps))
+	for i, old := range outline.Steps {
+		text := old.Source
 		if _, duplicate := bySource[text]; duplicate {
 			bySource[text] = -1
 		} else {
 			bySource[text] = i
 		}
 	}
-	gaps[len(outline.Statements)] = source[end:outline.BodyEnd]
-
 	setup, lines, err := outline.Bindings.RenderStatements(steps, outline.Indent)
 	if err != nil {
 		return "", err
@@ -980,24 +1023,30 @@ func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step)
 	used := make([]bool, len(outline.Steps))
 	for i, step := range steps {
 		index := step.Index
-		if origin, ok := bySource[step.Source]; step.Source != "" && ok && origin >= 0 {
+		if origin, ok := bySource[step.Source]; ok && origin >= 0 {
 			index = origin
 		}
-		if index < 0 || index >= len(used) || used[index] {
+		// A new command has no original source. Its position alone cannot
+		// convey an old expression's options, app or deadline.
+		matched := step.Source != "" && index >= 0 && index < len(used) &&
+			!used[index] && step.Source == outline.Steps[index].Source
+		unchanged := matched && step.Operation == outline.Steps[index].Operation &&
+			reflect.DeepEqual(step.Params, outline.Steps[index].Params)
+		if !unchanged {
 			needsExpect = needsExpect || strings.Contains(lines[i], "expect(")
-			continue
 		}
-		used[index] = true
-		old, span := outline.Steps[index], outline.Statements[index]
-		original := source[span.Start:span.End]
-		if step.Operation == old.Operation && reflect.DeepEqual(step.Params, old.Params) {
-			lines[i] = original
-		} else {
-			needsExpect = needsExpect || strings.Contains(lines[i], "expect(")
-			lines[i] += original[len(old.Source):]
+		if matched {
+			used[index] = true
+			span := outline.Statements[index]
+			if unchanged {
+				lines[i] = source[span.Start:span.End]
+			} else {
+				lines[i] += source[span.Start+len(step.Source) : span.End]
+			}
 		}
-		// A moved line comment must not absorb the next statement or brace.
-		if i != index && i < len(outline.Statements) && !strings.ContainsAny(gaps[i+1], "\r\n") {
+		// Moved or edited comments must not absorb the next statement or brace.
+		next := min(i+1, len(outline.Statements))
+		if (!unchanged || i != index) && (i < len(outline.Statements) || i == len(lines)-1) && !strings.ContainsAny(gaps[next], "\r\n") {
 			lines[i] += nl
 		}
 	}
@@ -1019,7 +1068,8 @@ func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step)
 			body.WriteString(strings.TrimRight(gaps[i], " \t"))
 		}
 	}
-	generated := source[:outline.BodyStart] + body.String() + source[end:]
+	body.WriteString(gaps[len(outline.Statements)])
+	generated := source[:outline.BodyStart] + body.String() + source[outline.BodyEnd:]
 	if needsExpect && !strings.Contains(source[:outline.BodyStart], "expect") {
 		generated = ensureExpectImport(generated)
 	}
