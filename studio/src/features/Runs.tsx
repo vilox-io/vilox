@@ -43,6 +43,7 @@ import {
   isNotApplicableCell,
   needsRerun,
   cancelRun,
+  runOutcomeUnknown,
   caseFileName,
   cellDirectory,
   cellKey,
@@ -1693,8 +1694,9 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
   const [trendsOpen, setTrendsOpen] = useState(false);
   const [timingOpen, setTimingOpen] = useState(false);
   const [timingDeviceId, setTimingDeviceId] = useState("");
-  const [cancelOpen, setCancelOpen] = useState(false);
-  const [cancelBusy, setCancelBusy] = useState(false);
+  const [cancel, setCancel] = useState<"confirm" | "pending" | { error: string; unknown: boolean }>();
+  const cancelBusy = cancel === "pending";
+  const cancelFailure = typeof cancel === "object" ? cancel : undefined;
   const [pauseBusy, setPauseBusy] = useState(false);
   const [rerunBusy, setRerunBusy] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
@@ -1844,7 +1846,7 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
     setSourceError("");
     setCompareOpen(false);
     setTrendsOpen(false);
-    setCancelOpen(false);
+    setCancel(undefined);
     setImpactOpen(false);
   }, [selectedRunId, workspace]);
 
@@ -2177,17 +2179,19 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
   }
 
   async function handleCancel() {
-    if (!workspace || !selectedRunId || cancelBusy) return;
-    setCancelBusy(true);
+    if (!workspace || !selectedRunId || cancelBusy || cancelFailure?.unknown) return;
+    setCancel("pending");
     try {
       await cancelRun(workspace, selectedRunId);
-      setCancelOpen(false);
+      if (selectedRunIdRef.current !== selectedRunId) return;
+      setCancel(undefined);
       bump();
       toast("已取消运行", "ok");
     } catch (reason) {
-      toast(reason instanceof Error ? reason.message : "取消失败", "err");
-    } finally {
-      setCancelBusy(false);
+      if (selectedRunIdRef.current !== selectedRunId) return;
+      const unknown = runOutcomeUnknown(reason);
+      const message = reason instanceof Error ? reason.message : "取消失败";
+      setCancel({ unknown, error: unknown ? "未收到取消回执，请核对运行状态。" + message : message });
     }
   }
 
@@ -2607,7 +2611,7 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
                   result={selectedResult}
                   counts={counts}
                   cancelBusy={cancelBusy}
-                  onCancel={loaded?.externalExecution ? undefined : () => setCancelOpen(true)}
+                  onCancel={loaded?.externalExecution ? undefined : () => setCancel("confirm")}
                   pauseBusy={pauseBusy}
                   onPause={loaded?.externalExecution ? undefined : () => void handlePauseToggle(false)}
                   onResume={loaded?.externalExecution ? undefined : () => void handlePauseToggle(true)}
@@ -2978,19 +2982,27 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
         </div>
       </Dialog>
       <Dialog
-        open={cancelOpen}
-        onClose={() => setCancelOpen(false)}
+        open={Boolean(cancel)}
+        onClose={() => setCancel(undefined)}
+        closeDisabledReason={cancelBusy ? "正在取消运行" : undefined}
         title="取消这次运行？"
         footer={
           <>
-            <Button variant="ghost" onClick={() => setCancelOpen(false)}>保留运行</Button>
-            <Button variant="danger" disabled={cancelBusy} onClick={() => void handleCancel()}>
-              {cancelBusy ? "取消中…" : "取消运行"}
+            <Button variant="ghost" disabled={cancelBusy} onClick={() => setCancel(undefined)}>
+              {cancelFailure?.unknown ? "关闭" : "保留运行"}
             </Button>
+            {cancelFailure?.unknown ? (
+              <Button variant="primary" onClick={() => { setCancel(undefined); bump(); }}>查看运行状态</Button>
+            ) : (
+              <Button variant="danger" disabled={cancelBusy} onClick={() => void handleCancel()}>
+                {cancelBusy ? "取消中…" : "取消运行"}
+              </Button>
+            )}
           </>
         }
       >
-        <p>已结束的格保留结果；正在执行的格会标记为已取消。</p>
+        <p>已结束的格保留结果。正在执行的格会标记为已取消。</p>
+        {cancelFailure && <p className="s4-inline-error" role="alert">{cancelFailure.error}</p>}
       </Dialog>
     </div>
   );

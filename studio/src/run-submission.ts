@@ -347,6 +347,10 @@ export async function cancelRun(workspace: string, runId: string) {
   return call("run.cancel", workspace, { runId });
 }
 
+export function runOutcomeUnknown(reason: unknown) {
+  return !(reason instanceof StudioError) || reason.code === "OUTCOME_UNKNOWN";
+}
+
 export async function exportRun(
   workspace: string,
   params: MethodParams<"run.export">,
@@ -480,7 +484,7 @@ export function useRunSubmission(
     } catch (reason) {
       if (current.current === request) {
         const message = reason instanceof Error ? reason.message : "检查或启动运行失败";
-        if (request.submitted && (!(reason instanceof StudioError) || reason.code === "OUTCOME_UNKNOWN")) {
+        if (request.submitted && runOutcomeUnknown(reason)) {
           setInspection(undefined);
           setUnconfirmed({ workspace, message: "未收到明确回执，运行可能已经开始。请先核对运行记录。" + message });
           return;

@@ -15,7 +15,7 @@ import { useStudio } from "../../StudioContext";
 import { deviceName, deviceStatus, platformLabel } from "../../device-display";
 import { deviceErrorMessage, localizeDeviceReason } from "../../device-state";
 import type { MethodResult } from "../../generated/protocol";
-import { isRunActive, runNeedsAttention, startRun } from "../../run-submission";
+import { isRunActive, runNeedsAttention, runOutcomeUnknown, startRun } from "../../run-submission";
 import {
   relativeTime,
   runStatus,
@@ -238,6 +238,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
   const [deviceChoices, setDeviceChoices] = useState<DeviceChoices>({});
   const [phase, setPhase] = useState<Phase>();
   const [actionError, setActionError] = useState("");
+  const [unconfirmed, setUnconfirmed] = useState("");
   const [installStop, setInstallStop] = useState<{
     installed: Platform[];
     simulators: Platform[];
@@ -515,6 +516,10 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
       if (stillActive(sourceWorkspace)) openRun(run.runId);
     } catch (reason) {
       if (!stillActive(sourceWorkspace)) return;
+      if (runOutcomeUnknown(reason)) {
+        setUnconfirmed("未收到明确回执，示例运行可能已经开始。请先核对运行记录。" + messageOf(reason));
+        return;
+      }
       setActionError(`启动示例失败，${deviceErrorMessage(reason, undefined, messageOf(reason))}。处理后可重新运行。`);
     }
   }
@@ -760,7 +765,9 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
               {joinPlatformNames(installStop.installed)} 已安装；{stoppedSimulatorSummary(missingSimulatorPlatforms, devices, busyDeviceIds)}。已停止，未提交运行。请处理设备后点击「重新检测设备」。
             </Banner>
           )}
-          {actionError && (
+          {unconfirmed ? (
+            <Banner tone="err">{unconfirmed}</Banner>
+          ) : actionError && (
             <Banner
               tone="err"
               action={<Button size="sm" onClick={showDevices}>查看设备</Button>}
@@ -770,7 +777,11 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
           )}
 
           <div className="first-run-submit">
-            <Button
+            {unconfirmed ? (
+              <Button variant="primary" onClick={() => navigate("runs", { workspaceId: workspace })}>
+                查看运行记录
+              </Button>
+            ) : <Button
               variant="primary"
               icon={primaryIcon()}
               disabled={!online || working || selectedPlatforms.length === 0 || discovering}
@@ -778,7 +789,7 @@ export function FirstRun({ exampleCase, onOpenChat, onCreateWorkspace, onBack }:
               onClick={() => void handlePrimary()}
             >
               {primaryLabel()}
-            </Button>
+            </Button>}
           </div>
           {phase && (
             <div className="first-run-stage">
