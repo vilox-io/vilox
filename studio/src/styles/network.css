@@ -760,7 +760,7 @@
 
 .mock-flow-table{
   width: 100%;
-  min-width: 668px;
+  min-width: 720px;
   border-collapse: collapse;
   table-layout: fixed;
 }
@@ -784,7 +784,8 @@
 .mock-flow-table th:nth-child(3){ width: 128px; }
 .mock-flow-table th:nth-child(4){ width: 150px; }
 .mock-flow-table th:nth-child(6){ width: 76px; }
-.mock-flow-table th:nth-child(7){ width: 80px; }
+.mock-flow-table th:nth-child(7){ width: 72px; }
+.mock-flow-table th:nth-child(8){ width: 80px; }
 
 .mock-flow-table td{
   height: 42px;
@@ -1335,26 +1336,18 @@
 /* Inspector */
 
 .mock-right{
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 30;
-  display: flex;
+  position: relative;
+  display: none;
+  flex: none;
   flex-direction: column;
   overflow: hidden;
-  max-width: min(720px, 72%);
+  max-width: min(720px, 58%);
   border-left: 1px solid var(--border);
   background: var(--surface);
-  box-shadow: -18px 0 44px rgba(0, 0, 0, 0.34);
-  transform: translateX(100%);
-  visibility: hidden;
-  transition: transform 180ms ease, visibility 180ms;
 }
 
 .mock-right.is-open{
-  transform: translateX(0);
-  visibility: visible;
+  display: flex;
 }
 
 .mock-right .resize-handle{
@@ -1363,13 +1356,6 @@
   top: 0;
   bottom: 0;
   z-index: 2;
-}
-
-.mock-detail-scrim{
-  position: absolute;
-  inset: 0;
-  z-index: 20;
-  background: rgba(0, 0, 0, 0.18);
 }
 
 .mock-detail-close{
@@ -1792,9 +1778,12 @@
   font-size: 12px;
 }
 
-/* 抓包页响应式:单栏 + 覆盖详情,只需要保证窄窗口下详情面板不超宽。 */
-@media (max-width: 900px) {
+@media (max-width: 1180px) {
   .mock-right{
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 30;
     max-width: 92%;
+    box-shadow: -8px 0 24px rgb(0 0 0 / 12%);
   }
 }

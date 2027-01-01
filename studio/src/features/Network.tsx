@@ -16,7 +16,7 @@ import { deviceName } from "../device-display";
 import { useStudio } from "../StudioContext";
 import { Button, Dialog, EmptyState, Menu, PageHeader, Skeleton, StatusDot, Tabs, toast } from "../ui";
 import { ResizeHandle, usePanelResize } from "../resizable";
-import { durationText, flowLocation, flowMockLabel, isMockableFlow, methodClass } from "../network-inspection";
+import { byteText, durationText, flowLocation, flowMockLabel, methodClass, mockUnavailableReason } from "../network-inspection";
 import { fileName } from "../report-download";
 import { DeviceScopePicker } from "./capture/DeviceScopePicker";
 import { askViloxPayload, flowRestoreFromHash } from "./capture/askVilox";
@@ -240,7 +240,7 @@ export default function CapturePage({
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest(".mock-field-editor")) return;
+      if (document.querySelector(".mock-field-editor, [aria-modal=true]")) return;
       if (target?.closest(".code-editor-search")) return;
       closeDetail();
     }
@@ -339,6 +339,7 @@ export default function CapturePage({
           ? next
           : [...archived.values(), ...next.filter(flow => !archived.has(flow.flowId))];
         setFlows(rows.sort(flowOrder));
+        setSelectedFlowId(id => id && rows.some(row => row.flowId === id) ? id : "");
         setFlowsError(historyError);
       } catch (reason) {
         if (!cancelled && requestEpoch === flowEpoch.current) {
@@ -679,7 +680,7 @@ export default function CapturePage({
   }
 
   async function mockFlow(flow: CaptureFlowSummary) {
-    if (!workspace || !online || mockingFlowId || !isMockableFlow(flow)) return;
+    if (!workspace || !online || mockingFlowId || mockUnavailableReason(flow)) return;
     setMockingFlowId(flow.flowId);
     try {
       const result = await mockFromFlow(workspace, flow.flowId, { runCell: flow.runCell });
@@ -936,11 +937,13 @@ export default function CapturePage({
                           <th>Host</th>
                           <th>Path</th>
                           <th>耗时</th>
+                          <th>大小</th>
                           <th aria-label="操作" />
                         </tr>
                       </thead>
                       <tbody>
                         {visibleFlows.map(flow => {
+                          const disabledReason = !online ? "引擎未连接" : mockingFlowId ? "正在创建 Mock" : mockUnavailableReason(flow);
                           const location = flowLocation(flow.url);
                           const mockLabel = flowMockLabel(flow);
                           const rule = library ? ruleForFlow(library, flow) : null;
@@ -992,11 +995,13 @@ export default function CapturePage({
                               <td className="mock-cell-number">
                                 {durationText(flow.durationMs)}
                               </td>
+                              <td className="mock-cell-number">{byteText(flow.sizeBytes)}</td>
                               <td className="mock-row-actions">
                                 <button
                                   type="button"
                                   className="mock-mock-this"
-                                  disabled={!online || mockingFlowId === flow.flowId || !isMockableFlow(flow)}
+                                  disabled={Boolean(disabledReason)}
+                                  title={disabledReason || (flow.runCell ? "从归档响应创建工作区规则" : undefined)}
                                   onClick={event => {
                                     event.stopPropagation();
                                     void mockFlow(flow);
@@ -1100,9 +1105,6 @@ export default function CapturePage({
               )}
             </section>
 
-            {detailOpen && (
-              <div className="mock-detail-scrim" onClick={closeDetail} />
-            )}
             <aside
               className={"mock-right" + (detailOpen ? " is-open" : "")}
               style={{ width: detailOpen ? detailPanel.width : 0 }}
@@ -1112,7 +1114,7 @@ export default function CapturePage({
               {detailOpen && (
                 <ResizeHandle handleProps={detailPanel.handleProps} dragging={detailPanel.dragging} />
               )}
-              {detailOpen && (
+              {selectedFlow && !selectedRule && (
                 <button
                   type="button"
                   className="mock-detail-close"
@@ -1150,10 +1152,7 @@ export default function CapturePage({
                         type="button"
                         className="mock-text-button"
                         onClick={() =>
-                          navigate("runs", {
-                            workspaceId: workspace,
-                            runId: selectedFlow.runCell!.runId,
-                          })
+                          navigate("runs", { workspaceId: workspace, ...selectedFlow.runCell })
                         }
                       >
                         查看来源运行
@@ -1198,6 +1197,7 @@ export default function CapturePage({
       <Dialog
         open={!!dialog}
         onClose={() => !dialogBusy && setDialog(null)}
+        closeDisabledReason={dialogBusy ? "正在提交" : undefined}
         title={dialogTitle}
         footer={
           <>

@@ -80,10 +80,14 @@ export function flowMockLabel(flow: Pick<CaptureFlowSummary, "mock" | "patched">
   return "";
 }
 
-export function isMockableFlow(
+export function mockUnavailableReason(
   flow: Pick<CaptureFlowSummary, "status" | "lifecycle" | "incomplete" | "truncated" | "error">,
 ) {
-  return (flow.status ?? 0) >= 200 && flow.lifecycle !== "open" && !flow.incomplete && !flow.truncated && !flow.error;
+  if (flow.lifecycle === "open") return "请求尚未完成";
+  if (flow.incomplete) return "请求记录不完整";
+  if (flow.truncated) return "响应正文已截断";
+  if (flow.error) return "请求出错，无法生成 Mock";
+  return (flow.status ?? 0) >= 200 ? "" : "缺少有效的响应状态码";
 }
 
 export function methodClass(method: string) {

@@ -8,7 +8,7 @@ import {
   byteText,
   flowLocation,
   flowMockLabel,
-  isMockableFlow,
+  mockUnavailableReason,
   methodClass,
   originalResponseBody,
   requestBody,
@@ -94,7 +94,9 @@ export function FlowInspector({
   const mockLabel = flow ? flowMockLabel(flow) : "";
   const location = flowLocation(flow?.url ?? summary.url);
   const protocol = flow?.protocol ?? summary.protocol;
-  const canMock = !readOnly && Boolean(flow && isMockableFlow(flow));
+  const mockReason = !online ? "引擎未连接" : mocking ? "正在创建 Mock"
+    : flow ? mockUnavailableReason(flow) : loading ? "正在读取请求详情" : "请求详情不可用";
+  const canMock = !readOnly && !mockReason;
   const allowPatch = canMock && onPatchField;
 
   function copyPointer(pointer: string) {
@@ -143,7 +145,7 @@ export function FlowInspector({
             </span>
             {protocol && <span className="mock-protocol">{protocol}</span>}
             {summary.lifecycle === "open" && <span className="mock-badge">请求进行中</span>}
-            {readOnly && <span className="mock-badge">只读</span>}
+            {(readOnly || runCell) && <span className="mock-badge">{runCell ? "归档只读" : "只读"}</span>}
             {mockLabel && (
               <span className="mock-badge">
                 <Braces size={12} strokeWidth={1.75} />
@@ -157,9 +159,10 @@ export function FlowInspector({
                 type="button"
                 className="mock-mock-this"
                 disabled={!online || mocking || !canMock}
+                title={mockReason || (runCell ? "从归档响应创建工作区规则" : undefined)}
                 onClick={onMock}
               >
-                {mocking ? "创建中..." : "Mock 这个"}
+                {mocking ? "创建中..." : runCell ? "从归档创建 Mock" : "Mock 这个"}
               </button>
             )}
           </div>
@@ -303,6 +306,7 @@ export function FlowInspector({
                 </header>
                 <p>值按 JSON 解析;要写入字符串请保留双引号。</p>
                 <textarea
+                  autoFocus
                   value={editField.text}
                   onChange={(event) => setEditField({ ...editField, text: event.target.value })}
                   onKeyDown={(event) => {
