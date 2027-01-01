@@ -2520,11 +2520,12 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
                   onClick={() => settleRunNotice(item)}>已核对运行记录</Button>
               </div>
             ))}
-            {!selectedRunId && listError ? (
+            {listError && (
               <div className="s4-pane-pad">
                 <Button size="sm" onClick={() => void refreshRuns()}>重新读取运行记录</Button>
               </div>
-            ) : (detailLoading || listLoading || (selectedRunId && !detailError)) && !selectedRun ? (
+            )}
+            {(detailLoading || listLoading || (selectedRunId && !detailError)) && !selectedRun ? (
               <div className="s4-pane-pad"><Skeleton lines={8} /></div>
             ) : detailError ? (
               <div className="s4-pane-pad">
@@ -2533,7 +2534,7 @@ export default function RunsPage({ onNewRun }: { onNewRun: (onStarted: () => voi
                   重新读取运行
                 </Button>
               </div>
-            ) : !selectedRun ? (
+            ) : !selectedRun && listError ? null : !selectedRun ? (
               <EmptyState
                 title="还没有运行记录"
                 description={!workspace ? "先选择工作区，再开始第一次运行。" : "选择用例和设备，开始第一次运行。"}

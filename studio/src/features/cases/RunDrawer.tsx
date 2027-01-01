@@ -21,6 +21,7 @@ function scopeKey(scope: DeviceScope) {
 export function RunDrawer({
   onClose,
   workspace,
+  appId,
   path,
   testId,
   platforms,
@@ -33,6 +34,7 @@ export function RunDrawer({
 }: {
   onClose: () => void;
   workspace: string;
+  appId?: string;
   path: string;
   testId?: string;
   platforms: CasePlatform[];
@@ -69,7 +71,7 @@ export function RunDrawer({
   } : null, runId => {
     onStarted(runId);
     onClose();
-  });
+  }, { appId });
   const { preflight, busy, error, readyCount, submit } = submission;
   const disabledReason = !online ? "引擎未连接"
     : choices.missing.length ? "请核对不可用的设备"

@@ -282,7 +282,7 @@ export function RunImpactDialog({
   const submission = useRunSubmission(workspaceId, params, id => {
     onClose();
     onStarted(workspaceId, id);
-  }, refresh);
+  }, { onInputsChanged: refresh });
   const { preflight, planChanged, readyCount, submit, starting, checking } = submission;
   const error = submission.error || startError;
   const selectableItems = impact?.items.filter(item => item.selected) ?? [];

@@ -370,9 +370,9 @@ export function runInputsChanged(event: EngineEvent, workspace: string) {
 
 // The same device set may be selected in a different order after reopening.
 // Only the notice uses this representation. Preflight and submission stay ordered.
-function runNoticeTarget(workspace: string, input: StudioRunInput) {
+function runNoticeTarget(workspace: string, input: StudioRunInput, appId?: string) {
   return JSON.stringify([
-    workspace, input.kind ?? "run", input.appId, input.cases, [...input.deviceIds].sort(),
+    workspace, input.kind ?? "run", input.appId || appId, input.cases, [...input.deviceIds].sort(),
     input.project, input.scene, input.repeat ?? 1, input.order ?? "sequential", input.seed,
     input.app, input.cells?.map(cell => cellKey(cell.caseId, cell.deviceId)).sort(),
   ]);
@@ -384,8 +384,9 @@ export function useRunSubmission(
   workspace: string,
   input: StudioRunInput | null,
   onStarted: (runId: string, qualification: boolean) => void,
-  onInputsChanged?: (startError?: string) => void,
+  options: { onInputsChanged?: (startError?: string) => void; appId?: string } = {},
 ) {
+  const { onInputsChanged, appId } = options;
   const { devices, subscribeEngineEvents, runNotices, showRunNotice, settleRunNotice } = useStudio();
   const key = input ? JSON.stringify([workspace, preflightInput(input)]) : "";
   const readiness = JSON.stringify(input?.deviceIds.map(id => {
@@ -398,11 +399,6 @@ export function useRunSubmission(
   const [checking, setChecking] = useState(false);
   const [sentKey, setSentKey] = useState<string>();
   const [error, setError] = useState("");
-  const target = input && runNoticeTarget(workspace, input);
-  const notice = runNotices.find(item => item.target === sentKey && item.state === "starting")
-    ?? runNotices.find(item => item.target === (target ?? sentKey));
-  const starting = notice?.state === "starting";
-  const unconfirmed = notice?.state === "unknown" ? notice : undefined;
   const current = useRef<{ submitted: boolean; invalidated: boolean } | null>(null);
   useLayoutEffect(() => () => { current.current = null; }, []);
   useLayoutEffect(() => {
@@ -441,12 +437,6 @@ export function useRunSubmission(
     setChecking(false);
   }, [key, readiness, refreshingPlan]);
 
-  useLayoutEffect(() => {
-    if (notice?.state !== "rejected") return;
-    setError(notice.message ?? "");
-    settleRunNotice(notice);
-  }, [notice, settleRunNotice]);
-
   const preflight = inspection === "stale" ? undefined : inspection?.report;
   const checked = inspection !== "stale" && Boolean(inspection?.includeCA);
   const extra = preflight?.includingUnconfirmedCa
@@ -456,16 +446,31 @@ export function useRunSubmission(
   const readyCount = selection?.cells.length ?? 0;
   const unknown = preflight?.readiness.filter(row => row.status === "unknown").length ?? 0;
   const canDebugOriginal = unknown > extra && !preflight?.readiness.some(row => row.status === "blocked");
+  const params = input && build?.value.trim()
+    ? { ...input, app: { ...input.app, [build.by]: build.value.trim() } }
+    : input;
+  const target = params && runNoticeTarget(workspace, params, appId);
+  const readyTarget = params && selection && runNotices.length
+    ? runNoticeTarget(workspace, { ...params, ...selection }, appId) : undefined;
+  const notice = runNotices.find(item => item.target === sentKey && item.state === "starting")
+    ?? runNotices.find(item => item.target === (target ?? sentKey)
+      || (readyTarget && item.submittedTarget === readyTarget));
+  const starting = notice?.state === "starting";
+  const unconfirmed = notice?.state === "unknown" ? notice : undefined;
   const busy = checking || starting;
 
+  useLayoutEffect(() => {
+    if (notice?.state !== "rejected") return;
+    setError(notice.message ?? "");
+    settleRunNotice(notice);
+  }, [notice, settleRunNotice]);
+
   async function submit(action: "check" | "ready" | "qualify" | "original" = "ready") {
-    if (notice || current.current || !workspace || !target || !input?.cases.length || !input.deviceIds.length) return;
+    if (notice || current.current || !workspace || !target || !params?.cases.length || !params.deviceIds.length) return;
     if (action === "original" && !canDebugOriginal) return;
-    const params = build?.value.trim()
-      ? { ...input, app: { ...input.app, [build.by]: build.value.trim() } }
-      : input;
     const request = { submitted: false, invalidated: false };
     const pending: RunNotice = { workspace, target, state: "starting" };
+    let issued: StudioRunInput | undefined;
     let outcome: RunNotice | undefined;
     let runId: string | undefined;
     current.current = request;
@@ -496,24 +501,32 @@ export function useRunSubmission(
           cells: confirmation.cells.filter(cell => chosen.has(cellKey(cell.caseId, cell.deviceId))),
         };
       }
+      // The ready selection can cover fewer devices and cases than the form.
+      // Reopening just that subset must still find its original receipt.
+      issued = action === "qualify"
+        ? { ...params, kind: "qualify", confirmation }
+        : { ...params, ...(action === "original" ? {} : selected), confirmation };
+      pending.submittedTarget = runNoticeTarget(workspace, issued, appId);
+      if (runNotices.some(item => item.submittedTarget === pending.submittedTarget)) return;
       request.submitted = true;
       setChecking(false);
       setSentKey(target);
       showRunNotice(pending);
       const result = action === "qualify"
         ? await call("case.qualify", workspace, {
-            confirmation, path: params.cases[0], deviceIds: params.deviceIds, appId: params.appId, app: params.app,
-            project: params.project, scene: params.scene, requireDevicesIdle: params.requireDevicesIdle,
+            confirmation, path: issued.cases[0], deviceIds: issued.deviceIds, appId: issued.appId, app: issued.app,
+            project: issued.project, scene: issued.scene, requireDevicesIdle: issued.requireDevicesIdle,
           })
-        : await startRun(workspace, { ...params, ...(action === "original" ? {} : selected), confirmation });
+        : await startRun(workspace, issued);
       if (!result?.runId) throw new Error("运行未返回 runId");
       runId = result.runId;
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : "检查或启动运行失败";
-      if (request.submitted && outcomeUnknown(reason)) {
-        const names = input.deviceIds.map(id => deviceName(id, devices)).join("、");
-        const scope = input.cases.length === 1 ? input.cases[0] : `${input.cases.length} 条用例`;
-        outcome = { ...pending, state: "unknown", message: `${scope} · ${names}。未收到明确回执，运行可能已经开始。请先核对运行记录。${message}` };
+      if (issued && request.submitted && outcomeUnknown(reason)) {
+        const names = issued.deviceIds.map(id => deviceName(id, devices)).join("、");
+        const scope = issued.cases.length === 1 ? issued.cases[0] : `${issued.cases.length} 条用例`;
+        const operation = issued.kind === "qualify" ? "整文件验证" : "运行";
+        outcome = { ...pending, state: "unknown", message: `${operation} · ${scope} · ${names}。未收到明确回执，运行可能已经开始。请先核对运行记录。${message}` };
         if (current.current === request) setInspection(undefined);
       } else if (current.current === request) {
         const changed = message.includes("RUN_PREFLIGHT_CHANGED");

@@ -1911,9 +1911,10 @@ export default function CasesPage({ onOpenSession }: CasesProps) {
       {detail && (
         <>
           {(modal === "run" || modal === "qualify") && <RunDrawer
-            key={modal === "qualify" ? selectedFileKey : selectedKey}
+            key={JSON.stringify([modal === "qualify" ? selectedFileKey : selectedKey, summary?.appId])}
             onClose={() => setModal(null)}
             workspace={selectedWorkspace}
+            appId={summary?.appId}
             path={detail.path}
             testId={currentSelected?.testId}
             platforms={platforms}

@@ -30,6 +30,7 @@ export type ApplicationRun = RunSummary & { workspaceId: string; appName: string
 export type RunNotice = {
   workspace: string;
   target: string;
+  submittedTarget?: string;
   state: "starting" | "unknown" | "rejected";
   message?: string;
 };
