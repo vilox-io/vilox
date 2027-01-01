@@ -18,6 +18,7 @@ RULES = (
     (r"locator|selector|layout|native_action", "selectors readiness"),
     (r"interrupt|blocker|overlay", "obstruction overlays"),
     (r"deadline|timeout", "deadlines"),
+    (r"orchestrator/perception\.go", "flow selectors canvas deadlines"),
     (r"network|netplane|flowmatch|capture_proxy|/net[./_]|mocks?|grpc|tls", "network mock mock-login tls"),
     (r"agent_check|/model/|/capabilities\.go|/runanalysis/providers\.go|/agent\.ts|review|reference|visual|screenshot", "vision canvas"),
     (r"casepkg|/extensions/|/resources/|bindings|catalog|/plugins?/", "flow"),
