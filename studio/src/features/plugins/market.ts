@@ -6,7 +6,6 @@ import type {
   InstalledPlugin,
   PluginAction,
   PluginSettingValue,
-  Workspace,
 } from "../../generated/protocol";
 
 export type MarketSourceID = string;
@@ -140,10 +139,6 @@ export interface MarketSourceGroup {
 
 export function marketPackageKey(sourceId: MarketSourceID, id: string) {
   return sourceId + ":" + id;
-}
-
-export function workspaceLabel(workspace?: Workspace) {
-  return workspace?.name?.trim() || "未命名工作区";
 }
 
 export function defaultMarketSource(sourceId: MarketSourceID): MarketSource {

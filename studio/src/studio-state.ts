@@ -1,14 +1,9 @@
 import type { BadgeTone } from "./ui";
 import type {
-  ContextSource,
   DeviceSummary,
   DiscoveryFailure,
-  EngineStatus,
   InstalledPlugin,
-  PluginSource as GeneratedPluginSource,
   RunSummary as GeneratedRunSummary,
-  TaskInput,
-  TaskPoint,
   Workspace,
 } from "./generated/protocol";
 
@@ -21,31 +16,7 @@ export type DeviceView = DeviceSummary;
 export type DeviceDiscoveryFailure = DiscoveryFailure;
 export type RunSummary = GeneratedRunSummary;
 
-export interface PlannedMock {
-  name: string;
-  point: string;
-  rule: Record<string, unknown>;
-}
-
-export interface TaskView {
-  id: string;
-  title: string;
-  input: TaskInput;
-  app?: { platform?: string; source?: string; build?: string; commit?: string };
-  points: TaskPoint[];
-  devices: string[];
-  runs: string[];
-  status: "planned" | "running" | "done";
-  warnings?: string[];
-  plannedMocks?: PlannedMock[];
-}
-
-export type { TaskPoint };
-
-export type PluginSource = GeneratedPluginSource;
 export type PluginView = InstalledPlugin;
-export type ContextSourceView = ContextSource;
-export type EngineStatusView = EngineStatus;
 
 const RUN_STATUS: Record<RunStatus, { label: string; tone: BadgeTone }> = {
   queued: { label: "排队中", tone: "muted" },
@@ -64,21 +35,6 @@ export function runStatus(status: string) {
   return RUN_STATUS[status as RunStatus] ?? { label: status, tone: "muted" as BadgeTone };
 }
 
-export function caseNameFromPath(path: string) {
-  const name = path.split("/").pop() ?? path;
-  return name.replace(/\.vilox\.ts$/, "");
-}
-
-const CONTEXT_KIND_LABELS: Record<string, string> = {
-  protocol: "协议",
-  code: "代码",
-  knowledge: "知识",
-};
-
-export function contextKindLabel(kind: string) {
-  return CONTEXT_KIND_LABELS[kind] ?? kind;
-}
-
 export function relativeTime(value?: string) {
   if (!value) return "—";
   const time = new Date(value).getTime();
@@ -89,27 +45,4 @@ export function relativeTime(value?: string) {
   if (delta < 86_400_000) return Math.floor(delta / 3_600_000) + " 小时前";
   if (delta < 7 * 86_400_000) return Math.floor(delta / 86_400_000) + " 天前";
   return new Date(time).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
-}
-
-export function isToday(value?: string) {
-  if (!value) return false;
-  const date = new Date(value);
-  const now = new Date();
-  return date.getFullYear() === now.getFullYear()
-    && date.getMonth() === now.getMonth()
-    && date.getDate() === now.getDate();
-}
-
-export function runPassRate(runs: RunSummary[]) {
-  const finished = runs.filter(run => ["passed", "failed", "unstable"].includes(run.status));
-  if (!finished.length) return "—";
-  return Math.round(finished.filter(run => run.status === "passed").length / finished.length * 100) + "%";
-}
-
-export function taskNeedsConfirm(task: TaskView) {
-  return task.points.some(point => point.new) || (task.plannedMocks?.length ?? 0) > 0;
-}
-
-export function taskMissingBasis(task: TaskView) {
-  return task.points.filter(point => !point.basis).length;
 }

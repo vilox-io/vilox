@@ -12,8 +12,6 @@ import type {
   RunPreflight,
   CaseEntry,
   CaseDeviceScope,
-  ReproExportResult,
-  ReproImportResult,
   RunResult as GeneratedRunResult,
   RunSummary as GeneratedRunSummary,
   DeviceSummary,
@@ -135,8 +133,6 @@ export type CaseSummary = CaseEntry;
 export type DeviceLike = DeviceSummary;
 
 export type RunGet = GeneratedRunDetails;
-export type RunExport = ReproExportResult;
-export type RunImport = ReproImportResult;
 export type RunDeviceMap = Record<string, string>;
 
 export function isNotApplicableCell(cell: Pick<RunCell, "status" | "reason">) {
@@ -174,10 +170,6 @@ export function runErrorCode(error: string) {
 
 export function assertionFailureLabel(error?: string) {
   if (error && runErrorCode(error) === "ASSERTION_UNVERIFIED") return "无法判定";
-}
-
-export function runCaseIds(run: RunPlan | RunSummary) {
-  return (run.cases ?? []).map(value => typeof value === "string" ? value : value.caseId || value.path);
 }
 
 export function runDeviceIds(run: RunPlan | RunSummary) {

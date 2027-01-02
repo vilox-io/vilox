@@ -9,7 +9,6 @@ import type {
   Workspace,
 } from "../../generated/protocol";
 
-export type ResourceDataMode = "mock" | "engine";
 export type ResourceKind = "unknown" | "code" | "protocol" | "knowledge" | "protobuf-descriptor-set" | "mock-rules" | "dataset";
 export type ResourceVersionPolicy = ResourceBinding["versionPolicy"];
 export type ResourceCheck = MethodResult<"catalog.check">[number];
