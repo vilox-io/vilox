@@ -1016,20 +1016,26 @@ func statementOrigins(original, edits []recording.Step) ([]int, error) {
 	}
 	origins := make([]int, len(edits))
 	used := make([]bool, len(original))
-	matched := 0
+	type command struct{ operation, params string }
 	type occurrences struct{ old, next []int }
-	missing := make(map[string]*occurrences)
+	missing := make(map[command]*occurrences)
+	// Target is a display label. Options supplied by an expression may not
+	// appear in the public params, so keep the original text when possible.
+	project := func(step recording.Step) (command, error) {
+		data, err := json.Marshal(step.Params)
+		return command{step.Operation, string(data)}, err
+	}
 	for i, edit := range edits {
 		origins[i] = -1
 		if edit.Source == "" {
-			command, err := stepProjection(edit)
+			key, err := project(edit)
 			if err != nil {
 				return nil, err
 			}
-			if missing[command] == nil {
-				missing[command] = &occurrences{}
+			if missing[key] == nil {
+				missing[key] = &occurrences{}
 			}
-			missing[command].next = append(missing[command].next, i)
+			missing[key].next = append(missing[key].next, i)
 			continue
 		}
 		index := edit.Index
@@ -1039,7 +1045,6 @@ func statementOrigins(original, edits []recording.Step) ([]int, error) {
 		if index >= 0 && index < len(original) && !used[index] && edit.Source == original[index].Source {
 			origins[i] = index
 			used[index] = true
-			matched++
 		}
 	}
 
@@ -1048,20 +1053,25 @@ func statementOrigins(original, edits []recording.Step) ([]int, error) {
 	if len(missing) == 0 {
 		return origins, nil
 	}
+	removed := make(map[string]bool)
 	for i, old := range original {
 		if used[i] {
 			continue
 		}
-		command, err := stepProjection(old)
+		key, err := project(old)
 		if err != nil {
 			return nil, err
 		}
-		if matches := missing[command]; matches != nil {
+		if matches := missing[key]; matches != nil {
 			matches.old = append(matches.old, i)
+		} else {
+			removed[old.Operation] = true
 		}
 	}
-	for _, matches := range missing {
+	replaced := make(map[string]bool)
+	for key, matches := range missing {
 		if len(matches.old) == 0 {
+			replaced[key.operation] = removed[key.operation]
 			continue
 		}
 		if len(matches.old) != len(matches.next) {
@@ -1070,26 +1080,15 @@ func statementOrigins(original, edits []recording.Step) ([]int, error) {
 		for ordinal, index := range matches.next {
 			origins[index] = matches.old[ordinal]
 		}
-		matched += len(matches.next)
 	}
-	// A projected move is only identifiable in a permutation, insertion
-	// or deletion. With replacements on both sides, render the new typed
-	// commands instead of copying another slot's hidden options.
-	if matched < min(len(original), len(edits)) {
-		for i, edit := range edits {
-			if edit.Source == "" && edit.Index != origins[i] {
-				origins[i] = -1
-			}
+	// A → B and B → C can look like a move of B. Do not borrow B's hidden
+	// options across replacements. Editing a key cannot invalidate a tap.
+	for i, edit := range edits {
+		if edit.Source == "" && replaced[edit.Operation] && edit.Index != origins[i] {
+			origins[i] = -1
 		}
 	}
 	return origins, nil
-}
-
-func stepProjection(step recording.Step) (string, error) {
-	// Target is a display label. Only operation and params drive execution.
-	step.Source, step.Target, step.Index = "", "", 0
-	data, err := json.Marshal(step)
-	return string(data), err
 }
 
 func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step) (string, error) {
