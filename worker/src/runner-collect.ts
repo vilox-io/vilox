@@ -374,11 +374,15 @@ async function collectAuthored(
     ...snapshotInputRefs,
   };
   if (data.manifest.length === 0) throw new Error("No registered tests");
-  const value = JSON.parse(JSON.stringify(data, checkedJSONValue));
-  await workerIO(() => writeFile(out, JSON.stringify(value), { mode: 0o600 }));
+  const { bundle, ...metadata } = data;
+  // Normalize every metadata key once without walking the base64 bundle.
+  const normalized = JSON.parse(JSON.stringify(metadata, checkedJSONValue));
+  await workerIO(() =>
+    writeFile(out, JSON.stringify({ bundle, ...normalized }), { mode: 0o600 }),
+  );
   return {
     snapshotPath: out,
-    manifest: value.manifest,
+    manifest: normalized.manifest,
     ...snapshotInputRefs,
   };
 }
