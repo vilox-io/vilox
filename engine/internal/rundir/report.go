@@ -148,7 +148,7 @@ func reportAttempt(workspace, runID string, cell CellResult) contracts.ReportAtt
 	attemptDir := AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
 	base := filepath.ToSlash(attemptDir) + "/"
 	for i, step := range steps {
-		if i+1 != step.Index || step.Action == "" || step.Status == "" {
+		if i+1 != step.Index || step.Action == "" || !Terminal(step.Status) {
 			out.EvidenceIncomplete = true
 		}
 		var missing []string

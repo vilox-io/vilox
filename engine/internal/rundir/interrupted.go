@@ -9,6 +9,19 @@ import (
 
 const ReasonNotDispatched = "RUN_NOT_DISPATCHED"
 
+// Every repetition creates its directory before any device operation.
+// Losing the first trace cannot make a later repetition safe to dispatch.
+func noAttemptStarted(workspace, runID string, cell CellResult) bool {
+	runs, err := openRunsRoot(workspace)
+	if err != nil {
+		return false
+	}
+	defer runs.Close()
+	attempts := filepath.Dir(AttemptPath(cell.CaseID, cell.DeviceID, 1))
+	_, err = runs.Lstat(filepath.Join(runID, attempts))
+	return errors.Is(err, os.ErrNotExist)
+}
+
 // Workspaces may be shared by independent Engine instances. A run holds its
 // directory from creation to Finish. The OS releases it if the process dies.
 func lockRunDir(dir string) (*os.File, error) {
@@ -82,14 +95,12 @@ func interruptRun(root, id string) error {
 				CaseID: item.CaseID, CasePath: item.Path, Title: item.Title, TestID: item.TestID,
 				DeviceID: device, Attempt: last.Attempt + 1, Status: StatusInterrupted, Reason: "ENGINE_INTERRUPTED",
 			}
-			if active := running[ref]; active.Attempt == interrupted.Attempt {
-				interrupted.App = active.App
-			} else if last.Attempt == 0 && !run.record.EvidenceIncomplete {
-				// BeginExecution creates the attempt directory before any action.
-				_, statErr := os.Lstat(filepath.Join(run.Dir(), AttemptPath(item.CaseID, device, 1)))
-				if errors.Is(statErr, os.ErrNotExist) {
-					interrupted.Reason = ReasonNotDispatched
+			if active, found := running[ref]; found {
+				if active.Attempt == interrupted.Attempt {
+					interrupted.App = active.App
 				}
+			} else if last.Attempt == 0 && !run.record.EvidenceIncomplete && noAttemptStarted(root, id, interrupted) {
+				interrupted.Reason = ReasonNotDispatched
 			}
 			run.cells = append(run.cells, interrupted)
 		}

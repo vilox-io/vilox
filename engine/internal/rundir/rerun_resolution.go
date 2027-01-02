@@ -189,10 +189,7 @@ func (archive rerunArchive) undispatched(workspace string) map[CellRef]bool {
 		if !neverDispatched(cell) || cell.EvidenceIncomplete || cell.App != nil || cell.FailedStep != 0 {
 			continue
 		}
-		dir, err := openAttempt(workspace, archive.record.RunID, cell)
-		if err == nil {
-			dir.Close()
-		} else if errors.Is(err, fs.ErrNotExist) {
+		if noAttemptStarted(workspace, archive.record.RunID, cell) {
 			slots[CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}] = true
 		}
 	}
@@ -206,12 +203,27 @@ func RerunStatus(workspaceRoot string, record Record, matrix []CellResult) (*Rer
 	if !Terminal(record.Status) {
 		return nil, nil, nil
 	}
-	root := rerunArchive{record: record, cells: matrix}
+	pending := slices.ContainsFunc(matrix, neverDispatched)
+	if !pending && !rerunnableRoot(record) {
+		return nil, nil, nil
+	}
+	summaries, err := List(workspaceRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	history := newRerunHistory(workspaceRoot, summaries)
+	if !pending && len(history.links[record.RunID]) == 0 {
+		return nil, nil, nil
+	}
+	// Use the same result identity and terminal checks as the history list.
+	// A displayed matrix alone cannot expose a conflicting running row.
+	root := readRerunResult(history.runsRoot, rerunArchive{record: record})
+	if !root.resultValid {
+		return nil, nil, nil
+	}
 	remaining := make([]CellRef, 0)
-	if slices.ContainsFunc(matrix, neverDispatched) {
-		// The display matrix excludes the running rows of a terminal archive.
-		saved := readRerunResult(filepath.Join(workspaceRoot, "runs"), root)
-		available := saved.undispatched(workspaceRoot)
+	if pending {
+		available := root.undispatched(workspaceRoot)
 		for _, cell := range matrix {
 			ref := CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}
 			if neverDispatched(cell) && available[ref] {
@@ -222,11 +234,7 @@ func RerunStatus(workspaceRoot string, record Record, matrix []CellResult) (*Rer
 	if len(remaining) == 0 && !rerunnableRoot(record) {
 		return nil, nil, nil
 	}
-	summaries, err := List(workspaceRoot)
-	if err != nil {
-		return nil, nil, err
-	}
-	related := newRerunHistory(workspaceRoot, summaries).related(root)
+	related := history.related(root)
 	var resolution *RerunResolution
 	if rerunnableRoot(record) {
 		resolution = resolveRerunOutcome(root, related)
