@@ -178,6 +178,27 @@ func neverDispatched(cell CellResult) bool {
 		cell.Reason == ReasonNotDispatched && cell.Attempt == 1 && cell.Attempts == 1
 }
 
+// BeginExecution creates the attempt directory before the first operation.
+// A queue placeholder cannot overrule a conflicting trace or a live result.
+func (archive rerunArchive) undispatched(workspace string) map[CellRef]bool {
+	if !archive.resultValid || archive.record.ArchiveError != "" {
+		return nil
+	}
+	slots := make(map[CellRef]bool)
+	for _, cell := range archive.cells {
+		if !neverDispatched(cell) || cell.EvidenceIncomplete || cell.App != nil || cell.FailedStep != 0 {
+			continue
+		}
+		dir, err := openAttempt(workspace, archive.record.RunID, cell)
+		if err == nil {
+			dir.Close()
+		} else if errors.Is(err, fs.ErrNotExist) {
+			slots[CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}] = true
+		}
+	}
+	return slots
+}
+
 // RerunStatus derives display state and the safe continuation selection from
 // the same archives. Live children reserve their whole plan. Missing evidence
 // cannot establish that a device action never ran.
@@ -185,10 +206,17 @@ func RerunStatus(workspaceRoot string, record Record, matrix []CellResult) (*Rer
 	if !Terminal(record.Status) {
 		return nil, nil, nil
 	}
+	root := rerunArchive{record: record, cells: matrix}
 	remaining := make([]CellRef, 0)
-	for _, cell := range matrix {
-		if neverDispatched(cell) {
-			remaining = append(remaining, CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID})
+	if slices.ContainsFunc(matrix, neverDispatched) {
+		// The display matrix excludes the running rows of a terminal archive.
+		saved := readRerunResult(filepath.Join(workspaceRoot, "runs"), root)
+		available := saved.undispatched(workspaceRoot)
+		for _, cell := range matrix {
+			ref := CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}
+			if neverDispatched(cell) && available[ref] {
+				remaining = append(remaining, ref)
+			}
 		}
 	}
 	if len(remaining) == 0 && !rerunnableRoot(record) {
@@ -198,7 +226,6 @@ func RerunStatus(workspaceRoot string, record Record, matrix []CellResult) (*Rer
 	if err != nil {
 		return nil, nil, err
 	}
-	root := rerunArchive{record: record, cells: matrix}
 	related := newRerunHistory(workspaceRoot, summaries).related(root)
 	var resolution *RerunResolution
 	if rerunnableRoot(record) {
@@ -209,12 +236,7 @@ func RerunStatus(workspaceRoot string, record Record, matrix []CellResult) (*Rer
 	}
 	consumed := make(map[CellRef]bool)
 	for _, scope := range related {
-		untouched := make(map[CellRef]bool)
-		for _, cell := range scope.archive.cells {
-			if neverDispatched(cell) {
-				untouched[CellRef{CaseID: cell.CaseID, DeviceID: cell.DeviceID}] = true
-			}
-		}
+		untouched := scope.archive.undispatched(workspaceRoot)
 		for cell := range scope.slots {
 			if !untouched[cell] {
 				consumed[cell] = true
@@ -300,7 +322,7 @@ func readRerunCells(runsRoot string, scope rerunResultScope, latest map[CellRef]
 				return cell.Status != StatusPassed && cell.Status != StatusSkipped && !neverDispatched(cell)
 			})
 	}
-	archive.resultValid = true
+	archive.resultValid = settled
 	for _, row := range archive.cells {
 		cell := CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}
 		if row.Status != StatusPassed || len(archive.passes[cell]) == 0 || scope.slots != nil && scope.slots[cell] == "" {
