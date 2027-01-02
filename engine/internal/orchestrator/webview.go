@@ -36,14 +36,10 @@ func (o *Orchestrator) webScope(c *cellRun) (webview.Scope, error) {
 	return scope, nil
 }
 
-func (o *Orchestrator) webAnchor(ctx context.Context, c *cellRun) (webview.NativeAnchor, error) {
+func (c *cellRun) webAnchor(ctx context.Context, scope webview.Scope) (webview.NativeAnchor, error) {
 	// WebView ownership needs the foreground identity, not an actionable
 	// UI frame. A page transition can invalidate a full tree mid-capture.
 	foreground, err := c.provider.AppContext(ctx, c.device)
-	if err != nil {
-		return webview.NativeAnchor{}, err
-	}
-	scope, err := o.webScope(c)
 	if err != nil {
 		return webview.NativeAnchor{}, err
 	}
@@ -69,7 +65,7 @@ func (o *Orchestrator) webOperation(ctx context.Context, c *cellRun, operation s
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	anchor, err := o.webAnchor(ctx, c)
+	anchor, err := c.webAnchor(ctx, scope)
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
@@ -140,7 +136,11 @@ func (o *Orchestrator) webInputOperation(ctx context.Context, c *cellRun, operat
 		Operation:       operation,
 		Params:          wire,
 	}
-	anchor, err := o.webAnchor(stepCtx, c)
+	scope, err := o.webScope(c)
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
+	anchor, err := c.webAnchor(stepCtx, scope)
 	if err != nil {
 		return stepOutcome{Target: target, Err: err}
 	}
@@ -212,57 +212,80 @@ func webRejectionError(basis string) error {
 	return errors.New("INPUT_REJECTED")
 }
 
-func (o *Orchestrator) checkWeb(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
+func (o *Orchestrator) checkWeb(parent context.Context, c *cellRun, params map[string]any) stepOutcome {
 	if err := contracts.Validate("AttemptCheckWebParams", params); err != nil {
 		return stepOutcome{Err: err}
 	}
 	id := getString(params, "obligationId")
-	matcher := getString(params, "matcher")
-	expected := params["expected"]
-	negated, _ := params["negated"].(bool)
-	assertion := rundirAssertion(id, "web", expected, "")
-	assertion.Matcher = matcher
-	assertion.Negated = negated
-	timeout := durationParam(params, 10*time.Second)
-	deadline := time.Now().Add(timeout)
-	for {
-		inspection := o.webOperation(ctx, c, "web.inspect", map[string]any{"contextId": params["contextId"], "selector": params["selector"]})
-		if inspection.Err != nil {
-			assertion.Actual = "DOM inspection unavailable"
-			if webInspectionUnavailable(inspection.Err) {
-				return stepOutcome{
-					Assertion: assertion,
-					Unverified: "ASSERTION_UNVERIFIED: DOM inspection unavailable: " +
-						inspection.Err.Error(),
-					Value: typedCheckResult(c, id, "ui", "deterministic", "dom-tree", "unverified"),
-				}
-			}
-			return stepOutcome{Assertion: assertion, Err: inspection.Err}
+	assertion := rundirAssertion(id, "web", params["expected"], "")
+	assertion.Matcher = getString(params, "matcher")
+	assertion.Negated, _ = params["negated"].(bool)
+	outcome := stepOutcome{Assertion: assertion}
+	if o.WebViews == nil {
+		outcome.Err = errors.New("WEBVIEW_UNAVAILABLE")
+		return outcome
+	}
+	var request contracts.WebInspectRequest
+	if err := decodeOperationParams(map[string]any{"contextId": params["contextId"], "selector": params["selector"]}, &request); err != nil {
+		outcome.Err = err
+		return outcome
+	}
+	scope, err := o.webScope(c)
+	if err != nil {
+		return stepOutcome{Assertion: assertion, Err: err}
+	}
+	ctx, cancel := context.WithTimeoutCause(parent, durationParam(params, 10*time.Second), webview.ErrCheckBudget)
+	stop := context.AfterFunc(c.execution, cancel)
+	defer stop()
+	defer cancel()
+	var fact webMatchFact
+	reason := "DOM facts unavailable"
+	for uiContextError(ctx) == nil {
+		snapshot, err := o.WebViews.CheckSnapshot(ctx, c.execution, scope, c.device, request, func() (webview.NativeAnchor, error) {
+			return c.webAnchor(ctx, scope)
+		})
+		if uiContextError(ctx) != nil {
+			break
 		}
-		view, _ := inspection.Value.(contracts.WebInspection)
-		fact := webMatch(view, matcher, expected, negated)
-		// Polling consumes this capture in place. No caller receives its ref.
-		o.Evidence.Delete(view.EvidenceRef)
+		if err != nil {
+			assertion.Actual = "DOM inspection unavailable"
+			if !webInspectionUnavailable(err) {
+				outcome.Err = err
+				return outcome
+			}
+			fact.known = false
+			reason = assertion.Actual + ": " + err.Error()
+			break
+		}
+		next := webMatch(snapshot, assertion.Matcher, params["expected"], assertion.Negated)
+		if uiContextError(ctx) != nil || uiContextError(c.execution) != nil {
+			break
+		}
+		fact = next
 		assertion.Actual = fact.actual
 		if fact.known && fact.matched {
-			return stepOutcome{Assertion: assertion, Value: typedCheckResult(c, id, "ui", "deterministic", "dom-tree", "pass")}
-		}
-		if time.Now().After(deadline) {
-			if !fact.known {
-				return stepOutcome{
-					Assertion:  assertion,
-					Unverified: "ASSERTION_UNVERIFIED: DOM facts unavailable",
-					Value:      typedCheckResult(c, id, "ui", "deterministic", "dom-tree", "unverified"),
-				}
-			}
-			return stepOutcome{Assertion: assertion, Err: errors.New("ASSERTION_FAILED: DOM did not satisfy the expectation")}
+			outcome.Value = typedCheckResult(c, id, "ui", "deterministic", "dom-tree", "pass")
+			return outcome
 		}
 		select {
 		case <-ctx.Done():
-			return stepOutcome{Assertion: assertion, Err: ctx.Err()}
 		case <-time.After(150 * time.Millisecond):
 		}
 	}
+	if err := uiContextError(parent); err != nil {
+		outcome.Err = err
+	} else if err := uiContextError(c.execution); err != nil {
+		outcome.Err = err
+	} else if fact.known {
+		outcome.Err = errors.New("ASSERTION_FAILED: DOM did not satisfy the expectation")
+	} else {
+		if assertion.Actual == "" {
+			assertion.Actual = "DOM inspection unavailable"
+		}
+		outcome.Unverified = "ASSERTION_UNVERIFIED: " + reason
+		outcome.Value = typedCheckResult(c, id, "ui", "deterministic", "dom-tree", "unverified")
+	}
+	return outcome
 }
 
 func webInspectionUnavailable(err error) bool {

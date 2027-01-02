@@ -12,7 +12,7 @@ func sortBrowsers(browsers []*browserOwner) {
 	})
 }
 
-// These lifecycle operations run with the browser owner locked.
+// These lifecycle operations run with exclusive access to the browser.
 func closePage(page *pageOwner) error {
 	if page.closed || page.closeErr != nil {
 		return page.closeErr
@@ -24,7 +24,7 @@ func closePage(page *pageOwner) error {
 
 // A top-level rebind replaces one page's contexts. Closing the browser
 // replaces all of them, including when closing the transport later fails.
-// The owner lock excludes Inspect while these captures are detached.
+// Browser admission excludes Inspect while these captures are detached.
 func (m *Manager) dropBindings(ctx context.Context, browser *browserOwner, pageKey string) {
 	var removed []*boundContext
 	m.mu.Lock()
@@ -55,14 +55,11 @@ func (m *Manager) forgetClosedBrowser(browser *browserOwner) {
 		return
 	}
 	m.mu.Lock()
-	delete(m.allBrowsers, browser)
-	for key, current := range m.browsers {
-		if current == browser {
-			delete(m.browsers, key)
-		}
+	key := browserKey(browser.scope, browser.device.DeviceID)
+	if m.browsers[key] == browser {
+		delete(m.browsers, key)
 	}
 	m.mu.Unlock()
-	browser.pages = nil
 }
 
 func (m *Manager) closeBrowser(ctx context.Context, browser *browserOwner) error {
@@ -99,23 +96,30 @@ func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) e
 	if workspace == "" || attempt == "" {
 		return errors.New("WEBVIEW_ATTEMPT_REQUIRED")
 	}
-	key := attemptKey(workspace, attempt)
+	return m.closeMatching(ctx, m.closedAttempts, attemptKey(workspace, attempt), func(scope Scope, _ string) bool {
+		return scope.WorkspaceID == workspace && scope.AttemptID == attempt
+	})
+}
+
+// Seal admission before waiting. An opening can still publish a browser, so
+// collect the actual owners only after all registered calls have retired.
+func (m *Manager) closeMatching(ctx context.Context, closed map[string]bool, key string, matches func(Scope, string) bool) error {
 	m.mu.Lock()
-	m.closedAttempts[key] = true
-	pending := []<-chan struct{}{}
-	for opening := range m.openingCalls {
-		if opening.scope.WorkspaceID == workspace && opening.scope.AttemptID == attempt {
-			pending = append(pending, opening.done)
+	closed[key] = true
+	var pending []<-chan struct{}
+	for _, calls := range m.calls {
+		if matches(calls.scope, calls.device) {
+			pending = append(pending, calls.done)
 		}
 	}
 	m.mu.Unlock()
-	if err := waitBrowserOpenings(ctx, pending); err != nil {
+	if err := waitBrowserCalls(ctx, pending); err != nil {
 		return err
 	}
 	m.mu.Lock()
-	browsers := make([]*browserOwner, 0, len(m.allBrowsers))
-	for browser := range m.allBrowsers {
-		if browser.scope.WorkspaceID == workspace && browser.scope.AttemptID == attempt {
+	var browsers []*browserOwner
+	for _, browser := range m.browsers {
+		if matches(browser.scope, browser.device.DeviceID) {
 			browsers = append(browsers, browser)
 		}
 	}
@@ -123,17 +127,17 @@ func (m *Manager) CloseAttempt(ctx context.Context, workspace, attempt string) e
 	sortBrowsers(browsers)
 	var failures []error
 	for _, browser := range browsers {
-		browser.mu.Lock()
+		browser.closeMu.Lock()
 		if err := m.closeBrowser(ctx, browser); err != nil {
 			failures = append(failures, err)
 		} else {
 			m.forgetClosedBrowser(browser)
 		}
-		browser.mu.Unlock()
+		browser.closeMu.Unlock()
 	}
 	m.mu.Lock()
 	if len(failures) == 0 {
-		delete(m.closedAttempts, key)
+		delete(closed, key)
 	}
 	m.mu.Unlock()
 	return errors.Join(failures...)

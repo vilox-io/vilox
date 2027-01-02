@@ -61,11 +61,14 @@ func bindRoots(ctx context.Context, page Page, document, url string, local []Roo
 func frameCall(ctx context.Context, f frameBoundary, function string, args []any, mutation bool) ([]byte, error) {
 	return f.page.Call(ctx, "Runtime.callFunctionOn", map[string]any{"objectId": f.document, "functionDeclaration": function, "arguments": append([]any{objectArg(f.root), objectArg(f.host), valueArg(f.config())}, args...), "returnByValue": true}, mutation)
 }
-func projectFramePoint(ctx context.Context, frames []frameBoundary, box Box) (bool, bool, error) {
+func projectFramePoint(ctx, wire context.Context, frames []frameBoundary, box Box) (bool, bool, error) {
 	x, y := box.X+box.Width/2, box.Y+box.Height/2
 	visible, uncovered := true, true
 	for index := len(frames) - 1; index >= 0; index-- {
-		raw, err := frameCall(ctx, frames[index], framePointFunction, []any{valueArg(map[string]any{"x": x, "y": y})}, false)
+		if err := ctx.Err(); err != nil {
+			return false, false, err
+		}
+		raw, err := frameCall(wire, frames[index], framePointFunction, []any{valueArg(map[string]any{"x": x, "y": y})}, false)
 		if err != nil {
 			return false, false, err
 		}

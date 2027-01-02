@@ -5,13 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"sort"
+	"sync"
+
+	"github.com/vilox-io/vilox-device/errs"
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/digest"
 	"github.com/vilox-io/vilox/engine/internal/evidence"
 	"github.com/vilox-io/vilox/engine/internal/store"
-	"reflect"
-	"sort"
-	"sync"
 )
 
 type browserOwner struct {
@@ -19,7 +21,7 @@ type browserOwner struct {
 	device   contracts.Device
 	browser  Browser
 	closed   bool
-	mu       sync.Mutex
+	closeMu  sync.Mutex
 	pages    map[string]*pageOwner
 	closeErr error
 }
@@ -47,19 +49,16 @@ type boundContext struct {
 	documentURL                string
 	localRoots                 []Root
 	frames                     []frameBoundary
-	mu                         sync.Mutex
 	captures                   map[string]captured
 	order                      []string
 }
 type Manager struct {
-	evidence     *evidence.Store
-	adapters     map[string]Adapter
-	mu           sync.Mutex
-	openings     map[string]*browserOpening
-	openingCalls map[*browserOpening]struct{}
-	browsers     map[string]*browserOwner
-	allBrowsers  map[*browserOwner]struct{}
-	bindings     map[string]*boundContext
+	evidence *evidence.Store
+	adapters map[string]Adapter
+	mu       sync.Mutex
+	calls    map[string]*browserCalls
+	browsers map[string]*browserOwner
+	bindings map[string]*boundContext
 	// Close markers block new producers while a close is in flight and stay
 	// only when a close failed; successful closes remove them.
 	closed         map[string]bool
@@ -68,7 +67,11 @@ type Manager struct {
 }
 
 func New(ev *evidence.Store, adapters map[string]Adapter) *Manager {
-	return &Manager{evidence: ev, adapters: adapters, openings: map[string]*browserOpening{}, openingCalls: map[*browserOpening]struct{}{}, browsers: map[string]*browserOwner{}, allBrowsers: map[*browserOwner]struct{}{}, bindings: map[string]*boundContext{}, closed: map[string]bool{}, closedAttempts: map[string]bool{}}
+	return &Manager{
+		evidence: ev, adapters: adapters, calls: make(map[string]*browserCalls),
+		browsers: make(map[string]*browserOwner), bindings: make(map[string]*boundContext),
+		closed: make(map[string]bool), closedAttempts: make(map[string]bool),
+	}
 }
 func ownerKey(scope Scope) string { return scope.WorkspaceID + "\x00" + scope.OwnerID }
 func browserKey(scope Scope, device string) string {
@@ -83,9 +86,9 @@ func sameScope(a, b Scope) bool {
 }
 func attemptKey(workspace, attempt string) string { return workspace + "\x00" + attempt }
 
-// Caller holds m.mu. No remote operation or owner lock is taken while m.mu is held.
+// Caller holds m.mu. No remote operation or owner wait occurs under m.mu.
 func (m *Manager) scopeClosed(s Scope, device string) bool {
-	return m.shuttingDown || m.closed[ownerKey(s)] || m.closed[ownerKey(s)+"\x00"+device] || s.AttemptID != "" && m.closedAttempts[attemptKey(s.WorkspaceID, s.AttemptID)]
+	return m.shuttingDown || m.closed[ownerKey(s)+"\x00"+device] || s.AttemptID != "" && m.closedAttempts[attemptKey(s.WorkspaceID, s.AttemptID)]
 }
 
 func (m *Manager) validate(s Scope, d contracts.Device, anchor NativeAnchor) error {
@@ -104,13 +107,6 @@ func (m *Manager) validate(s Scope, d contracts.Device, anchor NativeAnchor) err
 	return nil
 }
 func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, freshBind bool) (*browserOwner, error) {
-	// Only this exact browser's setup is serialized. Other devices must not
-	// wait for its platform debugger or route, including during retirement.
-	leave, err := m.beginBrowserOpen(ctx, s, d)
-	if err != nil {
-		return nil, err
-	}
-	defer leave()
 	m.mu.Lock()
 	if m.scopeClosed(s, d.DeviceID) {
 		m.mu.Unlock()
@@ -124,20 +120,17 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 		if !freshBind {
 			return value, nil
 		}
-		value.mu.Lock()
 		unchanged := !value.closed &&
 			value.device.PlatformIdentityRef == d.PlatformIdentityRef &&
 			value.device.Epoch == d.Epoch && value.device.SessionID == d.SessionID &&
 			value.scope.DebugPort == s.DebugPort
 		if unchanged {
-			value.mu.Unlock()
 			return value, nil
 		}
 		err := m.closeBrowser(ctx, value)
 		if err == nil {
 			m.forgetClosedBrowser(value)
 		}
-		value.mu.Unlock()
 		if err != nil {
 			return nil, err
 		}
@@ -154,7 +147,6 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 	value = &browserOwner{scope: s, device: d, browser: browser, pages: map[string]*pageOwner{}}
 	m.mu.Lock()
 	m.browsers[key] = value
-	m.allBrowsers[value] = struct{}{}
 	m.mu.Unlock()
 	return value, nil
 }
@@ -162,6 +154,11 @@ func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, anch
 	if err := m.validate(s, d, anchor); err != nil {
 		return nil, err
 	}
+	leave, err := m.beginBrowserCall(ctx, s, d)
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	browser, err := m.browser(ctx, s, d, false)
 	if err != nil {
 		if errors.Is(err, ErrNoTargets) {
@@ -169,8 +166,6 @@ func (m *Manager) Targets(ctx context.Context, s Scope, d contracts.Device, anch
 		}
 		return nil, err
 	}
-	browser.mu.Lock()
-	defer browser.mu.Unlock()
 	if browser.closed {
 		return nil, errors.New("WEBVIEW_OWNER_CLOSED")
 	}
@@ -217,12 +212,15 @@ func (m *Manager) bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 		return Binding{}, errors.New("WEBVIEW_BINDING_INVALID")
 	}
 	request.RootPath = append([]Root{}, request.RootPath...)
+	leave, err := m.beginBrowserCall(ctx, s, d)
+	if err != nil {
+		return Binding{}, err
+	}
+	defer leave()
 	browser, err := m.browser(ctx, s, d, request.ParentContextID == "")
 	if err != nil {
 		return Binding{}, err
 	}
-	browser.mu.Lock()
-	defer browser.mu.Unlock()
 	if err := m.validate(s, d, anchor); err != nil {
 		return Binding{}, err
 	}
@@ -359,10 +357,58 @@ func callParams(entry *boundContext, function string, args []any, byValue bool) 
 func objectArg(id string) map[string]any { return map[string]any{"objectId": id} }
 func valueArg(value any) map[string]any  { return map[string]any{"value": value} }
 
-func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request InspectRequest) (inspection Inspection, err error) {
+func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request InspectRequest) (Inspection, error) {
 	if err := m.validate(s, d, anchor); err != nil {
 		return Inspection{}, err
 	}
+	leave, err := m.beginBrowserCall(ctx, s, d)
+	if err != nil {
+		return Inspection{}, err
+	}
+	defer leave()
+	return m.inspect(ctx, ctx, s, d, anchor, request, true)
+}
+
+// CheckSnapshot never publishes a capture. A short assertion deadline
+// ends the wait, but closing a shared CDP/WebKit connection would destroy
+// the author's explicit handles. Keep ownership until the admitted read
+// drains under the attempt and the transport's own hard deadline.
+func (m *Manager) CheckSnapshot(ctx, execution context.Context, s Scope, d contracts.Device, request InspectRequest, current func() (NativeAnchor, error)) (Inspection, error) {
+	leave, err := m.beginBrowserCall(ctx, s, d)
+	if err != nil {
+		return Inspection{}, err
+	}
+	anchor, err := current()
+	if err == nil {
+		err = m.validate(s, d, anchor)
+	}
+	if err != nil {
+		leave()
+		return Inspection{}, err
+	}
+	wire, cancel := context.WithCancel(execution)
+	done := make(chan struct{})
+	var data Inspection
+	go func() {
+		defer close(done)
+		defer cancel()
+		defer leave()
+		data, err = m.inspect(ctx, wire, s, d, anchor, request, false)
+	}()
+	select {
+	case <-done:
+		return data, err
+	case <-ctx.Done():
+		if context.Cause(ctx) != ErrCheckBudget {
+			cancel()
+		}
+		return Inspection{}, ctx.Err()
+	}
+}
+
+var ErrCheckBudget = errors.New("DOM assertion deadline")
+
+func (m *Manager) inspect(ctx, wire context.Context, s Scope, d contracts.Device, anchor NativeAnchor, request InspectRequest, retain bool) (inspection Inspection, err error) {
 	if err := validateSelector(request.Selector); err != nil {
 		return Inspection{}, err
 	}
@@ -370,41 +416,69 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	if err != nil {
 		return Inspection{}, err
 	}
-	entry.owner.mu.Lock()
-	defer entry.owner.mu.Unlock()
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
 	if entry.owner.closed {
 		return Inspection{}, errors.New("WEBVIEW_OWNER_CLOSED")
 	}
 	if entry.captures == nil {
 		return Inspection{}, errors.New("WEBVIEW_CONTEXT_STALE_OR_OUT_OF_SCOPE")
 	}
-	config := map[string]any{"url": entry.documentURL, "rootPath": entry.localRoots, "selector": request.Selector}
-	raw, err := entry.page.Call(ctx, "Runtime.callFunctionOn", callParams(entry, inspectFunction, []any{objectArg(entry.rootObject), valueArg(config)}, false), false)
+	config := map[string]any{"url": entry.documentURL, "rootPath": entry.localRoots, "selector": request.Selector, "snapshotOnly": !retain}
+	if err := ctx.Err(); err != nil {
+		return Inspection{}, err
+	}
+	raw, err := entry.page.Call(wire, "Runtime.callFunctionOn", callParams(entry, inspectFunction, []any{objectArg(entry.rootObject), valueArg(config)}, !retain), false)
 	if err != nil {
 		return Inspection{}, err
 	}
-	object, err := remoteObject(raw)
-	if err != nil {
-		return Inspection{}, err
+	if !retain && ctx.Err() != nil {
+		return Inspection{}, ctx.Err()
 	}
-	defer func() {
+	var object string
+	if retain {
+		object, err = remoteObject(raw)
 		if err != nil {
-			entry.releaseObject(ctx, object)
+			return Inspection{}, err
 		}
-	}()
-	raw, err = entry.page.Call(ctx, "Runtime.callFunctionOn", map[string]any{"objectId": object, "functionDeclaration": snapshotFunction, "returnByValue": true}, false)
-	if err != nil {
-		return Inspection{}, err
+		defer func() {
+			if err != nil {
+				entry.releaseObject(ctx, object)
+			}
+		}()
+		raw, err = entry.page.Call(ctx, "Runtime.callFunctionOn", map[string]any{"objectId": object, "functionDeclaration": snapshotFunction, "returnByValue": true}, false)
+		if err != nil {
+			return Inspection{}, err
+		}
 	}
 	var snapshot struct {
 		Complete bool      `json:"complete"`
 		Total    int       `json:"total"`
 		Elements []Element `json:"elements"`
 	}
-	if err := remoteValue(raw, &snapshot); err != nil || snapshot.Total < 0 || snapshot.Total > 1000000 || len(snapshot.Elements) > MaxElements || snapshot.Complete != (snapshot.Total <= MaxElements) || len(snapshot.Elements) != min(snapshot.Total, MaxElements) {
+	if err := remoteValue(raw, &snapshot); err != nil {
+		if !retain && errs.HasCode(err, "WEBVIEW_RESULT_UNAVAILABLE") {
+			return Inspection{}, errors.New("WEBVIEW_DOCUMENT_UNAVAILABLE")
+		}
 		return Inspection{}, errors.New("WEBVIEW_INSPECTION_INVALID")
+	}
+	if snapshot.Total < 0 || snapshot.Total > 1000000 || len(snapshot.Elements) > MaxElements || snapshot.Complete != (snapshot.Total <= MaxElements) || len(snapshot.Elements) != min(snapshot.Total, MaxElements) {
+		return Inspection{}, errors.New("WEBVIEW_INSPECTION_INVALID")
+	}
+	// Even an empty child document cannot prove absence if its parent
+	// frame was replaced while the binding was open.
+	if !retain && len(snapshot.Elements) == 0 {
+		for _, frame := range entry.frames {
+			if err := ctx.Err(); err != nil {
+				return Inspection{}, err
+			}
+			raw, err := frameCall(wire, frame, frameCurrentFunction, nil, false)
+			if err != nil {
+				return Inspection{}, err
+			}
+			var current bool
+			if remoteValue(raw, &current) != nil || !current {
+				return Inspection{}, errors.New("WEBVIEW_FRAME_DOM_UNAVAILABLE")
+			}
+		}
 	}
 	for index := range snapshot.Elements {
 		element := &snapshot.Elements[index]
@@ -414,7 +488,7 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 			element.Value, element.ValueAvailable = nil, false
 			element.Text, element.TextComplete = "", false
 		}
-		visible, _, err := projectFramePoint(ctx, entry.frames, element.Bounds)
+		visible, _, err := projectFramePoint(ctx, wire, entry.frames, element.Bounds)
 		if err != nil {
 			return Inspection{}, err
 		}
@@ -428,6 +502,14 @@ func (m *Manager) Inspect(ctx context.Context, s Scope, d contracts.Device, anch
 	inspection = Inspection{Binding: binding, CaptureID: store.ID("dom"), Complete: snapshot.Complete, Total: int64(snapshot.Total), Elements: snapshot.Elements}
 	for index := range inspection.Elements {
 		inspection.Elements[index].NodeID = fmt.Sprintf("%s:%d", inspection.CaptureID, index)
+	}
+	if !retain {
+		// Validate the entire array in one pass. A transient read has no
+		// evidenceRef, so it cannot be validated as a published inspection.
+		if contracts.Validate("WebInspection/properties/elements", inspection.Elements) != nil || contracts.Validate("WebBinding", binding) != nil {
+			return Inspection{}, errors.New("WEBVIEW_INSPECTION_CONTRACT_INVALID")
+		}
+		return inspection, nil
 	}
 	// Evidence is a versioned snapshot payload. The author response is the
 	// canonical WebInspection envelope and acquires its evidenceRef afterward;
@@ -483,8 +565,11 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 		return reject("web context missing")
 	}
 
-	entry.owner.mu.Lock()
-	defer entry.owner.mu.Unlock()
+	leave, err := m.beginBrowserCall(ctx, entry.scope, d)
+	if err != nil {
+		return reject("web context missing")
+	}
+	defer leave()
 	// A top-level bind may have replaced this page while we waited.
 	current, err := m.entry(entry.scope, d, action.ContextID)
 	if err != nil || current != entry || entry.owner.closed {
@@ -497,8 +582,6 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 	if err := m.validate(entry.scope, d, anchor); err != nil {
 		return reject(err.Error())
 	}
-	entry.mu.Lock()
-	defer entry.mu.Unlock()
 	capture, ok := entry.captures[action.CaptureID]
 	if !ok || !reflect.DeepEqual(capture.selector, action.Selector) || capture.inspection.Binding.NativeAnchorID != anchor.AnchorID || capture.inputStateHash != anchor.InputStateHash {
 		return reject("web capture stale or selector changed")
@@ -531,7 +614,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 				return reject(err.Error())
 			}
 		} else {
-			visible, uncovered, err := projectFramePoint(ctx, entry.frames, box)
+			visible, uncovered, err := projectFramePoint(ctx, ctx, entry.frames, box)
 			if err != nil {
 				return reject(err.Error())
 			}
@@ -582,50 +665,10 @@ func (m *Manager) CloseDeviceOwner(ctx context.Context, workspace, owner, device
 	if device == "" {
 		return errors.New("WEBVIEW_DEVICE_REQUIRED")
 	}
-	return m.closeOwner(ctx, workspace, owner, device)
-}
-func (m *Manager) closeOwner(ctx context.Context, workspace, owner, device string) error {
-	key := workspace + "\x00" + owner
-	if device != "" {
-		key += "\x00" + device
-	}
-	m.mu.Lock()
-	m.closed[key] = true
-	pending := []<-chan struct{}{}
-	for opening := range m.openingCalls {
-		if opening.scope.WorkspaceID == workspace && opening.scope.OwnerID == owner && (device == "" || opening.device == device) {
-			pending = append(pending, opening.done)
-		}
-	}
-	m.mu.Unlock()
-	if err := waitBrowserOpenings(ctx, pending); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	browsers := []*browserOwner{}
-	for browser := range m.allBrowsers {
-		if browser.scope.WorkspaceID == workspace && browser.scope.OwnerID == owner && (device == "" || browser.device.DeviceID == device) {
-			browsers = append(browsers, browser)
-		}
-	}
-	m.mu.Unlock()
-	sortBrowsers(browsers)
-	var failures []error
-	for _, browser := range browsers {
-		browser.mu.Lock()
-		if err := m.closeBrowser(ctx, browser); err != nil {
-			failures = append(failures, err)
-		} else {
-			m.forgetClosedBrowser(browser)
-		}
-		browser.mu.Unlock()
-	}
-	m.mu.Lock()
-	if len(failures) == 0 {
-		delete(m.closed, key)
-	}
-	m.mu.Unlock()
-	return errors.Join(failures...)
+	key := workspace + "\x00" + owner + "\x00" + device
+	return m.closeMatching(ctx, m.closed, key, func(scope Scope, id string) bool {
+		return scope.WorkspaceID == workspace && scope.OwnerID == owner && id == device
+	})
 }
 
 func evidenceJSON(value any) []byte { raw, _ := json.Marshal(value); return raw }
@@ -636,13 +679,13 @@ func (m *Manager) Close(ctx context.Context) error {
 	m.mu.Lock()
 	m.shuttingDown = true
 	owners := map[string]struct{ workspace, owner, device string }{}
-	for browser := range m.allBrowsers {
+	for _, browser := range m.browsers {
 		key := browser.scope.WorkspaceID + "\x00" + browser.scope.OwnerID + "\x00" + browser.device.DeviceID
 		owners[key] = struct{ workspace, owner, device string }{browser.scope.WorkspaceID, browser.scope.OwnerID, browser.device.DeviceID}
 	}
-	for opening := range m.openingCalls {
-		key := opening.scope.WorkspaceID + "\x00" + opening.scope.OwnerID + "\x00" + opening.device
-		owners[key] = struct{ workspace, owner, device string }{opening.scope.WorkspaceID, opening.scope.OwnerID, opening.device}
+	for _, call := range m.calls {
+		key := call.scope.WorkspaceID + "\x00" + call.scope.OwnerID + "\x00" + call.device
+		owners[key] = struct{ workspace, owner, device string }{call.scope.WorkspaceID, call.scope.OwnerID, call.device}
 	}
 	m.mu.Unlock()
 	keys := make([]string, 0, len(owners))

@@ -20,9 +20,21 @@ func fixedFunction(parameters, body string) string {
 
 var resolveRootFunction = fixedFunction("config", `return rootPath(this,config.rootPath);`)
 
-var inspectFunction = fixedFunction("root,config", `if(this.location&&config.url&&this.location.href!==config.url)throw Error("WEBVIEW_DOCUMENT_UNAVAILABLE");const all=query(root,config.selector);const nodes=all.slice(0,1000);const shown=rootVisible(this,config.rootPath);return{snapshot:{complete:all.length<=1000,total:all.length,elements:nodes.map(element=>{const value=state(element);value.visible=value.visible&&shown;return value})},nodes};`)
+var inspectFunction = fixedFunction("root,config", `
+if (this.location && config.url && this.location.href !== config.url) throw Error("WEBVIEW_DOCUMENT_UNAVAILABLE");
+const all=query(root,config.selector);
+const nodes=all.slice(0,1000);
+const shown=rootVisible(this,config.rootPath);
+const snapshot={complete:all.length<=1000,total:all.length,elements:nodes.map(element=>{
+  const value=state(element);
+  value.visible=value.visible&&shown;
+  return value;
+})};
+return config.snapshotOnly ? snapshot : {snapshot,nodes};
+`)
 var snapshotFunction = `function(){"use strict";return this.snapshot;}`
 var frameHostFunction = fixedFunction("root,config", `const hosts=root.querySelectorAll(config.selector);if(hosts.length!==1||!['IFRAME','FRAME'].includes(hosts[0].tagName))throw Error("FRAME_OWNER_UNAVAILABLE");return hosts[0];`)
+var frameCurrentFunction = fixedFunction("root,host,config", `return currentFrame(this,root,host,config);`)
 var frameRenderedFunction = fixedFunction("root,host,config", `return currentFrame(this,root,host,config)&&rendered(host)&&rootRendered(this,config.rootPath);`)
 var framePointFunction = fixedFunction("root,host,config,point", `
 if (!currentFrame(this,root,host,config) || host.offsetWidth<=0 || host.offsetHeight<=0)
