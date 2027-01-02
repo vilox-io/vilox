@@ -131,10 +131,19 @@ func (h rerunHistory) related(root rerunArchive) []rerunResultScope {
 				// Earlier attempts cannot consume a new, explicitly requested rerun.
 				continue
 			}
-			if Terminal(item.record.Status) {
-				item = readRerunResult(h.runsRoot, item)
-			}
 			related = append(related, rerunResultScope{archive: item, slots: slots})
+		}
+	}
+	// Visit likely winners first to avoid reading superseded traces. Actual
+	// precedence still uses cell timestamps, including for out-of-order runs.
+	sort.SliceStable(related, func(i, j int) bool {
+		return related[i].archive.record.FinishedAt > related[j].archive.record.FinishedAt
+	})
+	latest := make(map[CellRef]rerunSlotState)
+	for i := range related {
+		scope := &related[i]
+		if Terminal(scope.archive.record.Status) {
+			scope.archive = readRerunCells(h.runsRoot, *scope, latest)
 		}
 	}
 	return related
@@ -236,6 +245,11 @@ func readRerunRecord(runsRoot, runID string) rerunArchive {
 }
 
 func readRerunResult(runsRoot string, archive rerunArchive) rerunArchive {
+	return readRerunCells(runsRoot, rerunResultScope{archive: archive}, nil)
+}
+
+func readRerunCells(runsRoot string, scope rerunResultScope, latest map[CellRef]rerunSlotState) rerunArchive {
+	archive := scope.archive
 	dir := filepath.Join(runsRoot, archive.record.RunID)
 	raw, err := os.ReadFile(filepath.Join(dir, "result.json"))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -262,7 +276,7 @@ func readRerunResult(runsRoot string, archive rerunArchive) rerunArchive {
 		}
 		planned = append(planned, row)
 		if plan.RerunOf == "" || row.Status != StatusPassed || row.Attempt < 1 || row.Attempt > max(1, plan.Repeat) ||
-			(row.App != nil && row.App.AppID != apps[row.CaseID]) {
+			row.App == nil || row.App.AppID != apps[row.CaseID] || row.EvidenceIncomplete {
 			continue
 		}
 		cell := CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}
@@ -281,6 +295,30 @@ func readRerunResult(runsRoot string, archive rerunArchive) rerunArchive {
 			})
 	}
 	archive.resultValid = true
+	for _, row := range archive.cells {
+		cell := CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}
+		if row.Status != StatusPassed || len(archive.passes[cell]) == 0 || scope.slots != nil && scope.slots[cell] == "" {
+			continue
+		}
+		candidate := rerunArchiveState(archive, row)
+		newer, known := latest[cell]
+		if (known && rerunStateNewer(newer, candidate)) || !rerunRecoveryTrusted(archive, cell, row, true) {
+			delete(archive.passes, cell)
+			continue
+		}
+		// Use the report's trace, step identity and attachment checks. A
+		// partial continuation may only supersede another continuation.
+		for attempt := 1; attempt <= row.Attempts; attempt++ {
+			row.Attempt = attempt
+			if reportAttempt(filepath.Dir(runsRoot), archive.record.RunID, row).EvidenceIncomplete {
+				delete(archive.passes, cell)
+				break
+			}
+		}
+		if latest != nil && archive.passes[cell] != nil && archive.record.Status != StatusCancelled {
+			latest[cell] = candidate
+		}
+	}
 	return archive
 }
 

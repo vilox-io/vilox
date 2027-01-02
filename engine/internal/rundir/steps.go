@@ -14,15 +14,19 @@ import (
 // An archive may be imported. Resolve its references inside the selected
 // attempt, including through symlinks, and order concurrent completions by step.
 func OpenAttempt(run *Run, cell CellResult) (*os.Root, error) {
+	return openAttempt(run.Root(), run.ID(), cell)
+}
+
+func openAttempt(workspace, runID string, cell CellResult) (*os.Root, error) {
 	if !fs.ValidPath(cell.CaseID) || cell.CaseID == "." || filepath.Base(cell.DeviceID) != cell.DeviceID || cell.DeviceID == ".." || cell.DeviceID == "." || cell.DeviceID == "" || cell.Attempt < 1 {
 		return nil, errors.New("RUN_ATTEMPT_INVALID")
 	}
-	root, err := os.OpenRoot(run.Root())
+	root, err := os.OpenRoot(workspace)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	return root.OpenRoot(filepath.Join("runs", run.ID(), AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)))
+	return root.OpenRoot(filepath.Join("runs", runID, AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)))
 }
 
 func ReadAttemptSteps(run *Run, cell CellResult) ([]Step, error) {

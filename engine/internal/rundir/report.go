@@ -97,7 +97,7 @@ func Report(ctx context.Context, run *Run, record Record, results []CellResult) 
 			if err := ctx.Err(); err != nil {
 				return contracts.RunReport{}, err
 			}
-			details := reportAttempt(run, attempt)
+			details := reportAttempt(run.Root(), run.ID(), attempt)
 			item.Attempts = append(item.Attempts, details)
 			item.DurationMs += details.DurationMs
 			item.EvidenceIncomplete = item.EvidenceIncomplete || details.EvidenceIncomplete
@@ -110,7 +110,7 @@ func Report(ctx context.Context, run *Run, record Record, results []CellResult) 
 	return out, nil
 }
 
-func reportAttempt(run *Run, cell CellResult) contracts.ReportAttempt {
+func reportAttempt(workspace, runID string, cell CellResult) contracts.ReportAttempt {
 	out := contracts.ReportAttempt{
 		Attempt: int64(cell.Attempt), Status: cell.Status, DurationMs: cell.DurationMs, ErrorCode: ReportCode(cell.Reason),
 		EvidenceIncomplete: cell.EvidenceIncomplete, Evidence: []string{},
@@ -118,7 +118,7 @@ func reportAttempt(run *Run, cell CellResult) contracts.ReportAttempt {
 	// A queue decision or an interruption before the first operation
 	// legitimately has no trace. Empty directories do not travel in bundles.
 	requiresTrace := cell.Status == StatusPassed || cell.FailedStep > 0
-	dir, err := OpenAttempt(run, cell)
+	dir, err := openAttempt(workspace, runID, cell)
 	if err != nil {
 		out.EvidenceIncomplete = out.EvidenceIncomplete || requiresTrace || !errors.Is(err, os.ErrNotExist)
 		return out
