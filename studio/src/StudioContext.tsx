@@ -410,15 +410,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     let dispose: (() => void) | undefined;
     let disposed = false;
     let timer = 0;
-    const pending = { device: false, runWorkspace: "" };
+    const pending: { device?: number; runWorkspace: string } = { runWorkspace: "" };
     let pendingWorkspace = false;
     const refresh = (event: EngineEvent) => {
       const kind = (event.kind ?? "").toLowerCase();
       const workspaceChange = !kind || kind === "workspace.updated" || kind === "workspace.extensions.updated" || kind === "workspace.removed";
       if (workspaceChange) pendingWorkspace = true;
       if (!event.workspaceId || event.workspaceId === workspaceRef.current) {
+        if (!kind || kind.includes("device") || kind.includes("app")) pending.device = deviceRequest.current;
         for (const listener of eventListeners.current) listener(event);
-        if (!kind || kind.includes("device") || kind.includes("app")) pending.device = true;
         if (runsInScopeRef.current && (!kind || removesRunArchives(kind) || (kind.includes("run") && !runUpdatedCell(event)))) {
           pending.runWorkspace = workspaceRef.current;
         }
@@ -428,17 +428,19 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       // Accumulate what needs refreshing across events instead of restarting
       // the timer per event: a dense stream (capture.flow) must not starve the
       // flush, and a later event must not erase an earlier event's scope.
-      if (!pending.device && !pending.runWorkspace && !pendingWorkspace) return;
+      if (pending.device === undefined && !pending.runWorkspace && !pendingWorkspace) return;
       if (timer) return;
       timer = window.setTimeout(() => {
         timer = 0;
         if (disposed) return;
         const { device, runWorkspace } = pending;
-        pending.device = false;
+        pending.device = undefined;
         pending.runWorkspace = "";
         const reloadWorkspaces = pendingWorkspace;
         pendingWorkspace = false;
-        if (device) void loadDevices();
+        // A list request started after the event already covered this change.
+        // A stale background read could erase an intervening manual failure.
+        if (device === deviceRequest.current) void loadDevices();
         if (runWorkspace && runWorkspace === workspaceRef.current && runsInScopeRef.current) {
           void refreshRuns();
         }
