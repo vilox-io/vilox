@@ -210,7 +210,7 @@ func RedactURL(raw string) string {
 // RedactText redacts URLs, credentials, cookies, and secret assignments while
 // preserving surrounding readable diagnostic text.
 func RedactText(value string) string {
-	if value == "" {
+	if value == "" || emptyInputInstruction.MatchString(value) {
 		return value
 	}
 	var out strings.Builder
@@ -236,12 +236,7 @@ func RedactText(value string) string {
 func redactSecrets(value string) string {
 	value = credentialPattern.ReplaceAllString(value, "${1} "+Redacted)
 	value = cookiePattern.ReplaceAllString(value, "${1}${2}${3}"+Redacted)
-	return secretPattern.ReplaceAllStringFunc(value, func(match string) string {
-		if emptyInputInstruction.MatchString(match) {
-			return match
-		}
-		return secretPattern.FindStringSubmatch(match)[1] + "=" + Redacted
-	})
+	return secretPattern.ReplaceAllString(value, "${1}="+Redacted)
 }
 
 func BoundString(value string, maxBytes int) string {
