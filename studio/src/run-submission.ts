@@ -373,13 +373,16 @@ export function runInputsChanged(event: EngineEvent, workspace: string) {
 function runNoticeTarget(workspace: string, input: StudioRunInput, originAppId?: string) {
   // An app row opens the form. Whole-file qualification can include other
   // apps, so the reviewed cells identify the submitted work across rows.
-  const cells = input.kind === "qualify"
-    ? input.confirmation?.cells.map(cell => JSON.stringify([cell.caseId, cell.deviceId, cell.appId, cell.packageId]))
+  const reviewed = input.kind === "qualify" ? input.confirmation : undefined;
+  const app = reviewed?.cells.length && reviewed.cells.every(cell => cell.appId)
+    ? undefined : input.appId || originAppId;
+  const cells = reviewed
+    ? reviewed.cells.map(cell => JSON.stringify([cell.caseId, cell.deviceId, cell.appId, cell.packageId]))
     : input.cells?.map(cell => cellKey(cell.caseId, cell.deviceId));
   return JSON.stringify([
-    workspace, input.kind ?? "run", input.appId || originAppId, input.cases, [...input.deviceIds].sort(),
-    input.project, input.scene, input.repeat ?? 1, input.order ?? "sequential", input.seed,
-    input.app, cells?.sort(),
+    workspace, input.kind ?? "run", app, input.cases, [...input.deviceIds].sort(),
+    reviewed?.project ?? input.project, reviewed?.scene ?? input.scene,
+    input.repeat ?? 1, input.order ?? "sequential", input.seed, reviewed?.app ?? input.app, cells?.sort(),
   ]);
 }
 
@@ -402,7 +405,7 @@ export function useRunSubmission(
   const [build, setBuild] = useState<{ by: "commit" | "build"; value: string }>();
   const [inspection, setInspection] = useState<{ report: RunPreflight; includeCA: boolean } | "stale">();
   const [checking, setChecking] = useState(false);
-  const [sentKey, setSentKey] = useState<string>();
+  const [sent, setSent] = useState<RunNotice>();
   const [error, setError] = useState("");
   const current = useRef<{ submitted: boolean; invalidated: boolean } | null>(null);
   useLayoutEffect(() => () => { current.current = null; }, []);
@@ -460,9 +463,10 @@ export function useRunSubmission(
       ? { ...params, confirmation: preflight?.confirmation }
       : { ...params, ...selection })
     : undefined;
-  const notice = runNotices.find(item => item.target === sentKey && item.state === "starting")
-    ?? runNotices.find(item => item.target === (target ?? sentKey)
-      || (readyTarget && item.submittedTarget === readyTarget));
+  const submitted = sent && sent.target === target ? sent.submittedTarget : readyTarget;
+  const notice = runNotices.find(item => item.target === sent?.target && item.state === "starting")
+    ?? runNotices.find(item => item.target === (target ?? sent?.target)
+      || (submitted && item.submittedTarget === submitted));
   const starting = notice?.state === "starting";
   const unconfirmed = notice?.state === "unknown" ? notice : undefined;
   const busy = checking || starting;
@@ -515,10 +519,10 @@ export function useRunSubmission(
         ? { ...params, kind: "qualify", confirmation }
         : { ...params, ...(action === "original" ? {} : selected), confirmation };
       pending.submittedTarget = runNoticeTarget(workspace, issued);
+      setSent(pending);
       if (runNotices.some(item => item.submittedTarget === pending.submittedTarget)) return;
       request.submitted = true;
       setChecking(false);
-      setSentKey(target);
       showRunNotice(pending);
       const result = action === "qualify"
         ? await call("case.qualify", workspace, {
@@ -551,7 +555,7 @@ export function useRunSubmission(
       if (current.current === request) {
         current.current = null;
         setChecking(false);
-        if (!outcome) setSentKey(undefined);
+        if (request.submitted && !outcome) setSent(undefined);
         if (runId) onStarted(runId, action === "qualify");
       }
     }
