@@ -3,7 +3,6 @@ package rundir
 import (
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -282,9 +281,6 @@ func readRerunCells(runsRoot string, scope rerunResultScope, latest map[CellRef]
 	archive := scope.archive
 	dir := filepath.Join(runsRoot, archive.record.RunID)
 	raw, err := os.ReadFile(filepath.Join(dir, "result.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return archive
-	}
 	if err != nil {
 		return archive
 	}
@@ -297,7 +293,7 @@ func readRerunCells(runsRoot string, scope rerunResultScope, latest map[CellRef]
 	}
 	// A terminal header can outlive a partial result write. Keep the rows
 	// for dispatch history, but never certify an unfinished result.
-	settled := len(result.Running) == 0 && (result.Status == "" || result.Status == archive.record.Status)
+	archive.resultValid = len(result.Running) == 0 && (result.Status == "" || result.Status == archive.record.Status)
 	if !slices.Equal(archive.record.CleanupErrors, result.CleanupErrors) {
 		archive.record.CleanupErrors = slices.Concat(archive.record.CleanupErrors, result.CleanupErrors)
 	}
@@ -305,13 +301,15 @@ func readRerunCells(runsRoot string, scope rerunResultScope, latest map[CellRef]
 	apps := plan.CaseAppIDs()
 	archive.passes = make(map[CellRef]map[int]bool)
 	hasCell := plan.CellMatcher()
-	planned := make([]CellResult, 0, len(result.Cells))
+	planned := result.Cells[:0]
 	for _, row := range result.Cells {
 		if !hasCell(row.CaseID, row.DeviceID) {
 			continue
 		}
 		planned = append(planned, row)
-		if !settled || plan.RerunOf == "" || row.Status != StatusPassed || row.Attempt < 1 || row.Attempt > max(1, plan.Repeat) ||
+		// Check every attempt before Matrix selects a representative for each cell.
+		archive.resultValid = archive.resultValid && Terminal(row.Status)
+		if plan.RerunOf == "" || row.Status != StatusPassed || row.Attempt < 1 || row.Attempt > max(1, plan.Repeat) ||
 			row.App == nil || row.App.AppID != apps[row.CaseID] || row.EvidenceIncomplete {
 			continue
 		}
@@ -322,6 +320,10 @@ func readRerunCells(runsRoot string, scope rerunResultScope, latest map[CellRef]
 		archive.passes[cell][row.Attempt] = true
 	}
 	archive.cells = Matrix(archive.record, planned)
+	if !archive.resultValid {
+		archive.passes = nil
+		return archive
+	}
 	if archive.record.Status == StatusCancelled && result.Status == StatusCancelled {
 		// A continuation can complete several slots and then be cancelled
 		// before dispatching the rest. Only that clean boundary is reusable.
@@ -330,7 +332,6 @@ func readRerunCells(runsRoot string, scope rerunResultScope, latest map[CellRef]
 				return cell.Status != StatusPassed && cell.Status != StatusSkipped && !neverDispatched(cell)
 			})
 	}
-	archive.resultValid = settled
 	for _, row := range archive.cells {
 		cell := CellRef{CaseID: row.CaseID, DeviceID: row.DeviceID}
 		if row.Status != StatusPassed || len(archive.passes[cell]) == 0 || scope.slots != nil && scope.slots[cell] == "" {
