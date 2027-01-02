@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pause, Play, Search, Trash2 } from "lucide-react";
 import { openDeviceLogs } from "./contracts";
 import { Badge, Button, EmptyState, StatusDot } from "../../ui";
@@ -141,7 +141,9 @@ export function LogPanel({
     if (!paused) setRows(pending.current.slice());
   }, [paused]);
 
-  useEffect(() => {
+  // Evicting the first row can shift the browser's scroll anchor. Pin the
+  // tail before that adjustment is reported as a user scroll away from it.
+  useLayoutEffect(() => {
     if (paused || !followTail.current) return;
     const element = scroller.current;
     if (element) element.scrollTop = element.scrollHeight;
