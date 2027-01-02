@@ -84,6 +84,7 @@ type captureAttempt struct {
 	terminal []FlowSummary
 	pending  map[string]FlowSummary
 	writing  map[string]*Flow
+	ready    chan struct{}
 }
 
 type captureDevice struct {
@@ -1290,6 +1291,7 @@ func (n *Netplane) EndCaptureAttempt(deviceID, attemptID string) (incomplete boo
 		return false
 	}
 	delete(n.capture.deviceAttempts, deviceID)
+	attempt.notifyReaders()
 	n.capture.clearMockStates(deviceID)
 	n.capture.mu.Unlock()
 	attempt.writes.Wait()

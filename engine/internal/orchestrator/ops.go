@@ -64,13 +64,17 @@ func (o *Orchestrator) Op(ctx context.Context, principal authz.Principal, worksp
 	// case deadline to reads without interrupting already dispatched input.
 	opCtx := ctx
 	switch operation {
-	case "capability.call", "observe", "artifact.screenshot", "check.ui", "check.visualHealth", "check.layout", "vision.ground", "agent.check", "wait", "native.read":
-		deadline, _ := c.execution.Deadline()
-		bounded, cancel := context.WithDeadline(ctx, deadline)
+	case "capability.call", "observe", "artifact.screenshot", "check.ui", "check.visualHealth", "check.layout", "vision.ground", "agent.check", "wait", "native.read",
+		"check.network", "net.observe", "net.request", "net.capture":
+		var cancel context.CancelFunc
+		if deadline, ok := c.execution.Deadline(); ok {
+			opCtx, cancel = context.WithDeadline(ctx, deadline)
+		} else {
+			opCtx, cancel = context.WithCancel(ctx)
+		}
 		defer cancel()
 		stop := context.AfterFunc(c.execution, cancel)
 		defer stop()
-		opCtx = bounded
 	}
 	var transfers []rundir.ObservationTransfer
 	outcome := o.executeOperation(context.WithValue(opCtx, transferKey{}, &transfers), c, operation, params)

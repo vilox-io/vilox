@@ -22,7 +22,12 @@ func (o *Orchestrator) checkNetwork(ctx context.Context, c *cellRun, params map[
 	timeout := durationParam(params, 10*time.Second)
 	deadline := time.Now().Add(timeout)
 	for {
-		for _, flow := range o.Net.FlowsSince(c.device.DeviceID, start) {
+		flows, _, err := c.readFlows(ctx, start, deadline)
+		if err != nil {
+			return stepOutcome{Assertion: assertion, Target: rule, Err: err}
+		}
+		for _, flow := range flows {
+			start = flow.Seq
 			if !flow.Mock || rule != "" && flow.RuleID != rule {
 				continue
 			}
@@ -32,11 +37,6 @@ func (o *Orchestrator) checkNetwork(ctx context.Context, c *cellRun, params map[
 		if time.Now().After(deadline) {
 			assertion.Actual = "mock rule not served"
 			return stepOutcome{Assertion: assertion, Target: rule, Err: errors.New("ASSERTION_FAILED: mock rule was not served")}
-		}
-		select {
-		case <-ctx.Done():
-			return stepOutcome{Assertion: assertion, Target: rule, Err: ctx.Err()}
-		case <-time.After(150 * time.Millisecond):
 		}
 	}
 }

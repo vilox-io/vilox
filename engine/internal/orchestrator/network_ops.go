@@ -46,6 +46,10 @@ func (c *cellRun) recording(id string) *networkRecordingState {
 	return c.recordings[id]
 }
 
+func (c *cellRun) readFlows(ctx context.Context, after int64, deadline time.Time) ([]netplane.FlowSummary, []netplane.FlowSummary, error) {
+	return c.o.Net.ReadAttemptFlows(ctx, c.device.DeviceID, c.attemptID, after, deadline)
+}
+
 func (c *cellRun) rawAttemptFlow(id string) (netplane.Flow, error) {
 	return c.o.Net.AttemptFlow(c.workspaceID, c.device.DeviceID, c.attemptID, id, c.cell.ReadFlowArtifact)
 }
@@ -94,7 +98,10 @@ func (o *Orchestrator) networkRecordStop(c *cellRun, params map[string]any) step
 	recording.mu.Lock()
 	defer recording.mu.Unlock()
 	if recording.state == "recording" {
-		terminal, pending := o.Net.AttemptFlows(c.device.DeviceID, recording.afterSeq)
+		terminal, pending, err := c.readFlows(context.Background(), recording.afterSeq, time.Time{})
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
 		recording.throughSeq = max(recording.afterSeq, lastFlowSeq(terminal), lastFlowSeq(pending))
 		recording.stoppedAt = time.Now().UTC().Format(time.RFC3339Nano)
 		// A late finish cannot admit a pre-window request or resolve one
@@ -192,7 +199,10 @@ func (o *Orchestrator) networkFlows(c *cellRun, params map[string]any) stepOutco
 	if err != nil {
 		return stepOutcome{Err: err}
 	}
-	flows, pending := o.Net.AttemptFlows(c.device.DeviceID, start)
+	flows, pending, err := c.readFlows(context.Background(), start, time.Time{})
+	if err != nil {
+		return stepOutcome{Err: err}
+	}
 	host, path := getString(params, "host"), getString(params, "path")
 	method := strings.ToUpper(getString(params, "method"))
 	limit := 100
@@ -323,22 +333,26 @@ func (o *Orchestrator) networkRequest(ctx context.Context, c *cellRun, params ma
 	var scan flowmatch.Scan
 	requests := []contracts.NetworkCapturedRequest{}
 	collect := c.collectRequests(&requests)
+	if times <= 0 {
+		deadline = time.Time{}
+	}
 	for {
-		fresh, pending := o.Net.AttemptFlows(c.device.DeviceID, after)
+		fresh, pending, err := c.readFlows(ctx, after, deadline)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
 		batch := flowmatch.ScanNetworkFlowsTraced(ctx, fresh, match, c.rawAttemptFlow, trace, collect)
 		scan.Verified = append(scan.Verified, batch.Verified...)
 		scan.Unverifiable = append(scan.Unverifiable, batch.Unverifiable...)
 		scan.WindowIncomplete = scan.WindowIncomplete || batch.WindowIncomplete
-		if len(scan.Verified) >= times || time.Now().After(deadline) {
+		if pending != nil {
 			open := flowmatch.ScanNetworkFlowsTraced(ctx, pending, match, c.rawAttemptFlow, trace, nil)
 			scan.Unverifiable = append(scan.Unverifiable, open.Unverifiable...)
 			break
 		}
 		after = max(after, lastFlowSeq(fresh))
-		select {
-		case <-ctx.Done():
-			return stepOutcome{Err: ctx.Err()}
-		case <-time.After(150 * time.Millisecond):
+		if len(scan.Verified) >= times {
+			deadline = time.Time{}
 		}
 	}
 	complete := len(scan.Unverifiable) == 0 && !scan.WindowIncomplete
@@ -438,61 +452,55 @@ func (o *Orchestrator) networkObserve(ctx context.Context, c *cellRun, params ma
 		after = value
 	}
 	match := object(params, "match")
-	deadline, wait := operationDeadline(params)
-	for {
-		batch, trace := o.readNetworkObservation(ctx, c, after, match)
-		if len(batch.Requests) != 0 || !wait || time.Now().After(deadline) {
-			return stepOutcome{Value: batch, Network: trace.Finalize(after, batch.AfterSeq, batch.Complete, "", "")}
-		}
-		select {
-		case <-ctx.Done():
-			return stepOutcome{Err: ctx.Err()}
-		case <-time.After(150 * time.Millisecond):
-		}
-	}
-}
-
-func operationDeadline(params map[string]any) (time.Time, bool) {
-	value, ok := contracts.JSONInteger(params["timeoutMs"])
-	if !ok {
-		return time.Time{}, false
-	}
-	return time.Now().Add(time.Duration(value) * time.Millisecond), true
-}
-
-func (o *Orchestrator) readNetworkObservation(ctx context.Context, c *cellRun, after int64, match map[string]any) (contracts.NetworkRequestObservation, *flowmatch.Tracer) {
-	terminal, pending := o.Net.AttemptFlows(c.device.DeviceID, after)
-	batch := contracts.NetworkRequestObservation{
-		ReadAt:          time.Now().UTC().Format(time.RFC3339Nano),
-		AfterSeq:        max(after, lastFlowSeq(terminal), lastFlowSeq(pending)),
-		Requests:        []contracts.NetworkCapturedRequest{},
-		Complete:        true,
-		PendingFlowIDs:  []string{},
-		ResolvedFlowIDs: flowIDs(terminal),
-	}
+	deadline := time.Now().Add(durationParam(params, 0))
+	start := after
 	trace := flowmatch.NewTracer(match)
-	for _, flow := range pending {
-		if flow.Seq > after && flowmatch.RejectDimension(flow, match) == "" {
-			batch.PendingFlowIDs = append(batch.PendingFlowIDs, flow.FlowID)
-		}
+	batch := contracts.NetworkRequestObservation{
+		Complete:        true,
+		Requests:        []contracts.NetworkCapturedRequest{},
+		PendingFlowIDs:  make([]string, 0),
+		ResolvedFlowIDs: make([]string, 0),
 	}
-	for _, flow := range terminal {
-		detail, certainty, dimension := flowmatch.InspectFlow(ctx, flow, match, c.rawAttemptFlow)
-		switch certainty {
-		case flowmatch.Nonmatch:
-			trace.Decide(flow, "rejected", dimension)
-		case flowmatch.Uncertain:
-			trace.Decide(flow, "uncertain", dimension)
-			batch.Complete = false
-		case flowmatch.Match:
-			trace.Decide(flow, "matched", "")
-			batch.Requests = append(batch.Requests, c.capturedRequest(flow, detail, nil))
-			if flow.Incomplete || flow.Truncated {
+	for {
+		terminal, pending, err := c.readFlows(ctx, after, deadline)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		batch.ReadAt = time.Now().UTC().Format(time.RFC3339Nano)
+		for _, flow := range terminal {
+			after = flow.Seq
+			batch.ResolvedFlowIDs = append(batch.ResolvedFlowIDs, flow.FlowID)
+			detail, certainty, dimension := flowmatch.InspectFlow(ctx, flow, match, c.rawAttemptFlow)
+			switch certainty {
+			case flowmatch.Nonmatch:
+				trace.Decide(flow, "rejected", dimension)
+			case flowmatch.Uncertain:
+				trace.Decide(flow, "uncertain", dimension)
 				batch.Complete = false
+			case flowmatch.Match:
+				trace.Decide(flow, "matched", "")
+				batch.Requests = append(batch.Requests, c.capturedRequest(flow, detail, nil))
+				if flow.Incomplete || flow.Truncated {
+					batch.Complete = false
+				}
 			}
 		}
+		if pending == nil {
+			if len(batch.Requests) > 0 {
+				deadline = time.Time{}
+			}
+			continue
+		}
+		// The terminal cursor advances during a wait. Pending membership still
+		// refers to the original observation window, including older uploads.
+		batch.AfterSeq = max(after, lastFlowSeq(pending))
+		for _, flow := range pending {
+			if flow.Seq > start && flowmatch.RejectDimension(flow, match) == "" {
+				batch.PendingFlowIDs = append(batch.PendingFlowIDs, flow.FlowID)
+			}
+		}
+		return stepOutcome{Value: batch, Network: trace.Finalize(start, batch.AfterSeq, batch.Complete, "", "")}
 	}
-	return batch, trace
 }
 
 func (o *Orchestrator) networkMock(ctx context.Context, c *cellRun, params map[string]any) stepOutcome {
@@ -708,10 +716,11 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 	after := start
 	trace := flowmatch.NewTracer(match)
 	for {
-		terminal, pending := o.Net.AttemptFlows(c.device.DeviceID, after)
-		// A malformed body cannot decide the rest of this published terminal
-		// batch. Report the first matcher error only if no later flow matches;
-		// an isolated bad flow still fails without waiting for the timeout.
+		terminal, pending, err := c.readFlows(ctx, after, deadline)
+		if err != nil {
+			return stepOutcome{Err: err}
+		}
+		// A malformed candidate cannot rule out a later match in this batch.
 		var firstMatchErr error
 		for _, flow := range terminal {
 			detail, certainty, dimension, matchErr := flowmatch.InspectCapture(ctx, flow, match, c.rawAttemptFlow)
@@ -743,14 +752,9 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 		if firstMatchErr != nil {
 			return stepOutcome{Err: firstMatchErr, Network: trace.Finalize(start, after, false, "", "")}
 		}
-		if time.Now().After(deadline) {
+		if pending != nil {
 			flowmatch.ScanNetworkFlowsTraced(ctx, pending, match, c.rawAttemptFlow, trace, nil)
 			return stepOutcome{Err: errors.New("NETWORK_CAPTURE_TIMEOUT"), Network: trace.Finalize(start, -1, trace.Certain(), "", "")}
-		}
-		select {
-		case <-ctx.Done():
-			return stepOutcome{Err: ctx.Err()}
-		case <-time.After(150 * time.Millisecond):
 		}
 	}
 }
@@ -1113,14 +1117,6 @@ func decodeCapturedRequestBody(flow netplane.Flow, decode *contracts.NetworkCapt
 	default:
 		return nil, errors.New("NETWORK_CAPTURE_DECODE_FORMAT_INVALID")
 	}
-}
-
-func flowIDs(flows []netplane.FlowSummary) []string {
-	ids := make([]string, 0, len(flows))
-	for _, flow := range flows {
-		ids = append(ids, flow.FlowID)
-	}
-	return ids
 }
 
 // networkFieldDocument builds the document net.fields paths query. Without a

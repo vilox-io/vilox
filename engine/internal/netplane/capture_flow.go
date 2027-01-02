@@ -70,16 +70,72 @@ func (n *Netplane) FlowCursor(workspace string) int64 {
 // requests in one snapshot. Earlier uploads can still be pending after a
 // later request advanced a live wait's terminal cursor.
 func (n *Netplane) AttemptFlows(deviceID string, after int64) (terminal, pending []FlowSummary) {
+	terminal, pending, _ = n.ReadAttemptFlows(context.Background(), deviceID, "", after, time.Time{})
+	return terminal, pending
+}
+
+// ReadAttemptFlows waits for a terminal publication beyond the caller's cursor.
+// While waiting, only the new terminal tail is returned. A zero or expired
+// deadline takes the final atomic snapshot, including a non-nil pending
+// slice. Open requests do not satisfy a wait or advance the terminal cursor.
+func (n *Netplane) ReadAttemptFlows(ctx context.Context, deviceID, attemptID string, after int64, deadline time.Time) (terminal, pending []FlowSummary, err error) {
 	n.capture.mu.Lock()
 	attempt := n.capture.deviceAttempts[deviceID]
-	if attempt != nil {
-		terminal = attempt.terminal
+	if attempt == nil || attemptID != "" && attempt.id != attemptID {
+		n.capture.mu.Unlock()
+		return nil, nil, errors.New("FLOW_NOT_IN_ATTEMPT")
+	}
+	// Subscribe under the publication lock. All readers share the next
+	// notification, and no channel is allocated when nobody is waiting.
+	tail := attempt.terminal
+	if (len(tail) == 0 || tail[len(tail)-1].Seq <= after) && time.Now().Before(deadline) {
+		if attempt.ready == nil {
+			attempt.ready = make(chan struct{})
+		}
+		ready := attempt.ready
+		n.capture.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-attempt.ctx.Done():
+			return nil, nil, attempt.ctx.Err()
+		case <-ready:
+		case <-time.After(time.Until(deadline)):
+		}
+		n.capture.mu.Lock()
+		if n.capture.deviceAttempts[deviceID] != attempt {
+			n.capture.mu.Unlock()
+			return nil, nil, errors.New("FLOW_NOT_IN_ATTEMPT")
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		n.capture.mu.Unlock()
+		return nil, nil, err
+	}
+	// A stopped recording still needs its final snapshot before detachment.
+	// Only live waits are governed by the capture lifetime.
+	if !deadline.IsZero() && attempt.ctx.Err() != nil {
+		n.capture.mu.Unlock()
+		return nil, nil, attempt.ctx.Err()
+	}
+	terminal = attempt.terminal
+	if !time.Now().Before(deadline) {
 		pending = attempt.pendingSummaries()
 	}
 	n.capture.mu.Unlock()
 	start := sort.Search(len(terminal), func(i int) bool { return terminal[i].Seq > after })
-	sort.Slice(pending, func(i, j int) bool { return pending[i].Seq < pending[j].Seq })
-	return terminal[start:len(terminal):len(terminal)], pending
+	if len(pending) > 1 {
+		sort.Slice(pending, func(i, j int) bool { return pending[i].Seq < pending[j].Seq })
+	}
+	return terminal[start:len(terminal):len(terminal)], pending, nil
+}
+
+// Called with capture.mu on publication and when the attempt detaches.
+func (attempt *captureAttempt) notifyReaders() {
+	if attempt.ready != nil {
+		close(attempt.ready)
+		attempt.ready = nil
+	}
 }
 
 func (attempt *captureAttempt) pendingSummaries() []FlowSummary {
@@ -107,11 +163,6 @@ func (attempt *captureAttempt) archivePending() bool {
 		})
 	}
 	return true
-}
-
-func (n *Netplane) FlowsSince(deviceID string, after int64) []FlowSummary {
-	terminal, _ := n.AttemptFlows(deviceID, after)
-	return terminal
 }
 
 // WorkspaceFlowCount reports how many live flows the workspace's capture
@@ -454,6 +505,7 @@ func (n *Netplane) finishFlow(ep *captureEndpoint, flow *Flow, started time.Time
 		attempt.terminal = append(attempt.terminal, flow.Summary())
 		attempt.writing[flow.FlowID] = flow
 		attempt.writes.Add(1)
+		attempt.notifyReaders()
 	} else {
 		attempt = nil
 	}
