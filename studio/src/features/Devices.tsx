@@ -97,6 +97,7 @@ import {
 import "../styles/devices.css";
 
 type Panel = "inspect" | "logs" | "apps";
+type DeviceDetails = "overview" | "logs" | "apps";
 type AddTab = "usb" | "wireless";
 
 const platformIcons = { android: Bot, ios: Apple, harmony: Hexagon };
@@ -127,11 +128,13 @@ function launcherMatch(appId: string, platform: Platform | "") {
   );
 }
 
-const panelItems = [
-  { id: "inspect", label: "元素检查" },
+const toolItems = [
   { id: "logs", label: "日志" },
   { id: "apps", label: "App" },
 ];
+
+const panelItems = [{ id: "inspect", label: "元素检查" }, ...toolItems];
+const detailItems = [{ id: "overview", label: "概览" }, ...toolItems];
 
 function useMediaQuery(query: string) {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
@@ -267,14 +270,14 @@ export function DevicesPage({ initialDeviceId = "", onReturnToRun }: DevicesPage
   }, [deviceFailures, degradedRows, visibleDevices]);
   const [selectedId, setSelectedId] = useState(initialDeviceId);
   const [panel, setPanel] = useState<Panel>("inspect");
-  const [sidePanelOpen, setSidePanelOpen] = useState(() => !compactLayout);
+  const [drawer, setDrawer] = useState<DeviceDetails | "inspection">();
+  const dock = useRef<HTMLElement>(null);
   // 检查模式是显式开关,默认关闭:开着时屏幕点击用于选中控件,
   // 关闭时屏幕永远是直接操控设备,与面板是否展示无关。
   const [inspectMode, setInspectMode] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addTab, setAddTab] = useState<AddTab>("usb");
   const [connecting, setConnecting] = useState(false);
-  const [detailOpen, setDetailOpen] = useState(false);
   const [renameId, setRenameId] = useState("");
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState("");
@@ -336,8 +339,8 @@ export function DevicesPage({ initialDeviceId = "", onReturnToRun }: DevicesPage
   }, [initialDeviceId]);
 
   useEffect(() => {
-    setSidePanelOpen(!compactLayout);
-  }, [compactLayout]);
+    if (!compactLayout && drawer && drawer !== "overview") setDrawer(undefined);
+  }, [compactLayout, drawer]);
 
   useEffect(() => {
     if (!listedDevices.length) {
@@ -731,7 +734,7 @@ export function DevicesPage({ initialDeviceId = "", onReturnToRun }: DevicesPage
     setInspectionError("");
     setInspectMode(true);
     setPanel("inspect");
-    setSidePanelOpen(true);
+    if (compactLayout) setDrawer("inspection");
   }
 
   async function captureCurrentFrame(): Promise<Blob> {
@@ -851,84 +854,106 @@ export function DevicesPage({ initialDeviceId = "", onReturnToRun }: DevicesPage
     </Drawer>
   );
 
-  const detailDrawer = selected && (
-    <Drawer
-      open={detailOpen}
-      onClose={() => setDetailOpen(false)}
-      title={deviceLabel(selected)}
-      width={560}
-    >
-      <div className="devices-detail">
-        <section className="devices-section">
-          <h3>基本信息</h3>
-          <dl className="devices-kv">
-            <div><dt>平台</dt><dd>{platformLabel(selected.platform)} · {deviceKindLabel(selected.kind)}</dd></div>
-            <div><dt>系统</dt><dd>{selected.osVersion || "—"}</dd></div>
-            <div><dt>连接</dt><dd>{connectionLabel(selected.connection)}</dd></div>
-            <div><dt>占用</dt><dd>{deviceOccupiedText(selected)}</dd></div>
-            <div>
-              <dt>执行器</dt>
-              <dd>{selected.ready ? "已准备" : "未准备"}</dd>
-            </div>
-            <div><dt>设备 ID</dt><dd><code>{selected.deviceId}</code></dd></div>
-          </dl>
-        </section>
-        <section className="devices-section">
-          <div className="devices-section-head">
-            <h3>执行器</h3>
-            {state && <StatusDot tone={state.tone} label={state.label} title={state.detail} />}
+  function deviceTool(tab: "apps" | "logs") {
+    if (!selected) return null;
+    if (tab === "logs") {
+      return <LogPanel key={selected.deviceId} workspace={workspace} deviceId={selected.deviceId} active />;
+    }
+    return (
+      <AppManagement
+        key={`${workspace}:${selected.deviceId}`}
+        workspaceId={workspace}
+        workspaceInfo={workspaceInfo}
+        device={selected}
+        online={online}
+      />
+    );
+  }
+
+  function selectDetailTab(id: string) {
+    if (id !== "logs" && id !== "apps") {
+      setDrawer("overview");
+      return;
+    }
+    setPanel(id);
+    // The desktop dock already owns the tool, including any open log stream.
+    setDrawer(compactLayout ? id : undefined);
+    if (!compactLayout) {
+      requestAnimationFrame(() => dock.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus());
+    }
+  }
+
+  const overview = selected && (
+    <div className="devices-detail">
+      <section className="devices-section">
+        <h3>基本信息</h3>
+        <dl className="devices-kv">
+          <div><dt>平台</dt><dd>{platformLabel(selected.platform)} · {deviceKindLabel(selected.kind)}</dd></div>
+          <div><dt>系统</dt><dd>{selected.osVersion || "—"}</dd></div>
+          <div><dt>连接</dt><dd>{connectionLabel(selected.connection)}</dd></div>
+          <div><dt>占用</dt><dd>{deviceOccupiedText(selected)}</dd></div>
+          <div>
+            <dt>执行器</dt>
+            <dd>{selected.ready ? "已准备" : "未准备"}</dd>
           </div>
+          <div><dt>设备 ID</dt><dd><code>{selected.deviceId}</code></dd></div>
+        </dl>
+      </section>
+      <section className="devices-section">
+        <div className="devices-section-head">
+          <h3>执行器</h3>
+          {state && <StatusDot tone={state.tone} label={state.label} title={state.detail} />}
+        </div>
+        <p className="devices-note">
+          {selected.launcherExited
+            ? "XCTest 启动进程已退出，请重新准备设备。"
+            : selected.ready
+              ? "执行器已准备，可以运行授权应用的用例。"
+              : "这台设备还没有准备执行器。"}
+        </p>
+      </section>
+      <section className="devices-section">
+        <h3>代理与证书</h3>
+        {(selected.proxy?.address || selected.proxy?.hint) && (
           <p className="devices-note">
-            {selected.launcherExited
-              ? "XCTest 启动进程已退出，请重新准备设备。"
-              : selected.ready
-                ? "执行器已准备，可以运行授权应用的用例。"
-                : "这台设备还没有准备执行器。"}
+            {selected.proxy?.address && <>计划代理地址 <code>{selected.proxy.address}</code></>}
+            {selected.platform === "ios" && selected.kind === "physical" && selected.proxy?.address ? (
+              <><br />开始抓包时会自动配置 Wi-Fi 代理，再由手机发出探测请求，确认能否到达 Mac。</>
+            ) : selected.proxy?.hint && <><br />代理提示 {selected.proxy.hint}</>}
           </p>
-        </section>
-        <section className="devices-section">
-          <h3>代理与证书</h3>
-          {(selected.proxy?.address || selected.proxy?.hint) && (
-            <p className="devices-note">
-              {selected.proxy?.address && <>计划代理地址 <code>{selected.proxy.address}</code></>}
-              {selected.platform === "ios" && selected.kind === "physical" && selected.proxy?.address ? (
-                <><br />开始抓包时会自动配置 Wi-Fi 代理，再由手机发出探测请求，确认能否到达 Mac。</>
-              ) : selected.proxy?.hint && <><br />代理提示 {selected.proxy.hint}</>}
-            </p>
-          )}
-          <div className="devices-inline">
-            <ShieldCheck size={16} strokeWidth={1.75} />
-            <span className="devices-note">
-              抓包证书
-              <StatusDot
-                tone={selected.ca?.status === "ready" ? "ok" : selected.ca?.status === "needs_setup" ? "warn" : "muted"}
-                label={captureCALabel(selected.ca)}
-              />
-            </span>
-            {selected.ca?.status !== "ready" && (
-              <Button size="sm" variant="primary" disabled={!online || caBusy} onClick={() => void installCA()}>
-                {caBusy ? "安装中..." : "安装证书"}
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                const deviceId = selected.deviceId;
-                setDetailOpen(false);
-                navigate("network", { deviceId });
-              }}
-            >
-              打开抓包
+        )}
+        <div className="devices-inline">
+          <ShieldCheck size={16} strokeWidth={1.75} />
+          <span className="devices-note">
+            抓包证书
+            <StatusDot
+              tone={selected.ca?.status === "ready" ? "ok" : selected.ca?.status === "needs_setup" ? "warn" : "muted"}
+              label={captureCALabel(selected.ca)}
+            />
+          </span>
+          {selected.ca?.status !== "ready" && (
+            <Button size="sm" variant="primary" disabled={!online || caBusy} onClick={() => void installCA()}>
+              {caBusy ? "安装中..." : "安装证书"}
             </Button>
-          </div>
-          {selected.ca?.status === "unknown" && (
-            <p className="devices-note">{selected.ca.basis || "这个平台没有只读的证书查询接口。"}</p>
           )}
-          {caError && <p className="devices-note">{caError}</p>}
-        </section>
-      </div>
-    </Drawer>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              const deviceId = selected.deviceId;
+              setDrawer(undefined);
+              navigate("network", { deviceId });
+            }}
+          >
+            打开抓包
+          </Button>
+        </div>
+        {selected.ca?.status === "unknown" && (
+          <p className="devices-note">{selected.ca.basis || "这个平台没有只读的证书查询接口。"}</p>
+        )}
+        {caError && <p className="devices-note">{caError}</p>}
+      </section>
+    </div>
   );
 
   const sidePanelContent = (
@@ -1039,23 +1064,7 @@ export function DevicesPage({ initialDeviceId = "", onReturnToRun }: DevicesPage
             )}
           </div>
         )}
-        {panel === "logs" && selected && (
-          <LogPanel
-            key={selected.deviceId}
-            workspace={workspace}
-            deviceId={selected.deviceId}
-            active
-          />
-        )}
-        {panel === "apps" && selected && (
-          <AppManagement
-            key={`${workspace}:${selected.deviceId}`}
-            workspaceId={workspace}
-            workspaceInfo={workspaceInfo}
-            device={selected}
-            online={online}
-          />
-        )}
+        {panel !== "inspect" && deviceTool(panel)}
       </div>
     </>
   );
@@ -1298,7 +1307,7 @@ export function DevicesPage({ initialDeviceId = "", onReturnToRun }: DevicesPage
                     },
                     {
                       label: "设备详情",
-                      onSelect: () => setDetailOpen(true),
+                      onSelect: () => setDrawer("overview"),
                       disabledReason: selected ? undefined : "先选择设备",
                     },
                     ...(selected?.platform === "harmony" && selected.kind === "physical" ? [{
@@ -1469,10 +1478,10 @@ export function DevicesPage({ initialDeviceId = "", onReturnToRun }: DevicesPage
             </footer>
           </section>
 
-          {sidePanelOpen && !compactLayout && (
+          {!compactLayout && (
             <>
             <ResizeHandle handleProps={rightPanel.handleProps} dragging={rightPanel.dragging} />
-            <aside className="device-side-panel" style={{ width: rightPanel.width, flex: "0 0 auto" }}>
+            <aside ref={dock} className="device-side-panel" style={{ width: rightPanel.width, flex: "0 0 auto" }}>
               {sidePanelContent}
             </aside>
             </>
@@ -1483,7 +1492,6 @@ export function DevicesPage({ initialDeviceId = "", onReturnToRun }: DevicesPage
 
       {groupsDrawer}
       {addDrawer}
-      {detailDrawer}
       <Dialog
         open={recordingTargetOpen}
         onClose={() => {
@@ -1530,14 +1538,23 @@ export function DevicesPage({ initialDeviceId = "", onReturnToRun }: DevicesPage
             void performPrepare();
           }} />
       )}
-      {compactLayout && (
+      {selected && drawer && (compactLayout || drawer === "overview") && (
         <Drawer
-          open={sidePanelOpen}
-          onClose={() => setSidePanelOpen(false)}
-          title="设备检查"
-          width={420}
+          open
+          onClose={() => setDrawer(undefined)}
+          title={drawer === "inspection" ? "设备检查" : deviceLabel(selected)}
+          width={drawer === "inspection" ? 420 : 560}
         >
-          <div className="device-side-panel-content">{sidePanelContent}</div>
+          <div className="device-side-panel-content">
+            {drawer === "inspection" ? sidePanelContent : (
+              <>
+                <Tabs items={detailItems} value={drawer} onChange={selectDetailTab} />
+                <div className="device-side-content">
+                  {drawer === "overview" ? overview : deviceTool(drawer)}
+                </div>
+              </>
+            )}
+          </div>
         </Drawer>
       )}
       <Dialog

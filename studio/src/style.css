@@ -59,7 +59,7 @@ button, nav, th, [role="tab"], [role="button"], .sidebar,
 }
 body{
   margin: 0;
-  min-width: 360px;
+  min-width: 320px;
   background: var(--window-bg);
   line-height: 20px;
   overflow: hidden;
