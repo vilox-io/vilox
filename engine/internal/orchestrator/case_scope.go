@@ -948,31 +948,37 @@ func (o *Orchestrator) checkProposedSteps(ctx context.Context, root string, view
 	}
 	// Preserve comments on disk. Check changed commands without inheriting
 	// their predecessor's TypeScript suppression, keeping all offsets intact.
-	gaps, err := view.outline.statementGaps(view.Source)
-	if err != nil {
+	if _, err := view.outline.statementGaps(view.Source); err != nil {
 		return err
 	}
 	var masked []byte
 	for i, span := range view.outline.Statements {
-		gap := gaps[i]
 		if i < len(previous) && view.Steps[i].Source == previous[i].Source {
 			continue
 		}
+		// TypeScript applies a directive to the following statement even
+		// when the comment belongs to the previous statement's edit span.
+		start := view.outline.BodyStart
+		if i > 0 {
+			start = view.outline.Statements[i-1].Start + len(view.Steps[i-1].Source)
+		}
+		gap := view.Source[start:span.Start]
 		if !strings.Contains(gap, "@ts-ignore") && !strings.Contains(gap, "@ts-expect-error") {
 			continue
 		}
 		if masked == nil {
 			masked = []byte(view.Source)
 		}
-		copy(masked[span.Start-len(gap):span.Start], strings.ReplaceAll(gap, "@ts-", "_ts-"))
+		copy(masked[start:span.Start], strings.ReplaceAll(gap, "@ts-", "_ts-"))
 	}
 	if masked == nil {
 		return nil
 	}
-	view.outline, err = o.outlineCase(ctx, filepath.Join(root, filepath.FromSlash(view.Path)), string(masked), true)
+	outline, err := o.outlineCase(ctx, filepath.Join(root, filepath.FromSlash(view.Path)), string(masked), true)
 	if err != nil {
 		return err
 	}
+	view.outline = outline
 	return view.checkDiagnostics()
 }
 
@@ -1004,9 +1010,15 @@ func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step)
 	if err != nil {
 		return "", err
 	}
-	// Only unique source text can track a statement through renumbering.
+	// Older clients can omit source. Trust their positions only while the
+	// original slots are intact. An inserted step can have the same projected
+	// parameters as a later action whose options come from an expression.
+	aligned := len(steps) == len(outline.Steps)
 	bySource := make(map[string]int, len(outline.Steps))
 	for i, old := range outline.Steps {
+		if aligned && (steps[i].Index != i || steps[i].Source != "" && steps[i].Source != old.Source) {
+			aligned = false
+		}
 		text := old.Source
 		if _, duplicate := bySource[text]; duplicate {
 			bySource[text] = -1
@@ -1026,10 +1038,9 @@ func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step)
 		if origin, ok := bySource[step.Source]; ok && origin >= 0 {
 			index = origin
 		}
-		// A new command has no original source. Its position alone cannot
-		// convey an old expression's options, app or deadline.
-		matched := step.Source != "" && index >= 0 && index < len(used) &&
-			!used[index] && step.Source == outline.Steps[index].Source
+		matched := index >= 0 && index < len(used) && !used[index] &&
+			(step.Source != "" && step.Source == outline.Steps[index].Source ||
+				aligned && step.Source == "" && step.Operation == outline.Steps[index].Operation)
 		unchanged := matched && step.Operation == outline.Steps[index].Operation &&
 			reflect.DeepEqual(step.Params, outline.Steps[index].Params)
 		if !unchanged {
@@ -1041,7 +1052,7 @@ func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step)
 			if unchanged {
 				lines[i] = source[span.Start:span.End]
 			} else {
-				lines[i] += source[span.Start+len(step.Source) : span.End]
+				lines[i] += source[span.Start+len(outline.Steps[index].Source) : span.End]
 			}
 		}
 		// Moved or edited comments must not absorb the next statement or brace.
