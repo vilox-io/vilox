@@ -709,6 +709,10 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 	trace := flowmatch.NewTracer(match)
 	for {
 		terminal, pending := o.Net.AttemptFlows(c.device.DeviceID, after)
+		// A malformed body cannot decide the rest of this published terminal
+		// batch. Report the first matcher error only if no later flow matches;
+		// an isolated bad flow still fails without waiting for the timeout.
+		var firstMatchErr error
 		for _, flow := range terminal {
 			detail, certainty, dimension, matchErr := flowmatch.InspectCapture(ctx, flow, match, c.rawAttemptFlow)
 			after = flow.Seq
@@ -718,8 +722,8 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 				continue
 			case flowmatch.Uncertain:
 				trace.Decide(flow, "uncertain", dimension)
-				if matchErr != nil {
-					return stepOutcome{Err: matchErr, Network: trace.Finalize(start, after, false, "", "")}
+				if matchErr != nil && firstMatchErr == nil {
+					firstMatchErr = matchErr
 				}
 				continue
 			}
@@ -735,6 +739,9 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 				}
 			}
 			return stepOutcome{Value: c.capturedRequest(flow, detail, decoded), Target: flow.URL, Network: network}
+		}
+		if firstMatchErr != nil {
+			return stepOutcome{Err: firstMatchErr, Network: trace.Finalize(start, after, false, "", "")}
 		}
 		if time.Now().After(deadline) {
 			flowmatch.ScanNetworkFlowsTraced(ctx, pending, match, c.rawAttemptFlow, trace, nil)
