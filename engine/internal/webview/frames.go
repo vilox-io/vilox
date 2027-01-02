@@ -61,14 +61,59 @@ func bindRoots(ctx context.Context, page Page, document, url string, local []Roo
 func frameCall(ctx context.Context, f frameBoundary, function string, args []any, mutation bool) ([]byte, error) {
 	return f.page.Call(ctx, "Runtime.callFunctionOn", map[string]any{"objectId": f.document, "functionDeclaration": function, "arguments": append([]any{objectArg(f.root), objectArg(f.host), valueArg(f.config())}, args...), "returnByValue": true}, mutation)
 }
-func projectFramePoint(ctx, wire context.Context, frames []frameBoundary, box Box) (bool, bool, error) {
+
+// Project all centers in the same order at each frame boundary. Every point
+// is scoped to this one read. A short or malformed reply cannot prove hidden.
+func projectFrameElements(ctx, wire context.Context, frames []frameBoundary, elements []Element) error {
+	type point struct {
+		X float64 `json:"x"`
+		Y float64 `json:"y"`
+	}
+	points := make([]point, len(elements))
+	for index, element := range elements {
+		box := element.Bounds
+		points[index] = point{X: box.X + box.Width/2, Y: box.Y + box.Height/2}
+	}
+	for depth := len(frames) - 1; depth >= 0; depth-- {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		raw, err := frameCall(wire, frames[depth], frameProjectionFunction, []any{valueArg(points)}, false)
+		if err != nil {
+			return err
+		}
+		var result struct {
+			Current *bool
+			Points  []struct {
+				X, Y    *float64
+				Visible *bool
+			}
+		}
+		if remoteValue(raw, &result) != nil || result.Current == nil || result.Points == nil || len(result.Points) != len(points) {
+			return errors.New("WEBVIEW_FRAME_PROJECTION_UNAVAILABLE")
+		}
+		if !*result.Current {
+			return errors.New("WEBVIEW_FRAME_DOM_UNAVAILABLE")
+		}
+		for index, p := range result.Points {
+			if p.X == nil || p.Y == nil || p.Visible == nil {
+				return errors.New("WEBVIEW_FRAME_PROJECTION_UNAVAILABLE")
+			}
+			points[index] = point{X: *p.X, Y: *p.Y}
+			elements[index].Visible = elements[index].Visible && *p.Visible
+		}
+	}
+	return nil
+}
+
+func projectFramePoint(ctx context.Context, frames []frameBoundary, box Box) (bool, bool, error) {
 	x, y := box.X+box.Width/2, box.Y+box.Height/2
 	visible, uncovered := true, true
 	for index := len(frames) - 1; index >= 0; index-- {
 		if err := ctx.Err(); err != nil {
 			return false, false, err
 		}
-		raw, err := frameCall(wire, frames[index], framePointFunction, []any{valueArg(map[string]any{"x": x, "y": y})}, false)
+		raw, err := frameCall(ctx, frames[index], framePointFunction, []any{valueArg(map[string]any{"x": x, "y": y})}, false)
 		if err != nil {
 			return false, false, err
 		}

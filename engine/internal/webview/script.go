@@ -21,7 +21,7 @@ func fixedFunction(parameters, body string) string {
 var resolveRootFunction = fixedFunction("config", `return rootPath(this,config.rootPath);`)
 
 var inspectFunction = fixedFunction("root,config", `
-if (this.location && config.url && this.location.href !== config.url) throw Error("WEBVIEW_DOCUMENT_UNAVAILABLE");
+verifyRoot(this, root, config);
 const all=query(root,config.selector);
 const nodes=all.slice(0,1000);
 const shown=rootVisible(this,config.rootPath);
@@ -34,17 +34,32 @@ return config.snapshotOnly ? snapshot : {snapshot,nodes};
 `)
 var snapshotFunction = `function(){"use strict";return this.snapshot;}`
 var frameHostFunction = fixedFunction("root,config", `const hosts=root.querySelectorAll(config.selector);if(hosts.length!==1||!['IFRAME','FRAME'].includes(hosts[0].tagName))throw Error("FRAME_OWNER_UNAVAILABLE");return hosts[0];`)
-var frameCurrentFunction = fixedFunction("root,host,config", `return currentFrame(this,root,host,config);`)
 var frameRenderedFunction = fixedFunction("root,host,config", `return currentFrame(this,root,host,config)&&rendered(host)&&rootRendered(this,config.rootPath);`)
-var framePointFunction = fixedFunction("root,host,config,point", `
-if (!currentFrame(this,root,host,config) || host.offsetWidth<=0 || host.offsetHeight<=0)
- return {x:0,y:0,visible:false,uncovered:false};
-const box=host.getBoundingClientRect();
-const x=box.x+(host.clientLeft+point.x)*box.width/host.offsetWidth;
-const y=box.y+(host.clientTop+point.y)*box.height/host.offsetHeight;
-const shown=point.x>=0&&point.y>=0&&point.x<host.clientWidth&&point.y<host.clientHeight&&
- visible(host)&&rootVisible(this,config.rootPath)&&x>=0&&y>=0&&x<this.defaultView.innerWidth&&y<this.defaultView.innerHeight;
-return {x,y,visible:shown,uncovered:shown&&this.defaultView.getComputedStyle(host).transform==='none'&&targetPointUncovered(this,config.rootPath,root,host,x,y)};
+
+// Evaluate a frame's layout once per snapshot. Only an input needs to hit
+// test the live point against occlusion and the current transform.
+const frameGeometry = `
+const current = currentFrame(this, root, host, config);
+const box = current && host.offsetWidth > 0 && host.offsetHeight > 0 ? host.getBoundingClientRect() : null;
+const shown = box && visible(host) && rootVisible(this, config.rootPath);
+const project = point => {
+  if (!box) return {x:0, y:0, visible:false};
+  const x = box.x + (host.clientLeft + point.x) * box.width / host.offsetWidth;
+  const y = box.y + (host.clientTop + point.y) * box.height / host.offsetHeight;
+  const inside = point.x >= 0 && point.y >= 0 && point.x < host.clientWidth && point.y < host.clientHeight;
+  const visible = inside && shown && x >= 0 && y >= 0 && x < this.defaultView.innerWidth && y < this.defaultView.innerHeight;
+  return {x, y, visible};
+};
+`
+
+var frameProjectionFunction = fixedFunction("root,host,config,points", frameGeometry+`
+return {current, points: points.map(project)};
+`)
+var framePointFunction = fixedFunction("root,host,config,point", frameGeometry+`
+const result = project(point);
+result.uncovered = result.visible && this.defaultView.getComputedStyle(host).transform === 'none'
+  && targetPointUncovered(this, config.rootPath, root, host, result.x, result.y);
+return result;
 `)
 var frameScrollFunction = fixedFunction("root,host,config", `
 try {

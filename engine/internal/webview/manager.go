@@ -447,23 +447,6 @@ func (m *Manager) inspect(ctx, wire context.Context, s Scope, d contracts.Device
 	if snapshot.Total < 0 || snapshot.Total > 1000000 || len(snapshot.Elements) > MaxElements || snapshot.Complete != (snapshot.Total <= MaxElements) || len(snapshot.Elements) != min(snapshot.Total, MaxElements) {
 		return Inspection{}, errors.New("WEBVIEW_INSPECTION_INVALID")
 	}
-	// Even an empty child document cannot prove absence if its parent
-	// frame was replaced while the binding was open.
-	if !retain && len(snapshot.Elements) == 0 {
-		for _, frame := range entry.frames {
-			if err := ctx.Err(); err != nil {
-				return Inspection{}, err
-			}
-			raw, err := frameCall(wire, frame, frameCurrentFunction, nil, false)
-			if err != nil {
-				return Inspection{}, err
-			}
-			var current bool
-			if remoteValue(raw, &current) != nil || !current {
-				return Inspection{}, errors.New("WEBVIEW_FRAME_DOM_UNAVAILABLE")
-			}
-		}
-	}
 	for index := range snapshot.Elements {
 		element := &snapshot.Elements[index]
 		// The debugger response crosses a process boundary. Never retain
@@ -472,11 +455,12 @@ func (m *Manager) inspect(ctx, wire context.Context, s Scope, d contracts.Device
 			element.Value, element.ValueAvailable = nil, false
 			element.Text, element.TextComplete = "", false
 		}
-		visible, _, err := projectFramePoint(ctx, wire, entry.frames, element.Bounds)
-		if err != nil {
+	}
+	// Empty matches still need a current parent chain to prove absence.
+	if len(entry.frames) > 0 && (!retain || len(snapshot.Elements) > 0) {
+		if err := projectFrameElements(ctx, wire, entry.frames, snapshot.Elements); err != nil {
 			return Inspection{}, err
 		}
-		element.Visible = element.Visible && visible
 	}
 	if err := m.validate(s, d, anchor); err != nil {
 		return Inspection{}, err
@@ -598,7 +582,7 @@ func (m *Manager) Execute(ctx context.Context, d contracts.Device, command contr
 				return reject(err.Error())
 			}
 		} else {
-			visible, uncovered, err := projectFramePoint(ctx, ctx, entry.frames, box)
+			visible, uncovered, err := projectFramePoint(ctx, entry.frames, box)
 			if err != nil {
 				return reject(err.Error())
 			}
