@@ -16,21 +16,37 @@ func validateReplayArtifacts(root string, matrix *runMatrix) error {
 		return err
 	}
 	defer workspace.Close()
-	checked := map[string]bool{}
+	modes := map[string]fs.FileMode{}
 	for _, input := range matrix.confirmation.Cells {
 		name := input.Artifact
-		if name == "" || checked[name] {
+		if name == "" {
 			continue
 		}
-		checked[name] = true
-		if !filepath.IsLocal(name) || filepath.Clean(name) == "." {
+		local := filepath.Clean(filepath.FromSlash(name))
+		if !filepath.IsLocal(local) || local == "." {
 			return fmt.Errorf("RUN_REPLAY_ARTIFACT_OUTSIDE_ROOT: platform=%s device=%s", input.Platform, input.DeviceID)
 		}
-		if _, err := workspace.Stat(filepath.FromSlash(name)); err != nil {
+		mode, seen := modes[local]
+		if !seen {
+			info, err := workspace.Lstat(local)
+			if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+				// Retain the missing-artifact diagnosis for a dangling link.
+				_, err = workspace.Stat(local)
+			}
 			if errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("RUN_REPLAY_ARTIFACT_MISSING: platform=%s device=%s path=%s", input.Platform, input.DeviceID, name)
 			}
-			return fmt.Errorf("RUN_REPLAY_ARTIFACT_UNAVAILABLE: platform=%s device=%s path=%s: %w", input.Platform, input.DeviceID, name, err)
+			if err != nil {
+				return fmt.Errorf("RUN_REPLAY_ARTIFACT_UNAVAILABLE: platform=%s device=%s path=%s: %w", input.Platform, input.DeviceID, name, err)
+			}
+			mode = info.Mode()
+			modes[local] = mode
+		}
+		// The same path can be selected for different platforms. Only the
+		// simulator's .app is consumed as a directory by Device.
+		bundle := input.Platform == "ios" && input.Kind == "simulator" && filepath.Ext(local) == ".app"
+		if bundle && !mode.IsDir() || !bundle && !mode.IsRegular() {
+			return fmt.Errorf("RUN_REPLAY_ARTIFACT_UNAVAILABLE: platform=%s device=%s path=%s", input.Platform, input.DeviceID, name)
 		}
 	}
 	return nil
