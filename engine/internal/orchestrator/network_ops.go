@@ -710,7 +710,7 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 	for {
 		terminal, pending := o.Net.AttemptFlows(c.device.DeviceID, after)
 		for _, flow := range terminal {
-			detail, certainty, dimension := flowmatch.InspectFlow(ctx, flow, match, c.rawAttemptFlow)
+			detail, certainty, dimension, matchErr := flowmatch.InspectCapture(ctx, flow, match, c.rawAttemptFlow)
 			after = flow.Seq
 			switch certainty {
 			case flowmatch.Nonmatch:
@@ -718,6 +718,9 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 				continue
 			case flowmatch.Uncertain:
 				trace.Decide(flow, "uncertain", dimension)
+				if matchErr != nil {
+					return stepOutcome{Err: matchErr, Network: trace.Finalize(start, after, false, "", "")}
+				}
 				continue
 			}
 			trace.Decide(flow, "matched", "")

@@ -99,24 +99,32 @@ func ScanNetworkFlowsTraced(ctx context.Context, flows []netplane.FlowSummary, m
 // detail is unavailable, which only matters when the match needs request
 // headers or body evidence.
 func InspectFlow(ctx context.Context, flow netplane.FlowSummary, match map[string]any, detail func(string) (netplane.Flow, error)) (netplane.Flow, Certainty, string) {
+	captured, certainty, dimension, _ := InspectCapture(ctx, flow, match, detail)
+	return captured, certainty, dimension
+}
+
+// InspectCapture also returns the cause of a failed body match. A capture
+// needs that error immediately. Counting a window still needs all candidates,
+// including flows whose bodies could not be evaluated.
+func InspectCapture(ctx context.Context, flow netplane.FlowSummary, match map[string]any, detail func(string) (netplane.Flow, error)) (netplane.Flow, Certainty, string, error) {
 	if dimension := RejectDimension(flow, match); dimension != "" {
-		return netplane.Flow{}, Nonmatch, dimension
+		return netplane.Flow{}, Nonmatch, dimension, nil
 	}
 	if flow.Lifecycle == "open" {
-		return netplane.Flow{}, Uncertain, "capture"
+		return netplane.Flow{}, Uncertain, "capture", nil
 	}
 	if detail == nil {
 		if needsFlowDetail(match) {
-			return netplane.Flow{}, Uncertain, "detail"
+			return netplane.Flow{}, Uncertain, "detail", nil
 		}
-		return netplane.Flow{}, Match, ""
+		return netplane.Flow{}, Match, "", nil
 	}
 	captured, err := detail(flow.FlowID)
 	if err != nil {
-		return netplane.Flow{}, Uncertain, "detail"
+		return netplane.Flow{}, Uncertain, "detail", nil
 	}
-	certainty, dimension := ClassifyFlowDetail(ctx, captured, match)
-	return captured, certainty, dimension
+	certainty, dimension, err := classifyFlowDetail(ctx, captured, match)
+	return captured, certainty, dimension, err
 }
 
 // ClassifyFlowDetail preserves definite negative evidence while keeping
@@ -128,19 +136,27 @@ func InspectFlow(ctx context.Context, flow netplane.FlowSummary, match map[strin
 // evidence. The returned string names the dimension that decided a nonmatch
 // or left the flow uncertain; it is "" for a definite match.
 func ClassifyFlowDetail(ctx context.Context, flow netplane.Flow, match map[string]any) (Certainty, string) {
+	certainty, dimension, _ := classifyFlowDetail(ctx, flow, match)
+	return certainty, dimension
+}
+
+func classifyFlowDetail(ctx context.Context, flow netplane.Flow, match map[string]any) (Certainty, string, error) {
 	if dimension := flowHeadRejectDimension(flow, match); dimension != "" {
-		return Nonmatch, dimension
+		return Nonmatch, dimension, nil
 	}
 	if body, ok := match["body"].(map[string]any); ok {
-		matched, uncertain, err := requestBodyMatchEvidence(ctx, flow, body, match)
-		if err != nil || uncertain {
-			return Uncertain, "body"
+		if flow.Truncated || flow.Incomplete {
+			return Uncertain, "body", nil
+		}
+		matched, err := requestBodyMatchEvidence(ctx, flow, body, match)
+		if err != nil {
+			return Uncertain, "body", err
 		}
 		if !matched {
-			return Nonmatch, "body"
+			return Nonmatch, "body", nil
 		}
 	}
-	return Match, ""
+	return Match, "", nil
 }
 
 // RejectDimension returns the summary dimension that definitely excludes the
@@ -252,42 +268,31 @@ func flowHeadRejectDimension(flow netplane.Flow, match map[string]any) string {
 
 // requestBodyMatchEvidence applies one authored body shape to a captured request.
 // Match the same HTTP content or unary payload the proxy used for mocks.
-func requestBodyMatchEvidence(ctx context.Context, flow netplane.Flow, shape map[string]any, match map[string]any) (bool, bool, error) {
+func requestBodyMatchEvidence(ctx context.Context, flow netplane.Flow, shape map[string]any, match map[string]any) (bool, error) {
 	if flow.RequestBody == "" {
-		return false, flow.Truncated || flow.Incomplete, nil
+		return false, nil
 	}
 	encoded, err := json.Marshal(shape)
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	var spec contracts.RequestBodyMatch
 	if err := json.Unmarshal(encoded, &spec); err != nil {
-		return false, false, err
-	}
-	if flow.Truncated || flow.Incomplete {
-		return false, true, nil
+		return false, err
 	}
 	if flow.Grpc && flow.RequestDecoded {
-		matched, err := decodedRequestBodyMatches(ctx, flow.RequestBody, &spec, match)
-		if err != nil {
-			return false, true, err
-		}
-		return matched, false, nil
+		return decodedRequestBodyMatches(ctx, flow.RequestBody, &spec, match)
 	}
 	content, err := CapturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
 	if err != nil {
-		return false, true, err
+		return false, err
 	}
 	payload, err := flow.RequestPayload(content, nil)
 	if err != nil {
-		return false, true, err
+		return false, err
 	}
 	sources, roots, descriptor := schemaSelection(match)
-	matched, err := netplane.MatchBodyShape(ctx, &spec, sources, roots, descriptor, payload)
-	if err != nil {
-		return false, true, err
-	}
-	return matched, false, nil
+	return netplane.MatchBodyShape(ctx, &spec, sources, roots, descriptor, payload)
 }
 
 // decodedRequestBodyMatches matches a proto shape against a request body the
