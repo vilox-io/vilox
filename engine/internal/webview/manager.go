@@ -22,14 +22,7 @@ type browserOwner struct {
 	browser  Browser
 	closed   bool
 	closeMu  sync.Mutex
-	pages    map[string]*pageOwner
-	closeErr error
-}
-type pageOwner struct {
-	page     Page
-	targetID string
-	attempt  string
-	closed   bool
+	pages    map[string]Page
 	closeErr error
 }
 type captured struct {
@@ -44,7 +37,6 @@ type boundContext struct {
 	binding                    Binding
 	owner                      *browserOwner
 	page                       Page
-	pageKey                    string
 	documentObject, rootObject string
 	documentURL                string
 	localRoots                 []Root
@@ -144,7 +136,7 @@ func (m *Manager) browser(ctx context.Context, s Scope, d contracts.Device, fres
 	if err != nil {
 		return nil, err
 	}
-	value = &browserOwner{scope: s, device: d, browser: browser, pages: map[string]*pageOwner{}}
+	value = &browserOwner{scope: s, device: d, browser: browser, pages: map[string]Page{}}
 	m.mu.Lock()
 	m.browsers[key] = value
 	m.mu.Unlock()
@@ -228,7 +220,7 @@ func (m *Manager) bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 		return Binding{}, errors.New("WEBVIEW_BROWSER_CLOSED")
 	}
 	var page Page
-	var document, documentID, targetID, pageKey string
+	var document, documentID, targetID string
 	documentURL := request.URL
 	localRoots := []Root{}
 	frames := []frameBoundary{}
@@ -241,7 +233,7 @@ func (m *Manager) bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 		if len(request.RootPath) <= len(parent.binding.RootPath) || !reflect.DeepEqual(request.RootPath[:len(parent.binding.RootPath)], parent.binding.RootPath) {
 			return Binding{}, errors.New("WEBVIEW_PARENT_ROOT_PATH_INVALID")
 		}
-		page, document, documentID, targetID, pageKey = parent.page, parent.documentObject, parent.binding.DocumentID, parent.binding.TargetID, parent.pageKey
+		page, document, documentID, targetID = parent.page, parent.documentObject, parent.binding.DocumentID, parent.binding.TargetID
 		documentURL, localRoots, frames = parent.documentURL, append([]Root{}, parent.localRoots...), append([]frameBoundary{}, parent.frames...)
 		roots = request.RootPath[len(parent.binding.RootPath):]
 	} else {
@@ -269,29 +261,21 @@ func (m *Manager) bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 			return Binding{}, errors.New("WEBVIEW_TARGET_MISSING_OR_AMBIGUOUS")
 		}
 		targetID = matches[0].TargetID
-		// A document binding is shorter lived than its page connection. Reuse
-		// the owned debugger when navigation only replaces the document/root.
-		for key, owned := range browser.pages {
-			if owned.targetID == targetID && owned.attempt == s.AttemptID && !owned.closed {
-				page, pageKey = owned.page, key
-				break
-			}
-		}
-		if page != nil && request.ParentContextID == "" {
+		// The browser is already scoped to this attempt and device.
+		page = browser.pages[targetID]
+		if page != nil {
 			// A fresh top-level bind supersedes the older bindings sharing this
 			// debugger connection: their document/root objects are replaced by
 			// the new document below and must not accept later input.
-			m.dropBindings(ctx, browser, pageKey)
-		}
-		if page == nil {
+			m.dropBindings(ctx, browser, targetID)
+		} else {
 			// The inventory supplies the private protocol descriptor for this
 			// attachment and document/root resolution.
 			page, err = browser.browser.Attach(ctx, inventory, targetID)
 			if err != nil {
 				return Binding{}, err
 			}
-			pageKey = store.ID("web-page")
-			browser.pages[pageKey] = &pageOwner{page: page, targetID: targetID, attempt: s.AttemptID}
+			browser.pages[targetID] = page
 		}
 		raw, err := page.Call(ctx, "Runtime.evaluate", map[string]any{"expression": "document", "returnByValue": false, "objectGroup": "vilox"}, false)
 		if err != nil {
@@ -331,7 +315,7 @@ func (m *Manager) bind(ctx context.Context, s Scope, d contracts.Device, anchor 
 	if err := contracts.Validate("WebBinding", binding); err != nil {
 		return Binding{}, errors.New("WEBVIEW_BINDING_CONTRACT_INVALID")
 	}
-	entry := &boundContext{scope: s, binding: binding, owner: browser, page: page, pageKey: pageKey, documentObject: document, rootObject: root, documentURL: documentURL, localRoots: localRoots, frames: frames, captures: map[string]captured{}}
+	entry := &boundContext{scope: s, binding: binding, owner: browser, page: page, documentObject: document, rootObject: root, documentURL: documentURL, localRoots: localRoots, frames: frames, captures: map[string]captured{}}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.scopeClosed(s, d.DeviceID) {

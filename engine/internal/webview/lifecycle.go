@@ -3,6 +3,8 @@ package webview
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"sort"
 )
 
@@ -12,24 +14,14 @@ func sortBrowsers(browsers []*browserOwner) {
 	})
 }
 
-// These lifecycle operations run with exclusive access to the browser.
-func closePage(page *pageOwner) error {
-	if page.closed || page.closeErr != nil {
-		return page.closeErr
-	}
-	page.closeErr = page.page.Close()
-	page.closed = page.closeErr == nil
-	return page.closeErr
-}
-
 // A top-level rebind replaces one page's contexts. Closing the browser
 // replaces all of them, including when closing the transport later fails.
 // Browser admission excludes Inspect while these captures are detached.
-func (m *Manager) dropBindings(ctx context.Context, browser *browserOwner, pageKey string) {
+func (m *Manager) dropBindings(ctx context.Context, browser *browserOwner, targetID string) {
 	var removed []*boundContext
 	m.mu.Lock()
 	for id, entry := range m.bindings {
-		if entry.owner == browser && (pageKey == "" || entry.pageKey == pageKey) {
+		if entry.owner == browser && (targetID == "" || entry.binding.TargetID == targetID) {
 			delete(m.bindings, id)
 			removed = append(removed, entry)
 		}
@@ -67,19 +59,18 @@ func (m *Manager) closeBrowser(ctx context.Context, browser *browserOwner) error
 		return browser.closeErr
 	}
 	browser.closed = true
-	pages := browser.pages
-	browser.pages = nil
 	m.dropBindings(ctx, browser, "")
-	pageKeys := make([]string, 0, len(pages))
-	for key := range pages {
-		pageKeys = append(pageKeys, key)
-	}
-	sort.Strings(pageKeys)
 	var failures []error
-	for _, key := range pageKeys {
-		if err := closePage(pages[key]); err != nil {
+	// The closed owner retains failed handles and the original close result.
+	for _, target := range slices.Sorted(maps.Keys(browser.pages)) {
+		if err := browser.pages[target].Close(); err != nil {
 			failures = append(failures, err)
+		} else {
+			delete(browser.pages, target)
 		}
+	}
+	if len(browser.pages) == 0 {
+		browser.pages = nil
 	}
 	if err := browser.browser.Close(); err != nil {
 		failures = append(failures, err)
