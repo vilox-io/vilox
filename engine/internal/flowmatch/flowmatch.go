@@ -285,11 +285,11 @@ func requestBodyMatchEvidence(ctx context.Context, flow netplane.Flow, shape map
 	}
 	content, err := CapturedBodyBytes(flow.RequestBody, flow.RequestBodyBase64)
 	if err != nil {
-		return false, err
+		return false, &netplane.RequestBodyError{Cause: err}
 	}
 	payload, err := flow.RequestPayload(content, nil)
 	if err != nil {
-		return false, err
+		return false, &netplane.RequestBodyError{Cause: err}
 	}
 	sources, roots, descriptor := schemaSelection(match)
 	return netplane.MatchBodyShape(ctx, &spec, sources, roots, descriptor, payload)
@@ -302,8 +302,11 @@ func requestBodyMatchEvidence(ctx context.Context, flow netplane.Flow, shape map
 // matched with the exact same MatchBodyShape semantics as a wire capture.
 func decodedRequestBodyMatches(ctx context.Context, body string, spec *contracts.RequestBodyMatch, match map[string]any) (bool, error) {
 	var frames []json.RawMessage
-	if err := json.Unmarshal([]byte(body), &frames); err != nil || len(frames) != 1 {
-		return false, err
+	if err := json.Unmarshal([]byte(body), &frames); err != nil {
+		return false, &netplane.RequestBodyError{Cause: err}
+	}
+	if len(frames) != 1 {
+		return false, nil
 	}
 	schemas, err := LoadProto(ctx, match)
 	if err != nil {

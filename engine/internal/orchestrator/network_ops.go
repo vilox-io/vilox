@@ -715,13 +715,16 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 	}
 	after := start
 	trace := flowmatch.NewTracer(match)
+	// Inspect the backlog first. Once a live wait begins, a corrupt payload
+	// cannot settle the wait for a later valid request. Preserve its cause
+	// if the window closes without a match.
+	var waitUntil time.Time
+	var firstBodyErr error
 	for {
-		terminal, pending, err := c.readFlows(ctx, after, deadline)
+		terminal, pending, err := c.readFlows(ctx, after, waitUntil)
 		if err != nil {
 			return stepOutcome{Err: err}
 		}
-		// A malformed candidate cannot rule out a later match in this batch.
-		var firstMatchErr error
 		for _, flow := range terminal {
 			detail, certainty, dimension, matchErr := flowmatch.InspectCapture(ctx, flow, match, c.rawAttemptFlow)
 			after = flow.Seq
@@ -731,8 +734,14 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 				continue
 			case flowmatch.Uncertain:
 				trace.Decide(flow, "uncertain", dimension)
-				if matchErr != nil && firstMatchErr == nil {
-					firstMatchErr = matchErr
+				if matchErr != nil {
+					var bodyErr *netplane.RequestBodyError
+					if !errors.As(matchErr, &bodyErr) {
+						return stepOutcome{Err: matchErr, Network: trace.Finalize(start, after, false, "", "")}
+					}
+					if firstBodyErr == nil {
+						firstBodyErr = bodyErr.Cause
+					}
 				}
 				continue
 			}
@@ -749,13 +758,16 @@ func (o *Orchestrator) networkCapture(ctx context.Context, c *cellRun, params ma
 			}
 			return stepOutcome{Value: c.capturedRequest(flow, detail, decoded), Target: flow.URL, Network: network}
 		}
-		if firstMatchErr != nil {
-			return stepOutcome{Err: firstMatchErr, Network: trace.Finalize(start, after, false, "", "")}
-		}
 		if pending != nil {
-			flowmatch.ScanNetworkFlowsTraced(ctx, pending, match, c.rawAttemptFlow, trace, nil)
-			return stepOutcome{Err: errors.New("NETWORK_CAPTURE_TIMEOUT"), Network: trace.Finalize(start, -1, trace.Certain(), "", "")}
+			if firstBodyErr != nil {
+				return stepOutcome{Err: firstBodyErr, Network: trace.Finalize(start, after, false, "", "")}
+			}
+			if !time.Now().Before(deadline) {
+				flowmatch.ScanNetworkFlowsTraced(ctx, pending, match, c.rawAttemptFlow, trace, nil)
+				return stepOutcome{Err: errors.New("NETWORK_CAPTURE_TIMEOUT"), Network: trace.Finalize(start, -1, trace.Certain(), "", "")}
+			}
 		}
+		waitUntil = deadline
 	}
 }
 

@@ -147,6 +147,13 @@ func selectRule(ctx context.Context, rules []Rule, match *requestMatch) (*Rule, 
 	return selected, nil
 }
 
+// RequestBodyError describes a single captured payload. A later request can
+// still match the same rule. Schema and rule errors apply to every candidate.
+type RequestBodyError struct{ Cause error }
+
+func (e *RequestBodyError) Error() string { return e.Cause.Error() }
+func (e *RequestBodyError) Unwrap() error { return e.Cause }
+
 // MatchBodyShape applies one request-body contract (scalar field equality plus
 // array predicates) to a decoded unary proto or JSON payload. Mock selection
 // and captured-request matching share this exact semantics.
@@ -162,7 +169,7 @@ func MatchBodyShape(ctx context.Context, shape *contracts.RequestBodyMatch, sche
 	if shape.MessageType == "" {
 		value, err := strictJSON(body)
 		if err != nil {
-			return false, err
+			return false, &RequestBodyError{Cause: err}
 		}
 		subject = value
 	} else {
@@ -181,7 +188,7 @@ func MatchBodyShape(ctx context.Context, shape *contracts.RequestBodyMatch, sche
 		}
 		dynamic := dynamicpb.NewMessage(message)
 		if err := (proto.UnmarshalOptions{RecursionLimit: jsonRewriteDepth}).Unmarshal(body, dynamic); err != nil {
-			return false, err
+			return false, &RequestBodyError{Cause: err}
 		}
 		subject = dynamic.ProtoReflect()
 	}
