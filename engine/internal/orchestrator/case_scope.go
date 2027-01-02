@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -948,7 +949,7 @@ func (o *Orchestrator) checkProposedSteps(ctx context.Context, root string, view
 	}
 	// Preserve comments on disk. Check changed commands without inheriting
 	// their predecessor's TypeScript suppression, keeping all offsets intact.
-	if _, err := view.outline.statementGaps(view.Source); err != nil {
+	if err := view.outline.validateStatements(view.Source); err != nil {
 		return err
 	}
 	var masked []byte
@@ -982,49 +983,115 @@ func (o *Orchestrator) checkProposedSteps(ctx context.Context, root string, view
 	return view.checkDiagnostics()
 }
 
-func (outline CaseOutline) statementGaps(source string) ([]string, error) {
+func (outline CaseOutline) validateStatements(source string) error {
 	boundary := func(pos int) bool {
 		return pos == len(source) || pos >= 0 && pos < len(source) && utf8.RuneStart(source[pos])
 	}
 	if !boundary(outline.BodyStart) || !boundary(outline.BodyEnd) || outline.BodyStart > outline.BodyEnd ||
 		len(outline.Statements) != len(outline.Steps) {
-		return nil, errors.New("CASE_BODY_UNAVAILABLE")
+		return errors.New("CASE_BODY_UNAVAILABLE")
 	}
 	end := outline.BodyStart
-	gaps := make([]string, len(outline.Statements)+1)
 	for i, span := range outline.Statements {
 		text := outline.Steps[i].Source
 		if span.Start < end || span.Start > span.End || span.End > outline.BodyEnd ||
 			!boundary(span.Start) || !boundary(span.End) || !strings.HasPrefix(source[span.Start:span.End], text) {
-			return nil, errors.New("CASE_BODY_UNAVAILABLE")
+			return errors.New("CASE_BODY_UNAVAILABLE")
 		}
+		end = span.End
+	}
+	return nil
+}
+
+// Explicit source takes precedence over position. Reserve it before matching
+// older clients' source-less commands, including moves, additions and deletes.
+func statementOrigins(original, edits []recording.Step) ([]int, error) {
+	bySource := make(map[string]int, len(original))
+	for i, old := range original {
+		if _, duplicate := bySource[old.Source]; duplicate {
+			bySource[old.Source] = -1
+		} else {
+			bySource[old.Source] = i
+		}
+	}
+	origins := make([]int, len(edits))
+	used := make([]bool, len(original))
+	type occurrences struct{ old, next []int }
+	missing := make(map[string]*occurrences)
+	for i, edit := range edits {
+		origins[i] = -1
+		if edit.Source == "" {
+			command, err := stepProjection(edit)
+			if err != nil {
+				return nil, err
+			}
+			if missing[command] == nil {
+				missing[command] = &occurrences{}
+			}
+			missing[command].next = append(missing[command].next, i)
+			continue
+		}
+		index := edit.Index
+		if origin, ok := bySource[edit.Source]; ok && origin >= 0 {
+			index = origin
+		}
+		if index >= 0 && index < len(original) && !used[index] && edit.Source == original[index].Source {
+			origins[i] = index
+			used[index] = true
+		}
+	}
+
+	// Only legacy inputs need a key for the public projection. In particular
+	// two different option expressions can project to the same selector.
+	if len(missing) == 0 {
+		return origins, nil
+	}
+	for i, old := range original {
+		if used[i] {
+			continue
+		}
+		command, err := stepProjection(old)
+		if err != nil {
+			return nil, err
+		}
+		if matches := missing[command]; matches != nil {
+			matches.old = append(matches.old, i)
+		}
+	}
+	for _, matches := range missing {
+		if len(matches.old) == 0 {
+			continue
+		}
+		if len(matches.old) != len(matches.next) {
+			return nil, errors.New("CASE_BODY_UNAVAILABLE: ambiguous step source, edit the source directly")
+		}
+		for ordinal, index := range matches.next {
+			origins[index] = matches.old[ordinal]
+		}
+	}
+	return origins, nil
+}
+
+func stepProjection(step recording.Step) (string, error) {
+	step.Source, step.Index = "", 0
+	data, err := json.Marshal(step)
+	return string(data), err
+}
+
+func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step) (string, error) {
+	if err := outline.validateStatements(source); err != nil {
+		return "", err
+	}
+	end := outline.BodyStart
+	gaps := make([]string, len(outline.Statements)+1)
+	for i, span := range outline.Statements {
 		gaps[i] = source[end:span.Start]
 		end = span.End
 	}
 	gaps[len(outline.Statements)] = source[end:outline.BodyEnd]
-	return gaps, nil
-}
-
-func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step) (string, error) {
-	gaps, err := outline.statementGaps(source)
+	origins, err := statementOrigins(outline.Steps, steps)
 	if err != nil {
 		return "", err
-	}
-	// Older clients can omit source. Trust their positions only while the
-	// original slots are intact. An inserted step can have the same projected
-	// parameters as a later action whose options come from an expression.
-	aligned := len(steps) == len(outline.Steps)
-	bySource := make(map[string]int, len(outline.Steps))
-	for i, old := range outline.Steps {
-		if aligned && (steps[i].Index != i || steps[i].Source != "" && steps[i].Source != old.Source) {
-			aligned = false
-		}
-		text := old.Source
-		if _, duplicate := bySource[text]; duplicate {
-			bySource[text] = -1
-		} else {
-			bySource[text] = i
-		}
 	}
 	setup, lines, err := outline.Bindings.RenderStatements(steps, outline.Indent)
 	if err != nil {
@@ -1032,22 +1099,14 @@ func replaceCaseBody(source string, outline CaseOutline, steps []recording.Step)
 	}
 	nl := caseNewline(source)
 	needsExpect := false
-	used := make([]bool, len(outline.Steps))
 	for i, step := range steps {
-		index := step.Index
-		if origin, ok := bySource[step.Source]; ok && origin >= 0 {
-			index = origin
-		}
-		matched := index >= 0 && index < len(used) && !used[index] &&
-			(step.Source != "" && step.Source == outline.Steps[index].Source ||
-				aligned && step.Source == "" && step.Operation == outline.Steps[index].Operation)
-		unchanged := matched && step.Operation == outline.Steps[index].Operation &&
+		index := origins[i]
+		unchanged := index >= 0 && step.Operation == outline.Steps[index].Operation &&
 			reflect.DeepEqual(step.Params, outline.Steps[index].Params)
 		if !unchanged {
 			needsExpect = needsExpect || strings.Contains(lines[i], "expect(")
 		}
-		if matched {
-			used[index] = true
+		if index >= 0 {
 			span := outline.Statements[index]
 			if unchanged {
 				lines[i] = source[span.Start:span.End]
