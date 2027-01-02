@@ -265,6 +265,12 @@ func readRerunCells(runsRoot string, scope rerunResultScope, latest map[CellRef]
 	if result.RunID != "" && result.RunID != archive.record.RunID {
 		return archive
 	}
+	// A terminal header can outlive a partial result write. Keep the rows
+	// for dispatch history, but never certify an unfinished result.
+	settled := len(result.Running) == 0 && (result.Status == "" || result.Status == archive.record.Status)
+	if !slices.Equal(archive.record.CleanupErrors, result.CleanupErrors) {
+		archive.record.CleanupErrors = slices.Concat(archive.record.CleanupErrors, result.CleanupErrors)
+	}
 	plan := archive.record.Plan
 	apps := plan.CaseAppIDs()
 	archive.passes = make(map[CellRef]map[int]bool)
@@ -275,7 +281,7 @@ func readRerunCells(runsRoot string, scope rerunResultScope, latest map[CellRef]
 			continue
 		}
 		planned = append(planned, row)
-		if plan.RerunOf == "" || row.Status != StatusPassed || row.Attempt < 1 || row.Attempt > max(1, plan.Repeat) ||
+		if !settled || plan.RerunOf == "" || row.Status != StatusPassed || row.Attempt < 1 || row.Attempt > max(1, plan.Repeat) ||
 			row.App == nil || row.App.AppID != apps[row.CaseID] || row.EvidenceIncomplete {
 			continue
 		}
@@ -441,7 +447,7 @@ func rerunRecoveryTrusted(archive rerunArchive, cell CellRef, result CellResult,
 		return false
 	}
 	for _, cleanup := range archive.record.CleanupErrors {
-		if cleanup.DeviceID == result.DeviceID {
+		if cleanup.DeviceID == "" || cleanup.DeviceID == result.DeviceID {
 			return false
 		}
 	}

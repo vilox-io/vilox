@@ -26,7 +26,19 @@ func openAttempt(workspace, runID string, cell CellResult) (*os.Root, error) {
 		return nil, err
 	}
 	defer root.Close()
-	return root.OpenRoot(filepath.Join("runs", runID, AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)))
+	// A workspace-relative link could otherwise substitute another run or
+	// another device's attempt while still resolving inside this workspace.
+	name := filepath.Join("runs", runID, AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt))
+	for part := name; part != "."; part = filepath.Dir(part) {
+		info, err := root.Lstat(part)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, errors.New("RUN_ATTEMPT_INVALID")
+		}
+	}
+	return root.OpenRoot(name)
 }
 
 func ReadAttemptSteps(run *Run, cell CellResult) ([]Step, error) {
@@ -43,6 +55,9 @@ func ReadAttemptSteps(run *Run, cell CellResult) ([]Step, error) {
 
 // AttemptSteps filters legacy first-attempt entries and orders concurrent completions.
 func AttemptSteps(root *os.Root, attempt int) ([]Step, error) {
+	if info, err := root.Lstat("steps.jsonl"); err == nil && !info.Mode().IsRegular() {
+		return nil, errors.New("RUN_ATTEMPT_INVALID")
+	}
 	raw, err := root.ReadFile("steps.jsonl")
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil

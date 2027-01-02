@@ -134,7 +134,7 @@ func reportAttempt(workspace, runID string, cell CellResult) contracts.ReportAtt
 	// Consumers receive relative names only. They must still request evidence
 	// through the authorized host, even when a local file happens to exist.
 	ref := func(name string) bool {
-		info, err := dir.Stat(name)
+		info, err := dir.Lstat(name)
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return false
 		}
@@ -148,7 +148,7 @@ func reportAttempt(workspace, runID string, cell CellResult) contracts.ReportAtt
 	attemptDir := AttemptPath(cell.CaseID, cell.DeviceID, cell.Attempt)
 	base := filepath.ToSlash(attemptDir) + "/"
 	for i, step := range steps {
-		if i+1 != step.Index {
+		if i+1 != step.Index || step.Action == "" || step.Status == "" {
 			out.EvidenceIncomplete = true
 		}
 		var missing []string
