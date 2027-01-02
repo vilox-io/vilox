@@ -1,6 +1,5 @@
 import { Boxes, FileText, Layers3, PackageCheck } from "lucide-react";
 import type { RunDetails } from "../../generated/protocol";
-import { Skeleton } from "../../ui";
 import { displayRevision } from "../plugins/market";
 import "./binding-list.css";
 
@@ -99,10 +98,8 @@ export function RunBindingsContent({
             </ul>
           </section>
         </>
-      ) : bindingsError ? (
-        <p className="market-muted">{bindingsErrorText[bindingsError]}</p>
       ) : (
-        <Skeleton lines={8} />
+        <p className="market-muted">{bindingsErrorText[bindingsError ?? "RUN_BINDINGS_NOT_FOUND"]}</p>
       )}
       <div className="market-run-bindings-source">
         <PackageCheck size={15} strokeWidth={1.75} />
