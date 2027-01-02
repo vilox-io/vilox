@@ -55,7 +55,7 @@ export function Sidebar({
         onClick={() => onNavigate(item.id)}
       >
         <Icon size={16} strokeWidth={1.75} aria-hidden="true" />
-        {!collapsed && <span>{item.label}</span>}
+        <span>{item.label}</span>
       </button>
     );
   }
