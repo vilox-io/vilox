@@ -12,7 +12,6 @@ import (
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/authority"
 	"github.com/vilox-io/vilox/engine/internal/casepkg"
-	"github.com/vilox-io/vilox/engine/internal/extensions"
 	"github.com/vilox-io/vilox/engine/internal/netplane"
 	"github.com/vilox-io/vilox/engine/internal/resources"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
@@ -143,15 +142,25 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 	result.Confirmation = &matrix.confirmation
 	// Build source resolution enumerates every enabled workspace plugin
 	// before dispatch. Verify the installed packages without running commands.
-	manager, selection := matrix.providers.manager, matrix.providers.selection
-	if _, err := manager.SelectedPlugins(selection, false); err != nil {
-		level := "warning"
-		if o.Protocol != nil && (request.App.Build != "" || request.App.Commit != "") {
-			level = "blocked"
-		}
+	level := "warning"
+	if o.Protocol != nil && (request.App.Build != "" || request.App.Commit != "") {
+		level = "blocked"
+	}
+	plugins, err := matrix.providers.manager.SelectedPlugins(matrix.providers.selection, false)
+	if err != nil {
 		add(blockedReason(err, "PLUGIN_CHECK_FAILED"), level, "请核对工作区已启用的插件版本和本机安装状态", "", "")
 	}
-	inputs, err := checkRunDependencies(ctx, manager, selection, w.Root, entries, cases, definition, request.App, &result)
+	hasResolver := false
+	for _, plugin := range plugins {
+		if plugin.Problem != "" {
+			code := blockedReason(errors.New(plugin.Problem), "PLUGIN_CHECK_FAILED")
+			message := fmt.Sprintf("请核对插件 %s 的版本 %s 和本机安装状态（%s）", plugin.ID, plugin.Version, code)
+			add("PLUGIN_CHECK_FAILED", level, message, "", "")
+			continue
+		}
+		hasResolver = hasResolver || plugin.ResolveApp != nil
+	}
+	inputs, err := o.checkRunDependencies(ctx, matrix, w.Root, entries, cases, hasResolver, &result)
 	if err != nil {
 		return result, err
 	}
@@ -216,7 +225,9 @@ func (o *Orchestrator) PreflightFiles(ctx context.Context, workspace string, req
 
 // A binding conflict may require two valid packages. Only split the
 // selection if the combined check failed, then validate the healthy subset.
-func checkRunDependencies(ctx context.Context, manager extensions.Manager, selection extensions.WorkspaceSelection, root string, entries []string, cases []rundir.Case, definition workersup.Definition, app contracts.RunApp, result *contracts.RunPreflight) (casepkg.Collection, error) {
+func (o *Orchestrator) checkRunDependencies(ctx context.Context, matrix *runMatrix, root string, entries []string, cases []rundir.Case, hasResolver bool, result *contracts.RunPreflight) (casepkg.Collection, error) {
+	selection := matrix.providers.selection
+	app := matrix.confirmation.App
 	// Some resolvers accept a platform alone. Preflight never executes them,
 	// so it cannot treat an inferred device platform as a verified build.
 	missingSelector := errors.New("BUILD_INPUT_UNCONFIRMED")
@@ -232,7 +243,7 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, selec
 		result.Checks = append(result.Checks, row)
 	}
 	check := func(selected []string) (casepkg.Collection, error) {
-		dependencies, err := collectCaseDependencies(manager, selection, root, selected)
+		dependencies, err := collectCaseDependencies(matrix.providers.manager, selection, root, selected)
 		if err != nil {
 			return casepkg.Collection{}, err
 		}
@@ -240,15 +251,27 @@ func checkRunDependencies(ctx context.Context, manager extensions.Manager, selec
 			if err := buildInput(selection.WorkspaceID, app).Validate(); err != nil {
 				return casepkg.Collection{}, err
 			}
-			if app.Build == "" && app.Commit == "" && app.Source == "" {
-				for _, binding := range dependencies.resources {
-					if binding.VersionPolicy == resources.VersionFollowBuild {
-						return casepkg.Collection{}, missingSelector
-					}
+			if o.Protocol == nil || o.Protocol.Resources == nil {
+				return casepkg.Collection{}, errors.New("RESOURCE_MANAGER_UNAVAILABLE")
+			}
+			for _, binding := range dependencies.resources {
+				if binding.VersionPolicy != resources.VersionFollowBuild {
+					continue
+				}
+				if app.Build == "" && app.Commit == "" && app.Source == "" {
+					return casepkg.Collection{}, missingSelector
+				}
+				// Build and commit use the shared resolution from StartFiles.
+				// A source-only request uses the resource manager's resolver.
+				if app.Build == "" && app.Commit == "" && o.Protocol.Resources.Builds == nil {
+					return casepkg.Collection{}, errors.New("BUILD_RESOLVER_NOT_CONFIGURED")
+				}
+				if !hasResolver && (app.Build != "" || app.Commit != "" || o.Protocol.Resources.Builds == o.Protocol) {
+					return casepkg.Collection{}, errors.New("BUILD_REVISION_NOT_FOUND")
 				}
 			}
 		}
-		return collectRunInputs(root, selected, definition)
+		return collectRunInputs(root, selected, matrix.definition)
 	}
 
 	inputs, err := check(entries)
