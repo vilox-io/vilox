@@ -1016,6 +1016,7 @@ func statementOrigins(original, edits []recording.Step) ([]int, error) {
 	}
 	origins := make([]int, len(edits))
 	used := make([]bool, len(original))
+	matched := 0
 	type occurrences struct{ old, next []int }
 	missing := make(map[string]*occurrences)
 	for i, edit := range edits {
@@ -1038,6 +1039,7 @@ func statementOrigins(original, edits []recording.Step) ([]int, error) {
 		if index >= 0 && index < len(original) && !used[index] && edit.Source == original[index].Source {
 			origins[i] = index
 			used[index] = true
+			matched++
 		}
 	}
 
@@ -1068,12 +1070,24 @@ func statementOrigins(original, edits []recording.Step) ([]int, error) {
 		for ordinal, index := range matches.next {
 			origins[index] = matches.old[ordinal]
 		}
+		matched += len(matches.next)
+	}
+	// A projected move is only identifiable in a permutation, insertion
+	// or deletion. With replacements on both sides, render the new typed
+	// commands instead of copying another slot's hidden options.
+	if matched < min(len(original), len(edits)) {
+		for i, edit := range edits {
+			if edit.Source == "" && edit.Index != origins[i] {
+				origins[i] = -1
+			}
+		}
 	}
 	return origins, nil
 }
 
 func stepProjection(step recording.Step) (string, error) {
-	step.Source, step.Index = "", 0
+	// Target is a display label. Only operation and params drive execution.
+	step.Source, step.Target, step.Index = "", "", 0
 	data, err := json.Marshal(step)
 	return string(data), err
 }
