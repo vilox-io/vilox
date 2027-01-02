@@ -20,6 +20,7 @@ import (
 // Capture selection is shared by confirmation, archiving and dispatch.
 type runMatrix struct {
 	definition   workersup.Definition
+	frozen       WorkspaceSnapshot
 	tests        map[string]workersup.ManifestTest
 	batches      map[string][]*queuedCell
 	providers    capabilityPlan
@@ -29,6 +30,7 @@ type runMatrix struct {
 func (o *Orchestrator) planMatrix(w contracts.Workspace, request RunRequest, definition workersup.Definition, cases []rundir.Case, devices []contracts.Device, reproduce bool) (*runMatrix, error) {
 	m := &runMatrix{
 		definition:   definition,
+		frozen:       definitionWorkspaceSnapshot(definition),
 		tests:        make(map[string]workersup.ManifestTest, len(definition.Manifest)),
 		batches:      make(map[string][]*queuedCell, len(devices)),
 		confirmation: contracts.RunConfirmation{WorkspaceID: w.WorkspaceID, App: request.App, Cells: []contracts.RunCellInput{}},
@@ -52,7 +54,7 @@ func (o *Orchestrator) planMatrix(w contracts.Workspace, request RunRequest, def
 	chosen := casesByDevice(cases, request)
 	current := executionSnapshot(w)
 	for _, device := range devices {
-		targets := planDeviceTargets(definition, device, request.App.Path)
+		targets := m.frozen.planDeviceTargets(definition.Config, device, request.App.Path)
 		for _, item := range chosen[device.DeviceID] {
 			test, collected := m.tests[item.TestID]
 			cell := &queuedCell{
@@ -124,8 +126,7 @@ func (m *runMatrix) planCapture(ctx context.Context, scene netplane.ScenePreview
 	m.confirmation.Scene = scene.ID
 	// Only send the comparison value to the caller. Header overrides and
 	// mock bodies stay inside the Engine. Rule order matters, host order does not.
-	frozen := definitionWorkspaceSnapshot(m.definition)
-	hosts := slices.Clone(frozen.CaptureHosts)
+	hosts := slices.Clone(m.frozen.CaptureHosts)
 	slices.Sort(hosts)
 	scope, err := json.Marshal([]any{hosts, scene.Rules})
 	if err != nil {
@@ -140,33 +141,42 @@ func (m *runMatrix) planCapture(ctx context.Context, scene netplane.ScenePreview
 		}
 		entryDigests[file] = digest.Hash(rules)
 	}
-	captures := map[string]cellCapture{}
-	review := map[string]string{}
+	// Invalid declarations belong to each applicable cell, just like a
+	// missing named scope. Keep the rest of the readiness report available.
+	scopes, scopeErr := declaredMockScopes(m.definition.Config)
+	type reviewedCapture struct {
+		capture cellCapture
+		digest  string
+	}
+	plans := make(map[string]reviewedCapture)
 	for _, batch := range m.batches {
 		for _, cell := range batch {
 			if !cell.applicable {
 				continue
 			}
 			key := cell.caseItem.CaseID
-			capture, ok := captures[key]
+			plan, ok := plans[key]
 			if !ok {
-				capture = planCellCapture(ctx, m.definition, cell.test, scene.Rules)
-				captures[key] = capture
+				capture := cellCapture{err: scopeErr}
+				if scopeErr == nil {
+					capture = m.frozen.planCellCapture(ctx, scopes, cell.test, scene.Rules)
+				}
 				input, err := json.Marshal([]any{
-					scopeDigest, entryDigests[cell.caseItem.Path], frozen.networkFor(cell.test),
+					scopeDigest, entryDigests[cell.caseItem.Path], m.frozen.networkFor(cell.test),
 					capture.route.UpstreamCADigests, capture.rules, capture.required, capture.requiresDeviceCA,
 				})
 				if err != nil {
 					return err
 				}
-				review[key] = digest.Hash(input)
+				plan = reviewedCapture{capture: capture, digest: digest.Hash(input)}
+				plans[key] = plan
 			}
-			cell.capture = capture
+			cell.capture = plan.capture
 		}
 	}
 	for i, cell := range m.confirmation.Cells {
 		if cell.Applicable {
-			m.confirmation.Cells[i].CaptureDigest = review[cell.CaseID]
+			m.confirmation.Cells[i].CaptureDigest = plans[cell.CaseID].digest
 		}
 	}
 	return nil

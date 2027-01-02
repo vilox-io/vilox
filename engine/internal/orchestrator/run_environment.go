@@ -5,7 +5,6 @@ import (
 
 	"github.com/vilox-io/vilox/engine/contracts"
 	"github.com/vilox-io/vilox/engine/internal/rundir"
-	"github.com/vilox-io/vilox/engine/internal/workersup"
 )
 
 // Admission facts come from the running payload and the selected inventory.
@@ -57,14 +56,13 @@ func (h *traceHistory) frozenCellApp(run *rundir.Run, cell rundir.CellResult) *c
 	if !registered || (test.Options.AppID != "" && test.Options.AppID != appID) {
 		return nil
 	}
-	target := contracts.Device{Platform: device.Platform, Kind: device.Kind}
-	packageID := reg.packageID(appID, target)
-	if packageID == "" {
+	frozen := contracts.Device{Platform: device.Platform, Kind: device.Kind}
+	targets := reg.workspace.planDeviceTargets(reg.config, frozen, reg.artifactOverride)
+	target, err := targets.resolveCellTarget(appID, test.Options.Reset[device.Platform])
+	if err != nil {
 		return nil
 	}
-	artifact := declaredArtifactForApp(workersup.Definition{Config: reg.config}, target, packageID)
-	app := cellApp(appID, packageID, artifact)
-	return &app
+	return &target.app
 }
 
 // snapshotConnection reports only the connection category the live inventory

@@ -38,18 +38,13 @@ func declaredMockScopes(config map[string]any) (map[string]any, error) {
 	return scopes, nil
 }
 
-func networkRules(ctx context.Context, d workersup.Definition, t workersup.ManifestTest) ([]netplane.Rule, error) {
-	scopes, err := declaredMockScopes(d.Config)
-	if err != nil {
-		return nil, err
+func networkRules(ctx context.Context, scopes map[string]any, t workersup.ManifestTest) ([]netplane.Rule, error) {
+	if t.Options.Network.Scope == "" {
+		return []netplane.Rule{}, ctx.Err()
 	}
-	var value any = []any{}
-	if t.Options.Network.Scope != "" {
-		var exists bool
-		value, exists = scopes[t.Options.Network.Scope]
-		if !exists {
-			return nil, errors.New("MOCK_SCOPE_MISSING")
-		}
+	value, exists := scopes[t.Options.Network.Scope]
+	if !exists {
+		return nil, errors.New("MOCK_SCOPE_MISSING")
 	}
 	resolved, e := substitute(value, t.Options.Network.Vars)
 	if e != nil {
@@ -108,12 +103,11 @@ func (w WorkspaceSnapshot) networkFor(test workersup.ManifestTest) *contracts.Ne
 	return w.NetworkEnvironment
 }
 
-func planCellCapture(ctx context.Context, definition workersup.Definition, test workersup.ManifestTest, scene []netplane.Rule) cellCapture {
-	rules, err := networkRules(ctx, definition, test)
+func (frozen WorkspaceSnapshot) planCellCapture(ctx context.Context, scopes map[string]any, test workersup.ManifestTest, scene []netplane.Rule) cellCapture {
+	rules, err := networkRules(ctx, scopes, test)
 	if err != nil {
 		return cellCapture{err: err}
 	}
-	frozen := definitionWorkspaceSnapshot(definition)
 	environment := frozen.networkFor(test)
 	route, err := netplane.CompileCaptureRoute(frozen.CaptureHosts, environment, rules, scene)
 	if err != nil {
@@ -188,38 +182,11 @@ func substitute(v any, vars map[string]any) (any, error) {
 	}
 }
 
-func configuredAppID(definition workersup.Definition, platform string) string {
-	apps, _ := definition.Config["app"].(map[string]any)
-	platformApp, _ := apps[platform].(map[string]any)
-	id, _ := platformApp["id"].(string)
-	return id
-}
-
-// declaredArtifactForApp reads the artifact the project configuration declares for
-// this device from vilox.config.ts's app block. The declaration sits next to
-// the App id because both describe the same tested application: the id is
-// what the device resolves, the artifact is the build the workspace produces.
-// A string applies to every runtime kind; an object distinguishes simulator
-// and physical builds because iOS produces a different artifact for each.
-// Ambiguity — an object without an entry for the device's kind — resolves to
-// no artifact rather than guessing, because a wrong artifact cover-installs
-// over whatever the device carries.
-func declaredArtifactForApp(definition workersup.Definition, device contracts.Device, appID string) string {
-	if appID == "" || configuredAppID(definition, device.Platform) != appID {
-		return ""
-	}
-	apps, _ := definition.Config["app"].(map[string]any)
-	platformApp, _ := apps[device.Platform].(map[string]any)
-	declaration, exists := platformApp["artifact"]
-	if !exists {
-		return ""
-	}
-	if path, _ := declaration.(string); path != "" {
-		return path
-	}
-	kinds, _ := declaration.(map[string]any)
-	path, _ := kinds[device.Kind].(string)
-	return path
+func platformAppConfig(config map[string]any, platform string) (string, map[string]any) {
+	apps, _ := config["app"].(map[string]any)
+	app, _ := apps[platform].(map[string]any)
+	id, _ := app["id"].(string)
+	return id, app
 }
 
 // One target owns the physical package, installation input and reset
@@ -240,14 +207,20 @@ type deviceTargets struct {
 	artifact    string
 }
 
-func planDeviceTargets(def workersup.Definition, device contracts.Device, override string) deviceTargets {
-	workspace := definitionWorkspaceSnapshot(def)
-	configured := configuredAppID(def, device.Platform)
-	artifact := declaredArtifactForApp(def, device, configured)
-	if override != "" {
-		artifact = override
-		if configured == "" {
-			configured = contracts.AppID(workspace.Apps, device.Platform, device.Kind)
+func (workspace WorkspaceSnapshot) planDeviceTargets(config map[string]any, device contracts.Device, override string) deviceTargets {
+	configured, app := platformAppConfig(config, device.Platform)
+	artifact := override
+	if override != "" && configured == "" {
+		configured = contracts.AppID(workspace.Apps, device.Platform, device.Kind)
+	}
+	// A declaration can name a single artifact or one per runtime kind.
+	// Missing kinds must not inherit an artifact built for another device.
+	if override == "" && configured != "" {
+		switch declared := app["artifact"].(type) {
+		case string:
+			artifact = declared
+		case map[string]any:
+			artifact, _ = declared[device.Kind].(string)
 		}
 	}
 	return deviceTargets{workspace: workspace, device: device, artifactApp: configured, artifact: artifact}

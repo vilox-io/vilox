@@ -129,16 +129,17 @@ func (o *Orchestrator) ImpactFileRun(ctx context.Context, workspace, runID strin
 // Worker applies project defaults before emitting the manifest. Compare
 // effective options per test so a local override can stay unchanged.
 type registrationIndex struct {
-	images          map[string]bool
-	assets          map[string]bool
-	project         string
-	selectedProject *contracts.AuthorProject
-	replays         map[string]contracts.ReplayInputs
-	config          map[string]any
-	workspace       WorkspaceSnapshot
-	assertion       time.Duration
-	scopes          map[string]any
-	tests           map[string]workersup.ManifestTest
+	images           map[string]bool
+	assets           map[string]bool
+	project          string
+	selectedProject  *contracts.AuthorProject
+	replays          map[string]contracts.ReplayInputs
+	config           map[string]any
+	artifactOverride string
+	workspace        WorkspaceSnapshot
+	assertion        time.Duration
+	scopes           map[string]any
+	tests            map[string]workersup.ManifestTest
 }
 
 func indexRegistration(def workersup.Definition) (*registrationIndex, error) {
@@ -195,7 +196,12 @@ func archivedRegistration(run *rundir.Run) (*registrationIndex, error) {
 	if err != nil || json.Unmarshal(raw, &snapshot) != nil || len(snapshot.Manifest) == 0 {
 		return nil, errors.New("RUN_IMPACT_INPUTS_UNAVAILABLE")
 	}
-	return indexRegistration(workersup.Definition{Manifest: snapshot.Manifest, Config: snapshot.Config, InputRefs: snapshot.InputRefs, ReplayInputs: snapshot.ReplayInputs})
+	index, err := indexRegistration(workersup.Definition{Manifest: snapshot.Manifest, Config: snapshot.Config, InputRefs: snapshot.InputRefs, ReplayInputs: snapshot.ReplayInputs})
+	if err != nil {
+		return nil, err
+	}
+	index.artifactOverride = run.Plan().App.Path
+	return index, nil
 }
 
 // cellOptions deliberately keeps an empty network override distinct from
@@ -203,6 +209,7 @@ func archivedRegistration(run *rundir.Run) (*registrationIndex, error) {
 type cellOptions struct {
 	Project      string
 	PackageID    string
+	Artifact     string `json:",omitempty"`
 	Assertion    time.Duration
 	CaptureHosts []string
 	Options      any
@@ -219,12 +226,15 @@ func (index *registrationIndex) options(caseID, appID string, device contracts.D
 	}
 	test.Options.Reset = map[string]string{device.Platform: test.Options.Reset[device.Platform]}
 	test.Options.Network.Environment = index.workspace.networkFor(test)
-	out := cellOptions{Project: index.project, PackageID: index.packageID(appID, device), Assertion: index.assertion, CaptureHosts: index.workspace.CaptureHosts, Options: test.Options}
-	// Impact pins the archived logical app. Check the project's constraint
-	// against its mapped package just as the execution plan does.
-	target := cellTarget{app: cellApp(appID, out.PackageID, "")}
-	if err := validateCellScope(index.workspace, index.selectedProject, device, target); err != nil {
+	target, err := index.workspace.planDeviceTargets(index.config, device, index.artifactOverride).resolveCellTarget(appID, test.Options.Reset[device.Platform])
+	if err != nil || validateCellScope(index.workspace, index.selectedProject, device, target) != nil {
 		return cellOptions{}, false
+	}
+	// A current rerun drops the archived path override. Compare the effective
+	// input on this device, including different paths with the same basename.
+	out := cellOptions{
+		Project: index.project, PackageID: target.app.PackageID, Artifact: target.artifact,
+		Assertion: index.assertion, CaptureHosts: index.workspace.CaptureHosts, Options: test.Options,
 	}
 	if name := test.Options.Network.Scope; name != "" {
 		out.Scope = index.scopes[name]
@@ -239,11 +249,6 @@ func (before *registrationIndex) sameOptions(after *registrationIndex, caseID, a
 	left, had := before.options(caseID, appID, device)
 	right, has := after.options(caseID, appID, device)
 	return had && has && reflect.DeepEqual(left, right)
-}
-
-func (index *registrationIndex) packageID(appID string, device contracts.Device) string {
-	targets, _ := index.workspace.appTargets(appID)
-	return contracts.AppID(targets, device.Platform, device.Kind)
 }
 
 func planImpact(out contracts.RunImpact, run *rundir.Run, current []rundir.Case, before, after *registrationIndex, inputs map[string]contracts.InputComparison, providers capabilityPlan) contracts.RunImpact {

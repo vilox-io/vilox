@@ -21,11 +21,10 @@ func (o *Orchestrator) SetWebViews(m *webview.Manager) { o.WebViews = m }
 func (o *Orchestrator) webScope(c *cellRun) (webview.Scope, error) {
 	owner := "run:" + c.runID
 	scope := webview.Scope{WorkspaceID: c.workspaceID, HoldID: owner, AttemptID: c.attemptID, OwnerID: owner, OwnerScope: "run", App: c.appID}
-	if configuredAppID(c.definition, c.device.Platform) != c.appID {
+	configured, platformApp := platformAppConfig(c.definition.Config, c.device.Platform)
+	if configured != c.appID {
 		return scope, nil
 	}
-	apps, _ := c.definition.Config["app"].(map[string]any)
-	platformApp, _ := apps[c.device.Platform].(map[string]any)
 	if raw, exists := platformApp["webviewPort"]; exists {
 		port, ok := contracts.JSONInteger(raw)
 		if !ok || port < 1025 || port > 65535 {
