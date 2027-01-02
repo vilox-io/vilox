@@ -829,6 +829,9 @@ func (c *cellRun) dispatchNative(ctx context.Context, command contracts.NativeCo
 			}
 		case errors.As(err, &protocol), err.Error() == "NATIVE_EXECUTION_REPLY_INVALID":
 			// A malformed reply proves a write, but cannot settle its effect.
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+			// The provider already received the command. Only a transport
+			// receipt can establish that cancellation preceded the write.
 		default:
 			return reply, outcome
 		}
