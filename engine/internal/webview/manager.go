@@ -457,7 +457,7 @@ func (m *Manager) inspect(ctx, wire context.Context, s Scope, d contracts.Device
 		}
 	}
 	// Empty matches still need a current parent chain to prove absence.
-	if len(entry.frames) > 0 && (!retain || len(snapshot.Elements) > 0) {
+	if len(entry.frames) > 0 {
 		if err := projectFrameElements(ctx, wire, entry.frames, snapshot.Elements); err != nil {
 			return Inspection{}, err
 		}
